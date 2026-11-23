@@ -296,12 +296,42 @@ int openmc_rmc_field_production(int64_t n_points, int n_E, int tail,
   int score, double du, double sigma_e, int classes);
 int openmc_rmc_forward_points(int tag, int part, int64_t n, const double* a,
   double k, double lambda, uint64_t seed, int64_t* n_out, double* diagnostics);
+//! Source-group weights of forward_points (n = 0: none)
+int openmc_rmc_forward_set_group_weights(int n, const double* u);
+int openmc_rmc_forward_set_energy_importance(double beta, int tags);
+int openmc_rmc_ock_sums(int64_t n_cand, const double* y, const double* E2,
+  const double* u2, const int32_t* nuc_c, const int64_t* region_c,
+  const int64_t* offset, const int64_t* member, int64_t n_par,
+  const double* par_r, const double* par_w, const double* par_Elo,
+  const double* par_Ehi, const int32_t* par_table, const int64_t* par_region,
+  const int32_t* par_imu, const int32_t* par_iph, int32_t n_mu, int32_t n_phi,
+  const double* dens, double d_max, double E_min, double* num, double* den);
+int openmc_rmc_two_collision_sums_g(int64_t n_cand, const double* y,
+  const double* E2, const double* u2, const int32_t* nuc1, const int32_t* nuc2,
+  const int64_t* region_c, const int64_t* offset, const int64_t* member,
+  int64_t n_rec, const double* rec_r, const double* rec_u, const double* rec_E,
+  const double* rec_w, double s_max, double d_max, double E_min, double* num,
+  double* den);
+int openmc_rmc_forward_points_src(double* x0, int64_t* r0, int32_t* y, double* factor, double* dist);
+int openmc_rmc_point_ray_sums(int64_t n_cand, const double* x, const double* E,
+  const double* u, const int64_t* offset, const int64_t* member, int64_t n_rec,
+  const double* rec_x0, const int64_t* rec_r0, const int32_t* rec_y,
+  const int32_t* rec_g, const double* rec_factor, double d_max, double* num,
+  double* den);
+int openmc_rmc_two_collision_sums(int64_t n_cand, const double* y,
+  const double* E2, const double* u2, const int64_t* offset,
+  const int64_t* member, int64_t n_rec, const double* rec_r,
+  const double* rec_u, const double* rec_E, const double* rec_w, int nuc,
+  int32_t mat_c, double s_max, double d_max, double E_min, double* num,
+  double* den);
 //! A preliminary RESOLVE library for forward_points part 5 (see forward.h)
 int openmc_rmc_resolve_select(int slot);
 //! Band first-flight sweep: call with phi null to run (n_out = bands per
 //! region), then with arrays [regions * n_out] and [groups + 1] to read.
 int openmc_rmc_band_sweep(int slot, int64_t n_rays, double dead, double active,
-  uint64_t seed, int n_sample, int64_t* n_out, double* phi, int32_t* offset);
+  uint64_t seed, int n_sample, int tags, int64_t* n_out, double* phi, int32_t* offset);
+//! External band source for band_sweep with tags 0: [regions * bands]
+int openmc_rmc_band_set_source(int64_t n, const double* q);
 //! band of every bin, band lethargy widths, and a per-bin weight (the draw of
 //! an incident energy in a band is by lethargy width times weight)
 int openmc_rmc_resolve_set_bands(int m, int g, const int32_t* band, const double* mass,

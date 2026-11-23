@@ -76,7 +76,7 @@ for _name in ('openmc_rmc_field_groups', 'openmc_rmc_residual_sample',
               'openmc_rmc_flight_children', 'openmc_rmc_propagate_aux',
               'openmc_rmc_field_production', 'openmc_rmc_flight_children_incident',
               'openmc_rmc_field_first_flight_rates', 'openmc_rmc_forward_residual_bins',
-              'openmc_rmc_forward_points', 'openmc_rmc_forward_points_get', 'openmc_rmc_forward_channels', 'openmc_rmc_resolve_clear', 'openmc_rmc_resolve_select', 'openmc_rmc_band_sweep', 'openmc_rmc_resolve_set_bands',
+              'openmc_rmc_forward_points', 'openmc_rmc_forward_points_get', 'openmc_rmc_forward_channels', 'openmc_rmc_resolve_clear', 'openmc_rmc_resolve_select', 'openmc_rmc_band_sweep', 'openmc_rmc_band_set_source', 'openmc_rmc_resolve_set_bands', 'openmc_rmc_forward_set_group_weights', 'openmc_rmc_forward_set_energy_importance', 'openmc_rmc_two_collision_sums', 'openmc_rmc_ock_sums', 'openmc_rmc_forward_points_src', 'openmc_rmc_point_ray_sums', 'openmc_rmc_two_collision_sums_g',
               'openmc_rmc_resolve_set_block', 'openmc_rmc_resolve_set_cross', 'openmc_rmc_resolve_set_source',
               'openmc_rmc_grouped_fission_weights'):
     _fn = getattr(_dll, _name)
@@ -875,7 +875,7 @@ def forward_residual_bins(n_rays, tables, n_E=8, n_out=1, cutoff=math.exp(-4.0),
     return diff.reshape(2, nb), low.reshape(2, nb)
 
 
-def forward_points(tag, part, n, a=(1.0, 1.0), k=1.0, lam=0.5, seed=1):
+def forward_points(tag, part, n, a=(1.0, 1.0), k=1.0, lam=0.5, seed=1, group_weights=None):
     """The continuous correlated forward residual: the field's first-
     collision emission of one tag, CE minus a multigroup reconstruction, as
     signed points (rmc::forward_points). part 0: the density part (CE
@@ -883,8 +883,12 @@ def forward_points(tag, part, n, a=(1.0, 1.0), k=1.0, lam=0.5, seed=1):
     1: CE non-elastic scattering, unpaired, 2: the unpaired share of the
     multigroup scattering. lam: probability of the CE component of the
     mixture proposal. Returns (dict of r, u, E, region, material, w_ce, w_mg,
-    g_in; diagnostics [16], see forward.h); the signed weight is w_ce - w_mg."""
+    g_in; diagnostics [16], see forward.h); the signed weight is w_ce - w_mg.
+    group_weights: positive weight per group of the source draw (the points
+    are weighted by its inverse); part 1 uses its own."""
     a = np.ascontiguousarray(a, dtype=np.float64)
+    u = np.ascontiguousarray(group_weights if group_weights is not None else [], dtype=np.float64)
+    _dll.openmc_rmc_forward_set_group_weights(c_int(u.size), _dp(u) if u.size else None)
     diag = np.zeros(24)
     m = c_int64()
     _dll.openmc_rmc_forward_points(c_int(TAGS[tag]), c_int(int(part)), c_int64(int(n)),
@@ -902,6 +906,16 @@ def forward_points(tag, part, n, a=(1.0, 1.0), k=1.0, lam=0.5, seed=1):
                                        _dp(out['w_ce']), _dp(out['w_mg']),
                                        out['g_in'].ctypes.data_as(POINTER(c_int32)))
     return {key: v[:m] for key, v in out.items()}, diag
+
+
+def forward_energy_importance(beta, tags='f'):
+    """Draw forward_points' source energies with probability beta from the
+    lift times the first-collision fission yield (largest nu Sigma_f /
+    Sigma_t of any material per fine bin) instead of the lift, for the
+    source tags in tags ('s', 'f' or 'sf'); the points are weighted by the
+    ratio of the two densities. beta = 0 turns it off."""
+    mask = (1 if 's' in tags else 0) | (2 if 'f' in tags else 0)
+    _dll.openmc_rmc_forward_set_energy_importance(c_double(beta), c_int(mask))
 
 
 def resolve_load(n_mat, n_groups, blocks, cross, sources, slot=0, bands=None):
@@ -938,21 +952,166 @@ def resolve_load(n_mat, n_groups, blocks, cross, sources, slot=0, bands=None):
     _dll.openmc_rmc_resolve_select(c_int(0))
 
 
-def band_sweep(n_rays, dead=20.0, active=60.0, seed=1, slot=1, n_sample=0):
+def ock_sums(y, E2, u2, nuc, region, offset, member, par, n_mu, n_phi, dens, d_max,
+             E_min=10.2):
+    """Grouped one-collision sums for elastic children of parents with known
+    smooth laws (rmc::one_collision_density): for every candidate c (site y,
+    outgoing energy E2 and direction u2, nuclide nuc[c] of its collision,
+    field region region[c]) and the parents member[offset[c]:offset[c+1]] of
+    par (dict of r, w, E_lo, E_hi, table, region, imu, iph; imu < 0 is an
+    isotropic law), num = sum_j w_j g_j and den = sum_j |w_j| g_j. dens is the
+    [2, R, F] energy-density table of the parents' energy laws (per eV)."""
+    f = lambda a, t: np.ascontiguousarray(a, dtype=t)
+    y = f(y, np.float64).reshape(-1, 3)
+    n = len(y)
+    num, den = np.zeros(n), np.zeros(n)
+    pr = f(par['r'], np.float64).reshape(-1, 3)
+    _dll.openmc_rmc_ock_sums(
+        c_int64(n), y.ravel().ctypes.data_as(POINTER(c_double)),
+        f(E2, np.float64).ctypes.data_as(POINTER(c_double)),
+        f(u2, np.float64).reshape(-1, 3).ravel().ctypes.data_as(POINTER(c_double)),
+        f(nuc, np.int32).ctypes.data_as(POINTER(c_int32)),
+        f(region, np.int64).ctypes.data_as(POINTER(c_int64)),
+        f(offset, np.int64).ctypes.data_as(POINTER(c_int64)),
+        f(member, np.int64).ctypes.data_as(POINTER(c_int64)),
+        c_int64(len(pr)), pr.ravel().ctypes.data_as(POINTER(c_double)),
+        f(par['w'], np.float64).ctypes.data_as(POINTER(c_double)),
+        f(par['E_lo'], np.float64).ctypes.data_as(POINTER(c_double)),
+        f(par['E_hi'], np.float64).ctypes.data_as(POINTER(c_double)),
+        f(par['table'], np.int32).ctypes.data_as(POINTER(c_int32)),
+        f(par['region'], np.int64).ctypes.data_as(POINTER(c_int64)),
+        f(par['imu'], np.int32).ctypes.data_as(POINTER(c_int32)),
+        f(par['iph'], np.int32).ctypes.data_as(POINTER(c_int32)),
+        c_int32(n_mu), c_int32(n_phi),
+        f(dens, np.float64).ctypes.data_as(POINTER(c_double)),
+        c_double(d_max), c_double(E_min),
+        num.ctypes.data_as(POINTER(c_double)), den.ctypes.data_as(POINTER(c_double)))
+    return num, den
+
+
+_dll.openmc_rmc_two_collision_evals.restype = c_int64
+_dll.openmc_rmc_two_collision_evals.argtypes = []
+
+
+def two_collision_sums_g(y, E2, u2, nuc1, nuc2, region, offset, member, rec, s_max, d_max,
+                         E_min=1e-5):
+    """two_collision_sums for any nuclides and materials: candidate c's first
+    collision nuclide nuc1[c] (on the record's path, any material holding it)
+    and second nuc2[c] (at y, in the material of field region region[c])."""
+    f = lambda a, t: np.ascontiguousarray(a, dtype=t)
+    y = f(y, np.float64).reshape(-1, 3)
+    n = len(y)
+    num, den = np.zeros(n), np.zeros(n)
+    P = lambda a, t, ct: f(a, t).ctypes.data_as(POINTER(ct))
+    _dll.openmc_rmc_two_collision_sums_g(
+        c_int64(n), y.ravel().ctypes.data_as(POINTER(c_double)), P(E2, np.float64, c_double),
+        f(u2, np.float64).reshape(-1, 3).ravel().ctypes.data_as(POINTER(c_double)),
+        P(nuc1, np.int32, c_int32), P(nuc2, np.int32, c_int32), P(region, np.int64, c_int64),
+        P(offset, np.int64, c_int64), P(member, np.int64, c_int64), c_int64(len(rec['E'])),
+        f(rec['r'], np.float64).reshape(-1, 3).ravel().ctypes.data_as(POINTER(c_double)),
+        f(rec['u'], np.float64).reshape(-1, 3).ravel().ctypes.data_as(POINTER(c_double)),
+        P(rec['E'], np.float64, c_double), P(rec['w'], np.float64, c_double),
+        c_double(s_max), c_double(d_max), c_double(E_min),
+        num.ctypes.data_as(POINTER(c_double)), den.ctypes.data_as(POINTER(c_double)))
+    return num, den
+
+
+def forward_points_src(m):
+    """Source records of the last forward_points call's m points: source
+    site x0 [m, 3], source region r0, source tag y, ray factor."""
+    out = dict(x0=np.empty((max(m, 1), 3)), r0=np.empty(max(m, 1), dtype=np.int64),
+               y=np.empty(max(m, 1), dtype=np.int32), factor=np.empty(max(m, 1)),
+               dist=np.empty(max(m, 1)))
+    _dll.openmc_rmc_forward_points_src(_dp(out['x0']), out['r0'].ctypes.data_as(POINTER(c_int64)),
+                                       out['y'].ctypes.data_as(POINTER(c_int32)), _dp(out['factor']),
+                                       _dp(out['dist']))
+    return {k: v[:m] for k, v in out.items()}
+
+
+def point_ray_sums(x, E, u, offset, member, rec, d_max):
+    """Grouped one-collision sums for elastic forward points (part 8, tag s):
+    num = sum_j factor_j T_j(c), den = sum_j Q_j(c) over the rays
+    member[offset[c]:offset[c+1]] of rec (x0, r0, y, g, factor)
+    (rmc::point_ray_density). The exact weight of point c is num / den."""
+    f = lambda a, t: np.ascontiguousarray(a, dtype=t)
+    x = f(x, np.float64).reshape(-1, 3)
+    n = len(x)
+    num, den = np.zeros(n), np.zeros(n)
+    P = lambda a, t, ct: f(a, t).ctypes.data_as(POINTER(ct))
+    _dll.openmc_rmc_point_ray_sums(
+        c_int64(n), x.ravel().ctypes.data_as(POINTER(c_double)), P(E, np.float64, c_double),
+        f(u, np.float64).reshape(-1, 3).ravel().ctypes.data_as(POINTER(c_double)),
+        P(offset, np.int64, c_int64), P(member, np.int64, c_int64), c_int64(len(rec['factor'])),
+        f(rec['x0'], np.float64).reshape(-1, 3).ravel().ctypes.data_as(POINTER(c_double)),
+        P(rec['r0'], np.int64, c_int64), P(rec['y'], np.int32, c_int32), P(rec['g'], np.int32, c_int32),
+        P(rec['factor'], np.float64, c_double), c_double(d_max),
+        num.ctypes.data_as(POINTER(c_double)), den.ctypes.data_as(POINTER(c_double)))
+    return num, den
+
+
+def two_collision_sums(y, E2, u2, offset, member, rec, nuclide, material, s_max, d_max,
+                       E_min=11.0):
+    """Grouped two-collision sums for elastic grandchildren: for every
+    candidate c (site y, outgoing energy E2 and direction u2) and the records
+    member[offset[c]:offset[c+1]] of rec (dict of r, u, E, w: realized
+    particles), num = sum_j w_j K_j and den = sum_j |w_j| K_j, with K_j the
+    density of producing the candidate's state by two stationary elastic
+    collisions with `nuclide` in `material` (index), the first on the
+    record's own path within s_max, the second at y after a flight shorter
+    than d_max (rmc::two_collision_density)."""
+    y = np.ascontiguousarray(y, dtype=np.float64).reshape(-1, 3)
+    n = len(y)
+    E2 = np.ascontiguousarray(E2, dtype=np.float64)
+    u2 = np.ascontiguousarray(u2, dtype=np.float64).reshape(-1, 3)
+    offset = np.ascontiguousarray(offset, dtype=np.int64)
+    member = np.ascontiguousarray(member, dtype=np.int64)
+    rr = np.ascontiguousarray(rec['r'], dtype=np.float64).reshape(-1, 3)
+    ru = np.ascontiguousarray(rec['u'], dtype=np.float64).reshape(-1, 3)
+    rE = np.ascontiguousarray(rec['E'], dtype=np.float64)
+    rw = np.ascontiguousarray(rec['w'], dtype=np.float64)
+    num, den = np.zeros(n), np.zeros(n)
+    _dll.openmc_rmc_two_collision_sums(
+        c_int64(n), _dp(y), _dp(E2), _dp(u2), offset.ctypes.data_as(POINTER(c_int64)),
+        member.ctypes.data_as(POINTER(c_int64)), c_int64(len(rE)), _dp(rr), _dp(ru), _dp(rE),
+        _dp(rw), c_int(int(nuclide)), c_int32(int(material)), c_double(s_max), c_double(d_max),
+        c_double(E_min), _dp(num), _dp(den))
+    return num, den
+
+
+def resolve_select(slot):
+    """Make library slot 0 (the partner) or 1 (the proposal bands) current."""
+    _dll.openmc_rmc_resolve_select(c_int(int(slot)))
+
+
+def resolve_set_source(region, tag, g, c):
+    """Set the band (lane) coefficients of one source (region, tag, group) in
+    the current library slot."""
+    c = np.ascontiguousarray(c, dtype=np.float64)
+    _dll.openmc_rmc_resolve_set_source(c_int64(int(region)), c_int(int(tag)), c_int(int(g)),
+                                       c_int(c.size), _dp(c))
+
+
+def band_sweep(n_rays, dead=20.0, active=60.0, seed=1, slot=1, n_sample=0, tags=3, source=None):
     """Region-integrated uncollided flux of the field's emission in every band
     of the band library in slot: (Phi [regions, bands], offset [groups + 1]).
     n_sample > 0: each ray carries n_sample bands per group (stratified by
-    source mass, weighted), unbiased."""
+    source mass, weighted), unbiased. tags: 1 the field's tag-s emission, 2
+    tag f, 3 both; or source [regions, bands] (per unit volume, integrated
+    over each band and over angle) instead of the field."""
     m = c_int64()
+    if source is not None:
+        q = np.ascontiguousarray(source, dtype=np.float64).ravel()
+        _dll.openmc_rmc_band_set_source(c_int64(q.size), _dp(q))
+        tags = 0
     _dll.openmc_rmc_band_sweep(c_int(slot), c_int64(int(n_rays)), c_double(dead),
                                c_double(active), c_uint64(int(seed)), c_int(int(n_sample)),
-                               byref(m), None, None)
+                               c_int(int(tags)), byref(m), None, None)
     R = field_n_regions()
     G = len(field_groups()) - 1
     phi = np.empty(max(R * m.value, 1))
     off = np.empty(G + 1, dtype=np.int32)
     _dll.openmc_rmc_band_sweep(c_int(slot), c_int64(0), c_double(0), c_double(0), c_uint64(0),
-                               c_int(0), byref(m), _dp(phi), off.ctypes.data_as(POINTER(c_int32)))
+                               c_int(0), c_int(3), byref(m), _dp(phi), off.ctypes.data_as(POINTER(c_int32)))
     return phi[:R * m.value].reshape(R, m.value), off
 
 
@@ -1038,3 +1197,306 @@ def propagate_aux(bank, n, k, seed=1, out=None, children=True, region_tally=True
     names = ('flights', 'leaked', 'captured', 'scattered', 'fissions', 'W_abs',
              'collisions', 'absorption', 'multiplied', 'nu_fission')
     return out, dict(zip(names, stats)), aux
+
+
+_dll.openmc_rmc_long_ray_residual.restype = c_int
+_dll.openmc_rmc_long_ray_residual.errcheck = _error_handler
+_dll.openmc_rmc_long_ray_get.restype = c_int
+
+
+def long_ray_residual(n_rays, K, n_sites, e_edges, e_cdf, phi_cv=None, a=(1.0, 1.0), k=1.0,
+                      tau_dead=30.0, dead_max=500.0, active=200.0, seed=1, slot=1, merge=1):
+    """Terms T1 = K(psi_CE - psi_b) and T2 = K(psi_b - phi/4pi) of the field's
+    residual, sampled on long rays (forward.cpp, long_ray_residual): n_rays
+    rays, K incident energies per ray drawn stratified from the proposal
+    (e_edges, e_cdf: bins and cumulative probabilities), n_sites collision
+    sites per energy. phi_cv [regions, lanes]: the control band flux per unit
+    volume. Returns (points dict: r, u, E, w, w1, w2, tag, term, ray, region;
+    stats dict)."""
+    e_edges = np.ascontiguousarray(e_edges, dtype=np.float64)
+    e_cdf = np.ascontiguousarray(e_cdf, dtype=np.float64)
+    pc = None if phi_cv is None else np.ascontiguousarray(phi_cv, dtype=np.float64)
+    n = c_int64()
+    st = np.zeros(20)
+    _dll.openmc_rmc_long_ray_residual(
+        c_int64(int(n_rays)), c_int(int(K)), c_int(int(n_sites)), c_double(tau_dead),
+        c_double(dead_max), c_double(active), c_double(a[0]), c_double(a[1]), c_double(k),
+        c_uint64(int(seed)), c_int(slot), None if pc is None else _dp(pc), c_int(e_cdf.size),
+        _dp(e_edges), _dp(e_cdf), c_int(merge), byref(n), _dp(st))
+    m = n.value
+    out = dict(r=np.empty((m, 3)), u=np.empty((m, 3)), E=np.empty(m), w=np.empty(m), w1=np.empty(m),
+               w2=np.empty(m), tag=np.empty(m, np.int32), term=np.empty(m, np.int32),
+               ray=np.empty(m, np.int64), region=np.empty(m, np.int64))
+    if m:
+        _dll.openmc_rmc_long_ray_get(_dp(out['r']), _dp(out['u']), _dp(out['E']), _dp(out['w']),
+                                     _dp(out['w1']), _dp(out['w2']),
+                                     out['tag'].ctypes.data_as(POINTER(c_int32)),
+                                     out['term'].ctypes.data_as(POINTER(c_int32)),
+                                     out['ray'].ctypes.data_as(POINTER(c_int64)),
+                                     out['region'].ctypes.data_as(POINTER(c_int64)))
+        out['nuc'] = np.empty(m, np.int32)
+        out['kind'] = np.empty(m, np.int32)
+        out['chunk'] = np.empty(m, np.int64)
+        _dll.openmc_rmc_long_ray_get_labels(out['nuc'].ctypes.data_as(POINTER(c_int32)),
+                                            out['kind'].ctypes.data_as(POINTER(c_int32)),
+                                            out['chunk'].ctypes.data_as(POINTER(c_int64)))
+        out['pb'], out['rf'], out['lane'] = np.empty(m), np.empty(m), np.empty(m, np.int32)
+        out['ui'] = np.empty((m, 3))
+        _dll.openmc_rmc_long_ray_get_debug(_dp(out['pb']), _dp(out['rf']),
+                                           out['lane'].ctypes.data_as(POINTER(c_int32)), _dp(out['ui']))
+    else:
+        out.update(nuc=np.empty(0, np.int32), kind=np.empty(0, np.int32), chunk=np.empty(0, np.int64),
+                   pb=np.empty(0), rf=np.empty(0), lane=np.empty(0, np.int32), ui=np.empty((0, 3)))
+    names = []
+    for t in 'sf':
+        names += [f'{t}_T1_sum', f'{t}_T1_abs', f'{t}_T2_sum', f'{t}_T2_abs',
+                  f'{t}_sep_sum', f'{t}_sep_abs', f'{t}_shared_sum', f'{t}_shared_abs']
+    stats = dict(zip(names, st[:16].tolist()))
+    stats['dead_mean'] = float(st[16])
+    stats['X'], stats['L'] = float(st[17]), float(st[18])
+    nt = int(st[19])
+    tl = dict(lane=np.empty(nt, np.int32), region=np.empty(nt, np.int64), value=np.empty(nt), pE=np.empty(nt))
+    if nt:
+        _dll.openmc_rmc_long_ray_get_tallies(tl['lane'].ctypes.data_as(POINTER(c_int32)),
+                                             tl['region'].ctypes.data_as(POINTER(c_int64)),
+                                             _dp(tl['value']), _dp(tl['pE']))
+    out['tallies'] = tl
+    return out, stats
+
+
+# ---------------------------------------------------------------------------
+# Shaped control of the long-ray residual (linear in space, P1 in angle)
+# ---------------------------------------------------------------------------
+
+def band_set_centroids(centroids=None):
+    """Reference points x_R [R, 3] about which band_sweep also tallies the
+    first spatial moments and the currents of the band fluxes (None: off)."""
+    c = np.ascontiguousarray(np.zeros(0) if centroids is None else centroids, dtype=np.float64).ravel()
+    _dll.openmc_rmc_band_set_centroids(c_int64(c.size), _dp(c))
+
+
+def band_moments():
+    """(Mx, J) of the last band_sweep with centroids set: [R, bands, 3]
+    each, region-integrated int psi (x - x_R) and int psi Omega (transient
+    parts; the local parts' expectations vanish)."""
+    n = c_int64()
+    _dll.openmc_rmc_band_moments_get(byref(n), None, None)
+    mx, mj = np.empty(max(n.value, 1)), np.empty(max(n.value, 1))
+    _dll.openmc_rmc_band_moments_get(byref(n), _dp(mx), _dp(mj))
+    R = field_n_regions()
+    return mx[:n.value].reshape(R, -1, 3), mj[:n.value].reshape(R, -1, 3)
+
+
+def long_ray_set_shape(grad=None, cur=None, centroids=None):
+    """Shaped control for long_ray_residual: gradient [R, NL, 3] and current
+    density [R, NL, 3] of the band flux per unit volume about centroids
+    [R, 3]. None clears it."""
+    if grad is None:
+        _dll.openmc_rmc_long_ray_set_shape(c_int64(0), None, None, c_int64(0), None)
+        return
+    keep = []
+    g = np.ascontiguousarray(grad, dtype=np.float64).ravel()
+    j = np.ascontiguousarray(cur, dtype=np.float64).ravel()
+    c = np.ascontiguousarray(centroids, dtype=np.float64).ravel()
+    _dll.openmc_rmc_long_ray_set_shape(c_int64(g.size), _dp(g), _dp(j), c_int64(c.size), _dp(c))
+
+
+def collide_states(x, E, u, tag, k=1.0, seed=1):
+    """One collision of each incident state (x [n, 3], E [n], u [n, 3], tag
+    [n]: 0 scattering production, 1 fission / k) with OpenMC's routines:
+    (production [n], E_out [n], u_out [n, 3]); production 0 marks no
+    emission."""
+    x = np.ascontiguousarray(x, dtype=np.float64)
+    E = np.ascontiguousarray(E, dtype=np.float64)
+    u = np.ascontiguousarray(u, dtype=np.float64)
+    tag = np.ascontiguousarray(tag, dtype=np.int32)
+    n = E.size
+    prod, Eo, uo = np.empty(n), np.empty(n), np.empty(3 * n)
+    _dll.openmc_rmc_collide_states(c_int64(n), _dp(x), _dp(E), _dp(u),
+                                   tag.ctypes.data_as(POINTER(c_int32)), c_double(k),
+                                   c_uint64(int(seed)), _dp(prod), _dp(Eo), _dp(uo))
+    return prod, Eo, uo.reshape(n, 3)
+
+
+def two_collision_set_labels(y_image=None):
+    """Per-candidate image labels for the next two_collision_sums_g call:
+    the unfolded end point [n, 3] of each candidate's own second flight
+    (its parent's start plus path times direction). None clears them."""
+    if y_image is None:
+        _dll.openmc_rmc_two_collision_set_labels(c_int64(0), None)
+        return
+    y = np.ascontiguousarray(y_image, dtype=np.float64).ravel()
+    _dll.openmc_rmc_two_collision_set_labels(c_int64(y.size), _dp(y))
+
+
+def long_ray_set_lanes(chunk_len=0.0, site_seed=0):
+    """Keep the lanes of the next long_ray_residual calls as exact-cancellation
+    records, in chunks of about chunk_len cm (0: off); the previous call's
+    lanes move to slot 1. site_seed != 0 draws the sites and outgoing states
+    from that stream (the lanes stay those of `seed`)."""
+    _dll.openmc_rmc_long_ray_set_lanes(c_double(chunk_len), c_uint64(int(site_seed)))
+
+
+CHANNEL_ELASTIC = 0
+
+
+def lane_chunks(slot=0):
+    """Chunks of the kept lanes: dict E [n], x [n, 3] (start), region [n],
+    len [n]."""
+    n = c_int64()
+    _dll.openmc_rmc_lane_chunks(c_int(slot), byref(n), None, None, None, None)
+    m = n.value
+    out = dict(E=np.empty(m), x=np.empty((m, 3)), region=np.empty(m, np.int64), len=np.empty(m))
+    if m:
+        _dll.openmc_rmc_lane_chunks(c_int(slot), byref(n), _dp(out['E']), _dp(out['x']),
+                                    out['region'].ctypes.data_as(POINTER(c_int64)), _dp(out['len']))
+    return out
+
+
+def lane_sums(y, E2, u2, nuc1, nuc2, region, offset, member, slot, d_max, E_min=1e-5,
+              y_image=None):
+    """Grouped lane sums for elastic children of lane points: num, den over
+    the chunks member[offset[c]:offset[c+1]] of lane store slot (see
+    rmc::lane_group_sums). y_image: per-candidate image labels."""
+    f = lambda a, t: np.ascontiguousarray(a, dtype=t)
+    y = f(y, np.float64).reshape(-1, 3)
+    n = len(y)
+    num, den = np.zeros(n), np.zeros(n)
+    two_collision_set_labels(y_image)
+    try:
+        _dll.openmc_rmc_lane_sums(
+            c_int64(n), _dp(y), _dp(f(E2, np.float64)), _dp(f(u2, np.float64).reshape(-1, 3)),
+            f(nuc1, np.int32).ctypes.data_as(POINTER(c_int32)),
+            f(nuc2, np.int32).ctypes.data_as(POINTER(c_int32)),
+            f(region, np.int64).ctypes.data_as(POINTER(c_int64)),
+            f(offset, np.int64).ctypes.data_as(POINTER(c_int64)),
+            f(member, np.int64).ctypes.data_as(POINTER(c_int64)),
+            c_int(slot), c_double(d_max), c_double(E_min), _dp(num), _dp(den))
+    finally:
+        two_collision_set_labels(None)
+    return num, den
+
+
+def band_ray_t2(n_rays, n_sites, phi_cv, a=(1.0, 1.0), k=1.0, n_sample=0, tau_dead=30.0,
+                dead_max=500.0, active=200.0, seed=1, slot=1):
+    """T2 = K(psi_b - phi/4pi) sampled on long rays carrying every band (or
+    n_sample per group), and the same rays' band-flux tally (rmc::band_ray_t2).
+    Returns (points dict as long_ray_residual's, Phi [R, NL] region-integrated,
+    info dict with the dead length and T2 sums)."""
+    pc = np.ascontiguousarray(phi_cv, dtype=np.float64)
+    n = c_int64()
+    st = np.zeros(16)
+    dead = c_double()
+    _dll.openmc_rmc_band_ray_t2(c_int64(int(n_rays)), c_int(int(n_sites)), c_int(int(n_sample)),
+                                c_double(tau_dead), c_double(dead_max), c_double(active),
+                                c_double(a[0]), c_double(a[1]), c_double(k), c_uint64(int(seed)),
+                                c_int(slot), _dp(pc), byref(n), _dp(st), byref(dead))
+    m = n.value
+    out = dict(r=np.empty((m, 3)), u=np.empty((m, 3)), E=np.empty(m), w=np.empty(m), w1=np.empty(m),
+               w2=np.empty(m), tag=np.empty(m, np.int32), term=np.empty(m, np.int32),
+               ray=np.empty(m, np.int64), region=np.empty(m, np.int64))
+    if m:
+        _dll.openmc_rmc_long_ray_get(_dp(out['r']), _dp(out['u']), _dp(out['E']), _dp(out['w']),
+                                     _dp(out['w1']), _dp(out['w2']),
+                                     out['tag'].ctypes.data_as(POINTER(c_int32)),
+                                     out['term'].ctypes.data_as(POINTER(c_int32)),
+                                     out['ray'].ctypes.data_as(POINTER(c_int64)),
+                                     out['region'].ctypes.data_as(POINTER(c_int64)))
+    nphi = c_int64()
+    _dll.openmc_rmc_band_ray_t2_phi(byref(nphi), None)
+    phi = np.empty(max(nphi.value, 1))
+    _dll.openmc_rmc_band_ray_t2_phi(byref(nphi), _dp(phi))
+    R = field_n_regions()
+    info = dict(dead=dead.value, s_T2_sum=st[2], s_T2_abs=st[3], f_T2_sum=st[10], f_T2_abs=st[11])
+    return out, phi[:nphi.value].reshape(R, -1), info
+
+
+def band_ray_t2p(n_rays, n_sites, phi_cv, a=(1.0, 1.0), k=1.0, pair=0, h=None, h_order=-1, h_tally=-1,
+                 h_coef=None, tau_dead=30.0, dead_max=500.0, active=200.0, seed=1, slot=1):
+    """T2 on all-band rays with paired orientations (pair 1: paired at a
+    common outgoing state; 2: both orientations unpaired) and a fine
+    subcell x spherical-harmonic control (rmc::band_ray_t2p). h: dict
+    pitch, ngx, ngy, map [R, ngx, ngy] int64 (subcell or -1), ncell,
+    nclass, lane_class [NL] int32. h_coef [ncell, nclass, (h_order+1)^2]:
+    control phi_k/4pi sqrt(4pi) sum_a b_a Y_a (b_0 = 1 alone is flat). Returns (points,
+    moments [ncell, NL, (h_tally+1)^2] of the scored tracks or None, info)."""
+    pc = np.ascontiguousarray(phi_cv, dtype=np.float64)
+    hm = np.ascontiguousarray(h['map'], dtype=np.int64) if h else None
+    hc = np.ascontiguousarray(h_coef, dtype=np.float64) if h_coef is not None else None
+    hcl = np.ascontiguousarray(h['lane_class'], dtype=np.int32) if h else None
+    n = c_int64()
+    st = np.zeros(16)
+    dead = c_double()
+    _dll.openmc_rmc_band_ray_t2p(c_int64(int(n_rays)), c_int(int(n_sites)), c_double(tau_dead),
+                                 c_double(dead_max), c_double(active), c_double(a[0]), c_double(a[1]),
+                                 c_double(k), c_uint64(int(seed)), c_int(slot), _dp(pc), c_int(int(pair)),
+                                 c_int(int(h_order)), c_int(int(h_tally)),
+                                 c_double(h['pitch'] if h else 0.0), c_int(h['ngx'] if h else 0),
+                                 c_int(h['ngy'] if h else 0), c_int64(h['ncell'] if h else 0),
+                                 hm.ctypes.data_as(POINTER(c_int64)) if hm is not None else None,
+                                 c_int(h['nclass'] if h else 0),
+                                 hcl.ctypes.data_as(POINTER(c_int32)) if hcl is not None else None,
+                                 _dp(hc) if hc is not None else None, byref(n), _dp(st), byref(dead))
+    m = n.value
+    out = dict(r=np.empty((m, 3)), u=np.empty((m, 3)), E=np.empty(m), w=np.empty(m), w1=np.empty(m),
+               w2=np.empty(m), tag=np.empty(m, np.int32), term=np.empty(m, np.int32),
+               ray=np.empty(m, np.int64), region=np.empty(m, np.int64))
+    if m:
+        _dll.openmc_rmc_long_ray_get(_dp(out['r']), _dp(out['u']), _dp(out['E']), _dp(out['w']),
+                                     _dp(out['w1']), _dp(out['w2']),
+                                     out['tag'].ctypes.data_as(POINTER(c_int32)),
+                                     out['term'].ctypes.data_as(POINTER(c_int32)),
+                                     out['ray'].ctypes.data_as(POINTER(c_int64)),
+                                     out['region'].ctypes.data_as(POINTER(c_int64)))
+    nh = c_int64()
+    _dll.openmc_rmc_band_ray_t2p_h(byref(nh), None)
+    H = None
+    if nh.value:
+        H = np.empty(nh.value)
+        _dll.openmc_rmc_band_ray_t2p_h(byref(nh), _dp(H))
+        nc = h['ncell']
+        h['last_track'] = H[-nc:].copy()
+        H = H[:-nc].reshape(nc, h['nclass'], (h_tally + 1) ** 2)
+    info = dict(dead=dead.value, s_T2_sum=st[2], s_T2_abs=st[3], f_T2_sum=st[10], f_T2_abs=st[11])
+    return out, H, info
+
+
+def transient_diag(mode, n_rays=0, phi_cv=None, n_dir=4, seed=1, reset=False):
+    """Transient diagnostic (rmc::band_transient_diag): mode 1 pools entry
+    fluxes, mode 2 measures, mode 0 only returns the accumulators [32]."""
+    pc = np.ascontiguousarray(phi_cv, dtype=np.float64) if phi_cv is not None else None
+    acc = np.zeros(32)
+    _dll.openmc_rmc_transient_diag(c_int(int(reset)), c_int(int(mode)), c_int64(int(n_rays)), c_int(int(n_dir)),
+                                   c_uint64(int(seed)), _dp(pc) if pc is not None else None, _dp(acc))
+    return acc
+
+
+def band_pair_diag(on=None):
+    """Paired-orientation diagnostic of band_ray_t2: on=True/False resets and
+    switches it (rays then trace both dead zones and skip sampling); on=None
+    returns [n_mat, 4] (sep_s, pair_s, sep_f, pair_f) accumulated so far."""
+    n = c_int64()
+    flag = -1 if on is None else int(bool(on))
+    _dll.openmc_rmc_band_pair_diag(c_int(flag), byref(n), None)
+    out = np.zeros(max(n.value, 1))
+    _dll.openmc_rmc_band_pair_diag(c_int(-1), byref(n), _dp(out))
+    return out[:n.value].reshape(-1, 4)
+
+
+def long_ray_set_t1_only(on=True):
+    """long_ray_residual samples T1 only (w2 = 0): T2 is sampled elsewhere."""
+    _dll.openmc_rmc_long_ray_set_t1_only(c_int(1 if on else 0))
+
+
+def lane_dump(slot=0):
+    """Segments [n, 15] (p, u, len, mat, sce, qce, pce, sb, qb, pb, ref) and
+    chunks (ints [m, 5]: a, b, ray, k, merge; doubles [m, 4]: E, c, gk, len)
+    of the kept lanes."""
+    ns, nc = c_int64(), c_int64()
+    _dll.openmc_rmc_lane_dump(c_int(slot), byref(ns), byref(nc), None, None, None)
+    seg = np.empty((max(ns.value, 1), 15))
+    ci = np.empty((max(nc.value, 1), 5), np.int64)
+    cd = np.empty((max(nc.value, 1), 4))
+    _dll.openmc_rmc_lane_dump(c_int(slot), byref(ns), byref(nc), _dp(seg),
+                              ci.ctypes.data_as(POINTER(c_int64)), _dp(cd))
+    return seg[:ns.value], ci[:nc.value], cd[:nc.value]

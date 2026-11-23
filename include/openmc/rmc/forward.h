@@ -84,6 +84,11 @@ struct ForwardPoints {
   vector<int32_t> material;
   vector<double> w_ce, w_mg; //!< the two terms of the signed weight
   vector<int> group_in;      //!< source group
+  vector<Position> src;      //!< source site of the point's ray
+  vector<int64_t> src_region;
+  vector<int> src_tag;       //!< source tag (field emission s or f)
+  vector<double> factor;     //!< the ray's source weight (w = factor * density ratio)
+  vector<double> dist;       //!< path length from the source site to the point
   //! Sums of the weights by channel: key ((nuclide + 2) * 1000 + MT) * 100 +
   //! material * 10 + outgoing group. CE: nuclide index and MT (2 elastic, 18
   //! fission, others non-elastic). Multigroup (nuclide -1): MT 990 the
@@ -102,6 +107,11 @@ struct ForwardPoints {
     u.clear();
     E.clear();
     region.clear();
+    src.clear();
+    src_region.clear();
+    src_tag.clear();
+    factor.clear();
+    dist.clear();
     material.clear();
     w_ce.clear();
     w_mg.clear();
@@ -132,6 +142,35 @@ struct ForwardPoints {
 //! Part 8 (tag s): as part 7 with a third proposal component drawn from the
 //! band (subgroup) library of slot 1, with probability 0.45 (CE: lambda, MG:
 //! the rest).
+//! Source-group weights u_g of forward_points (empty: 1): groups are drawn in
+//! proportion to the emission times u_g and the points weighted by 1 / u_g
+vector<double>& forward_group_weights();
+
+//! Source energies of forward_points drawn partly by the first-collision
+//! fission yield: beta, the mixing probability (0: off), and a bit mask of
+//! the source tags (bit 0: s, bit 1: f) of the points it applies to
+struct ForwardEnergyImportance {
+  double beta = 0.0;
+  int tags = 0;
+};
+ForwardEnergyImportance& forward_energy_importance();
+
+//! A forward point's ray, as a record for exact cancellation
+struct PointRay {
+  Position x0;
+  int64_t r0;
+  int y, g;
+  double factor;
+};
+
+//! Densities, per unit volume, energy and solid angle at (x, Eo, uo), with
+//! which the elastic point sampler (part 8, tag s) produces a point from the
+//! source site of pr (direction isotropic, source energy integrated): T the
+//! target (CE minus band partner) and Q the proposal; rays within d_max.
+//! Uses the context of the last forward_points(tag s, part 8) call.
+void point_ray_density(const FrozenField& field, const MGTables& mg, const PointRay& pr,
+  Position x, double Eo, Direction uo, double d_max, double& T, double& Q);
+
 void forward_points(const FrozenField& field, const MGTables& mg, Tag tag, int part,
   int64_t n, const double a[2], double k, double lambda, uint64_t seed,
   ForwardPoints& out, double diagnostics[24]);
@@ -139,8 +178,147 @@ void forward_points(const FrozenField& field, const MGTables& mg, Tag tag, int p
 //! Band first-flight sweep (see forward.cpp): region-integrated uncollided
 //! flux of the field's emission in every band of the band library in slot.
 //! Phi is [regions][offset[G]], band k of group g at offset[g] + k.
+//! tags: bit 0 the field's tag-s emission, bit 1 tag f (3: both); 0: the
+//! external source band_external_source(), [regions][bands] per unit volume.
+//! With band_moment_centroids() set ([R x 3]), also tallies the transient
+//! parts' first spatial moments about them and the currents into
+//! band_moments() (Mx, J: [R x NL x 3] each, region-integrated).
 void band_sweep(const FrozenField& field, int slot, int64_t n_rays, double dead,
-  double active, uint64_t seed, vector<double>& Phi, vector<int>& offset, int n_sample = 0);
+  double active, uint64_t seed, vector<double>& Phi, vector<int>& offset, int n_sample = 0,
+  int tags = 3);
+vector<double>& band_external_source();
+
+//! Long-ray forward residual (terms T1 and T2 of the four-term split of
+//! B Q^F - Q^F; see forward.cpp, long_ray_residual).
+vector<double>& band_moment_centroids();
+std::pair<vector<double>, vector<double>>& band_moments();
+//! Collisions of given incident states with OpenMC's own routines: for each
+//! state (x, E, u, tag), the production of the tag at x (fission / k) and one
+//! draw of the outgoing state (sampler route, all channels).
+void collide_states(int64_t n, const double* x, const double* E, const double* u,
+  const int* tag, double k, uint64_t seed, double* production, double* E_out,
+  double* u_out);
+struct LongRayOptions {
+  int64_t n_rays {0};
+  int K {1};               //!< incident energies per ray
+  int n_sites {1};         //!< collision sites per energy
+  double tau_dead {30.0};  //!< optical depth of the dead zone (both lanes)
+  double dead_max {500.0}; //!< cap on the dead length [cm]
+  double active {200.0};   //!< scored length [cm]
+  double a_s {1.0}, a_f {1.0}, k {1.0};
+  uint64_t seed {1};
+  int slot {1};            //!< band library
+  const double* phi_cv {nullptr}; //!< [R x NL] band flux per unit volume (control)
+  const double* e_edges {nullptr}; //!< incident-energy proposal: bin edges
+  const double* e_cdf {nullptr};   //!< and cumulative probabilities (n_e)
+  int n_e {0};
+  int merge {1};           //!< 1: share the draw when T1, T2 differ in sign
+  //! Shaped control (optional): per region and lane, the gradient of the
+  //! band scalar flux density [R x NL x 3] about the region's reference
+  //! point x_R (centroid [R x 3]) and the current density j [R x NL x 3];
+  //! the control at (x, Omega) is g_k/4pi (phi + grad.(x - x_R) + 3 j.Omega)
+  const double* phi_grad {nullptr};
+  const double* phi_cur {nullptr};
+  const double* centroid {nullptr};
+  //! > 0: keep the lanes as exact-cancellation records (lane_store(0), the
+  //! previous call's moved to slot 1), cut into chunks of about this length
+  double chunk_len {0.0};
+  //! != 0: draw the sites (and outgoing states) from this stream instead,
+  //! so that the lanes are those of `seed` (gates)
+  uint64_t site_seed {0};
+  //! T1 only (T2 sampled elsewhere, e.g. band_ray_t2)
+  bool t1_only {false};
+};
+struct LongRayPoints {
+  vector<Position> r;
+  vector<Direction> u;
+  vector<double> E, w, w1, w2;
+  vector<int> tag, term;   //!< term 1 (T1), 2 (T2), 3 (shared draw)
+  vector<int> nuc, kind;   //!< nuclide and channel kind of the outgoing draw
+  vector<int64_t> chunk;   //!< lane chunk of the site (-1 without lanes)
+  vector<double> pb, rf;   //!< psi_b g_k and the control at the site (diagnostics)
+  vector<int> lane;        //!< band lane of the site's energy
+  vector<Direction> ui;    //!< incident (ray) direction at the site
+  //! the lanes' own tallies: field CE production X = int nu Sigma_f psi_CE
+  //! and net loss L = int (Sigma_t - scattering production) psi_CE of the
+  //! field's uncollided flux at the call's amplitudes (unbiased, scored
+  //! parts), and per (lane's band, region) the band-flux track integrals
+  //! int psi_k ds (for a running control flux)
+  double X {0.0}, L {0.0};
+  vector<int32_t> tl_lane;
+  vector<int64_t> tl_region;
+  vector<double> tl_value, tl_pE;
+  vector<int64_t> ray, region;
+  double stats[16] {};     //!< [tag][term]: sum w, sum |w| (tags s, f; terms 1, 2)
+  double dead_mean {0.0};
+  void clear()
+  {
+    r.clear(); u.clear(); E.clear(); w.clear(); w1.clear(); w2.clear();
+    tag.clear(); term.clear(); ray.clear(); region.clear();
+    nuc.clear(); kind.clear(); chunk.clear(); pb.clear(); rf.clear(); lane.clear(); ui.clear();
+    X = L = 0.0; tl_lane.clear(); tl_region.clear(); tl_value.clear(); tl_pE.clear();
+    std::fill(std::begin(stats), std::end(stats), 0.0);
+    dead_mean = 0.0;
+  }
+};
+void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRayPoints& out);
+
+//! T2 = K(psi_b - phi/4pi) on long rays that carry every band (or n_sample
+//! bands per group, Horvitz-Thompson weighted), and the band-flux tally of
+//! the same rays (local part in closed form, as band_sweep) for a running
+//! control. Sites are drawn over (segment, band, position) in proportion to
+//! a bound of the band production proxy times |psi_k - phi_k/4pi|, the
+//! incident energy within the band from g_k (flat in lethargy), and the
+//! outgoing state from OpenMC's routines at that energy and the ray's
+//! direction: weight C Sigma_t(E) (psi_k - phi_k/4pi) / density. Unbiased for
+//! any phi (phi_cv [R x NL] per unit volume).
+struct BandT2Options {
+  int64_t n_rays {1};
+  int n_sites {64};        //!< sites per ray
+  int n_sample {0};        //!< bands per group per ray (0: all)
+  double tau_dead {30.0}, dead_max {500.0}, active {200.0};
+  double a_s {1.0}, a_f {1.0}, k {1.0};
+  uint64_t seed {1};
+  int slot {1};
+  const double* phi_cv {nullptr};
+};
+void band_ray_t2(const FrozenField& field, const BandT2Options& o, LongRayPoints& out,
+  vector<double>& Phi, double& dead_out);
+void band_pair_diag(bool on);
+void transient_diag_reset();
+const double* transient_diag_acc();
+void band_transient_diag(const FrozenField& field, const BandT2Options& o, int mode, int n_dir);
+
+//! T2 on all-band rays with (a) both orientations of each chord (dead zones
+//! at both ends, one trace) scored at a common site and outgoing state:
+//! elastic outcomes off a stationary target are weighted by the sum of the
+//! two orientations' signed densities over the sum of their proposal
+//! densities (image energies, labels nuclide and kinematic case), fission
+//! outcomes by the two orientations at the drawn incident energy (label);
+//! and (b) a control psi_h per fine subcell (region x pitch grid in x, y),
+//! band and real spherical harmonics up to order h_order, subtracted at each
+//! site in place of phi/4pi; the rays also tally the track moments of every
+//! subcell (for a lagged control). The add-back K(psi_h - phi/4pi) is
+//! sampled elsewhere.
+struct BandT2POptions : BandT2Options {
+  int pair {0};            //!< 0 forward only; 1 paired (MIS); 2 both orientations, unpaired
+  int h_order {-1};        //!< spherical-harmonic order of the control (-1: flat phi/4pi)
+  int h_tally {-1};        //!< order of the moment tally (-1: none)
+  double h_pitch {0.0};
+  int h_ngx {0}, h_ngy {0};
+  int64_t h_ncell {0};
+  const int64_t* h_map {nullptr}; //!< [R, ngx, ngy] -> subcell or -1
+  int h_nclass {0};
+  const int* h_class {nullptr};   //!< band class of every lane (-1: flat)
+  //! [ncell, nclass, (h_order+1)^2]: the control is phi_k/4pi times
+  //! sqrt(4 pi) sum_a b_a Y_a(Omega) (b_0 = 1, others 0: flat); the tally
+  //! is [ncell, nclass, (h_tally+1)^2] of sum over the class's lanes of the
+  //! track integrals of psi_k Y_a
+  const double* h_coef {nullptr};
+};
+void band_ray_t2p(const FrozenField& field, const BandT2POptions& o, LongRayPoints& out,
+  vector<double>& Hmom, double& dead_out);
+const vector<double>& band_pair_result();
 
 } // namespace rmc
 } // namespace openmc

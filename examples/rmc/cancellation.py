@@ -35,6 +35,7 @@ collision estimator during the flights.
 import math
 
 import h5py
+import os
 import numpy as np
 
 import problems
@@ -63,6 +64,9 @@ class Representation:
         self.R = len(self.V)
         self.groups = rmc.field_groups()
         self.G = len(self.groups) - 1
+        # RMC_NET_DIRS="n_mu,n_phi" overrides the direction bins (diagnostics)
+        if os.environ.get('RMC_NET_DIRS'):
+            n_mu, n_phi = (int(x) for x in os.environ['RMC_NET_DIRS'].split(','))
         self.n_mu, self.n_phi = n_mu, n_phi
         self.D = n_mu * n_phi
         ll = np.array(mesh.lower_left)
@@ -205,17 +209,48 @@ class Representation:
                 out[idx.ravel()] -= (Fz / D).ravel()
         return out
 
+    def cell_amplitudes(self, c_s, c_f):
+        """Bin amplitudes of isotropic totals by (field region, fine lift bin),
+        [R, n_fine] per tag: tag s spread evenly over the direction bins."""
+        out = np.zeros(self.n_bins())
+        for it, c in enumerate((c_s, c_f)):
+            Fz = np.zeros((self.Z, self.NE))
+            np.add.at(Fz, self.zone, np.stack([np.bincount(self.fine2e, weights=row,
+                                                           minlength=self.NE) for row in c]))
+            D = self.D if it == 0 else 1
+            for d in range(D):
+                idx = ((it * self.Z + np.arange(self.Z))[:, None] * self.NE +
+                       np.arange(self.NE)[None, :]) * self.D + d
+                out[idx.ravel()] += (Fz / D).ravel()
+        return out
+
     def _lift_cdf(self, region, t):
+        """Per energy bin e: (first fine bin of e, CDF of the lift's mass over
+        e's fine bins) or None. Energy bins are contiguous runs of fine bins,
+        so each CDF covers only its own run (memory O(fine bins) per region)."""
         key = (int(region), t)
         if key not in self._cdf:
             mass = self._lift_mass(region, t)
+            if not hasattr(self, '_e_start'):
+                self._e_start = np.searchsorted(self.fine2e, np.arange(self.NE), side='left')
+                self._e_stop = np.searchsorted(self.fine2e, np.arange(self.NE), side='right')
             cdfs = []
             for e in range(self.NE):
-                m = np.where(self.fine2e == e, mass, 0.0)
-                c = np.cumsum(m)
-                cdfs.append(c / c[-1] if c[-1] > 0 else None)
+                j0, j1 = self._e_start[e], self._e_stop[e]
+                c = np.cumsum(mass[j0:j1])
+                cdfs.append((j0, c / c[-1]) if c.size and c[-1] > 0 else None)
             self._cdf[key] = cdfs
         return self._cdf[key]
+
+    def _region_weights(self, t):
+        """[R, NE]: V_R Q_{t,R,g(e)} m_{t,R}(e), the field's emission in each
+        region and energy bin."""
+        if not hasattr(self, '_rw'):
+            self._rw = {}
+        if t not in self._rw:
+            self._rw[t] = np.array([self.V[r] * self.Q[t][r, self.e2g] * self._ebin_mass(r, t)
+                                    for r in range(self.R)])
+        return self._rw[t]
 
     def sample(self, keys, rng):
         """One state per bin key: uniform in the region (rejection in its
@@ -226,12 +261,14 @@ class Representation:
         g = self.e2g[e]
         zone = (keys // (self.D * self.NE)) % self.Z
         tag = keys // (self.D * self.NE * self.Z)
-        # Region within the zone with probability V_R Q_{t,R,g} (one material
-        # per zone, so the lift's mass in the energy bin is common)
+        # Region within the zone with probability V_R Q_{t,R,g} m_{t,R}(e),
+        # the field's own mass in the energy bin. The lift's mass m_{t,R}(e)
+        # is common to a zone only when lifts are per material; a field with
+        # a lift per region (band fields) needs it in the weight.
         reg = np.empty(n, dtype=np.int64)
         for i in range(n):
             rs = self.regions_of[zone[i]]
-            p = self.V[rs] * self.Q['sf'[tag[i]]][rs, g[i]]
+            p = self._region_weights('sf'[tag[i]])[rs, e[i]]
             if not p.sum() > 0:
                 p = self.V[rs]
             c = np.cumsum(p)
@@ -253,7 +290,8 @@ class Representation:
                 lo_e, hi_e = self.fine[js[0]], self.fine[js[-1] + 1]
                 E[i] = lo_e * (hi_e / lo_e) ** rng.random()
             else:
-                j = min(np.searchsorted(c, rng.random(), side='right'), len(c) - 1)
+                j0, cc = c
+                j = j0 + min(np.searchsorted(cc, rng.random(), side='right'), len(cc) - 1)
                 E[i] = self.fine[j] + rng.random() * (self.fine[j + 1] - self.fine[j])
         imu, iph = d // self.n_phi, d % self.n_phi
         mu_lo = -1 + 2 * imu / self.n_mu
@@ -382,6 +420,23 @@ def with_records(bank, kind=-1, E=None, u=None, nuclide=None):
     out['rE'] = np.zeros(n) if E is None else E
     out['ru'] = np.zeros((n, 3)) if u is None else u
     out['rn'] = np.full(n, -1, dtype=np.int32) if nuclide is None else nuclide.astype(np.int32)
+    # two-collision deferred records (exact_scatter.py): the group of the
+    # entry's parent in the previous generation's grouping (-1 none) and
+    # whether the entry was born by an eligible first collision
+    if 'xg' not in out:
+        out['xg'] = np.full(n, -1, dtype=np.int64)
+        out['xel'] = np.zeros(n, dtype=np.int8)
+    if 'xn' not in out:
+        out['xn'] = np.full(n, -1, dtype=np.int32)
+    # records of injected particles: lane chunk and emission nuclide of a
+    # long-ray point (lc >= 0), placed particle with its energy bin (pk 1)
+    if 'lc' not in out:
+        out['lc'] = np.full(n, -1, dtype=np.int64)
+        out['ln'] = np.full(n, -1, dtype=np.int32)
+    if 'pk' not in out:
+        out['pk'] = np.zeros(n, dtype=np.int8)
+        out['pElo'] = np.zeros(n)
+        out['pEhi'] = np.zeros(n)
     return out
 
 

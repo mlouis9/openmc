@@ -1,7 +1,10 @@
+#include <chrono>
 #include "openmc/rmc/correction.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <unordered_map>
 
 #include "openmc/cell.h"
@@ -16,6 +19,7 @@
 #include "openmc/rmc/channels.h"
 #include "openmc/rmc/tracer.h"
 #include "openmc/rmc/mg_control.h"
+#include "openmc/rmc/kinematics.h"
 #include "openmc/rmc/production.h"
 #include "openmc/rmc/residual.h"
 
@@ -1451,3 +1455,852 @@ double near_kernel(Position x, Position xp, double E, double d_max,
 
 } // namespace rmc
 } // namespace openmc
+
+namespace openmc {
+namespace rmc {
+
+int64_t tc_stats[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+double tc_time[4] = {0.0, 0.0, 0.0, 0.0};
+double tc_time_b = 0.0, tc_time_s = 0.0;
+thread_local const double* tc_label = nullptr;  // per-candidate image label (unfolded y)
+vector<double>& tc_labels() { static vector<double> v; return v; }  // first trace, on_path, roots, second-leg OD (s)
+namespace { inline double tc_now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); } }
+
+namespace {
+
+struct PathSeg {
+  Position p;   // start of the segment
+  Direction u;  // direction along it
+  double s0;    // path length at its start
+  double len;
+  int32_t mat;
+  double sig;   // Sigma_t at the path's energy
+  double tau0;  // optical depth at its start
+};
+
+// The reflected straight path from p along u up to length L, with its
+// segments by cell (OpenMC geometry, reflective faces)
+void trace_path(Position p, Direction u, double E, double L, KernelScratch& tr,
+  XsProbe& probe, vector<PathSeg>& out)
+{
+  out.clear();
+  Particle& g = tr.scratch();
+  g.r() = p;
+  g.u() = u;
+  g.r_last() = p;
+  g.u_last() = u;
+  g.wgt() = 1.0;
+  g.surface() = SURFACE_NONE;
+  g.n_coord() = 1;
+  if (!exhaustive_find_cell(g))
+    return;
+  double s = 0.0, tau = 0.0;
+  for (int c = 0; c < 100000 && s < L; ++c) {
+    const Cell& cell = *model::cells[g.lowest_coord().cell()];
+    int32_t inst = g.cell_instance();
+    int32_t m = cell.material(inst);
+    g.boundary() = distance_to_boundary(g);
+    double len = std::min(g.boundary().distance(), L - s);
+    double sig = (m != MATERIAL_VOID)
+                   ? probe.total(m, E, cell.sqrtkT(inst), cell.density_mult(inst))
+                   : 0.0;
+    out.push_back({g.r(), g.u(), s, len, m, sig, tau});
+    tau += sig * len;
+    s += len;
+    if (s >= L)
+      break;
+    for (int lev = 0; lev < g.n_coord(); ++lev)
+      g.coord(lev).r() += len * g.coord(lev).u();
+    g.event_cross_surface();
+    if (!g.alive())
+      break;
+  }
+}
+
+// Optical depth over length d from x along u at energy E (reflected path)
+double optical_depth(Position x, Direction u, double E, double d,
+  KernelScratch& tr, XsProbe& probe, vector<PathSeg>& tmp)
+{
+  trace_path(x, u, E, d, tr, probe, tmp);
+  double tau = 0.0;
+  for (const auto& s : tmp)
+    tau += s.sig * s.len;
+  return tau;
+}
+
+// Macroscopic elastic cross section of one nuclide of material m at E
+double elastic_of(int32_t m, int nuc, double E, XsProbe& probe)
+{
+  const Material& mat = *model::materials[m];
+  for (size_t j = 0; j < mat.nuclide_.size(); ++j) {
+    if (mat.nuclide_[j] != nuc)
+      continue;
+    probe.total(m, E, std::sqrt(K_BOLTZMANN * 293.6), 1.0);
+    return mat.atom_density(j, 1.0) * probe.micro_elastic(nuc);
+  }
+  return 0.0;
+}
+
+} // namespace
+
+double two_collision_density(const EmissionRecord& rec, Position y, double E2,
+  Direction u2, int nuc, int32_t mat_c, double s_max, double d_max,
+  double E_min, Position lo, Position hi, KernelScratch& tr, XsProbe& probe)
+{
+  // Density with which the realized particle rec (site r, direction u,
+  // energy E) produces the outgoing state (y, E2, u2) after an elastic
+  // collision with nuclide `nuc` at a site x on its own path (within s_max,
+  // in material mat_c) and a second elastic collision with the same nuclide
+  // at y (flight from x shorter than d_max, y in material mat_c), both off a
+  // stationary target. Per unit volume at y, unit E2 and unit solid angle of
+  // u2: the root sum over the first site s of
+  //   Sigma_el(E) e^{-tau_1} p(mu_1)/2pi * e^{-tau_2}/d^2 Sigma_el(E')
+  //   p(mu_2)/2pi / |dE2/ds|,
+  // with E' = E gamma(mu_1) and E2 = E' gamma(mu_2).
+  static thread_local vector<PathSeg> segs, tmp;
+  const double A = data::nuclides[nuc]->awr_;
+  const double kT0 = K_BOLTZMANN * 293.6;
+  trace_path(rec.r, rec.u, rec.E, s_max, tr, probe, segs);
+  if (segs.empty())
+    return 0.0;
+  const double L[3] = {hi.x - lo.x, hi.y - lo.y, hi.z - lo.z};
+  const double c[3] = {y.x, y.y, y.z};
+  const double a[3] = {rec.r.x, rec.r.y, rec.r.z};
+  const double lw[3] = {lo.x, lo.y, lo.z};
+  const double reach = d_max + s_max;
+  vector<double> img[3];
+  vector<int> par[3];
+  for (int ax = 0; ax < 3; ++ax) {
+    int n_max = static_cast<int>(std::ceil(reach / (2.0 * L[ax]))) + 1;
+    for (int n = -n_max; n <= n_max; ++n)
+      for (int odd = 0; odd < 2; ++odd) {
+        double v = (odd ? 2.0 * lw[ax] - c[ax] : c[ax]) + 2.0 * n * L[ax];
+        if (std::abs(v - a[ax]) < reach) {
+          img[ax].push_back(v);
+          par[ax].push_back(odd);
+        }
+      }
+  }
+  const double sel1 = elastic_of(mat_c, nuc, rec.E, probe);
+  static const bool dbg = std::getenv("RMC_TC_DEBUG") != nullptr;
+  if (dbg) {
+    std::fprintf(stderr, "tc: segs %zu sel1 %g images %zu %zu %zu\n", segs.size(), sel1,
+      img[0].size(), img[1].size(), img[2].size());
+    for (const auto& sg : segs)
+      std::fprintf(stderr, "   seg mat %d len %g sig %g u %g %g %g\n", sg.mat, sg.len, sg.sig, sg.u.x, sg.u.y, sg.u.z);
+  }
+  if (!(sel1 > 0.0))
+    return 0.0;
+  double total = 0.0;
+  constexpr int NG = 96;
+  for (const auto& sg : segs) {
+    if (sg.mat != mat_c || !(sg.len > 0.0))
+      continue;
+    for (size_t ix = 0; ix < img[0].size(); ++ix)
+      for (size_t iy = 0; iy < img[1].size(); ++iy)
+        for (size_t iz = 0; iz < img[2].size(); ++iz) {
+          Position yi {img[0][ix], img[1][iy], img[2][iz]};
+          const int px = par[0][ix], py = par[1][iy], pz = par[2][iz];
+          auto F = [&](double t, double& d, Direction& dep, Direction& arr,
+                     double& Ep, double& mu1, double& mu2, double& g1,
+                     double& g2) {
+            Position x = sg.p + t * sg.u;
+            Position v = yi - x;
+            d = v.norm();
+            dep = v / d;
+            arr = {px ? -dep.x : dep.x, py ? -dep.y : dep.y, pz ? -dep.z : dep.z};
+            mu1 = std::max(-1.0, std::min(1.0, sg.u.dot(dep)));
+            g1 = gamma_A(A, mu1);
+            Ep = rec.E * g1;
+            mu2 = std::max(-1.0, std::min(1.0, arr.dot(u2)));
+            g2 = gamma_A(A, mu2);
+            return Ep * g2 - E2;
+          };
+          double d, Ep, mu1, mu2, g1, g2;
+          Direction dep, arr;
+          double tprev = 0.0;
+          double fprev = F(0.0, d, dep, arr, Ep, mu1, mu2, g1, g2);
+          double dprev = d;
+          for (int k = 1; k <= NG; ++k) {
+            double t = sg.len * k / NG;
+            double f = F(t, d, dep, arr, Ep, mu1, mu2, g1, g2);
+            double dk = d;
+            if ((fprev < 0.0) != (f < 0.0) && std::min(dprev, dk) < d_max) {
+              double t0 = tprev, t1 = t, f0 = fprev;
+              for (int it = 0; it < 50; ++it) {
+                double tm = 0.5 * (t0 + t1);
+                double fm = F(tm, d, dep, arr, Ep, mu1, mu2, g1, g2);
+                if ((fm < 0.0) == (f0 < 0.0)) {
+                  t0 = tm;
+                  f0 = fm;
+                } else
+                  t1 = tm;
+              }
+              double ts = 0.5 * (t0 + t1);
+              F(ts, d, dep, arr, Ep, mu1, mu2, g1, g2);
+              if (d < d_max && d > 0.0 && Ep > E_min && E2 > E_min) {
+                double h = std::max(1e-7, 1e-6 * sg.len);
+                double dd_, Ep_, m1_, m2_, g1_, g2_;
+                Direction de_, ar_;
+                double fa = F(std::min(sg.len, ts + h), dd_, de_, ar_, Ep_, m1_, m2_, g1_, g2_);
+                double fb = F(std::max(0.0, ts - h), dd_, de_, ar_, Ep_, m1_, m2_, g1_, g2_);
+                double dEds = (fa - fb) / (std::min(sg.len, ts + h) - std::max(0.0, ts - h));
+                F(ts, d, dep, arr, Ep, mu1, mu2, g1, g2);
+                auto im1 = elastic_stationary(nuc, kT0, Ep, mu1);
+                auto im2 = elastic_stationary(nuc, kT0, E2, mu2);
+                double p1 = im1.density * g1 / (2.0 * PI);
+                double p2 = im2.density * g2 / (2.0 * PI);
+                if (dbg)
+                  std::fprintf(stderr, "   root t %g d %g Ep %g mu1 %g mu2 %g p1 %g p2 %g dEds %g\n", ts, d, Ep, mu1, mu2, p1, p2, dEds);
+                if (p1 > 0.0 && p2 > 0.0 && std::abs(dEds) > 0.0) {
+                  double tau1 = sg.tau0 + sg.sig * ts;
+                  Direction back {-arr.x, -arr.y, -arr.z};
+                  double tau2 = optical_depth(y, back, Ep, d, tr, probe, tmp);
+                  double sel2 = elastic_of(mat_c, nuc, Ep, probe);
+                  total += sel1 * std::exp(-tau1) * p1 * std::exp(-tau2) /
+                           (d * d) * sel2 * p2 / std::abs(dEds);
+                }
+              }
+            }
+            tprev = t;
+            fprev = f;
+            dprev = dk;
+          }
+        }
+  }
+  return total;
+}
+
+double two_collision_on_path(const EmissionRecord& rec, const vector<PathSeg>& segs,
+  Position y, double E2, Direction u2, int nuc1, int nuc2, int32_t mat_y,
+  double s_max, double d_max, double E_min, Position lo, Position hi,
+  KernelScratch& tr, XsProbe& probe, const LaneSeg* lane = nullptr,
+  const LaneChunk* chunk = nullptr, double* tot_abs = nullptr);
+
+// Feasibility of (E -> E2) by two stationary-target elastic collisions
+// with nuclides nuc1, nuc2 (exact: the density is zero outside)
+bool two_collision_feasible(double E, double E2, int nuc1, int nuc2, double E_min)
+{
+  if (!(E > E_min) || !(E2 > E_min))
+    return false;
+  const double a1 = data::nuclides[nuc1]->awr_, a2 = data::nuclides[nuc2]->awr_;
+  const double al1 = ((a1 - 1.0) / (a1 + 1.0)) * ((a1 - 1.0) / (a1 + 1.0));
+  const double al2 = ((a2 - 1.0) / (a2 + 1.0)) * ((a2 - 1.0) / (a2 + 1.0));
+  return !(E2 > E * (1.0 + 1e-12) || E2 < E * al1 * al2 * (1.0 - 1e-12));
+}
+
+double two_collision_general(const EmissionRecord& rec, Position y, double E2,
+  Direction u2, int nuc1, int nuc2, int32_t mat_y, double s_max, double d_max,
+  double E_min, Position lo, Position hi, KernelScratch& tr, XsProbe& probe)
+{
+  if (!two_collision_feasible(rec.E, E2, nuc1, nuc2, E_min))
+    return 0.0;
+  static thread_local vector<PathSeg> segs;
+  trace_path(rec.r, rec.u, rec.E, s_max, tr, probe, segs);
+  return two_collision_on_path(rec, segs, y, E2, u2, nuc1, nuc2, mat_y, s_max, d_max,
+    E_min, lo, hi, tr, probe);
+}
+
+double two_collision_on_path(const EmissionRecord& rec, const vector<PathSeg>& segs,
+  Position y, double E2, Direction u2, int nuc1, int nuc2, int32_t mat_y,
+  double s_max, double d_max, double E_min, Position lo, Position hi,
+  KernelScratch& tr, XsProbe& probe, const LaneSeg* lane, const LaneChunk* chunk,
+  double* tot_abs)
+{
+  double total_abs = 0.0;
+  struct AbsOut {
+    double& v;
+    double* o;
+    ~AbsOut()
+    {
+      if (o)
+        *o = v;
+    }
+  } abs_out {total_abs, tot_abs};
+  ++tc_stats[0];
+  struct TcT { double t0 = tc_now(); ~TcT() { tc_time[1] += tc_now() - t0; } } tc_tt;
+  // Density with which the realized particle rec (site r, direction u,
+  // energy E) produces the outgoing state (y, E2, u2) after an elastic
+  // collision with nuclide `nuc` at a site x on its own path (within s_max,
+  // in material mat_c) and a second elastic collision with the same nuclide
+  // at y (flight from x shorter than d_max, y in material mat_c), both off a
+  // stationary target. Per unit volume at y, unit E2 and unit solid angle of
+  // u2: the root sum over the first site s of
+  //   Sigma_el(E) e^{-tau_1} p(mu_1)/2pi * e^{-tau_2}/d^2 Sigma_el(E')
+  //   p(mu_2)/2pi / |dE2/ds|,
+  // with E' = E gamma(mu_1) and E2 = E' gamma(mu_2).
+  static thread_local vector<PathSeg> tmp;
+  const double A1 = data::nuclides[nuc1]->awr_;
+  const double A2 = data::nuclides[nuc2]->awr_;
+  const double kT0 = K_BOLTZMANN * 293.6;
+  if (segs.empty())
+    return 0.0;
+  const double L[3] = {hi.x - lo.x, hi.y - lo.y, hi.z - lo.z};
+  const double c[3] = {y.x, y.y, y.z};
+  const double a[3] = {rec.r.x, rec.r.y, rec.r.z};
+  const double lw[3] = {lo.x, lo.y, lo.z};
+  const double reach = d_max + s_max;
+  // images of y per axis within reach of the record, sorted by coordinate
+  static thread_local vector<std::pair<double, int>> imgp[3];
+  for (int ax = 0; ax < 3; ++ax) {
+    imgp[ax].clear();
+    int n_max = static_cast<int>(std::ceil(reach / (2.0 * L[ax]))) + 1;
+    for (int n = -n_max; n <= n_max; ++n)
+      for (int odd = 0; odd < 2; ++odd) {
+        double v = (odd ? 2.0 * lw[ax] - c[ax] : c[ax]) + 2.0 * n * L[ax];
+        if (std::abs(v - a[ax]) < reach)
+          imgp[ax].push_back({v, odd});
+      }
+    std::sort(imgp[ax].begin(), imgp[ax].end());
+  }
+  if (tc_label) {
+    // the candidate carries the image of its own second flight (the copy of
+    // y in the reflected tiling that its straight unfolded flight reached):
+    // densities are evaluated jointly in (state, image label), so only
+    // that image contributes
+    for (int ax = 0; ax < 3; ++ax) {
+      double v = tc_label[ax];
+      int tile = static_cast<int>(std::floor((v - lw[ax]) / L[ax]));
+      imgp[ax].clear();
+      if (std::abs(v - a[ax]) < reach)
+        imgp[ax].push_back({v, tile & 1});
+    }
+  }
+  static const bool dbg = false;
+  const double sel1 = 1.0;
+  if (dbg) {
+    std::fprintf(stderr, "tc: segs %zu sel1 %g images %zu %zu %zu\n", segs.size(), sel1,
+      imgp[0].size(), imgp[1].size(), imgp[2].size());
+    for (const auto& sg : segs)
+      std::fprintf(stderr, "   seg mat %d len %g sig %g u %g %g %g\n", sg.mat, sg.len, sg.sig, sg.u.x, sg.u.y, sg.u.z);
+  }
+  if (!(sel1 > 0.0))
+    return 0.0;
+  double total = 0.0;
+  constexpr int NG = 32;
+  tc_stats[1] += segs.size();
+  tc_stats[2] += imgp[0].size() * imgp[1].size() * imgp[2].size();
+  for (size_t si = 0; si < segs.size(); ++si) {
+    const auto& sg = segs[si];
+    if (sg.mat < 0 || !(sg.len > 0.0))
+      continue;
+    const double sel1s = elastic_of(sg.mat, nuc1, rec.E, probe);
+    if (!(sel1s > 0.0))
+      continue;
+    // only the images inside the segment's box grown by d_max
+    size_t rng0[3], rng1[3];
+    {
+      const double p0[3] = {sg.p.x, sg.p.y, sg.p.z};
+      const double du[3] = {sg.u.x, sg.u.y, sg.u.z};
+      for (int ax = 0; ax < 3; ++ax) {
+        double e0 = p0[ax], e1 = p0[ax] + sg.len * du[ax];
+        double bl = std::min(e0, e1) - d_max, bh = std::max(e0, e1) + d_max;
+        auto& v = imgp[ax];
+        rng0[ax] = std::lower_bound(v.begin(), v.end(), std::make_pair(bl, -1)) - v.begin();
+        rng1[ax] = std::upper_bound(v.begin(), v.end(), std::make_pair(bh, 2)) - v.begin();
+      }
+    }
+    const Position pend = sg.p + sg.len * sg.u;
+    // segment's own extent per axis: the distance from an image to this
+    // box bounds its distance to the segment from below (exact pruning)
+    double sb_lo[3], sb_hi[3];
+    {
+      const double p0[3] = {sg.p.x, sg.p.y, sg.p.z};
+      const double p1[3] = {pend.x, pend.y, pend.z};
+      for (int ax = 0; ax < 3; ++ax) {
+        sb_lo[ax] = std::min(p0[ax], p1[ax]);
+        sb_hi[ax] = std::max(p0[ax], p1[ax]);
+      }
+    }
+    const double dm2 = d_max * d_max;
+    for (size_t ix = rng0[0]; ix < rng1[0]; ++ix) {
+      double vx = imgp[0][ix].first;
+      double ddx = std::max({0.0, sb_lo[0] - vx, vx - sb_hi[0]});
+      if (ddx * ddx >= dm2)
+        continue;
+      for (size_t iy = rng0[1]; iy < rng1[1]; ++iy) {
+        double vy = imgp[1][iy].first;
+        double ddy = std::max({0.0, sb_lo[1] - vy, vy - sb_hi[1]});
+        double rem = dm2 - ddx * ddx - ddy * ddy;
+        if (rem <= 0.0)
+          continue;
+        double rz = std::sqrt(rem);
+        auto& vz = imgp[2];
+        size_t z0 = std::lower_bound(vz.begin() + rng0[2], vz.begin() + rng1[2],
+                      std::make_pair(sb_lo[2] - rz, -1)) - vz.begin();
+        size_t z1 = std::upper_bound(vz.begin() + rng0[2], vz.begin() + rng1[2],
+                      std::make_pair(sb_hi[2] + rz, 2)) - vz.begin();
+        for (size_t iz = z0; iz < z1; ++iz) {
+          tc_stats[7]++;
+          Position yi {vx, vy, imgp[2][iz].first};
+          {
+            // distance from the image to the segment
+            Position dv = yi - sg.p;
+            double tt = std::max(0.0, std::min(sg.len, dv.dot(sg.u)));
+            Position cl = sg.p + tt * sg.u;
+            if ((yi - cl).norm() >= d_max)
+              continue;
+          }
+          const int px = imgp[0][ix].second, py = imgp[1][iy].second, pz = imgp[2][iz].second;
+          {
+            // Range of F(t) = E gamma1(mu1) gamma2(mu2) - E2 over the
+            // segment: mu1 decreases monotonically along it; mu2 is
+            // A cos(th) + B sin(th) on the arc the departure direction
+            // sweeps. No sign change possible -> no root (exact skip).
+            Position r0 = yi - sg.p, r1 = yi - pend;
+            double n0 = r0.norm(), n1 = r1.norm();
+            if (n0 > 0.0 && n1 > 0.0) {
+              Direction d0 = r0 / n0, d1 = r1 / n1;
+              double m1hi = std::clamp(d0.dot(sg.u), -1.0, 1.0);
+              double m1lo = std::clamp(d1.dot(sg.u), -1.0, 1.0);
+              Direction v {px ? -u2.x : u2.x, py ? -u2.y : u2.y, pz ? -u2.z : u2.z};
+              Position w2 = Position(-sg.u.x, -sg.u.y, -sg.u.z) - d0 * (-(d0.dot(sg.u)));
+              double nw = w2.norm();
+              bool ok = true;
+              double m2lo = 0, m2hi = 0;
+              if (nw > 1e-9) {
+                Direction e2 = w2 / nw;
+                double A = d0.dot(v), B = e2.dot(v);
+                double th1 = std::atan2(d1.dot(e2), d1.dot(d0));
+                if (th1 < 0.0)
+                  th1 += 2.0 * PI;
+                double fe = A * std::cos(th1) + B * std::sin(th1);
+                m2lo = std::min(A, fe);
+                m2hi = std::max(A, fe);
+                double Rm = std::sqrt(A * A + B * B);
+                double ts = std::atan2(B, A);
+                if (ts < 0.0)
+                  ts += 2.0 * PI;
+                if (ts <= th1)
+                  m2hi = Rm;
+                double tm = ts + PI;
+                if (tm >= 2.0 * PI)
+                  tm -= 2.0 * PI;
+                if (tm <= th1)
+                  m2lo = -Rm;
+                m2lo = std::clamp(m2lo, -1.0, 1.0);
+                m2hi = std::clamp(m2hi, -1.0, 1.0);
+              } else
+                ok = false;
+              if (ok) {
+                double Fhi = rec.E * gamma_A(A1, m1hi) * gamma_A(A2, m2hi) - E2;
+                double Flo = rec.E * gamma_A(A1, m1lo) * gamma_A(A2, m2lo) - E2;
+                if (Fhi < -1e-9 * E2 || Flo > 1e-9 * E2)
+                  continue;
+              }
+            }
+          }
+          ++tc_stats[3];
+          auto F = [&](double t, double& d, Direction& dep, Direction& arr,
+                     double& Ep, double& mu1, double& mu2, double& g1,
+                     double& g2) {
+            Position x = sg.p + t * sg.u;
+            Position v = yi - x;
+            d = v.norm();
+            dep = v / d;
+            arr = {px ? -dep.x : dep.x, py ? -dep.y : dep.y, pz ? -dep.z : dep.z};
+            mu1 = std::max(-1.0, std::min(1.0, sg.u.dot(dep)));
+            g1 = gamma_A(A1, mu1);
+            Ep = rec.E * g1;
+            mu2 = std::max(-1.0, std::min(1.0, arr.dot(u2)));
+            g2 = gamma_A(A2, mu2);
+            return Ep * g2 - E2;
+          };
+          double d, Ep, mu1, mu2, g1, g2;
+          Direction dep, arr;
+          // only the grid cells with an end inside the sphere of radius
+          // d_max around the image can hold a counted root: the grid is
+          // the same, so the roots found are the same
+          int k_a = 0, k_b = NG;
+          {
+            Position rv = yi - sg.p;
+            double tc = rv.dot(sg.u);
+            double q2 = rv.dot(rv) - tc * tc;
+            double h2 = d_max * d_max - q2;
+            if (h2 <= 0.0)
+              continue;
+            double h = std::sqrt(h2);
+            double dt = sg.len / NG;
+            k_a = std::max(0, static_cast<int>(std::floor((tc - h) / dt)) - 1);
+            k_b = std::min(NG, static_cast<int>(std::ceil((tc + h) / dt)) + 1);
+            if (k_a >= k_b)
+              continue;
+          }
+          auto root_at = [&](double ta_, double tb_, double fa0_, double fb0_) {
+              // Illinois regula falsi on the bracketing cell, to 1e-13 of
+              // the segment (the 50 bisections it replaces reached 1e-15)
+              double t0 = ta_, t1 = tb_, f0 = fa0_, f1 = fb0_;
+              int side = 0;
+              ++tc_stats[4];
+              double tc_r0 = tc_now();
+              double ts = 0.5 * (t0 + t1);
+              for (int it = 0; it < 100 && (t1 - t0) > 1e-13 * sg.len; ++it) {
+                double tm = (f1 != f0) ? (t0 * f1 - t1 * f0) / (f1 - f0) : 0.5 * (t0 + t1);
+                if (!(tm > t0 && tm < t1))
+                  tm = 0.5 * (t0 + t1);
+                double fm = F(tm, d, dep, arr, Ep, mu1, mu2, g1, g2);
+                ts = tm;
+                if (fm == 0.0)
+                  break;
+                if ((fm < 0.0) == (f0 < 0.0)) {
+                  t0 = tm;
+                  f0 = fm;
+                  if (side == -1)
+                    f1 *= 0.5;
+                  side = -1;
+                } else {
+                  t1 = tm;
+                  f1 = fm;
+                  if (side == 1)
+                    f0 *= 0.5;
+                  side = 1;
+                }
+                if (std::abs(fm) <= 1e-14 * E2)
+                  break;
+              }
+              F(ts, d, dep, arr, Ep, mu1, mu2, g1, g2);
+              if (d < d_max && d > 0.0 && Ep > E_min && E2 > E_min) {
+                double h = std::max(1e-7, 1e-6 * sg.len);
+                double dd_, Ep_, m1_, m2_, g1_, g2_;
+                Direction de_, ar_;
+                double fa = F(std::min(sg.len, ts + h), dd_, de_, ar_, Ep_, m1_, m2_, g1_, g2_);
+                double fb = F(std::max(0.0, ts - h), dd_, de_, ar_, Ep_, m1_, m2_, g1_, g2_);
+                double dEds = (fa - fb) / (std::min(sg.len, ts + h) - std::max(0.0, ts - h));
+                F(ts, d, dep, arr, Ep, mu1, mu2, g1, g2);
+                auto im1 = elastic_stationary(nuc1, kT0, Ep, mu1);
+                auto im2 = elastic_stationary(nuc2, kT0, E2, mu2);
+                double p1 = im1.density * g1 / (2.0 * PI);
+                double p2 = im2.density * g2 / (2.0 * PI);
+                if (dbg)
+                  std::fprintf(stderr, "   root t %g d %g Ep %g mu1 %g mu2 %g p1 %g p2 %g dEds %g\n", ts, d, Ep, mu1, mu2, p1, p2, dEds);
+                if (p1 > 0.0 && p2 > 0.0 && std::abs(dEds) > 0.0) {
+                  // first factor: the record's collision density at ts
+                  // (bank record: e^{-tau1}), or a lane's signed and
+                  // absolute emission densities per unit length
+                  double f1 = 0.0, f1a = 0.0;
+                  if (lane) {
+                    const LaneSeg& L = lane[si];
+                    double pce = L.qce + (L.pce - L.qce) * std::exp(-L.sce * ts);
+                    double pbk = L.qb + (L.pb - L.qb) * std::exp(-L.sb * ts);
+                    double a1 = pce - chunk->gk * pbk, a2 = chunk->gk * pbk - L.ref;
+                    bool share = chunk->merge == 2 || (chunk->merge == 1 && (a1 < 0.0) != (a2 < 0.0));
+                    f1 = chunk->c * (a1 + a2);
+                    f1a = chunk->c * (share ? std::abs(a1 + a2) : std::abs(a1) + std::abs(a2));
+                  } else {
+                    double tau1 = sg.tau0 + sg.sig * ts;
+                    f1 = f1a = std::exp(-tau1);
+                  }
+                  Direction back {-arr.x, -arr.y, -arr.z};
+                  ++tc_stats[5];
+                  double tc_o0 = tc_now();
+                  double tau2 = optical_depth(y, back, Ep, d, tr, probe, tmp);
+                  tc_time[3] += tc_now() - tc_o0;
+                  double sel2 = elastic_of(mat_y, nuc2, Ep, probe);
+                  double rest = sel1s * p1 * std::exp(-tau2) / (d * d) * sel2 * p2 / std::abs(dEds);
+                  total += f1 * rest;
+                  total_abs += f1a * rest;
+                }
+              }
+              tc_time[2] += tc_now() - tc_r0;
+          };
+          static const bool mono = std::getenv("RMC_TC_MONO") != nullptr;
+          if (!mono) {
+            double tprev = sg.len * k_a / NG;
+            double fprev = F(tprev, d, dep, arr, Ep, mu1, mu2, g1, g2);
+            double dprev = d;
+            tc_stats[6] += k_b - k_a + 1;
+            for (int k = k_a + 1; k <= k_b; ++k) {
+              double t = sg.len * k / NG;
+              double f = F(t, d, dep, arr, Ep, mu1, mu2, g1, g2);
+              double dk = d;
+              if ((fprev < 0.0) != (f < 0.0) && std::min(dprev, dk) < d_max)
+                root_at(tprev, t, fprev, f);
+              tprev = t;
+              fprev = f;
+              dprev = dk;
+            }
+          } else {
+            // Monotone pieces: on the part of the segment within d_max of
+            // the image, theta (the departure direction's angle from d0 in
+            // the plane of d0 and the segment) increases with t, mu1 and
+            // gamma1 decrease, and mu2 = A cos(th) + B sin(th) has its
+            // extrema at atan2(B, A) and +pi. Between the extrema mapped
+            // to t, where mu2 decreases, F is monotone (one root at most,
+            // bracketed by the piece's ends); elsewhere the grid is used.
+            Position rv = yi - sg.p;
+            double n0 = rv.norm();
+            double tcl = rv.dot(sg.u);
+            double hh = std::sqrt(std::max(0.0, d_max * d_max - (rv.dot(rv) - tcl * tcl)));
+            double tlo = std::max(0.0, tcl - hh), thi = std::min(sg.len, tcl + hh);
+            if (!(thi > tlo) || !(n0 > 0.0))
+              continue;
+            Direction d0 = rv / n0;
+            double cc = d0.dot(sg.u);
+            Position up = sg.u - d0 * cc;
+            double nw = up.norm();
+            Direction v {px ? -u2.x : u2.x, py ? -u2.y : u2.y, pz ? -u2.z : u2.z};
+            double cut[4];
+            int nc = 0;
+            cut[nc++] = tlo;
+            if (nw > 1e-12) {
+              Direction e2 = up / (-nw);
+              double A = d0.dot(v), B = e2.dot(v);
+              auto th_of = [&](double t) { return std::atan2(t * nw, n0 - t * cc); };
+              double th0 = th_of(tlo), th1 = th_of(thi);
+              double ex[2] = {std::atan2(B, A), std::atan2(B, A) + PI};
+              for (double& e : ex) {
+                while (e < th0) e += 2.0 * PI;
+                while (e > th0 + 2.0 * PI) e -= 2.0 * PI;
+              }
+              std::sort(ex, ex + 2);
+              for (double e : ex)
+                if (e > th0 && e < th1) {
+                  double tt = n0 * std::sin(e) / (nw * std::cos(e) + cc * std::sin(e));
+                  if (tt > cut[nc - 1] && tt < thi)
+                    cut[nc++] = tt;
+                }
+              cut[nc++] = thi;
+              for (int q = 0; q + 1 < nc; ++q) {
+                double ta = cut[q], tb = cut[q + 1];
+                double thm = th_of(0.5 * (ta + tb));
+                double dmu2 = -A * std::sin(thm) + B * std::cos(thm);
+                double fa = F(ta, d, dep, arr, Ep, mu1, mu2, g1, g2);
+                double fb = F(tb, d, dep, arr, Ep, mu1, mu2, g1, g2);
+                tc_stats[6] += 2;
+                if (dmu2 <= 0.0) {
+                  if ((fa < 0.0) != (fb < 0.0))
+                    root_at(ta, tb, fa, fb);
+                } else {
+                  int ng = std::max(2, static_cast<int>(std::ceil(NG * (tb - ta) / sg.len)));
+                  double tp = ta, fp = fa;
+                  for (int k = 1; k <= ng; ++k) {
+                    double t = (k == ng) ? tb : ta + (tb - ta) * k / ng;
+                    double f = (k == ng) ? fb : F(t, d, dep, arr, Ep, mu1, mu2, g1, g2);
+                    ++tc_stats[6];
+                    if ((fp < 0.0) != (f < 0.0))
+                      root_at(tp, t, fp, f);
+                    tp = t;
+                    fp = f;
+                  }
+                }
+              }
+            } else {
+              cut[nc++] = thi;
+              double fa = F(tlo, d, dep, arr, Ep, mu1, mu2, g1, g2);
+              double fb = F(thi, d, dep, arr, Ep, mu1, mu2, g1, g2);
+              if ((fa < 0.0) != (fb < 0.0))
+                root_at(tlo, thi, fa, fb);
+            }
+          }
+        }
+      }
+    }
+  }
+  return total;
+}
+
+
+void two_collision_group_sums(int64_t n_cand, const double* y, const double* E2,
+  const double* u2, const int32_t* nuc1, const int32_t* nuc2, const int32_t* mat_c,
+  const int64_t* offset, const int64_t* member, int64_t n_rec, const double* rec_r,
+  const double* rec_u, const double* rec_E, const double* rec_w, double s_max,
+  double d_max, double E_min, Position lo, Position hi, double* num, double* den,
+  int64_t* n_eval)
+{
+  // Each record's reflected path is traced once (at its energy, up to s_max)
+  // and reused for every candidate; infeasible pairs (energy window) cost
+  // one comparison.
+  KernelScratch tr;
+  XsProbe probe;
+  vector<vector<PathSeg>> cache(n_rec);
+  vector<char> done(n_rec, 0);
+  int64_t evals = 0;
+  for (int64_t c = 0; c < n_cand; ++c) {
+    double sn = 0.0, sd = 0.0;
+    num[c] = den[c] = 0.0;
+    if (mat_c[c] < 0)
+      continue;
+    Position yc {y[3 * c], y[3 * c + 1], y[3 * c + 2]};
+    Direction uc {u2[3 * c], u2[3 * c + 1], u2[3 * c + 2]};
+    for (int64_t q = offset[c]; q < offset[c + 1]; ++q) {
+      int64_t j = member[q];
+      if (!two_collision_feasible(rec_E[j], E2[c], nuc1[c], nuc2[c], E_min))
+        continue;
+      EmissionRecord r;
+      r.r = {rec_r[3 * j], rec_r[3 * j + 1], rec_r[3 * j + 2]};
+      r.u = {rec_u[3 * j], rec_u[3 * j + 1], rec_u[3 * j + 2]};
+      r.E = rec_E[j];
+      // cheap reach test: y must be within s_max + d_max of the record
+      // (through some reflection image); checked inside, so only the trace
+      // is skipped here
+      if (!done[j]) {
+        double tc_f0 = tc_now();
+        trace_path(r.r, r.u, r.E, s_max, tr, probe, cache[j]);
+        tc_time[0] += tc_now() - tc_f0;
+        done[j] = 1;
+      }
+      ++evals;
+      tc_label = static_cast<int64_t>(tc_labels().size()) == 3 * n_cand ? &tc_labels()[3 * c] : nullptr;
+      double K = two_collision_on_path(r, cache[j], yc, E2[c], uc, nuc1[c], nuc2[c],
+        mat_c[c], s_max, d_max, E_min, lo, hi, tr, probe);
+      sn += rec_w[j] * K;
+      sd += std::abs(rec_w[j]) * K;
+    }
+    num[c] = sn;
+    den[c] = sd;
+  }
+  tc_label = nullptr;
+  if (n_eval)
+    *n_eval = evals;
+}
+
+LaneStore& lane_store(int slot)
+{
+  static LaneStore st[2];
+  return st[slot ? 1 : 0];
+}
+
+void lane_group_sums(int64_t n_cand, const double* y, const double* E2,
+  const double* u2, const int32_t* nuc1, const int32_t* nuc2, const int32_t* mat_c,
+  const int64_t* offset, const int64_t* member, int slot, double d_max, double E_min,
+  Position lo, Position hi, double* num, double* den)
+{
+  const LaneStore& st = lane_store(slot);
+  KernelScratch tr;
+  XsProbe probe;
+  vector<PathSeg> path;
+  for (int64_t c = 0; c < n_cand; ++c) {
+    double sn = 0.0, sd = 0.0;
+    num[c] = den[c] = 0.0;
+    if (mat_c[c] < 0)
+      continue;
+    tc_label = static_cast<int64_t>(tc_labels().size()) == 3 * n_cand ? &tc_labels()[3 * c] : nullptr;
+    Position yc {y[3 * c], y[3 * c + 1], y[3 * c + 2]};
+    Direction uc {u2[3 * c], u2[3 * c + 1], u2[3 * c + 2]};
+    for (int64_t q = offset[c]; q < offset[c + 1]; ++q) {
+      const LaneChunk& ch = st.chunks[member[q]];
+      if (!two_collision_feasible(ch.E, E2[c], nuc1[c], nuc2[c], E_min))
+        continue;
+      path.clear();
+      double s0 = 0.0;
+      for (int64_t i = ch.a; i < ch.b; ++i) {
+        const LaneSeg& L = st.segs[i];
+        path.push_back({L.p, L.u, s0, L.len, L.mat, 0.0, 0.0});
+        s0 += L.len;
+      }
+      EmissionRecord r;
+      r.r = path.empty() ? Position {0, 0, 0} : path[0].p;
+      r.u = path.empty() ? Direction {0, 0, 1} : path[0].u;
+      r.E = ch.E;
+      double fa = 0.0;
+      double f = two_collision_on_path(r, path, yc, E2[c], uc, nuc1[c], nuc2[c], mat_c[c],
+        ch.len, d_max, E_min, lo, hi, tr, probe, &st.segs[ch.a], &ch, &fa);
+      sn += f;
+      sd += fa;
+    }
+    num[c] = sn;
+    den[c] = sd;
+  }
+  tc_label = nullptr;
+}
+
+double one_collision_density(const SmoothParent& par, Position y, double E2,
+  Direction u2, int nuc, int32_t mat_y, double d_max, double E_min,
+  const double* dens, const vector<double>& fine, Position lo, Position hi,
+  KernelScratch& tr, XsProbe& probe)
+{
+  // Density with which a parent of known smooth law (fixed site x, energy
+  // and direction drawn from par's law independently of x) produces the
+  // outgoing state (y, E2, u2) by a flight shorter than d_max and an elastic
+  // collision with nuclide `nuc` off a stationary target at y. Per unit
+  // volume at y, unit E2 and unit solid angle of u2: the sum over the images
+  // of y within d_max of
+  //   p_dir(dep) p_E(E_in) e^{-tau(E_in)} Sigma_el,nuc(E_in, y) / d^2
+  //   * p_lab(mu | E_in) / gamma(mu) / 2pi,
+  // with E_in = E2 / gamma(mu) and mu the cosine between the arrival
+  // direction and u2.
+  static thread_local vector<PathSeg> tmp;
+  const double kT0 = K_BOLTZMANN * 293.6;
+  const double L[3] = {hi.x - lo.x, hi.y - lo.y, hi.z - lo.z};
+  const double c[3] = {y.x, y.y, y.z};
+  const double a[3] = {par.r.x, par.r.y, par.r.z};
+  const double lw[3] = {lo.x, lo.y, lo.z};
+  vector<double> img[3];
+  vector<int> parity[3];
+  for (int ax = 0; ax < 3; ++ax) {
+    int n_max = static_cast<int>(std::ceil(d_max / (2.0 * L[ax]))) + 1;
+    for (int n = -n_max; n <= n_max; ++n)
+      for (int odd = 0; odd < 2; ++odd) {
+        double v = (odd ? 2.0 * lw[ax] - c[ax] : c[ax]) + 2.0 * n * L[ax];
+        if (std::abs(v - a[ax]) < d_max) {
+          img[ax].push_back(v);
+          parity[ax].push_back(odd);
+        }
+      }
+  }
+  if (tc_label) {
+    // the candidate's own image label: only that image contributes
+    for (int ax = 0; ax < 3; ++ax) {
+      double v = tc_label[ax];
+      int tile = static_cast<int>(std::floor((v - lw[ax]) / L[ax]));
+      img[ax].clear();
+      parity[ax].clear();
+      if (std::abs(v - a[ax]) < d_max) {
+        img[ax].push_back(v);
+        parity[ax].push_back(tile & 1);
+      }
+    }
+  }
+  double total = 0.0;
+  for (size_t ix = 0; ix < img[0].size(); ++ix)
+    for (size_t iy = 0; iy < img[1].size(); ++iy)
+      for (size_t iz = 0; iz < img[2].size(); ++iz) {
+        Position yi {img[0][ix], img[1][iy], img[2][iz]};
+        Position v = yi - par.r;
+        double d = v.norm();
+        if (!(d < d_max) || !(d > 0.0))
+          continue;
+        Direction dep = v / d;
+        // the parent's direction law
+        double pd;
+        if (par.n_mu <= 0) {
+          pd = 1.0 / (4.0 * PI);
+        } else {
+          int imu = std::min(par.n_mu - 1, std::max(0, static_cast<int>((dep.z + 1.0) * 0.5 * par.n_mu)));
+          double phi = std::atan2(dep.y, dep.x);
+          if (phi < 0.0)
+            phi += 2.0 * PI;
+          int iph = std::min(par.n_phi - 1, std::max(0, static_cast<int>(phi / (2.0 * PI) * par.n_phi)));
+          if (imu != par.imu || iph != par.iph)
+            continue;
+          pd = par.n_mu * par.n_phi / (4.0 * PI);
+        }
+        Direction arr {parity[0][ix] ? -dep.x : dep.x, parity[1][iy] ? -dep.y : dep.y,
+          parity[2][iz] ? -dep.z : dep.z};
+        double mu = std::max(-1.0, std::min(1.0, arr.dot(u2)));
+        auto im = elastic_stationary(nuc, kT0, E2, mu);
+        if (!(im.density > 0.0) || !(im.E_in > E_min) || im.E_in < par.E_lo || im.E_in >= par.E_hi)
+          continue;
+        double pE;
+        if (par.table < 0) {
+          pE = 1.0 / (par.E_hi - par.E_lo);
+        } else {
+          int64_t j = static_cast<int64_t>(std::upper_bound(fine.begin(), fine.end(), im.E_in) - fine.begin()) - 1;
+          if (j < 0 || j + 1 >= static_cast<int64_t>(fine.size()))
+            continue;
+          pE = dens[(static_cast<int64_t>(par.table) * par.n_regions + par.region) * (fine.size() - 1) + j];
+        }
+        if (!(pE > 0.0))
+          continue;
+        double sel = elastic_of(mat_y, nuc, im.E_in, probe);
+        if (!(sel > 0.0))
+          continue;
+        double tau = optical_depth(par.r, dep, im.E_in, d, tr, probe, tmp);
+        total += pd * pE * std::exp(-tau) * sel / (d * d) * im.density / (2.0 * PI);
+      }
+  return total;
+}
+
+} // namespace rmc
+} // namespace openmc
+

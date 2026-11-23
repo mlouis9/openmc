@@ -74,6 +74,46 @@ VARIANTS = {
                    netting=True, forward=True, records=True),
     'history': dict(opts={'s': DENSITY_ROUTE, 'f': DENSITY_FREE_F}, pooling=True,
                     netting=True, history=True),
+    # The band field (band_field.py): continuous forward points against the
+    # band partner (tag s: parts 8 and 1, tag f: part 7) and the constant
+    # bracket of the partner's expected emission less the field's own,
+    # added to the netting bins (placed with the field's shape)
+    'band': dict(opts={}, netting=True, band=True),
+    # The band residual with history flights: a generation is fission to
+    # fission. The residual (points and the bracket, the latter as particles
+    # at the field's resolution: region x fine lift bin) is flown through its
+    # whole CE scattering chain, and only the fission births are netted
+    # (tag f bins, the field's fission shape). '_net' also nets the injected
+    # residual, with the field's placement, before its flight.
+    'band_history': dict(opts={}, netting=True, band=True, history=True),
+    'band_history_net': dict(opts={}, netting=True, band=True, history=True,
+                             net_injection=True),
+    # Tandem (tandem.py): the field is advanced by one low-order sweep of
+    # itself each generation and the bank receives the paired difference
+    # c - m only (unbooked); band field (sweep: band sweep; points: parts 8,
+    # 1, 7, with the sweep's non-elastic emission booked) or multigroup field
+    # (sweep: random ray; points: parts 0, 1, 2 for tag s, 0 for tag f)
+    'tandem_band': dict(opts={}, netting=True, tandem='band'),
+    # Exact cancellation only (no binned netting): the band residual with the
+    # bracket as particles; grouped fission births (--exact-fission) and the
+    # two-collision grouped weights of elastic grandchildren in graphite
+    # (--exact-scatter, exact_scatter.py)
+    'band_exact': dict(opts={}, band=True, bracket_particles=True),
+    # The band residual with the bracket as particles (region x fine bin,
+    # exact at the field's resolution) and binned netting only every
+    # --net-every generations; the candidate in between is kept as it is
+    # (comb resampling only), with optional exact grouped cancellation
+    # (--exact-fission, --exact-scatter)
+    'band_bp': dict(opts={}, netting=True, band=True, bracket_particles=True),
+    # The long-ray residual (long_ray.py): T1, T2 on long rays, the data term
+    # T3 on sub-bins, the bracket T4 against a running-average control flux;
+    # exact grouped cancellation only (band_lr) or binned netting (band_lr_net)
+    'band_lr': dict(opts={}, band=True, bracket_particles=True, long_ray=True),
+    'band_lr_net': dict(opts={}, netting=True, band=True, bracket_particles=True, long_ray=True),
+    'tandem_mg': dict(opts={}, netting=True, tandem='mg'),
+    # Frozen counterpart of tandem_mg: the same points, the multigroup bracket
+    # precomputed from --frozen-sweeps random ray sweeps of the field
+    'frozen_mg': dict(opts={}, netting=True, tandem='mg', frozen=True),
 }
 
 
@@ -122,8 +162,20 @@ class Stage8Backend(driver.OpenMCBackend):
         self.fwd_n_out, self.fwd_n_out_f = 1, 0
         self.net_every = 1   # netting every net_every generations
         self.fp_points, self.fp_energies, self.k_mg = 10_000, 4, None
+        self.band_bracket, self.band_n1 = None, 0.25
+        self.band_rays, self.band_sample, self._bsum, self._bn = 0, 0, (0.0, 0.0), 0
+        self.band_angular, self._ang = False, 0.0
+        self.diag = None
+        self._t_loss = 0.0
+        self.exact2, self._x2prev = None, None
+        self.x2_s_max = self.x2_d_max = 2.0
+        self.x2_group = 8
 
     def residual(self, t, n, a, b, k, seed):
+        if self.v.get('tandem'):
+            return self._tandem_points(t, n, a, b, k, seed)
+        if self.v.get('band'):
+            return self._band_points(t, n, a, b, k, seed)
         if not self.v.get('forward'):
             return self._records(t, n, a, b, k, seed)
         if t == 's':
@@ -149,6 +201,224 @@ class Stage8Backend(driver.OpenMCBackend):
         ctrl, info = self._control_particles(delta, seed)
         self.info['control'] = info
         return self.concat(out, ctrl)
+
+    def _band_points(self, t, n, a, b, k, seed):
+        """Forward points of the band field: tag s, the CE-minus-partner
+        elastic part (part 8) and the CE non-elastic part (part 1); tag f,
+        part 7. The bracket enters at netting (_band_bracket)."""
+        rmc = self.rmc
+        if getattr(self, 'lr', None) is not None:
+            # long-ray residual: both tags are made with the tag-s call
+            if t == 's':
+                self._abk = (a, b, k)
+                self._lr_out = self.lr.generation(a, b, k, seed)
+                self.info['long_ray'] = self.lr.info
+            return self._rec(self._lr_out[t])
+        if t == 's':
+            self._abk = (a, b, k)
+            if self.band_rays > 0:
+                self._band_sweeps(seed + 977)
+        parts = ((8, n, 0.45), (1, max(int(n * self.band_n1), 1), 0.5)) if t == 's' else ((7, n, 0.5),)
+        out = self.empty()
+        for i, (part, m, lam) in enumerate(parts):
+            t_pt = time.perf_counter()
+            pts, _ = rmc.forward_points(t, part, m, a=a, k=k, lam=lam, seed=seed + 101 * i)
+            t_pt = time.perf_counter() - t_pt
+            if self.band_angular and t == 's' and part == 8:
+                # running direction-bin distribution of the partner's emission
+                key = self.rep.bins(dict(r=pts['r'], u=pts['u'], E=pts['E'],
+                                         tag=np.zeros(len(pts['E']), dtype=np.int32)))
+                ok = key >= 0
+                self._ang = self._ang + np.bincount(key[ok], weights=pts['w_mg'][ok],
+                                                    minlength=self.rep.n_bins())
+            w = pts['w_ce'] - pts['w_mg']
+            pooled = part == 8 and t == 's' and getattr(self, 'xpool', None) is not None
+            if pooled:
+                # reweighted in cancel() together with the bank's grandchildren;
+                # every point is kept (the mixture weights zero-weight ones too)
+                self.xpool.set_points(pts, w, rmc.forward_points_src(len(w)))
+            elif part == 8 and getattr(self, 'pck', 0):
+                w = self._points_exact(pts, w, seed + 211 * i)
+            keep = np.ones(len(w), bool) if pooled else w != 0.0
+            if self.diag is not None:
+                self.diag.part(t, part, pts, w, keep, t_pt)
+            out = self.concat(out, self._rec(dict(
+                r=pts['r'][keep], u=pts['u'][keep], E=pts['E'][keep], w=w[keep],
+                tag=np.full(int(keep.sum()), 0 if t == 's' else 1, dtype=np.int32))))
+        if self.v.get('history') or self.v.get('bracket_particles'):
+            out = self.concat(out, self._bracket_particles(t, n, seed + 7))
+        return out
+
+    def _points_exact(self, pts, w, seed):
+        """Exact cancellation of the elastic points at injection: every point
+        whose ray is shorter than pck_dmax is reweighted over its ray's group
+        by the deterministic mixture of the rays' point densities given
+        their source sites (rmc.point_ray_sums)."""
+        rmc = self.rmc
+        m = len(w)
+        src = rmc.forward_points_src(m)
+        rec = dict(src, g=pts['g_in'])
+        zz = self.rep.zone[np.maximum(src['r0'], 0)]
+        rng = np.random.default_rng(seed)
+        order = np.lexsort((rng.random(m), np.round(src['x0'][:, 1], 2), np.round(src['x0'][:, 0], 2),
+                            zz, src['y'], pts['g_in']))
+        G = self.pck
+        gid = np.empty(m, dtype=np.int64)
+        gid[order] = np.arange(m) // G
+        c = np.flatnonzero(src['dist'] < self.pck_dmax)
+        info = dict(points=m, eligible=int(c.size), W_points=float(np.abs(w).sum()),
+                    W_elig_before=float(np.abs(w[c]).sum()))
+        t0 = time.perf_counter()
+        if c.size:
+            g_of = gid[c]
+            starts = g_of * G
+            ends = np.minimum(starts + G, m)
+            lens = ends - starts
+            off = np.concatenate([[0], np.cumsum(lens)]).astype(np.int64)
+            idx = np.concatenate([order[s0:e0] for s0, e0 in zip(starts, ends)]).astype(np.int64)
+            num, den = rmc.point_ray_sums(pts['r'][c], pts['E'][c], pts['u'][c], off, idx, rec,
+                                          self.pck_dmax)
+            ok = den > 0
+            w = w.copy()
+            w[c[ok]] = num[ok] / den[ok]
+            info['zero_den'] = int((~ok).sum())
+        info['W_elig_after'] = float(np.abs(w[c]).sum())
+        info['time'] = time.perf_counter() - t0
+        self.info['pck'] = info
+        return w
+
+    def _tandem_points(self, t, n, a, b, k, seed):
+        """Tandem residual of the loaded field a F: the sweep u (kept for the
+        swap at netting), the field's fresh net loss, and the paired points."""
+        import tandem as tdm
+        rmc = self.rmc
+        out = self.empty()
+        if t == 's':
+            self._abk = (a, b, k)
+            # net loss of this generation's field flux, afresh (the field changes)
+            if not self.v.get('frozen'):
+                _, L, _, _ = rmc.field_first_flight_rates(self.fl_points, 1, seed=seed + 5)
+                self._tandem_L = float(a[0] * L[0] + a[1] * L[1])
+            if self.v.get('frozen'):
+                self.tandem.b = b
+            self._booked = self.tandem.sweep(a, k, seed + 13) or {}
+            if self._booked.get(0) is not None:
+                bp = tdm._cell_particles(rmc, self.rep, self._booked[0], 0, n,
+                                         np.random.default_rng(seed + 17))
+                if bp is not None:
+                    out = self.concat(out, bp)
+            parts = (((8, n, 0.45), (1, max(int(n * self.band_n1), 1), 0.5))
+                     if self.v['tandem'] == 'band' else
+                     ((0, n, 0.5), (1, max(int(n * self.band_n1), 1), 0.5), (2, max(n // 4, 1), 0.5)))
+        else:
+            parts = ((7, n, 0.5),) if self.v['tandem'] == 'band' else ((0, n, 0.5),)
+            if self._booked.get(1) is not None:
+                bp = tdm._cell_particles(rmc, self.rep, self._booked[1], 1, max(n // 4, 1),
+                                         np.random.default_rng(seed + 19))
+                if bp is not None:
+                    out = self.concat(out, bp)
+        for i, (part, m, lam) in enumerate(parts):
+            pts, _ = rmc.forward_points(t, part, m, a=a, k=k, lam=lam, seed=seed + 101 * i)
+            w = pts['w_ce'] - pts['w_mg']
+            keep = w != 0.0
+            out = self.concat(out, dict(r=pts['r'][keep], u=pts['u'][keep], E=pts['E'][keep],
+                                        w=w[keep], tag=np.full(int(keep.sum()), 0 if t == 's' else 1,
+                                                               dtype=np.int32)))
+        return out
+
+    def field_mass(self, t):
+        if self.v.get('tandem') and not self.v.get('frozen'):
+            return float(self.rmc.field_mass(t))
+        return super().field_mass(t)
+
+    def _bracket_cells(self, t):
+        """The bracket of tag t at (region, fine lift bin), [R, n_fine], for
+        the current (a, b, k)."""
+        a, b, k = self._abk
+        B = self.band_bracket
+        if t == 's':
+            return a[0] * B['E'][0] + a[1] * B['E'][1] - b[0] * B['F_s']
+        return (a[0] * B['P'][0] + a[1] * B['P'][1]) / k - b[1] * B['F_f']
+
+    def _bracket_particles(self, t, n, seed):
+        """The bracket as about n particles: cells (region, fine bin) by |c|
+        with stochastic rounding, each particle uniform in its region and its
+        fine bin, isotropic, weight c / E[n_cell]. Exact at the field's own
+        resolution (flat in the region, flat in the fine bin)."""
+        rep, rng = self.rep, np.random.default_rng(seed)
+        c = self._bracket_cells(t)
+        a = np.abs(c).ravel()
+        W = a.sum()
+        if not W > 0.0:
+            return self.empty()
+        expect = n * a / W
+        nb = np.floor(expect + rng.random(a.size)).astype(np.int64)
+        live = np.flatnonzero(nb > 0)
+        cell = np.repeat(live, nb[live])
+        w = np.repeat(c.ravel()[live] / expect[live], nb[live])
+        nF = c.shape[1]
+        reg, j = cell // nF, cell % nF
+        m = len(cell)
+        r = np.empty((m, 3))
+        todo = np.arange(m)
+        while todo.size:
+            lo, hi = rep.lo[reg[todo]], rep.hi[reg[todo]]
+            cand = lo + (hi - lo) * rng.random((todo.size, 3))
+            ok = self.rmc.field_locate(cand) == reg[todo]
+            r[todo[ok]] = cand[ok]
+            todo = todo[~ok]
+        E = rep.fine[j] + rng.random(m) * (rep.fine[j + 1] - rep.fine[j])
+        mu = 2 * rng.random(m) - 1
+        ph = 2 * np.pi * rng.random(m)
+        st = np.sqrt(np.maximum(0.0, 1 - mu**2))
+        u = np.column_stack([st * np.cos(ph), st * np.sin(ph), mu])
+        return self._rec(dict(r=r, u=u, E=E, w=w,
+                              tag=np.full(m, 0 if t == 's' else 1, dtype=np.int32)))
+
+    def _band_sweeps(self, seed):
+        """One generation's band sweeps of the field's tag-s and tag-f
+        sources (band_rays rays each), collided with the band tables and added
+        to the running means of E_y and P_y: constants of the frozen field
+        whose estimate improves over the generations, independent between
+        replicas."""
+        E, P = [], []
+        # the tag-f source's sweep needs fewer rays (its emission is 1.6% of
+        # the tag-s source's)
+        for tag, rays in ((1, self.band_rays), (2, max(1, self.band_rays // 4))):
+            Phi, off = self.rmc.band_sweep(rays, dead=40.0, active=200.0, seed=seed + tag,
+                                           tags=tag, n_sample=self.band_sample)
+            c = self.band_tables.collide(Phi, off, self.band_region_mat, which=('el', 'fp'))
+            E.append(c['el'])
+            P.append(c['fp'])
+        self._bsum = (self._bsum[0] + np.array(E), self._bsum[1] + np.array(P))
+        self._bn += 1
+
+    def _band_bracket(self):
+        """Bin amplitudes of the bracket for the current (a, b, k)."""
+        a, b, k = self._abk
+        B = dict(self.band_bracket)
+        if self.band_rays > 0:
+            B['E'], B['P'] = self._bsum[0] / self._bn, self._bsum[1] / self._bn
+        e_s = a[0] * B['E'][0] + a[1] * B['E'][1]
+        c_f = (a[0] * B['P'][0] + a[1] * B['P'][1]) / k - b[1] * B['F_f']
+        if not self.band_angular:
+            return self.rep.cell_amplitudes(e_s - b[0] * B['F_s'], c_f)
+        # Diagnostic: the partner's expected elastic emission spread over the
+        # direction bins as the partner's own points are (running sums), the
+        # field's emission (isotropic) evenly
+        rep = self.rep
+        out = rep.cell_amplitudes(-b[0] * B['F_s'], c_f)
+        amp = rep.cell_amplitudes(e_s, np.zeros_like(c_f))
+        h = rep.n_bins() // 2
+        A = amp[:h].reshape(rep.Z, rep.NE, rep.D)
+        S = np.asarray(self._ang[:h]).reshape(rep.Z, rep.NE, rep.D) if np.ndim(self._ang) else None
+        tot = A.sum(axis=2, keepdims=True)
+        if S is not None:
+            ssum = S.sum(axis=2, keepdims=True)
+            share = np.where(ssum > 0, S / np.where(ssum > 0, ssum, 1.0), 1.0 / rep.D)
+            A = tot * share
+        out[:h] += A.ravel()
+        return out
 
     def _records(self, t, n, a, b, k, seed):
         rmc = self.rmc
@@ -221,7 +491,8 @@ class Stage8Backend(driver.OpenMCBackend):
 
     def _rec(self, bank):
         """Fresh residual particles are directional (no emission record)."""
-        return canc.with_records(bank) if self.grouped is not None else bank
+        return (canc.with_records(bank) if (self.grouped is not None or self.exact2 is not None)
+                else bank)
 
     def empty(self):
         return self._rec(driver.OpenMCBackend.empty())
@@ -236,9 +507,13 @@ class Stage8Backend(driver.OpenMCBackend):
         b = rmc.Bank(**core)
         if self.grouped is not None:
             gid, goff, gmem = self.grouped.groups(bank, np.random.default_rng(seed + 2))
+        t_fl = time.perf_counter()
         out, st, aux = rmc.propagate_aux(b, n, k, seed=seed,
                                          children=(self.regional is not None or
-                                                   self.grouped is not None),
+                                                   self.grouped is not None or
+                                                   self.diag is not None or
+                                                   self.exact2 is not None or
+                                                   getattr(self, 'ock', None) is not None),
                                          history=bool(self.v.get('history')))
         arr = out.arrays()
         out.free()
@@ -249,7 +524,28 @@ class Stage8Backend(driver.OpenMCBackend):
             # The children's own records: elastic scattering keeps its
             # incident state, a fission birth is isotropic at its energy
             arr = canc.child_records(arr, aux)
+        if self.exact2 is not None:
+            arr = (self._two_collision_g(bank, arr, aux, seed) if self.exact2.get('general')
+                   else self._two_collision(bank, arr, aux, seed))
+        if getattr(self, 'ock', None) is not None and getattr(self, '_bank_placed', False):
+            arr = self._one_collision(bank, arr, aux, seed)
+        if self.exact2 is not None and getattr(self, 'lr', None) is not None:
+            if 'lc' not in arr:
+                arr = canc.with_records(arr)
+            if self.lr.chunk_len > 0 and 'lc' in bank:
+                arr = self._lane_children(bank, arr, aux)
+            if getattr(self, 'x1_placed', 0) and 'pk' in bank:
+                arr = self._placed_children(bank, arr, aux, seed)
+        if self.exact2 is not None and getattr(self, 'lr', None) is not None and self.lr.chunk_len > 0:
+            # this generation's lane groups become the next flight's records
+            self._lane_groups_prev = self.lr.lane_groups
         self._bank_tally = aux['region_nu_fission'] if self.nu else aux['region_fission']
+        if self.diag is not None:
+            self.diag.children(arr, aux, time.perf_counter() - t_fl)
+        if self.v.get('band') and self.v.get('history') and self.netting is not None:
+            # Net the fission births (tag f bins; no low term, no bracket)
+            arr, ninfo = self.netting(arr, (0.0, 0.0), seed + 5)
+            self.info['births'] = ninfo
         self.info['flights'] = st
         self._flight_stats = st
         if self.regional is not None:
@@ -257,16 +553,303 @@ class Stage8Backend(driver.OpenMCBackend):
             self.info['regional'] = info
         return arr
 
+    def _lane_children(self, bank, arr, aux):
+        """Exact grouped cancellation of the elastic children of long-ray
+        points against the lane chunks that drew them (rmc.lane_sums; the
+        previous generation's lanes are in lane store slot 1), with image
+        labels."""
+        rmc = self.rmc
+        G = getattr(self, '_lane_groups_prev', None)
+        info = dict()
+        par = aux['parent']
+        d_max, E_min = self.x2_d_max, 1e-5
+        cand = np.flatnonzero((bank['lc'][par] >= 0) & (aux['mt'] == 2) & (aux['E_in'] > E_min) &
+                              (aux['path'] < d_max) & (arr['tag'] == 0))
+        info.update(candidates=int(cand.size), W_cand_before=float(np.abs(arr['w'][cand]).sum()),
+                    W_points_children=float(np.abs(arr['w'][bank['lc'][par] >= 0]).sum()))
+        if G is None or cand.size == 0:
+            self.info['lane'] = info
+            return arr
+        t0 = time.perf_counter()
+        g = G['gid'][bank['lc'][par[cand]]]
+        off_g, mem_g = G['offset'], G['members']
+        sizes = off_g[g + 1] - off_g[g]
+        coff = np.r_[0, np.cumsum(sizes)].astype(np.int64)
+        cmem = np.concatenate([mem_g[off_g[x]:off_g[x + 1]] for x in g]).astype(np.int64)
+        regc = rmc.field_locate(arr['r'][cand])
+        yl = bank['r'][par[cand]] + aux['path'][cand][:, None] * bank['u'][par[cand]]
+        num, den = rmc.lane_sums(arr['r'][cand], arr['E'][cand], arr['u'][cand], bank['ln'][par[cand]],
+                                 aux['nuclide'][cand], regc, coff, cmem, 1, d_max, E_min, y_image=yl)
+        ok = den > 0
+        w = arr['w'].copy()
+        w[cand[ok]] = np.abs(w[cand[ok]]) * num[ok] / den[ok]
+        info.update(reweighted=int(ok.sum()), missed=int((~ok).sum()),
+                    W_cand_after=float(np.abs(w[cand]).sum()), time=time.perf_counter() - t0)
+        self.info['lane'] = info
+        out = dict(arr)
+        out['w'] = w
+        return out
+
+    def _placed_children(self, bank, arr, aux, seed):
+        """Exact grouped one-collision cancellation of the elastic children of
+        placed (T3, T4) particles: each parent's law is known given its site
+        (flat in [pElo, pEhi), isotropic), so its children have a density
+        (rmc.ock_sums), with image labels."""
+        rmc = self.rmc
+        info = dict()
+        par = aux['parent']
+        d_max, E_min = self.x2_d_max, 1e-5
+        pl = np.flatnonzero(bank['pk'] == 1)
+        cand = np.flatnonzero((bank['pk'][par] == 1) & (aux['mt'] == 2) & (aux['E_in'] > E_min) &
+                              (aux['path'] < d_max) & (arr['tag'] == 0))
+        info.update(candidates=int(cand.size), W_cand_before=float(np.abs(arr['w'][cand]).sum()),
+                    W_placed_children=float(np.abs(arr['w'][bank['pk'][par] == 1]).sum()))
+        if cand.size == 0:
+            self.info['placed'] = info
+            return arr
+        t0 = time.perf_counter()
+        n = len(bank['w'])
+        reg = np.maximum(rmc.field_locate(bank['r']), 0)
+        rg = np.random.default_rng(seed + 77)
+        order = pl[np.lexsort((rg.random(pl.size), reg[pl], np.floor(np.log10(np.maximum(bank['pElo'][pl], 1e-6)) * 10)))]
+        G = self.x1_placed
+        gid = np.full(n, -1, np.int64)
+        gid[order] = np.arange(order.size) // G
+        n_g = (order.size + G - 1) // G
+        offs = np.minimum(np.arange(n_g + 1) * G, order.size).astype(np.int64)
+        g = gid[par[cand]]
+        sizes = offs[g + 1] - offs[g]
+        coff = np.r_[0, np.cumsum(sizes)].astype(np.int64)
+        cmem = np.concatenate([order[offs[x]:offs[x + 1]] for x in g]).astype(np.int64)
+        lw = dict(r=bank['r'], w=bank['w'], E_lo=bank['pElo'], E_hi=bank['pEhi'],
+                  table=np.full(n, -1, np.int32), region=reg, imu=np.full(n, -1, np.int32),
+                  iph=np.zeros(n, np.int32))
+        regc = rmc.field_locate(arr['r'][cand])
+        yl = bank['r'][par[cand]] + aux['path'][cand][:, None] * bank['u'][par[cand]]
+        rmc.two_collision_set_labels(yl)
+        try:
+            num, den = rmc.ock_sums(arr['r'][cand], arr['E'][cand], arr['u'][cand], aux['nuclide'][cand],
+                                    regc, coff, cmem, lw, 1, 1, np.zeros(1), d_max, E_min)
+        finally:
+            rmc.two_collision_set_labels(None)
+        ok = den > 0
+        w = arr['w'].copy()
+        w[cand[ok]] = np.abs(w[cand[ok]]) * num[ok] / den[ok]
+        info.update(reweighted=int(ok.sum()), missed=int((~ok).sum()),
+                    W_cand_after=float(np.abs(w[cand]).sum()), time=time.perf_counter() - t0)
+        self.info['placed'] = info
+        out = dict(arr)
+        out['w'] = w
+        return out
+
+    def _one_collision(self, bank, arr, aux, seed):
+        """Exact grouped cancellation of the elastic children of a bank that
+        the netting has just placed (exact_ock.py): every parent has a known
+        smooth law given its site."""
+        import exact_ock as xo
+        rmc = self.rmc
+        if self._ock_dens is None:
+            self._ock_dens = xo.density_table(self.rep)
+        par = xo.laws(self.rep, rmc, bank)
+        gid, off, mem = xo.make_groups(self.rep, rmc, par, self.ock, np.random.default_rng(seed + 3))
+        t0 = time.perf_counter()
+        w, elig, info = xo.grouped_weights(rmc, self.rep, par, self._ock_dens, arr, aux, gid, off, mem,
+                                           self.ock_dmax)
+        info['time'] = time.perf_counter() - t0
+        self.info['ock'] = info
+        out = dict(arr)
+        out['w'] = w
+        return out
+
+    def _two_collision_g(self, bank, arr, aux, seed):
+        """General two-collision grouping (any nuclides and materials, all
+        energies): every elastic grandchild whose two flights are shorter
+        than s_max and d_max is reweighted over its grandparent's group."""
+        rmc = self.rmc
+        s_max, d_max, E_min = self.x2_s_max, self.x2_d_max, 1e-5
+        par = aux['parent']
+        el = (aux['mt'] == 2) & (aux['E_in'] > E_min) & (arr['tag'] == 0)
+        info = dict(children=int(len(arr['w'])), W_children=float(np.abs(arr['w']).sum()))
+        prev = self._x2prev
+        w = arr['w'].copy()
+        xel = bank['xel'] if 'xel' in bank else np.zeros(len(bank['w']), np.int8)
+        xg = bank['xg'] if 'xg' in bank else np.full(len(bank['w']), -1)
+        xn = bank['xn'] if 'xn' in bank else np.full(len(bank['w']), -1)
+        cand = np.flatnonzero(el & (aux['path'] < d_max) & (xel[par] == 1) & (xg[par] >= 0))
+        info.update(candidates=int(len(cand)), W_cand_before=float(np.abs(w[cand]).sum()))
+        # where the ineligible weight is: children of parents without a
+        # grandparent record, and of parents with one (own flight or reaction)
+        pe = (xel[par] == 1) & (xg[par] >= 0)
+        aw = np.abs(w)
+        info.update(W_parent_no_record=float(aw[~pe].sum()), W_parent_record=float(aw[pe].sum()),
+                    W_parent_record_el=float(aw[pe & el].sum()),
+                    W_bank_no_record=float(np.abs(bank['w'][~((xel == 1) & (xg >= 0))]).sum()),
+                    W_bank=float(np.abs(bank['w']).sum()))
+        t0 = time.perf_counter()
+        pool = getattr(self, 'xpool', None)
+        if pool is not None:
+            if prev is not None and len(cand):
+                pool.set_bank(cand, arr['r'][cand], arr['E'][cand], arr['u'][cand], xn[par[cand]],
+                              aux['nuclide'][cand], xg[par[cand]], prev['rec'])
+            self._x2prev = dict(rec=dict(r=bank['r'], u=bank['u'], E=bank['E'], w=bank['w']))
+            self._n_children = len(arr['w'])
+            out = dict(arr)
+            if 'xg' not in out:
+                out = canc.with_records(out)
+            out['xg'] = par.astype(out['xg'].dtype)        # grandparent index, next generation
+            out['xel'] = (el & (aux['path'] < s_max)).astype(np.int8)
+            out['xn'] = aux['nuclide'].astype(np.int32)
+            self.info['exact2'] = info
+            return out
+        if prev is not None and len(cand):
+            q = xg[par[cand]]
+            sizes = prev['offset'][q + 1] - prev['offset'][q]
+            coff = np.r_[0, np.cumsum(sizes)].astype(np.int64)
+            cmem = np.concatenate([prev['members'][prev['offset'][x]:prev['offset'][x + 1]] for x in q])
+            regc = rmc.field_locate(arr['r'][cand])
+            if getattr(self, 'x2_label', False):
+                # each candidate carries the image of its own second flight
+                # (the parent's start plus its flight, unfolded): densities
+                # are evaluated jointly in (state, image), one image per pair
+                yl = bank['r'][par[cand]] + aux['path'][cand][:, None] * bank['u'][par[cand]]
+                rmc.two_collision_set_labels(yl)
+            num, den = rmc.two_collision_sums_g(arr['r'][cand], arr['E'][cand], arr['u'][cand],
+                                                xn[par[cand]], aux['nuclide'][cand], regc, coff, cmem,
+                                                prev['rec'], s_max, d_max, E_min)
+            rmc.two_collision_set_labels(None)
+            ok = den > 0
+            w[cand[ok]] = np.abs(w[cand[ok]]) * num[ok] / den[ok]
+            info.update(reweighted=int(ok.sum()), missed=int((~ok).sum()))
+        info['time'] = time.perf_counter() - t0
+        info['W_cand_after'] = float(np.abs(w[cand]).sum())
+        out = dict(arr)
+        out['w'] = w
+        # groups of this bank (grandparents of the next generation's candidates)
+        rng = np.random.default_rng(seed + 31)
+        reg = np.maximum(rmc.field_locate(bank['r']), 0)
+        n = len(bank['w'])
+        ekey = np.floor(np.log10(np.maximum(bank['E'], 1e-6)) * getattr(self, 'x2_per_decade', 2))
+        if getattr(self, 'x2_order', 'zone') == 'fsr':
+            order = np.lexsort((rng.random(n), reg, ekey))     # energy, then FSR
+        else:
+            order = np.lexsort((rng.random(n), np.round(bank['r'][:, 1], 2), np.round(bank['r'][:, 0], 2),
+                                self.rep.zone[reg], ekey))
+        G = self.x2_group
+        gid = np.empty(n, dtype=np.int64)
+        gid[order] = np.arange(n) // G
+        n_g = (n + G - 1) // G
+        off = np.minimum(np.arange(n_g + 1) * G, n).astype(np.int64)
+        self._x2prev = dict(rec=dict(r=bank['r'], u=bank['u'], E=bank['E'], w=bank['w']),
+                            offset=off, members=order.astype(np.int64))
+        if 'xg' not in out:
+            out = canc.with_records(out)
+        out['xg'] = gid[par]
+        out['xel'] = (el & (aux['path'] < s_max)).astype(np.int8)
+        out['xn'] = aux['nuclide'].astype(np.int32)
+        self.info['exact2'] = info
+        return out
+
+    def _two_collision(self, bank, arr, aux, seed):
+        """Grouped two-collision weights of the elastic grandchildren
+        (children of entries born by an eligible first collision), then the
+        grouping of this bank for the next generation."""
+        import exact_scatter as ex
+        rmc, gi = self.rmc, self.exact2
+        s_max, d_max = self.x2_s_max, self.x2_d_max
+        par = aux['parent']
+        reg = rmc.field_locate(arr['r'])
+        in_mod = (reg >= 0) & gi['region_is_mod'][np.maximum(reg, 0)]
+        el = ((aux['mt'] == 2) & (aux['nuclide'] == gi['nuc']) & in_mod &
+              (aux['E_in'] > ex.E_STATIONARY) & (arr['E'] > ex.E_STATIONARY))
+        info = dict(children=int(len(arr['w'])), W_children=float(np.abs(arr['w']).sum()))
+        prev = self._x2prev
+        w = arr['w'].copy()
+        cand = np.flatnonzero(el & (aux['path'] < d_max) & (bank['xel'][par] == 1) &
+                              (bank['xg'][par] >= 0))
+        info.update(candidates=int(len(cand)), W_cand_before=float(np.abs(w[cand]).sum()))
+        if prev is not None and len(cand):
+            q = bank['xg'][par[cand]]
+            sizes = prev['offset'][q + 1] - prev['offset'][q]
+            coff = np.r_[0, np.cumsum(sizes)].astype(np.int64)
+            cmem = np.concatenate([prev['members'][prev['offset'][x]:prev['offset'][x + 1]] for x in q])
+            num, den = rmc.two_collision_sums(arr['r'][cand], arr['E'][cand], arr['u'][cand], coff, cmem,
+                                              prev['rec'], gi['nuc'], gi['mat'], s_max, d_max,
+                                              ex.E_STATIONARY)
+            ok = den > 0
+            w[cand[ok]] = np.abs(w[cand[ok]]) * num[ok] / den[ok]
+            info.update(reweighted=int(ok.sum()), missed=int((~ok).sum()))
+        info['W_cand_after'] = float(np.abs(w[cand]).sum())
+        out = dict(arr)
+        out['w'] = w
+        # grouping of this bank: graphite entries above twice the threshold
+        breg = rmc.field_locate(bank['r'])
+        memb = (breg >= 0) & gi['region_is_mod'][np.maximum(breg, 0)] & (bank['E'] > 2 * ex.E_STATIONARY)
+        gid, off, mem = ex.make_groups(rmc, self.rep, bank, memb, size=self.x2_group,
+                                       rng=np.random.default_rng(seed + 31))
+        self._x2prev = dict(rec=dict(r=bank['r'], u=bank['u'], E=bank['E'], w=bank['w']),
+                            offset=off, members=mem)
+        if 'xg' not in out:
+            out = canc.with_records(out)
+        out['xg'] = gid[par]
+        out['xel'] = (el & (aux['path'] < s_max) & (gid[par] >= 0)).astype(np.int8)
+        info.update(members=int(memb.sum()), W_members=float(np.abs(bank['w'][memb]).sum()),
+                    first_eligible=int(out['xel'].sum()))
+        self.info['exact2'] = info
+        return out
+
     def cancel(self, cand, b, seed):
         info = dict(self.info)
         self.info = {}
+        pool = getattr(self, 'xpool', None)
+        if pool is not None and pool.points is not None:
+            n8 = len(pool.points['w'])
+            nc = getattr(self, '_n_children', 0) if pool.bank is not None else 0
+            w = cand['w'].copy()
+            wp = w[:n8].copy()
+            wc = w[len(w) - nc:].copy() if nc else np.zeros(0)
+            pinfo = pool.apply(wp, wc, seed + 41)
+            w[:n8] = wp
+            if nc:
+                w[len(w) - nc:] = wc
+            cand = dict(cand)
+            cand['w'] = w
+            info['pool'] = pinfo
         self._n_cancel = getattr(self, '_n_cancel', -1) + 1
+        if self.v.get('frozen'):
+            out, ninfo = self.netting(cand, (0.0, 0.0), seed)
+            info['netting'] = ninfo
+            return out, info
+        if self.v.get('tandem'):
+            # the sweep's u becomes the field: the candidate's retained part
+            import tandem as tdm
+            self.tandem.swap()
+            tdm.refresh_representation(self.rmc, self.rep)
+            out, ninfo = self.netting(cand, (0.0, 0.0), seed)
+            info['netting'] = ninfo
+            info['tandem_cost'] = dict(self.tandem.cost)
+            return out, info
         if self.netting is None or self._n_cancel % self.net_every != 0:
+            self._bank_placed = False
             return cand, info or None
+        self._bank_placed = True
+        if self.v.get('band') and self.v.get('history'):
+            if not self.v.get('net_injection'):
+                return cand, info or None
+            out, ninfo = self.netting(cand, (0.0, 0.0), seed)
+            info['netting'] = ninfo
+            return out, info
         # Low term per bin only for tags whose records carry none
         bl = tuple(b[i] if t in self.low_exact else 0.0 for i, t in enumerate('sf'))
-        out, ninfo = self.netting(cand, bl, seed, extra=self._forward_residual())
+        extra = self._forward_residual()
+        if self.diag is not None:
+            self.diag.pre_cancel(cand, extra)
+        out, ninfo = self.netting(cand, bl, seed, extra=extra)
         info['netting'] = ninfo
+        if self.diag is not None:
+            info['diag'] = self.diag.post_cancel(out)
+            st = self._flight_stats or {}
+            info['diag']['flight_stats'] = {k: float(v) for k, v in st.items()}
+            info['diag']['time']['loss_prev'] = self._t_loss
         if self.grouped is not None and 'rk' not in out:
             out = canc.with_records(out)       # field placement: no records
         return out, info
@@ -274,6 +857,10 @@ class Stage8Backend(driver.OpenMCBackend):
     def _forward_residual(self):
         """The biased form (variant 'forward'): the forward bin totals are
         added at netting and placed with the field's shape."""
+        if self.v.get('band'):
+            if self.v.get('history') or self.v.get('bracket_particles'):
+                return None
+            return self._band_bracket()
         if not self.v.get('forward') or self.v.get('records') or self._fwd_n == 0:
             return None
         return self._forward_control()
@@ -282,6 +869,8 @@ class Stage8Backend(driver.OpenMCBackend):
         """a_s X_s + a_f X_f: the CE nu-fission production of the field's
         first-flight flux per source tag."""
         rmc = self.rmc
+        if getattr(self, 'lr_running_constants', False) and self.lr.XL is not None:
+            return float(self.lr.XL[0])
         # X_s and X_f are constants of the frozen field, so every
         # generation's estimate is averaged with the earlier ones: the
         # estimate's noise falls with the number of generations instead of
@@ -301,6 +890,18 @@ class Stage8Backend(driver.OpenMCBackend):
         """a_s L_s + a_f L_f: the net loss rate (absorption less the gain of
         multiplying scatterings) of the field's first-flight flux per source
         tag, a running mean like field_production."""
+        if self.v.get('tandem') and not self.v.get('frozen'):
+            return self._tandem_L
+        t_l = time.perf_counter()
+        try:
+            return self._field_loss(a, seed)
+        finally:
+            self._t_loss = time.perf_counter() - t_l
+
+    def _field_loss(self, a, seed):
+        if getattr(self, 'lr_running_constants', False) and getattr(self, 'lr', None) is not None \
+                and self.lr.XL is not None:
+            return float(self.lr.XL[1])
         if self.constants is not None:
             L = self.constants['L']
             return float(a[0] * L[0] + a[1] * L[1])
@@ -395,6 +996,8 @@ def main():
     ap.add_argument('--tally-points', type=int, default=20_000)
     ap.add_argument('--n-sub', type=int, default=1,
                     help='energy bins per group of the netting representation')
+    ap.add_argument('--fine-sub', type=int, default=1 << 30,
+                    help='energy bins of each --fine-groups group (default: one per fine lift bin)')
     ap.add_argument('--fine-groups', type=int, nargs='*', default=[],
                     help='groups (ascending index) whose every fine lift bin is '
                          'its own netting energy bin (resonance-resolved netting)')
@@ -415,12 +1018,67 @@ def main():
                     help='records per group of the grouped fission cancellation')
     ap.add_argument('--group-dmax', type=float, default=3.0,
                     help='longest path (cm) of the grouped fission cancellation')
+    ap.add_argument('--exact-points', type=int, default=0,
+                    help='group size of the exact cancellation of the elastic points at injection')
+    ap.add_argument('--pck-dmax', type=float, default=3.0)
+    ap.add_argument('--lr-rays', type=int, default=500, help='long rays per generation (band_lr)')
+    ap.add_argument('--lr-K', type=int, default=4, help='incident energies per long ray')
+    ap.add_argument('--lr-sites', type=int, default=8, help='collision sites per energy')
+    ap.add_argument('--lr-tau', type=float, default=30.0, help='optical depth of the dead zone')
+    ap.add_argument('--lr-active', type=float, default=200.0, help='scored length of a long ray [cm]')
+    ap.add_argument('--lr-band-rays', type=int, default=0,
+                    help='band sweep rays per generation for the running control flux')
+    ap.add_argument('--lr-prior', type=int, default=25,
+                    help="weight of the build's averaged flux in the running control flux (sweeps)")
+    ap.add_argument('--lane-chunk', type=float, default=0.0,
+                    help='exact cancellation of the children of long-ray points against '
+                         'their lanes, in chunks of this length (0: off)')
+    ap.add_argument('--lane-group', type=int, default=32, help='chunks per lane group')
+    ap.add_argument('--x1-placed', type=int, default=0,
+                    help='exact one-collision cancellation of the children of placed (T3, '
+                         'T4) particles, groups of this size (0: off)')
+    ap.add_argument('--lr-t2-band', type=int, nargs=3, default=None, metavar=('RAYS', 'SITES', 'BANDS'),
+                    help='T2 on band rays (rays, sites per ray, bands per group; 0 all) with their '
+                         'band-flux tally as the running control; the long rays sample T1 only')
+    ap.add_argument('--lr-lane-control', action='store_true',
+                    help='running control flux from the residual rays\' own band lanes (no sweeps)')
+    ap.add_argument('--lr-running-constants', action='store_true',
+                    help='field production X and loss L from the residual rays\' CE lanes each '
+                         'generation (active averaged by the balance sums) instead of constants')
+    ap.add_argument('--lr-control-amp', choices=['abar', 'b'], default='abar',
+                    help='amplitude of the control flux in T2, T3, T4 (any value is exact)')
+    ap.add_argument('--lr-combine-t34', action='store_true',
+                    help='net T3 and T4 cell by cell on the sub-bins before placement')
+    ap.add_argument('--lr-refresh', type=int, default=1,
+                    help='refresh the running control (and T3, T4) every this many sweeps')
+    ap.add_argument('--lr-merge', type=int, default=1,
+                    help='T1/T2 draws: 1 shared when the signs differ, 0 independent, 2 always shared')
+    ap.add_argument('--lr-data-term', default='4_2_8', help='data term tables (data_term.py tag)')
+    ap.add_argument('--exact-pool', type=int, default=0,
+                    help='pooled exact cancellation (exact_pool.py): one deterministic mixture of '
+                         'size G over the rays of the elastic points and the grandparents of the '
+                         'elastic grandchildren (needs --exact-scatter --exact-general)')
+    ap.add_argument('--x2-label', action='store_true',
+                    help='two-collision kernel: candidates carry their second flight\'s image')
+    ap.add_argument('--x2-order', choices=['zone', 'fsr'], default='zone',
+                    help='record order within an energy bin: zone/position or FSR')
+    ap.add_argument('--x2-per-decade', type=int, default=2,
+                    help='energy bins per decade in the two-collision record order')
+    ap.add_argument('--exact-general', action='store_true',
+                    help='--exact-scatter for any nuclides and materials and all energies')
+    ap.add_argument('--exact-ock', type=int, default=0,
+                    help='group size of the exact one-collision cancellation of the elastic '
+                         'children of a freshly netted bank (exact_ock.py; band_bp)')
+    ap.add_argument('--ock-dmax', type=float, default=2.0)
     ap.add_argument('--net-every', type=int, default=1,
                     help='apply netting every this many generations')
     ap.add_argument('--placement', choices=['field', 'empirical'], default='field',
                     help='where netting places re-sampled particles within a bin')
-    ap.add_argument('--amplitudes', choices=['fixed', 'follow'], default='fixed',
-                    help='field amplitudes b: fixed (1, 1), or follow a (b = a)')
+    ap.add_argument('--b-fixed', type=float, nargs=2, default=[1.0, 1.0],
+                    help='the fixed amplitudes b = (b_s, b_f) (diagnostics: the result must not depend on them)')
+    ap.add_argument('--amplitudes', choices=['fixed', 'follow', 'kratio'], default='fixed',
+                    help='field amplitudes b: fixed (1, 1), follow a (b = a; drifts: a random '
+                         'walk with no anchor), or kratio (1, k_field / k_n)')
     ap.add_argument('--field-production', type=int, default=0,
                     help='backward points per generation of the direct estimate of the '
                          "field's fission production (0: through the fission residual)")
@@ -428,6 +1086,8 @@ def main():
                     help='eigenvalue update (driver.Config.k_update)')
     ap.add_argument('--balance-window', type=int, default=0,
                     help='generations in the balance sums (0: all)')
+    ap.add_argument('--balance-reset', type=int, default=-1,
+                    help='generation at which the balance sums restart (-1: never)')
     ap.add_argument('--field-loss', type=int, default=5000,
                     help="backward points per generation of the field's net loss rate "
                          '(balance update)')
@@ -485,6 +1145,41 @@ def main():
                     help='lifts per zone (fuel rings, graphite rings) from zone_lifts.py')
     ap.add_argument('--field-mesh', type=int, default=12,
                     help='source-region mesh per side of the field variant')
+    ap.add_argument('--band-field', default='32x16',
+                    help='windows x levels of the band field (variant band; band_field.py '
+                         'build and bracket first)')
+    ap.add_argument('--on-band-field', action='store_true',
+                    help='run any variant on the band field of --band-field')
+    ap.add_argument('--band-n1', type=float, default=0.25,
+                    help='CE non-elastic points (part 1) per tag-s point (variant band)')
+    ap.add_argument('--band-rays', type=int, default=0,
+                    help="band sweep rays per source tag and generation for the bracket's "
+                         'running means (variant band; 0: the precomputed bracket.npz, '
+                         'whose error is then shared by every replica)')
+    ap.add_argument('--band-angular', action='store_true',
+                    help="diagnostic: spread the bracket's partner emission over the direction "
+                         "bins as the partner's points are, instead of evenly")
+    ap.add_argument('--band-sample', type=int, default=0,
+                    help='bands per group carried by each bracket ray (0: all)')
+    ap.add_argument('--exact-fission', action='store_true',
+                    help='band_exact: grouped cancellation at fission births (G8.10)')
+    ap.add_argument('--exact-scatter', action='store_true',
+                    help='band_exact: two-collision grouped weights of elastic grandchildren in graphite')
+    ap.add_argument('--x2', type=float, nargs=3, default=[2.0, 2.0, 8],
+                    help='two-collision: s_max, d_max (cm), group size')
+    ap.add_argument('--diag', default=None,
+                    help='directory for per-generation accounting and particle snapshots '
+                         '(diagnostics.py; band variant)')
+    ap.add_argument('--diag-snaps', type=int, nargs='*', default=[0, 1, 2, 5, 10, 20, 40, 41, 60, 99],
+                    help='generations of replica 0 saved as particle snapshots')
+    ap.add_argument('--frozen-sweeps', type=int, default=1000,
+                    help='frozen_mg: random ray sweeps of the field for the precomputed bracket')
+    ap.add_argument('--tandem-rays', type=int, default=10,
+                    help='tandem variants: rays of the low-order sweep per generation (band: tag-s '
+                         'source rays, tag f a quarter; multigroup: rays per random ray batch)')
+    ap.add_argument('--f-energy-importance', type=float, default=0.0,
+                    help='forward points: probability of drawing a tag-f source energy from the '
+                         'lift times the first-collision fission yield (0: off)')
     ap.add_argument('--run-name', default=None,
                     help='name of the working subdirectory (default: the variant), so '
                          'that runs of one variant can run at once')
@@ -503,6 +1198,20 @@ def main():
     if args.zone_lifts:
         import zone_lifts as zl
         w, files, k_mg = zl.zone_lift_files(args.work, tuple(args.zone_lifts))
+    band = None
+    is_band = bool(VARIANTS[args.variant].get('band'))
+    tandem_kind = VARIANTS[args.variant].get('tandem')
+    mg_files = dict(files)
+    if tandem_kind == 'band':
+        is_band = False
+        args.on_band_field = True
+    if is_band or args.on_band_field:
+        import band_field as bfm
+        bshape = tuple(map(int, args.band_field.split('x')))
+        files = bfm.band_files(files, *bshape)
+        with h5py.File(files['field']) as f:
+            k_mg = float(f.attrs['k_mg'])
+        band = bshape if is_band else None
     if args.reference:
         res = reference(w.model, w.mesh, files, files['work'] / f"stage8_reference{'_' + args.run_name if args.run_name else ''}",
                         args.ref_particles, args.ref_batches, args.ref_inactive,
@@ -512,18 +1221,74 @@ def main():
 
     import openmc.lib.rmc as rmc
     results = []
-    with pipeline.ce_session(w.model, w.mesh, files['work'] / f'stage8_{args.run_name or args.variant}'):
+    out_path = Path(args.out or f'stage8_{args.variant}.json').resolve()
+    workdir = files['work'] / f'stage8_{args.run_name or args.variant}'
+    session = (pipeline.sweep_session(w.model, w.mesh, files['mgxs'], files['field'], workdir,
+                                      rays=args.tandem_rays, batches=100_000)
+               if tandem_kind == 'mg' else pipeline.ce_session(w.model, w.mesh, workdir))
+    with session:
         rmc.field_load(files['field'], files['lifts'], files['volumes'])
+        rmc.forward_energy_importance(args.f_energy_importance, 'f')
         n_sub = args.n_sub
         if args.fine_groups:
             n_sub = np.full(len(rmc.field_groups()) - 1, args.n_sub)
-            n_sub[args.fine_groups] = 1 << 30
+            n_sub[args.fine_groups] = args.fine_sub
         backend = Stage8Backend(files, w.mesh, {**VARIANTS[args.variant],
                                                 'placement': args.placement}, args.N_B,
                                 args.tally_points, args.tally_mg_points,
                                 n_sub, tuple(args.coarsen))
         backend.k_mg = k_mg
         backend.net_every = args.net_every
+        if args.variant in ('band_exact', 'band_bp', 'band_lr', 'band_lr_net'):
+            if args.exact_fission:
+                backend.grouped = canc.GroupedFissionCancellation(rmc, backend.rep)
+            if args.exact_points:
+                backend.pck, backend.pck_dmax = args.exact_points, args.pck_dmax
+            if args.exact_ock:
+                backend.ock, backend.ock_dmax, backend._ock_dens = args.exact_ock, args.ock_dmax, None
+            if args.exact_scatter:
+                import exact_scatter as ex
+                backend.exact2 = ex.graphite_info(rmc, files)
+                if args.exact_general:
+                    backend.exact2['general'] = True
+                backend.x2_s_max, backend.x2_d_max, backend.x2_group = args.x2[0], args.x2[1], int(args.x2[2])
+                backend.x2_per_decade = args.x2_per_decade
+                backend.x2_label, backend.x2_order = args.x2_label, args.x2_order
+        if band is not None:
+            if args.net_every != 1 and not VARIANTS[args.variant].get('bracket_particles'):
+                raise ValueError('the band variant adds its bracket at every netting')
+            ctx = bfm.setup(rmc, files, *band)
+            if getattr(args, 'exact_pool', 0):
+                import exact_pool as xp
+                backend.xpool = xp.PooledCancellation(rmc, backend.rep, ctx['region_mat'], ctx['mats'],
+                                                     args.exact_pool, args.x2[0], args.x2[1],
+                                                     args.pck_dmax, args.x2_per_decade)
+            if VARIANTS[args.variant].get('long_ray'):
+                import long_ray as lrm
+                base = fl.fine_lift_files(args.work, args.fine_lifts)[1]
+                backend.lr = lrm.LongRayResidual(
+                    rmc, backend.rep, files, base, ctx, *band, n_rays=args.lr_rays, K=args.lr_K,
+                    n_sites=args.lr_sites, tau_dead=args.lr_tau, active=args.lr_active,
+                    band_rays=args.lr_band_rays, n_prior=args.lr_prior, merge=args.lr_merge,
+                    data_term=args.lr_data_term, chunk_len=args.lane_chunk,
+                    lane_group=args.lane_group, refresh_every=args.lr_refresh,
+                    lane_control=args.lr_lane_control,
+                    t2_band=tuple(args.lr_t2_band) if args.lr_t2_band else None)
+                backend.lr_running_constants = args.lr_running_constants
+                backend.lr.control_amp = args.lr_control_amp
+                backend.lr.combine_t34 = args.lr_combine_t34
+                backend.x1_placed = args.x1_placed
+            else:
+                br = np.load(bfm.band_work(files, *band) / 'bracket.npz')
+                backend.band_bracket = {key: br[key] for key in ('E', 'P', 'F_s', 'F_f')}
+            backend.band_n1 = args.band_n1
+            backend.band_rays, backend.band_sample = args.band_rays, args.band_sample
+            backend.band_angular = args.band_angular
+            if args.band_rays > 0:
+                base = fl.fine_lift_files(args.work, args.fine_lifts)[1]
+                backend.band_tables = bfm.load_tables(
+                    rmc, base, ctx, *band, cache=bfm.band_work(files, *band) / 'tables.pkl')
+                backend.band_region_mat = ctx['region_mat']
         if backend.grouped is not None:
             backend.grouped.g, backend.grouped.d_max = args.group_size, args.group_dmax
         backend.fp_points = max(args.field_production, 1)
@@ -555,12 +1320,55 @@ def main():
             if t == 's' and args.res_ir is not None:
                 o['image_roulette'] = args.res_ir
             backend.res_opts[t] = o
+        if tandem_kind:
+            import tandem as tdm
+            backend.band_n1 = args.band_n1
+            backend._booked = {}
+            if tandem_kind == 'mg':
+                rmc.sweep_init()
+                rmc.sweep_iterate(3)
+        if args.diag:
+            import diagnostics
+            from residual_efficiency import E_EDGES
+            eta_t = np.load(Path(files['work']) / 'importance_table.npy')
+            backend.diag = diagnostics.Diag(rmc, backend.rep, args.diag, args.diag_snaps,
+                                            eta_t, E_EDGES)
         for rep in range(args.replicas):
+            if backend.diag is not None:
+                backend.diag.replica, backend.diag.gen = rep, -1
+            if tandem_kind:
+                # every replica starts from the initial field
+                rmc.field_load(files['field'], files['lifts'], files['volumes'])
+                if tandem_kind == 'band':
+                    if getattr(backend, 'tandem', None) is None:
+                        backend.tandem = tdm.BandTandem(rmc, files, mg_files,
+                                                        *map(int, args.band_field.split('x')),
+                                                        workdir / 'tandem', args.tandem_rays,
+                                                        max(1, args.tandem_rays // 4))
+                    else:
+                        backend.tandem._set_sources(files)
+                        backend.tandem.gen = 0
+                        backend.tandem.cost = dict(sweep=0.0, swap=0.0)
+                elif VARIANTS[args.variant].get('frozen'):
+                    if getattr(backend, 'tandem', None) is None:
+                        backend.tandem = tdm.MGFrozen(rmc, files, workdir / 'tandem',
+                                                      args.frozen_sweeps, backend.rep)
+                        print(f'  multigroup bracket: {args.frozen_sweeps} sweeps in '
+                              f'{backend.tandem.precompute_time:.0f} s', flush=True)
+                else:
+                    batch = getattr(backend, 'tandem', None)
+                    backend.tandem = tdm.MGTandem(rmc, files, workdir / 'tandem')
+                    if batch is not None:
+                        backend.tandem.batch = batch.batch
+                tdm.refresh_representation(rmc, backend.rep)
+            backend._x2prev = None
             backend._fp_sum, backend._fp_n = np.zeros(2), 0
             backend._fl_sum, backend._fl_n = np.zeros(2), 0
             backend._fwd_d = backend._fwd_m = 0.0
             backend._fwd_n = backend._fwd_mn = 0
             backend._M_fixed, time_mg = None, 0.0
+            backend._bsum, backend._bn = (0.0, 0.0), 0
+            backend._ang = 0.0
             if args.mg_flux:
                 mf = np.load(args.mg_flux[rep % len(args.mg_flux)])
                 backend._M_fixed = backend.rep.multigroup_bins(files['field'], mf['phi'])
@@ -569,11 +1377,14 @@ def main():
                                 N_B=args.N_B, seed=args.seed_base + rep,
                                 damping=args.damping, k_update=args.k_update,
                                 balance_window=args.balance_window,
+                                balance_reset=args.balance_reset,
                                 collision_production=args.collision_production,
                                 field_production=args.field_production > 0,
                                 amplitudes=(driver.FollowAmplitudes()
                                             if args.amplitudes == 'follow'
-                                            else driver.FixedAmplitudes()))
+                                            else driver.KRatioAmplitudes(k_mg)
+                                            if args.amplitudes == 'kratio'
+                                            else driver.FixedAmplitudes(tuple(args.b_fixed))))
             t0 = time.perf_counter()
             rows, failure = [], None
 
@@ -588,8 +1399,13 @@ def main():
             except driver.EstimatorFailure as e:
                 failure = str(e)
                 print('  estimator failure:', failure, flush=True)
+            if tandem_kind and VARIANTS[args.variant].get('frozen'):
+                time_mg = backend.tandem.precompute_time
             results.append(dict(replica=rep, rows=rows, failure=failure, time_mg=time_mg,
                                 time=time.perf_counter() - t0))
+            # written after every replica, so that an interrupted run keeps them
+            out_path.write_text(json.dumps(
+                dict(args=vars(args), k_mg=k_mg, replicas=results), default=float))
         rmc.field_free()
     idx, _, _ = fuel_regions(files)
     Path(args.out or f'stage8_{args.variant}.json').write_text(json.dumps(

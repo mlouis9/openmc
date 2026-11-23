@@ -218,6 +218,40 @@ def test_binned_netting_exact_low(lib, field_files):
 
 
 @pytest.mark.slow
+def test_netting_placement_follows_per_region_lifts(lib, field_files):
+    """Netted weight in a fine energy bin is placed over the zone's regions
+    as the field emits there, V_R Q_{t,R,g} m_{t,R}(e), also when every
+    region has its own lift (band fields), not with the group totals alone."""
+    rmc, mesh = lib
+    rep = canc.Representation(rmc, field_files, mesh, n_sub=4)
+    z = max(range(rep.Z), key=lambda q: len(rep.regions_of[q]))
+    rs = rep.regions_of[z]
+    assert len(rs) > 2
+    e = int(np.flatnonzero(rep.e2g == 5)[1])
+    # per-region lifts: tilt each region's lift differently across the group
+    rng = np.random.default_rng(3)
+    for i, r in enumerate(rs):
+        m = rep._lift_mass(r, 's').copy()
+        sel = rep.e2g[rep.fine2e] == 5
+        m[sel] *= np.linspace(1.0, 1.0 + 4.0 * i / len(rs), sel.sum())
+        m[sel] /= m[sel].sum()
+        rep._hmass[(int(r), 's')] = m
+    rep._cdf.clear()
+    if hasattr(rep, '_rw'):
+        rep._rw.clear()
+    key = ((0 * rep.Z + z) * rep.NE + e) * rep.D
+    n = 40_000
+    out = rep.sample(np.full(n, key), rng)
+    reg = rmc.field_locate(out['r'])
+    counts = np.array([(reg == r).sum() for r in rs])
+    w = np.array([rep.V[r] * rep.Q['s'][r, 5] * rep._ebin_mass(r, 's')[e] for r in rs])
+    expect = n * w / w.sum()
+    chi2 = (((counts - expect)**2) / expect).sum()
+    assert chi2 < len(rs) + 6 * np.sqrt(2 * len(rs))
+    assert np.all(rep.bins(dict(out, tag=np.zeros(n, dtype=np.int32))) == key)
+
+
+@pytest.mark.slow
 def test_field_tally_matches_flights(lib, field_files):
     rmc, mesh = lib
     k = 0.65

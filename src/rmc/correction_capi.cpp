@@ -1,3 +1,5 @@
+#include <array>
+#include <cstdio>
 //! \file correction_capi.cpp
 //! \brief C API for the correction tallies and exact cancellation kernels,
 //! and flights with per-child and per-region outputs.
@@ -129,8 +131,79 @@ extern "C" int openmc_rmc_forward_points(int tag, int part, int64_t n,
   return 0;
 }
 
+extern "C" int openmc_rmc_forward_points_src(double* x0, int64_t* r0, int32_t* y,
+  double* factor, double* dist)
+{
+  const auto& f = last_forward;
+  for (size_t i = 0; i < f.src.size(); ++i) {
+    x0[3 * i] = f.src[i].x;
+    x0[3 * i + 1] = f.src[i].y;
+    x0[3 * i + 2] = f.src[i].z;
+    r0[i] = f.src_region[i];
+    y[i] = f.src_tag[i];
+    factor[i] = f.factor[i];
+    dist[i] = f.dist[i];
+  }
+  return 0;
+}
+
+extern "C" int openmc_rmc_point_ray_sums(int64_t n_cand, const double* x,
+  const double* E, const double* u, const int64_t* offset, const int64_t* member,
+  int64_t n_rec, const double* rec_x0, const int64_t* rec_r0, const int32_t* rec_y,
+  const int32_t* rec_g, const double* rec_factor, double d_max, double* num,
+  double* den)
+{
+  if (int err = prepare())
+    return err;
+  try {
+    for (int64_t c = 0; c < n_cand; ++c) {
+      double sn = 0.0, sd = 0.0;
+      Position xc {x[3 * c], x[3 * c + 1], x[3 * c + 2]};
+      Direction uc {u[3 * c], u[3 * c + 1], u[3 * c + 2]};
+      for (int64_t q = offset[c]; q < offset[c + 1]; ++q) {
+        int64_t j = member[q];
+        if (j < 0 || j >= n_rec)
+          return OPENMC_E_INVALID_ARGUMENT;
+        rmc::PointRay pr {{rec_x0[3 * j], rec_x0[3 * j + 1], rec_x0[3 * j + 2]}, rec_r0[j],
+          rec_y[j], rec_g[j], rec_factor[j]};
+        double T, Q;
+        rmc::point_ray_density(*rmc::loaded_field, rmc::loaded_mg_tables(), pr, xc, E[c], uc,
+          d_max, T, Q);
+        sn += rec_factor[j] * T;
+        sd += Q;
+      }
+      num[c] = sn;
+      den[c] = sd;
+    }
+  } catch (const std::exception& e) {
+    set_errmsg(e.what());
+    return OPENMC_E_UNASSIGNED;
+  }
+  return 0;
+}
+
+extern "C" int openmc_rmc_forward_set_group_weights(int n, const double* u)
+{
+  rmc::forward_group_weights().assign(u, u + n);
+  return 0;
+}
+
+extern "C" int openmc_rmc_forward_set_energy_importance(double beta, int tags)
+{
+  rmc::forward_energy_importance().beta = beta;
+  rmc::forward_energy_importance().tags = tags;
+  return 0;
+}
+
+extern "C" int openmc_rmc_band_set_source(int64_t n, const double* q)
+{
+  rmc::band_external_source().assign(q, q + n);
+  return 0;
+}
+
 extern "C" int openmc_rmc_band_sweep(int slot, int64_t n_rays, double dead,
-  double active, uint64_t seed, int n_sample, int64_t* n_out, double* phi, int32_t* offset)
+  double active, uint64_t seed, int n_sample, int tags, int64_t* n_out, double* phi,
+  int32_t* offset)
 {
   if (int err = prepare())
     return err;
@@ -138,7 +211,7 @@ extern "C" int openmc_rmc_band_sweep(int slot, int64_t n_rays, double dead,
   static vector<int> off;
   if (!phi) {
     try {
-      rmc::band_sweep(*rmc::loaded_field, slot, n_rays, dead, active, seed, Phi, off, n_sample);
+      rmc::band_sweep(*rmc::loaded_field, slot, n_rays, dead, active, seed, Phi, off, n_sample, tags);
     } catch (const std::exception& e) {
       set_errmsg(e.what());
       return OPENMC_E_UNASSIGNED;
@@ -218,7 +291,10 @@ extern "C" int openmc_rmc_resolve_set_cross(int from, int to, int g, int L_to,
 extern "C" int openmc_rmc_resolve_set_source(int64_t region, int tag, int g, int L,
   const double* c)
 {
-  rmc::resolve_library().source[rmc::ResolveLibrary::source_key(region, tag, g)].assign(c, c + L);
+  auto& lib = rmc::resolve_library();
+  const int64_t key = rmc::ResolveLibrary::source_key(region, tag, g);
+  lib.source[key].assign(c, c + L);
+  lib.source_cdf.erase(key);
   return 0;
 }
 
@@ -400,3 +476,482 @@ extern "C" int openmc_rmc_propagate_aux(int32_t in, int64_t n, double k,
 }
 
 extern "C" int openmc_rmc_residual_records_aux(double* E_in, int* nuclide);
+
+extern "C" int openmc_rmc_ock_sums(int64_t n_cand, const double* y,
+  const double* E2, const double* u2, const int32_t* nuc_c,
+  const int64_t* region_c, const int64_t* offset, const int64_t* member,
+  int64_t n_par, const double* par_r, const double* par_w,
+  const double* par_Elo, const double* par_Ehi, const int32_t* par_table,
+  const int64_t* par_region, const int32_t* par_imu, const int32_t* par_iph,
+  int32_t n_mu, int32_t n_phi, const double* dens, double d_max,
+  double E_min, double* num, double* den)
+{
+  if (int err = prepare())
+    return err;
+  const auto& field = *rmc::loaded_field;
+  const auto& fine = field.fine_edges();
+  const int64_t R = field.n_regions();
+  rmc::KernelScratch tr;
+  rmc::XsProbe probe;
+  struct LabelReset { ~LabelReset() { rmc::tc_label = nullptr; } } label_reset;
+  for (int64_t c = 0; c < n_cand; ++c) {
+    double sn = 0.0, sd = 0.0;
+    Position yc {y[3 * c], y[3 * c + 1], y[3 * c + 2]};
+    Direction uc {u2[3 * c], u2[3 * c + 1], u2[3 * c + 2]};
+    if (region_c[c] < 0 || region_c[c] >= R) {
+      num[c] = den[c] = 0.0;
+      continue;
+    }
+    int32_t mat_y = field.region_material(region_c[c]);
+    rmc::tc_label = static_cast<int64_t>(rmc::tc_labels().size()) == 3 * n_cand ? &rmc::tc_labels()[3 * c] : nullptr;
+    for (int64_t q = offset[c]; q < offset[c + 1]; ++q) {
+      int64_t j = member[q];
+      if (j < 0 || j >= n_par)
+        return OPENMC_E_INVALID_ARGUMENT;
+      rmc::SmoothParent p;
+      p.r = {par_r[3 * j], par_r[3 * j + 1], par_r[3 * j + 2]};
+      p.E_lo = par_Elo[j];
+      p.E_hi = par_Ehi[j];
+      p.table = par_table[j];
+      p.region = par_region[j];
+      p.n_regions = R;
+      p.imu = par_imu[j];
+      p.iph = par_iph[j];
+      p.n_mu = par_imu[j] < 0 ? 0 : n_mu;
+      p.n_phi = n_phi;
+      double K = rmc::one_collision_density(p, yc, E2[c], uc, nuc_c[c], mat_y,
+        d_max, E_min, dens, fine, field.box_lower_left(), field.box_upper_right(),
+        tr, probe);
+      sn += par_w[j] * K;
+      sd += std::abs(par_w[j]) * K;
+    }
+    num[c] = sn;
+    den[c] = sd;
+  }
+  return 0;
+}
+
+namespace openmc { namespace rmc { int64_t last_two_collision_evals = 0; } }
+
+extern "C" int openmc_rmc_two_collision_sums_g(int64_t n_cand, const double* y,
+  const double* E2, const double* u2, const int32_t* nuc1, const int32_t* nuc2,
+  const int64_t* region_c, const int64_t* offset, const int64_t* member,
+  int64_t n_rec, const double* rec_r, const double* rec_u, const double* rec_E,
+  const double* rec_w, double s_max, double d_max, double E_min, double* num,
+  double* den)
+{
+  if (int err = prepare())
+    return err;
+  const auto& field = *rmc::loaded_field;
+  const int64_t R = field.n_regions();
+  std::vector<int32_t> mat(n_cand, -1);
+  for (int64_t c = 0; c < n_cand; ++c)
+    if (region_c[c] >= 0 && region_c[c] < R)
+      mat[c] = field.region_material(region_c[c]);
+  for (int64_t q = 0; n_cand > 0 && q < offset[n_cand]; ++q)
+    if (member[q] < 0 || member[q] >= n_rec)
+      return OPENMC_E_INVALID_ARGUMENT;
+  int64_t n_eval = 0;
+  rmc::two_collision_group_sums(n_cand, y, E2, u2, nuc1, nuc2, mat.data(), offset,
+    member, n_rec, rec_r, rec_u, rec_E, rec_w, s_max, d_max, E_min,
+    field.box_lower_left(), field.box_upper_right(), num, den, &n_eval);
+  rmc::last_two_collision_evals = n_eval;
+  return 0;
+}
+
+extern "C" int64_t openmc_rmc_two_collision_evals() { return rmc::last_two_collision_evals; }
+namespace openmc { namespace rmc { extern int64_t tc_stats[8]; extern double tc_time[4]; extern double tc_time_b, tc_time_s; } }
+extern "C" int openmc_rmc_two_collision_set_labels(int64_t n3, const double* y)
+{
+  if (n3 <= 0)
+    openmc::rmc::tc_labels().clear();
+  else
+    openmc::rmc::tc_labels().assign(y, y + n3);
+  return 0;
+}
+extern "C" void openmc_rmc_two_collision_times(double* out, int reset)
+{
+  for (int i = 0; i < 4; ++i) {
+    out[i] = openmc::rmc::tc_time[i];
+    if (reset)
+      openmc::rmc::tc_time[i] = 0.0;
+  }
+}
+extern "C" void openmc_rmc_two_collision_stats(int64_t* out, int reset)
+{
+  for (int i = 0; i < 8; ++i) {
+    out[i] = rmc::tc_stats[i];
+    if (reset)
+      rmc::tc_stats[i] = 0;
+  }
+}
+
+extern "C" int openmc_rmc_two_collision_sums(int64_t n_cand, const double* y,
+  const double* E2, const double* u2, const int64_t* offset,
+  const int64_t* member, int64_t n_rec, const double* rec_r,
+  const double* rec_u, const double* rec_E, const double* rec_w, int nuc,
+  int32_t mat_c, double s_max, double d_max, double E_min, double* num,
+  double* den)
+{
+  if (int err = prepare())
+    return err;
+  const auto& field = *rmc::loaded_field;
+  rmc::KernelScratch tr;
+  rmc::XsProbe probe;
+  for (int64_t c = 0; c < n_cand; ++c) {
+    double sn = 0.0, sd = 0.0;
+    Position yc {y[3 * c], y[3 * c + 1], y[3 * c + 2]};
+    Direction uc {u2[3 * c], u2[3 * c + 1], u2[3 * c + 2]};
+    for (int64_t q = offset[c]; q < offset[c + 1]; ++q) {
+      int64_t j = member[q];
+      if (j < 0 || j >= n_rec)
+        return OPENMC_E_INVALID_ARGUMENT;
+      rmc::EmissionRecord r;
+      r.r = {rec_r[3 * j], rec_r[3 * j + 1], rec_r[3 * j + 2]};
+      r.u = {rec_u[3 * j], rec_u[3 * j + 1], rec_u[3 * j + 2]};
+      r.E = rec_E[j];
+      double K = rmc::two_collision_density(r, yc, E2[c], uc, nuc, mat_c,
+        s_max, d_max, E_min, field.box_lower_left(), field.box_upper_right(),
+        tr, probe);
+      sn += rec_w[j] * K;
+      sd += std::abs(rec_w[j]) * K;
+    }
+    num[c] = sn;
+    den[c] = sd;
+  }
+  return 0;
+}
+
+namespace {
+openmc::rmc::LongRayPoints& long_ray_store()
+{
+  static openmc::rmc::LongRayPoints p;
+  return p;
+}
+} // namespace
+
+// lanes as records: chunk length (0 off) and the sites' seed (0: the lanes')
+static std::array<double, 3>& long_ray_lane_opts()
+{
+  static std::array<double, 3> o {0.0, 0.0, 0.0};
+  return o;
+}
+
+extern "C" int openmc_rmc_long_ray_set_t1_only(int on)
+{
+  long_ray_lane_opts()[2] = on ? 1.0 : 0.0;
+  return 0;
+}
+
+extern "C" int openmc_rmc_long_ray_set_lanes(double chunk_len, uint64_t site_seed)
+{
+  long_ray_lane_opts()[0] = chunk_len;
+  long_ray_lane_opts()[1] = static_cast<double>(site_seed);
+  return 0;
+}
+
+extern "C" int openmc_rmc_long_ray_get_labels(int32_t* nuc, int32_t* kind, int64_t* chunk)
+{
+  auto& p = long_ray_store();
+  for (size_t i = 0; i < p.w.size(); ++i) {
+    nuc[i] = i < p.nuc.size() ? p.nuc[i] : -1;
+    kind[i] = i < p.kind.size() ? p.kind[i] : -1;
+    chunk[i] = i < p.chunk.size() ? p.chunk[i] : -1;
+  }
+  return 0;
+}
+
+extern "C" int openmc_rmc_long_ray_get_debug(double* pb, double* rf, int32_t* lane, double* ui)
+{
+  auto& p = long_ray_store();
+  for (size_t i = 0; i < p.w.size(); ++i) {
+    for (int j = 0; j < 3; ++j)
+      ui[3 * i + j] = p.ui[i][j];
+    pb[i] = p.pb[i];
+    rf[i] = p.rf[i];
+    lane[i] = p.lane[i];
+  }
+  return 0;
+}
+
+extern "C" int openmc_rmc_long_ray_get_tallies(int32_t* lane, int64_t* region, double* value,
+  double* pE)
+{
+  auto& p = long_ray_store();
+  for (size_t i = 0; i < p.tl_lane.size(); ++i) {
+    lane[i] = p.tl_lane[i];
+    region[i] = p.tl_region[i];
+    value[i] = p.tl_value[i];
+    pE[i] = p.tl_pE[i];
+  }
+  return 0;
+}
+
+static vector<double>& band_t2_phi()
+{
+  static vector<double> v;
+  return v;
+}
+
+extern "C" int openmc_rmc_band_ray_t2(int64_t n_rays, int n_sites, int n_sample, double tau_dead,
+  double dead_max, double active, double a_s, double a_f, double k, uint64_t seed, int slot,
+  const double* phi_cv, int64_t* n_out, double* stats, double* dead_out)
+{
+  if (int err = prepare())
+    return err;
+  rmc::BandT2Options o;
+  o.n_rays = n_rays; o.n_sites = n_sites; o.n_sample = n_sample; o.tau_dead = tau_dead;
+  o.dead_max = dead_max; o.active = active; o.a_s = a_s; o.a_f = a_f; o.k = k; o.seed = seed;
+  o.slot = slot; o.phi_cv = phi_cv;
+  auto& out = long_ray_store();
+  try {
+    rmc::band_ray_t2(*rmc::loaded_field, o, out, band_t2_phi(), *dead_out);
+  } catch (const std::exception& e) {
+    set_errmsg(e.what());
+    return OPENMC_E_UNASSIGNED;
+  }
+  *n_out = static_cast<int64_t>(out.w.size());
+  for (int i = 0; i < 16; ++i)
+    stats[i] = out.stats[i];
+  return 0;
+}
+
+static vector<double>& band_t2p_h() { static vector<double> v; return v; }
+
+extern "C" int openmc_rmc_band_ray_t2p(int64_t n_rays, int n_sites, double tau_dead, double dead_max,
+  double active, double a_s, double a_f, double k, uint64_t seed, int slot, const double* phi_cv, int pair,
+  int h_order, int h_tally, double h_pitch, int h_ngx, int h_ngy, int64_t h_ncell, const int64_t* h_map,
+  int h_nclass, const int* h_class, const double* h_coef, int64_t* n_out, double* stats, double* dead_out)
+{
+  if (int err = prepare())
+    return err;
+  rmc::BandT2POptions o;
+  o.n_rays = n_rays; o.n_sites = n_sites; o.n_sample = 0; o.tau_dead = tau_dead;
+  o.dead_max = dead_max; o.active = active; o.a_s = a_s; o.a_f = a_f; o.k = k; o.seed = seed;
+  o.slot = slot; o.phi_cv = phi_cv; o.pair = pair; o.h_order = h_order; o.h_tally = h_tally;
+  o.h_pitch = h_pitch; o.h_ngx = h_ngx; o.h_ngy = h_ngy; o.h_ncell = h_ncell; o.h_map = h_map;
+  o.h_coef = h_coef; o.h_nclass = h_nclass; o.h_class = h_class;
+  auto& out = long_ray_store();
+  try {
+    rmc::band_ray_t2p(*rmc::loaded_field, o, out, band_t2p_h(), *dead_out);
+  } catch (const std::exception& e) {
+    set_errmsg(e.what());
+    return OPENMC_E_UNASSIGNED;
+  }
+  *n_out = static_cast<int64_t>(out.w.size());
+  for (int i = 0; i < 16; ++i)
+    stats[i] = out.stats[i];
+  return 0;
+}
+
+extern "C" int openmc_rmc_band_ray_t2p_h(int64_t* n, double* h)
+{
+  *n = static_cast<int64_t>(band_t2p_h().size());
+  if (h)
+    std::copy(band_t2p_h().begin(), band_t2p_h().end(), h);
+  return 0;
+}
+
+extern "C" int openmc_rmc_transient_diag(int reset, int mode, int64_t n_rays, int n_dir, uint64_t seed,
+  const double* phi_cv, double* acc)
+{
+  if (int err = prepare())
+    return err;
+  if (reset)
+    rmc::transient_diag_reset();
+  if (mode > 0) {
+    rmc::BandT2Options o;
+    o.n_rays = n_rays; o.seed = seed; o.phi_cv = phi_cv;
+    try {
+      rmc::band_transient_diag(*rmc::loaded_field, o, mode, n_dir);
+    } catch (const std::exception& e) {
+      set_errmsg(e.what());
+      return OPENMC_E_UNASSIGNED;
+    }
+  }
+  const double* a = rmc::transient_diag_acc();
+  std::copy(a, a + 32, acc);
+  return 0;
+}
+
+extern "C" int openmc_rmc_band_pair_diag(int on, int64_t* n, double* out)
+{
+  if (on >= 0)
+    rmc::band_pair_diag(on != 0);
+  const auto& v = rmc::band_pair_result();
+  *n = static_cast<int64_t>(v.size());
+  if (out)
+    std::copy(v.begin(), v.end(), out);
+  return 0;
+}
+
+extern "C" int openmc_rmc_band_ray_t2_phi(int64_t* n, double* phi)
+{
+  *n = static_cast<int64_t>(band_t2_phi().size());
+  if (phi)
+    std::copy(band_t2_phi().begin(), band_t2_phi().end(), phi);
+  return 0;
+}
+
+extern "C" int openmc_rmc_lane_dump(int slot, int64_t* n_seg, int64_t* n_ch, double* seg, int64_t* ch_i,
+  double* ch_d)
+{
+  // segments: p(3) u(3) len mat sce qce pce sb qb pb ref (15); chunks:
+  // a b ray k merge (ints) and E c gk len (doubles)
+  const auto& st = rmc::lane_store(slot);
+  *n_seg = static_cast<int64_t>(st.segs.size());
+  *n_ch = static_cast<int64_t>(st.chunks.size());
+  if (!seg)
+    return 0;
+  for (size_t i = 0; i < st.segs.size(); ++i) {
+    const auto& L = st.segs[i];
+    double v[15] = {L.p.x, L.p.y, L.p.z, L.u.x, L.u.y, L.u.z, L.len, static_cast<double>(L.mat), L.sce,
+      L.qce, L.pce, L.sb, L.qb, L.pb, L.ref};
+    std::copy(v, v + 15, seg + 15 * i);
+  }
+  for (size_t i = 0; i < st.chunks.size(); ++i) {
+    const auto& h = st.chunks[i];
+    ch_i[5 * i] = h.a; ch_i[5 * i + 1] = h.b; ch_i[5 * i + 2] = h.ray; ch_i[5 * i + 3] = h.k;
+    ch_i[5 * i + 4] = h.merge;
+    ch_d[4 * i] = h.E; ch_d[4 * i + 1] = h.c; ch_d[4 * i + 2] = h.gk; ch_d[4 * i + 3] = h.len;
+  }
+  return 0;
+}
+
+extern "C" int openmc_rmc_lane_chunks(int slot, int64_t* n, double* E, double* x,
+  int64_t* region, double* len)
+{
+  const auto& st = rmc::lane_store(slot);
+  *n = static_cast<int64_t>(st.chunks.size());
+  if (!E)
+    return 0;
+  for (size_t i = 0; i < st.chunks.size(); ++i) {
+    const auto& ch = st.chunks[i];
+    E[i] = ch.E;
+    const auto& p = st.segs[ch.a].p;
+    x[3 * i] = p.x;
+    x[3 * i + 1] = p.y;
+    x[3 * i + 2] = p.z;
+    region[i] = ch.region;
+    len[i] = ch.len;
+  }
+  return 0;
+}
+
+extern "C" int openmc_rmc_lane_sums(int64_t n_cand, const double* y, const double* E2,
+  const double* u2, const int32_t* nuc1, const int32_t* nuc2, const int64_t* region_c,
+  const int64_t* offset, const int64_t* member, int slot, double d_max, double E_min,
+  double* num, double* den)
+{
+  if (int err = prepare())
+    return err;
+  const auto& field = *rmc::loaded_field;
+  std::vector<int32_t> mat(n_cand);
+  for (int64_t c = 0; c < n_cand; ++c)
+    mat[c] = (region_c[c] >= 0 && region_c[c] < field.n_regions()) ? field.region_material(region_c[c]) : -1;
+  rmc::lane_group_sums(n_cand, y, E2, u2, nuc1, nuc2, mat.data(), offset, member, slot, d_max,
+    E_min, field.box_lower_left(), field.box_upper_right(), num, den);
+  return 0;
+}
+
+// shaped control of the long-ray residual: gradient, current, centroids
+static std::array<vector<double>, 3>& long_ray_shape()
+{
+  static std::array<vector<double>, 3> s;
+  return s;
+}
+
+extern "C" int openmc_rmc_long_ray_set_shape(int64_t n3, const double* grad, const double* cur,
+  int64_t nr3, const double* centroid)
+{
+  auto& s = long_ray_shape();
+  if (n3 <= 0) {
+    for (auto& v : s)
+      v.clear();
+    return 0;
+  }
+  s[0].assign(grad, grad + n3);
+  s[1].assign(cur, cur + n3);
+  s[2].assign(centroid, centroid + nr3);
+  return 0;
+}
+
+extern "C" int openmc_rmc_band_set_centroids(int64_t n3, const double* c)
+{
+  rmc::band_moment_centroids().assign(c, c + std::max<int64_t>(n3, 0));
+  return 0;
+}
+
+extern "C" int openmc_rmc_band_moments_get(int64_t* n, double* mx, double* mj)
+{
+  auto& m = rmc::band_moments();
+  *n = static_cast<int64_t>(m.first.size());
+  if (mx) {
+    std::copy(m.first.begin(), m.first.end(), mx);
+    std::copy(m.second.begin(), m.second.end(), mj);
+  }
+  return 0;
+}
+
+extern "C" int openmc_rmc_collide_states(int64_t n, const double* x, const double* E,
+  const double* u, const int32_t* tag, double k, uint64_t seed, double* production,
+  double* E_out, double* u_out)
+{
+  if (int err = prepare())
+    return err;
+  std::vector<int> t(tag, tag + n);
+  rmc::collide_states(n, x, E, u, t.data(), k, seed, production, E_out, u_out);
+  return 0;
+}
+
+extern "C" int openmc_rmc_long_ray_residual(int64_t n_rays, int K, int n_sites, double tau_dead,
+  double dead_max, double active, double a_s, double a_f, double k, uint64_t seed, int slot,
+  const double* phi_cv, int n_e, const double* e_edges, const double* e_cdf, int merge,
+  int64_t* n_out, double* stats)
+{
+  if (int err = prepare())
+    return err;
+  rmc::LongRayOptions o;
+  o.n_rays = n_rays; o.K = K; o.n_sites = n_sites; o.tau_dead = tau_dead; o.dead_max = dead_max;
+  o.active = active; o.a_s = a_s; o.a_f = a_f; o.k = k; o.seed = seed; o.slot = slot;
+  o.phi_cv = phi_cv; o.n_e = n_e; o.e_edges = e_edges; o.e_cdf = e_cdf; o.merge = merge;
+  o.chunk_len = long_ray_lane_opts()[0];
+  o.site_seed = static_cast<uint64_t>(long_ray_lane_opts()[1]);
+  o.t1_only = long_ray_lane_opts()[2] != 0.0;
+  auto& sh = long_ray_shape();
+  if (!sh[0].empty()) {
+    o.phi_grad = sh[0].data();
+    o.phi_cur = sh[1].data();
+    o.centroid = sh[2].data();
+  }
+  auto& out = long_ray_store();
+  try {
+    rmc::long_ray_residual(*rmc::loaded_field, o, out);
+  } catch (const std::exception& e) {
+    set_errmsg(e.what());
+    return OPENMC_E_UNASSIGNED;
+  }
+  *n_out = static_cast<int64_t>(out.w.size());
+  for (int i = 0; i < 16; ++i)
+    stats[i] = out.stats[i];
+  stats[16] = out.dead_mean;
+  stats[17] = out.X;
+  stats[18] = out.L;
+  stats[19] = static_cast<double>(out.tl_lane.size());
+  return 0;
+}
+
+extern "C" int openmc_rmc_long_ray_get(double* r, double* u, double* E, double* w, double* w1,
+  double* w2, int32_t* tag, int32_t* term, int64_t* ray, int64_t* region)
+{
+  auto& p = long_ray_store();
+  for (size_t i = 0; i < p.w.size(); ++i) {
+    for (int j = 0; j < 3; ++j) {
+      r[3 * i + j] = p.r[i][j];
+      u[3 * i + j] = p.u[i][j];
+    }
+    E[i] = p.E[i]; w[i] = p.w[i]; w1[i] = p.w1[i]; w2[i] = p.w2[i];
+    tag[i] = p.tag[i]; term[i] = p.term[i]; ray[i] = p.ray[i]; region[i] = p.region[i];
+  }
+  return 0;
+}

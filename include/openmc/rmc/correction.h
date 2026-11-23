@@ -72,6 +72,101 @@ void connection(const FrozenField& field, const EmissionRecord& rec, Position x,
   int32_t mat, double sqrtkT, double dm, int l, double E_f, double d_max,
   double k, KernelScratch& tracer, XsProbe& probe, double& q, double& J);
 
+//! Density with which a realized particle rec (site r, direction u, energy
+//! E) produces the outgoing state (y, E2, u2) after two elastic collisions
+//! with nuclide nuc off a stationary target, the first on its own path within
+//! s_max, the second at y after a flight shorter than d_max, both in material
+//! mat_c and both above E_min (per unit volume, energy and solid angle).
+//! A parent particle with a known smooth law: fixed site r; energy from
+//! [E_lo, E_hi) with density table row (table, region) of a [2][R][F] table
+//! on the fine grid (table < 0: uniform); direction uniform in bin (imu, iph)
+//! of n_mu x n_phi bins of (z cosine, azimuth), or isotropic (n_mu <= 0)
+struct SmoothParent {
+  Position r;
+  double E_lo, E_hi;
+  int table;
+  int64_t region, n_regions;
+  int n_mu, n_phi, imu, iph;
+};
+
+//! Density of (y, E2, u2) from one flight (shorter than d_max) and one
+//! stationary elastic collision with nuclide nuc at y (material mat_y)
+double one_collision_density(const SmoothParent& par, Position y, double E2,
+  Direction u2, int nuc, int32_t mat_y, double d_max, double E_min,
+  const double* dens, const vector<double>& fine, Position lo, Position hi,
+  KernelScratch& tr, XsProbe& probe);
+
+//! two_collision_density for any nuclides (first collision nuc1 on the
+//! record's path in any material holding it, second nuc2 at y in mat_y)
+//! Grouped two-collision sums (num = sum_j w_j K_j, den = sum_j |w_j| K_j)
+//! over member[offset[c]:offset[c+1]] for every candidate, with each
+//! record's path traced once; n_eval returns the number of feasible pairs.
+//! Lanes of the long-ray residual, kept as exact-cancellation records for
+//! the children of its points. A lane is one ray at one incident energy E;
+//! along its scored part the signed density of elastic emissions (per unit
+//! length, per steradian of the emission direction) is
+//!   c Sigma_el,n1(E) (psi_CE(s) - ref(s)) p(mu1)/2pi,
+//! and the absolute density the points are actually drawn with is the same
+//! with |psi_CE - psi_b| + |psi_b - ref| (separate draws) or |psi_CE - ref|
+//! (shared draw), c = C0 / p_E(E). Chunks of consecutive segments are the
+//! records.
+struct LaneSeg {
+  Position p;      //!< start of the scored part of the segment
+  Direction u;
+  double len;
+  int32_t mat;
+  double sce, qce, pce;  //!< CE: Sigma_t, q/Sigma_t, psi at p
+  double sb, qb, pb;     //!< band: Sigma_k, q_k/Sigma_k, psi_k at p (no g_k)
+  double ref;            //!< control at the segment (with g_k / 4pi)
+};
+struct LaneChunk {
+  int64_t a, b;    //!< segments [a, b) of LaneStore::segs
+  double E, c, gk, len;
+  int merge;
+  int64_t region;  //!< region of its first segment
+  int64_t ray {-1};  //!< ray of the long-ray call
+  int k {-1};        //!< energy index on the ray
+};
+struct LaneStore {
+  vector<LaneSeg> segs;
+  vector<LaneChunk> chunks;
+  void clear()
+  {
+    segs.clear();
+    chunks.clear();
+  }
+};
+//! Per-candidate image labels of the exact kernels (unfolded end point of
+//! the candidate's own last flight; set for one grouped-sums call)
+extern thread_local const double* tc_label;
+vector<double>& tc_labels();
+
+//! slot 0: the latest long-ray call's lanes; slot 1: the call before
+LaneStore& lane_store(int slot);
+
+//! Grouped sums for the elastic children of lane points: num = sum_j f_j,
+//! den = sum_j a_j over the chunks member[offset[c]:offset[c+1]] of store
+//! slot (signed and absolute densities of each candidate, as for
+//! two_collision_group_sums).
+void lane_group_sums(int64_t n_cand, const double* y, const double* E2,
+  const double* u2, const int32_t* nuc1, const int32_t* nuc2, const int32_t* mat_c,
+  const int64_t* offset, const int64_t* member, int slot, double d_max, double E_min,
+  Position lo, Position hi, double* num, double* den);
+
+void two_collision_group_sums(int64_t n_cand, const double* y, const double* E2,
+  const double* u2, const int32_t* nuc1, const int32_t* nuc2, const int32_t* mat_c,
+  const int64_t* offset, const int64_t* member, int64_t n_rec, const double* rec_r,
+  const double* rec_u, const double* rec_E, const double* rec_w, double s_max,
+  double d_max, double E_min, Position lo, Position hi, double* num, double* den,
+  int64_t* n_eval);
+
+double two_collision_general(const EmissionRecord& rec, Position y, double E2,
+  Direction u2, int nuc1, int nuc2, int32_t mat_y, double s_max, double d_max,
+  double E_min, Position lo, Position hi, KernelScratch& tr, XsProbe& probe);
+double two_collision_density(const EmissionRecord& rec, Position y, double E2,
+  Direction u2, int nuc, int32_t mat_c, double s_max, double d_max,
+  double E_min, Position lo, Position hi, KernelScratch& tr, XsProbe& probe);
+
 //! Candidate weight W = sum_j J_j / sum_j m_j q_j over the group's records.
 //! Returns false (and leaves W) if the denominator is not positive.
 bool grouped_fission_weight(const FrozenField& field,

@@ -50,6 +50,20 @@ class FixedAmplitudes:
         return self.b
 
 
+class KRatioAmplitudes:
+    """b = (1, k_field / k_n): Scheme C with the fission tag's mass matched.
+    The field's fission emission has mass 1/k_field per unit production and
+    the CE source's has 1/k_n, so b_f = k_field / k_n removes the systematic
+    net fission weight of the bank. Fixed before the generation's samples
+    (k_n is the previous generation's estimate)."""
+
+    def __init__(self, k_field):
+        self.k_field = float(k_field)
+
+    def __call__(self, state, backend):
+        return (1.0, self.k_field / state.k)
+
+
 class FollowAmplitudes:
     """b = a: the field emits what its normalized flux produces, so its
     residual a K phi^MG - a Q^MG carries no part proportional to a - b. With
@@ -109,6 +123,10 @@ class Config:
     # backend.field_loss and backend.bank_balance.
     k_update: str = 'production'
     balance_window: int = 0
+    # Generation at which the balance sums restart (negative: never). Set it
+    # to a generation after the start-up transient, so that the cumulative
+    # sums do not carry it for the rest of the run.
+    balance_reset: int = -1
     # Count the bank's fission production with the flights' collision
     # estimator (backend.bank_balance) instead of the fission children's
     # weights
@@ -180,6 +198,8 @@ def generation(state, backend, cfg):
     balance, loss = state.balance, None
     if cfg.k_update == 'balance':
         loss = backend.field_loss(state.a, seed_of(cfg.seed, n, 'field_loss')) + bank_bal[1]
+        if n == cfg.balance_reset:
+            balance = []
         balance = (balance + [(f, loss)])[-cfg.balance_window:]
         k_next = sum(x[0] for x in balance) / sum(x[1] for x in balance)
         if not k_next > 0.0:

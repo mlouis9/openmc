@@ -1,0 +1,281 @@
+"""Long-ray residual of a frozen band field, unbiased, with every projection
+booked: the four-term split
+
+    B (a Q^F) - b Q^F = K (psi_CE - psi_b)                 T1  (rays)
+                      + K (psi_b - phi / 4 pi)             T2  (rays)
+                      + (K - K_low) phi / 4 pi             T3  (data term, sub-bins)
+                      + K_low phi / 4 pi - b Q^F           T4  (bracket, fine bins)
+
+with phi any band flux per region (a control variate): here the running
+average of the field's own band flux (the build's averaged flux counted as
+n_prior sweeps, then band sweeps of the frozen field, band_rays per
+generation), scaled by the source's mean amplitude. T1 and T2 come from
+rmc.long_ray_residual (forward.cpp); T3 from the tabulated data term
+(data_term.py); T4 from the band tables (BandTables.collide). Every term is
+an exact expectation of its own; their sum is the field's residual for any
+phi, so the sweeps' statistical error never enters as a bias.
+"""
+import pickle
+import time
+
+import h5py
+import numpy as np
+
+import band_field as bfm
+import data_term as dtm
+
+
+class LongRayResidual:
+    def __init__(self, rmc, rep, band_files, base_files, ctx, b, m, n_rays=500, K=4, n_sites=8,
+                 tau_dead=30.0, active=200.0, band_rays=0, n_prior=25, merge=1,
+                 data_term='4_2_8', particles_per_weight=None, chunk_len=0.0, lane_group=32,
+                 refresh_every=1, lane_control=False, t2_band=None):
+        self.rmc, self.rep, self.ctx = rmc, rep, ctx
+        d = bfm.band_work(base_files, b, m)
+        self.tables = bfm.load_tables(rmc, base_files, ctx, b, m, cache=d / 'tables.pkl', verbose=False)
+        self.off = bfm.offsets(self.tables)
+        self.region_mat = ctx['region_mat']
+        with h5py.File(band_files['volumes']) as f:
+            self.V = f['V_A'][()]
+        with h5py.File(band_files['field']) as f:
+            self.k_field = float(f.attrs['k_mg'])
+        self.Phi_F = np.load(d / 'Phi.npy')
+        self.F = bfm.field_cells(rmc, self.tables, self.V)      # the field's own s, f by fine bin
+        with open(d / f'data_term_{data_term}.pkl', 'rb') as fh:
+            D = pickle.load(fh)
+        self.dk, self.n_sub = D['dk'], D['res']['n_sub']
+        self.sub = D['sub']
+        self.fine = self.tables.fine
+        self.nF = self.fine.size - 1
+        self.n_rays, self.K, self.n_sites = n_rays, K, n_sites
+        self.tau_dead, self.active, self.merge = tau_dead, active, merge
+        self.band_rays, self.n_prior = band_rays, n_prior
+        self.S, self.n = np.zeros_like(self.Phi_F), 0
+        self.ppw = particles_per_weight
+        # lanes as exact-cancellation records (rmc.lane_sums) and their groups
+        self.chunk_len, self.lane_group = chunk_len, lane_group
+        self.lane_groups = None
+        # the running control is refreshed (and T3, T4 recomputed) every
+        # refresh_every sweeps: phi stays fixed between refreshes
+        self.refresh_every = refresh_every
+        self._phi_n = 0
+        # the running control from the residual rays' own band lanes (no
+        # separate sweeps): each generation's lane tallies are added after
+        # its residual is drawn, so the control of a generation never
+        # depends on its own rays (exact)
+        self.lane_control = lane_control
+        lo, hi = np.min(rep.lo, axis=0), np.max(rep.hi, axis=0)
+        self.vbox = float(np.prod(hi - lo))
+        self.XL = None
+        # T2 on band rays (n_rays, n_sites, n_sample): the long rays sample T1
+        # only; the band rays' own band-flux tally is the running control
+        self.t2_band = t2_band
+        self._proposal(band_files['lifts'], band_files['field'])
+        self.cost = dict(sweeps=0.0, rays=0.0, data=0.0, bracket=0.0, place=0.0)
+        self.info = {}
+
+    def _proposal(self, lifts, field):
+        """Incident-energy proposal over the fine bins: half the field's
+        emission (all regions, both tags), half uniform in lethargy within
+        each group in proportion to the group's emission."""
+        with h5py.File(lifts) as lf:
+            fine = lf['fine_edges'][()]
+            rows = lf['region_rows'][()]
+            hs = lf['h_s'][()].reshape(-1, fine.size - 1)
+            hf = lf['h_f'][()].reshape(-1, fine.size - 1)
+        with h5py.File(field) as ff:
+            Qs = ff['regions']['Q_s'][()].reshape(len(self.V), -1)
+            Qf = ff['regions']['Q_f'][()].reshape(len(self.V), -1)
+        edges = np.array(self.rmc.field_groups())
+        gof = bfm.group_of_fine(fine, edges)
+        dE = np.diff(fine)
+        m_s = (self.V[:, None] * Qs[:, gof] * hs[rows] * dE).sum(0)
+        m_f = (self.V[:, None] * Qf[:, gof] * hf[rows] * dE).sum(0)
+        mm = m_s + m_f
+        G = len(edges) - 1
+        gm = np.bincount(gof, weights=mm, minlength=G)
+        du = np.diff(np.log(fine))
+        ul = gm[gof] * du / np.bincount(gof, weights=du, minlength=G)[gof]
+        p = 0.5 * mm / mm.sum() + 0.5 * ul / ul.sum()
+        self.e_edges, self.e_cdf = fine, np.cumsum(p)
+        self.M_s, self.M_f = float(m_s.sum()), float(m_f.sum())
+
+    # -- the control flux ---------------------------------------------------
+    def _sweep(self, seed):
+        t0 = time.time()
+        if self.band_rays > 0:
+            Phi, _ = self.rmc.band_sweep(self.band_rays, dead=40.0, active=200.0, seed=seed, tags=3)
+            self.S += Phi
+            self.n += 1
+        self.cost['sweeps'] += time.time() - t0
+
+    def phi_bar(self):
+        return (self.n_prior * self.Phi_F + self.S) / (self.n_prior + self.n)
+
+    def phi_ctl(self):
+        """The control used this generation: the running average as of the
+        last refresh (fixed before the generation's samples)."""
+        if self.n == 0 or self.n - self._phi_n >= self.refresh_every or not hasattr(self, '_phi_c'):
+            self._phi_c = self.phi_bar()
+            self._phi_n = self.n
+        return self._phi_c
+
+    # -- particles of known signed cell amplitudes ---------------------------
+    def _place(self, c, n, edges, tag, rng):
+        """About n particles for amplitudes c [R, n_bins]: cells by |c| with
+        stochastic rounding, uniform in the region and in the energy bin
+        (edges), isotropic, weight c / E[n_cell]."""
+        rep = self.rep
+        a = np.abs(c).ravel()
+        W = a.sum()
+        if not W > 0.0 or n <= 0:
+            return None
+        expect = n * a / W
+        nb = np.floor(expect + rng.random(a.size)).astype(np.int64)
+        live = np.flatnonzero(nb > 0)
+        cell = np.repeat(live, nb[live])
+        w = np.repeat(c.ravel()[live] / expect[live], nb[live])
+        nbin = c.shape[1]
+        reg, j = cell // nbin, cell % nbin
+        mm = len(cell)
+        r = np.empty((mm, 3))
+        todo = np.arange(mm)
+        while todo.size:
+            lo, hi = rep.lo[reg[todo]], rep.hi[reg[todo]]
+            cand = lo + (hi - lo) * rng.random((todo.size, 3))
+            ok = self.rmc.field_locate(cand) == reg[todo]
+            r[todo[ok]] = cand[ok]
+            todo = todo[~ok]
+        E = edges[j] + rng.random(mm) * (edges[j + 1] - edges[j])
+        mu = 2 * rng.random(mm) - 1
+        ph = 2 * np.pi * rng.random(mm)
+        st = np.sqrt(np.maximum(0.0, 1 - mu ** 2))
+        u = np.column_stack([st * np.cos(ph), st * np.sin(ph), mu])
+        # placed with a known law: uniform in the region (its site is the
+        # record), flat in [pElo, pEhi), isotropic
+        return dict(r=r, u=u, E=E, w=w, tag=np.full(mm, tag, dtype=np.int32),
+                    lc=np.full(mm, -1, np.int64), ln=np.full(mm, -1, np.int32),
+                    pk=np.ones(mm, np.int8), pElo=edges[j].copy(), pEhi=edges[j + 1].copy())
+
+    # -- one generation -------------------------------------------------------
+    def generation(self, a, b, k, seed):
+        """The residual's particles of this generation: dict s, f of banks
+        (r, u, E, w, tag) and per-term diagnostics in self.info."""
+        rmc = self.rmc
+        rng = np.random.default_rng(seed + 5)
+        self._sweep(seed + 1)
+        abar = (a[0] * self.M_s + a[1] * self.M_f) / (self.M_s + self.M_f)
+        phi_c = self.phi_ctl()
+        # the control's amplitude: any lam is exact (T2, T3 and T4 all use it);
+        # lam = b moves the field-shaped mismatch (abar - b) F out of T4
+        if getattr(self, 'control_amp', 'abar') == 'b':
+            lam = (b[0] * self.M_s + b[1] * self.M_f) / (self.M_s + self.M_f)
+        else:
+            lam = abar
+        phi = lam * phi_c                                    # region-integrated
+        info = dict(abar=abar, lam=lam, n_sweeps=self.n)
+        # T1, T2
+        t0 = time.time()
+        rmc.long_ray_set_lanes(self.chunk_len, 0)
+        rmc.long_ray_set_t1_only(self.t2_band is not None)
+        pts, st = rmc.long_ray_residual(self.n_rays, self.K, self.n_sites, self.e_edges, self.e_cdf,
+                                        phi_cv=phi / self.V[:, None], a=a, k=k, tau_dead=self.tau_dead,
+                                        active=self.active, seed=seed, merge=self.merge)
+        self.cost['rays'] += time.time() - t0
+        info['rays'] = st
+        p2 = None
+        if self.t2_band is not None:
+            t1 = time.time()
+            nr, ns, nsm = self.t2_band
+            p2, Phi2, inf2 = rmc.band_ray_t2(nr, ns, phi / self.V[:, None], a=a, k=k, n_sample=nsm,
+                                             seed=seed + 101)
+            info['t2_band'] = inf2
+            if self.lane_control:
+                self.S += Phi2 / abar       # lagged: used from the next generation
+                self.n += 1
+            self.cost['sweeps'] += time.time() - t1
+        # the lanes' own estimates of the field's CE production and net loss
+        # at these amplitudes (for running constants)
+        self.XL = (st['X'], st['L'], tuple(a))
+        if self.lane_control:
+            t1 = time.time()
+            tl = pts['tallies']
+            C0 = 4.0 * np.pi * self.vbox / (self.active * self.n_rays * self.K)
+            Phi = np.zeros_like(self.Phi_F)
+            np.add.at(Phi, (tl['region'], tl['lane']), C0 * tl['value'] / tl['pE'])
+            # the lanes carry a . Q^F; the control is per unit amplitude
+            self.S += Phi / abar
+            self.n += 1
+            self.cost['sweeps'] += time.time() - t1
+        if self.chunk_len > 0:
+            ch = rmc.lane_chunks(0)
+            nC = len(ch['E'])
+            rg = np.random.default_rng(seed + 9)
+            order = np.lexsort((rg.random(nC), np.maximum(ch['region'], 0), np.floor(np.log10(ch['E']) * 10)))
+            G = self.lane_group
+            n_g = (nC + G - 1) // G
+            gid = np.empty(nC, np.int64)
+            gid[order] = np.arange(nC) // G
+            self.lane_groups = dict(gid=gid, members=order.astype(np.int64),
+                                    offset=np.minimum(np.arange(n_g + 1) * G, nC).astype(np.int64))
+            info['chunks'] = int(nC)
+        info['n_points'] = int(len(pts['w']))
+        # T3
+        # T3 and K_low phi are linear in phi = abar phi_bar: recomputed only
+        # when phi_bar changes (a sweep), then scaled
+        t0 = time.time()
+        if getattr(self, '_cache_n', None) != self._phi_n:
+            pb = phi_c
+            em = dtm.emission(self.dk, pb, self.off, self.region_mat, self.n_sub, self.nF)
+            c = self.tables.collide(pb, self.off, self.region_mat, which=('el', 'ne', 'fp'))
+            self._cache = dict(T3s=em['el'], T3f=em['fp'], Ks=c['el'] + c['ne'], Kf=c['fp'])
+            self._cache_n = self._phi_n
+        C = self._cache
+        T3 = dict(s=lam * C['T3s'], f=lam * C['T3f'] / k)
+        T4 = dict(s=lam * C['Ks'] - b[0] * self.F['s'], f=lam * C['Kf'] / k - b[1] * self.F['f'])
+        terms = {t: (('T3', T3[t], self.sub), ('T4', T4[t], self.fine)) for t in 'sf'}
+        if getattr(self, 'combine_t34', False):
+            # both flat in their cells: T4 spread flat into the sub-bins and
+            # netted with T3 cell by cell before placement (exact)
+            for t in 'sf':
+                info[f'{t}_T3_abs'] = float(np.abs(T3[t]).sum())
+                info[f'{t}_T4_abs'] = float(np.abs(T4[t]).sum())
+            terms = {t: (('T34', T3[t] + np.repeat(T4[t] / self.n_sub, self.n_sub, axis=1), self.sub),)
+                     for t in 'sf'}
+        self.cost['data'] += time.time() - t0
+        # particles: the same weight per particle as the rays' points
+        t0 = time.time()
+        out = {}
+        for ti, t in enumerate('sf'):
+            sel = pts['tag'] == ti
+            Wr = float(np.abs(pts['w'][sel]).sum())
+            w0 = Wr / max(int(sel.sum()), 1) if self.ppw is None else 1.0 / self.ppw
+            ns_ = int(sel.sum())
+            lane_ok = (pts['kind'][sel] == 0) & (pts['chunk'][sel] >= 0) & (ti == 0)
+            parts = [dict(r=pts['r'][sel], u=pts['u'][sel], E=pts['E'][sel], w=pts['w'][sel],
+                          tag=np.full(ns_, ti, dtype=np.int32),
+                          lc=np.where(lane_ok, pts['chunk'][sel], -1).astype(np.int64),
+                          ln=np.where(lane_ok, pts['nuc'][sel], -1).astype(np.int32),
+                          pk=np.zeros(ns_, np.int8), pElo=np.zeros(ns_), pEhi=np.zeros(ns_))]
+            if p2 is not None:
+                s2 = p2['tag'] == ti
+                n2 = int(s2.sum())
+                parts.append(dict(r=p2['r'][s2], u=p2['u'][s2], E=p2['E'][s2], w=p2['w'][s2],
+                                  tag=np.full(n2, ti, dtype=np.int32), lc=np.full(n2, -1, np.int64),
+                                  ln=np.full(n2, -1, np.int32), pk=np.zeros(n2, np.int8),
+                                  pElo=np.zeros(n2), pEhi=np.zeros(n2)))
+                info[f'{t}_t2band_abs'] = float(np.abs(p2['w'][s2]).sum())
+            for name, arr, edges in terms[t]:
+                Wt = float(np.abs(arr).sum())
+                info[f'{t}_{name}_abs'], info[f'{t}_{name}_net'] = Wt, float(arr.sum())
+                nn = int(round(Wt / w0)) if w0 > 0 else 0
+                p = self._place(arr, max(nn, 1), edges, ti, rng)
+                if p is not None:
+                    parts.append(p)
+                    info[f'{t}_{name}_n'] = int(len(p['w']))
+            out[t] = {key: np.concatenate([pp[key] for pp in parts]) for key in parts[0]}
+            info[f'{t}_rays_abs'] = Wr
+        self.cost['place'] += time.time() - t0
+        info['cost'] = dict(self.cost)
+        self.info = info
+        return out
