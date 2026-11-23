@@ -869,6 +869,10 @@ class Stage8Backend(driver.OpenMCBackend):
         """a_s X_s + a_f X_f: the CE nu-fission production of the field's
         first-flight flux per source tag."""
         rmc = self.rmc
+        lr = getattr(self, 'lr', None)
+        if lr is not None and getattr(lr, 'mg', None) is not None and lr.XLt['n'] > 0:
+            X = lr.XLt['X'] / lr.XLt['n']            # running per-tag means
+            return float(a[0] * X[0] + a[1] * X[1])
         if getattr(self, 'lr_running_constants', False) and self.lr.XL is not None:
             return float(self.lr.XL[0])
         # X_s and X_f are constants of the frozen field, so every
@@ -899,6 +903,10 @@ class Stage8Backend(driver.OpenMCBackend):
             self._t_loss = time.perf_counter() - t_l
 
     def _field_loss(self, a, seed):
+        lr = getattr(self, 'lr', None)
+        if lr is not None and getattr(lr, 'mg', None) is not None and lr.XLt['n'] > 0:
+            L = lr.XLt['L'] / lr.XLt['n']
+            return float(a[0] * L[0] + a[1] * L[1])
         if getattr(self, 'lr_running_constants', False) and getattr(self, 'lr', None) is not None \
                 and self.lr.XL is not None:
             return float(self.lr.XL[1])
@@ -1022,6 +1030,12 @@ def main():
                     help='group size of the exact cancellation of the elastic points at injection')
     ap.add_argument('--pck-dmax', type=float, default=3.0)
     ap.add_argument('--lr-rays', type=int, default=500, help='long rays per generation (band_lr)')
+    ap.add_argument('--mg-field', action='store_true',
+                    help='band_lr: keep the multigroup field (band-resolved lifts) instead of the '
+                         'band field; multigroup lanes on the long rays give a lagged running '
+                         'control and running per-tag field constants X, L')
+    ap.add_argument('--mg-prior-rays', type=int, default=500,
+                    help='--mg-field: rays of the prior multigroup sweep (independent of the run)')
     ap.add_argument('--lr-K', type=int, default=4, help='incident energies per long ray')
     ap.add_argument('--lr-sites', type=int, default=8, help='collision sites per energy')
     ap.add_argument('--lr-tau', type=float, default=30.0, help='optical depth of the dead zone')
@@ -1208,7 +1222,8 @@ def main():
     if is_band or args.on_band_field:
         import band_field as bfm
         bshape = tuple(map(int, args.band_field.split('x')))
-        files = bfm.band_files(files, *bshape)
+        if not args.mg_field:
+            files = bfm.band_files(files, *bshape)
         with h5py.File(files['field']) as f:
             k_mg = float(f.attrs['k_mg'])
         band = bshape if is_band else None
@@ -1273,7 +1288,9 @@ def main():
                     data_term=args.lr_data_term, chunk_len=args.lane_chunk,
                     lane_group=args.lane_group, refresh_every=args.lr_refresh,
                     lane_control=args.lr_lane_control,
-                    t2_band=tuple(args.lr_t2_band) if args.lr_t2_band else None)
+                    t2_band=tuple(args.lr_t2_band) if args.lr_t2_band else None,
+                    mg=(dict(mgxs=files['mgxs'], prior_rays=args.mg_prior_rays)
+                        if args.mg_field else None))
                 backend.lr_running_constants = args.lr_running_constants
                 backend.lr.control_amp = args.lr_control_amp
                 backend.lr.combine_t34 = args.lr_combine_t34

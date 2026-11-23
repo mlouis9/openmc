@@ -228,6 +228,14 @@ struct LongRayOptions {
   uint64_t site_seed {0};
   //! T1 only (T2 sampled elsewhere, e.g. band_ray_t2)
   bool t1_only {false};
+  //! Multigroup lanes on the same rays (optional): total cross sections
+  //! [mg_n_mat x mg_G] by material index and group. Each ray then also sweeps
+  //! the frozen field's group emission of each tag at unit amplitude with these
+  //! cross sections (flat source, isotropic) and tallies, over its scored
+  //! part, int psi_g ds per (tag, region, group) and the realized track length
+  //! per region. The field is not updated.
+  const double* mg_st {nullptr};
+  int mg_n_mat {0}, mg_G {0};
 };
 struct LongRayPoints {
   vector<Position> r;
@@ -249,6 +257,16 @@ struct LongRayPoints {
   vector<int64_t> tl_region;
   vector<double> tl_value, tl_pE;
   vector<int64_t> ray, region;
+  //! per source tag at unit amplitude: CE production and net loss of the
+  //! field's uncollided flux on the scored parts (X = a_s Xt[0] + a_f Xt[1])
+  double Xt[2] {}, Lt[2] {};
+  //! T1 diagnostics per tag: sum |w1 - w1_lin| with w1_lin the first-order
+  //! (tangent-linear) part of psi_CE - psi_b in the within-band deviations
+  //! of Sigma_t and of the source along the lane, and sum |w1_lin|
+  double t1lin[4] {};
+  //! multigroup lanes: [2 x R x G] int psi_g ds (unit amplitude per tag) and
+  //! [R] realized scored track length
+  vector<double> mg_I, mg_len;
   double stats[16] {};     //!< [tag][term]: sum w, sum |w| (tags s, f; terms 1, 2)
   double dead_mean {0.0};
   void clear()
@@ -256,12 +274,47 @@ struct LongRayPoints {
     r.clear(); u.clear(); E.clear(); w.clear(); w1.clear(); w2.clear();
     tag.clear(); term.clear(); ray.clear(); region.clear();
     nuc.clear(); kind.clear(); chunk.clear(); pb.clear(); rf.clear(); lane.clear(); ui.clear();
-    X = L = 0.0; tl_lane.clear(); tl_region.clear(); tl_value.clear(); tl_pE.clear();
+    X = L = 0.0; Xt[0] = Xt[1] = Lt[0] = Lt[1] = 0.0; t1lin[0] = t1lin[1] = t1lin[2] = t1lin[3] = 0.0; mg_I.clear(); mg_len.clear(); tl_lane.clear(); tl_region.clear(); tl_value.clear(); tl_pE.clear();
     std::fill(std::begin(stats), std::end(stats), 0.0);
     dead_mean = 0.0;
   }
 };
 void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRayPoints& out);
+
+//! Common-outgoing-state diagnostic of the elastic (tag s) residual terms.
+//! Outgoing states z = (x, E', Omega') are drawn with x uniform in the box,
+//! E' from the proposal (e_edges, e_cdf) and Omega' isotropic. At each z and
+//! for each M in Ms, M incident directions (stratified Fibonacci with a random
+//! rotation, or iid) are traced backward from x on the unfolded line; for
+//! every nuclide of the material at x the elastic image energy E* of
+//! (E', Omega_m . Omega') fixes the CE lane and its band lane, both integrated
+//! to the dead length (optical depth >= tau_dead). With q = 1/4pi and the
+//! stationary-target kernel kappa = N sigma_el(E*) p(mu0)/2pi,
+//!   T1(z) = (4pi/M) sum_m sum_A kappa (psi_CE - g_k psi_b)
+//!   T2(z) = (4pi/M) sum_m sum_A kappa g_k (psi_b - phi_cv/4pi)
+//! and, for each depth d, the remainder and add-back of the truncated control
+//! psi~_d (exact band transport over the first d cm of the line, closed by
+//! the control flux of the region where it stops):
+//!   R_d(z) = (4pi/M) sum kappa g_k (psi_b - psi~_d),
+//!   A_d(z) = (4pi/M) sum kappa g_k (psi~_d - phi_cv/4pi).
+//! acc receives, per M (index i, stride 4 + 2 n_depth): mean over z of
+//! |T1|/p, |T2|/p, |T1 + T2|/p, (T1 + T2)/p, then |R_d|/p and |A_d|/p.
+//! With M = 1 the means equal the forward long rays' sum |w| of the terms.
+struct BackQuadOptions {
+  int64_t n_z {0};
+  vector<int> Ms;
+  vector<double> depths;
+  double tau_dead {30.0}, dead_max {500.0};
+  double a_s {1.0}, a_f {1.0};
+  const double* phi_cv {nullptr}; //!< [R x NL] band flux per unit volume
+  const double* e_edges {nullptr};
+  const double* e_cdf {nullptr};
+  int n_e {0};
+  uint64_t seed {1};
+  int slot {1};
+  bool iid {false};
+};
+void backward_quadrature_diag(const FrozenField& field, const BackQuadOptions& o, vector<double>& acc);
 
 //! T2 = K(psi_b - phi/4pi) on long rays that carry every band (or n_sample
 //! bands per group, Horvitz-Thompson weighted), and the band-flux tally of

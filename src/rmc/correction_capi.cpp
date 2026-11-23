@@ -643,6 +643,31 @@ extern "C" int openmc_rmc_long_ray_set_t1_only(int on)
   return 0;
 }
 
+// multigroup lanes on the long rays: total cross sections [n_mat x G]
+static std::vector<double>& long_ray_mg_st()
+{
+  static std::vector<double> v;
+  return v;
+}
+static std::array<int, 2>& long_ray_mg_dims()
+{
+  static std::array<int, 2> d {0, 0};
+  return d;
+}
+
+extern "C" int openmc_rmc_long_ray_set_mg(int n_mat, int G, const double* st)
+{
+  auto& v = long_ray_mg_st();
+  if (n_mat <= 0 || G <= 0 || !st) {
+    v.clear();
+    long_ray_mg_dims() = {0, 0};
+    return 0;
+  }
+  v.assign(st, st + static_cast<size_t>(n_mat) * G);
+  long_ray_mg_dims() = {n_mat, G};
+  return 0;
+}
+
 extern "C" int openmc_rmc_long_ray_set_lanes(double chunk_len, uint64_t site_seed)
 {
   long_ray_lane_opts()[0] = chunk_len;
@@ -918,6 +943,11 @@ extern "C" int openmc_rmc_long_ray_residual(int64_t n_rays, int K, int n_sites, 
   o.chunk_len = long_ray_lane_opts()[0];
   o.site_seed = static_cast<uint64_t>(long_ray_lane_opts()[1]);
   o.t1_only = long_ray_lane_opts()[2] != 0.0;
+  if (!long_ray_mg_st().empty()) {
+    o.mg_st = long_ray_mg_st().data();
+    o.mg_n_mat = long_ray_mg_dims()[0];
+    o.mg_G = long_ray_mg_dims()[1];
+  }
   auto& sh = long_ray_shape();
   if (!sh[0].empty()) {
     o.phi_grad = sh[0].data();
@@ -941,6 +971,24 @@ extern "C" int openmc_rmc_long_ray_residual(int64_t n_rays, int K, int n_sites, 
   return 0;
 }
 
+//! The last long_ray_residual's per-tag CE constants (xl: X_s, X_f, L_s, L_f
+//! at unit amplitude) and, with multigroup lanes, I [2 x R x G] and len [R]
+//! (pass nullptr to skip). Returns the sizes in dims (R*G*2, R).
+extern "C" int openmc_rmc_long_ray_get_mg(double* xl, double* I, double* len, int64_t* dims)
+{
+  auto& p = long_ray_store();
+  xl[0] = p.Xt[0]; xl[1] = p.Xt[1]; xl[2] = p.Lt[0]; xl[3] = p.Lt[1];
+  for (int i = 0; i < 4; ++i)
+    xl[4 + i] = p.t1lin[i];
+  dims[0] = static_cast<int64_t>(p.mg_I.size());
+  dims[1] = static_cast<int64_t>(p.mg_len.size());
+  if (I)
+    std::copy(p.mg_I.begin(), p.mg_I.end(), I);
+  if (len)
+    std::copy(p.mg_len.begin(), p.mg_len.end(), len);
+  return 0;
+}
+
 extern "C" int openmc_rmc_long_ray_get(double* r, double* u, double* E, double* w, double* w1,
   double* w2, int32_t* tag, int32_t* term, int64_t* ray, int64_t* region)
 {
@@ -953,5 +1001,31 @@ extern "C" int openmc_rmc_long_ray_get(double* r, double* u, double* E, double* 
     E[i] = p.E[i]; w[i] = p.w[i]; w1[i] = p.w1[i]; w2[i] = p.w2[i];
     tag[i] = p.tag[i]; term[i] = p.term[i]; ray[i] = p.ray[i]; region[i] = p.region[i];
   }
+  return 0;
+}
+
+
+extern "C" int openmc_rmc_backward_quadrature_diag(int64_t n_z, int nM, const int* Ms, int nD,
+  const double* depths, double tau_dead, double dead_max, double a_s, double a_f,
+  const double* phi_cv, int n_e, const double* e_edges, const double* e_cdf, uint64_t seed,
+  int slot, int iid, double* acc)
+{
+  if (int err = prepare())
+    return err;
+  rmc::BackQuadOptions o;
+  o.n_z = n_z;
+  o.Ms.assign(Ms, Ms + nM);
+  o.depths.assign(depths, depths + nD);
+  o.tau_dead = tau_dead; o.dead_max = dead_max; o.a_s = a_s; o.a_f = a_f;
+  o.phi_cv = phi_cv; o.n_e = n_e; o.e_edges = e_edges; o.e_cdf = e_cdf;
+  o.seed = seed; o.slot = slot; o.iid = iid != 0;
+  std::vector<double> out;
+  try {
+    rmc::backward_quadrature_diag(*rmc::loaded_field, o, out);
+  } catch (const std::exception& e) {
+    set_errmsg(e.what());
+    return OPENMC_E_UNASSIGNED;
+  }
+  std::copy(out.begin(), out.end(), acc);
   return 0;
 }

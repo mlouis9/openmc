@@ -29,8 +29,14 @@ class LongRayResidual:
     def __init__(self, rmc, rep, band_files, base_files, ctx, b, m, n_rays=500, K=4, n_sites=8,
                  tau_dead=30.0, active=200.0, band_rays=0, n_prior=25, merge=1,
                  data_term='4_2_8', particles_per_weight=None, chunk_len=0.0, lane_group=32,
-                 refresh_every=1, lane_control=False, t2_band=None):
+                 refresh_every=1, lane_control=False, t2_band=None, mg=None):
         self.rmc, self.rep, self.ctx = rmc, rep, ctx
+        # multigroup-field mode (mg = dict(mgxs=..., prior_rays=...)): the field
+        # is the multigroup field with band-resolved lifts, the control is the
+        # running multigroup flux of the residual's own rays split into bands
+        # by the flux lift, and the field constants X, L are running means of
+        # the rays' per-tag CE tallies (no band field, no precomputed constants)
+        self.mg = mg
         d = bfm.band_work(base_files, b, m)
         self.tables = bfm.load_tables(rmc, base_files, ctx, b, m, cache=d / 'tables.pkl', verbose=False)
         self.off = bfm.offsets(self.tables)
@@ -41,10 +47,16 @@ class LongRayResidual:
             self.k_field = float(f.attrs['k_mg'])
         self.Phi_F = np.load(d / 'Phi.npy')
         self.F = bfm.field_cells(rmc, self.tables, self.V)      # the field's own s, f by fine bin
-        with open(d / f'data_term_{data_term}.pkl', 'rb') as fh:
-            D = pickle.load(fh)
-        self.dk, self.n_sub = D['dk'], D['res']['n_sub']
-        self.sub = D['sub']
+        dpath = d / f'data_term_{data_term}.pkl'
+        if dpath.exists():
+            with open(dpath, 'rb') as fh:
+                D = pickle.load(fh)
+            self.dk, self.n_sub = D['dk'], D['res']['n_sub']
+            self.sub = D['sub']
+        else:
+            # no data term for this band shape: the T1/T2 diagnostics still
+            # work, generation() does not
+            self.dk = self.n_sub = self.sub = None
         self.fine = self.tables.fine
         self.nF = self.fine.size - 1
         self.n_rays, self.K, self.n_sites = n_rays, K, n_sites
@@ -73,6 +85,99 @@ class LongRayResidual:
         self._proposal(band_files['lifts'], band_files['field'])
         self.cost = dict(sweeps=0.0, rays=0.0, data=0.0, bracket=0.0, place=0.0)
         self.info = {}
+        if self.mg is not None:
+            self._mg_setup(band_files)
+
+    # -- multigroup-field mode ----------------------------------------------
+    def _mg_setup(self, files):
+        """Multigroup cross sections by material index and group (field order,
+        ascending energy), the flux lift's split of each group into the bands
+        (per region), and a prior multigroup sweep of the frozen field on
+        independent rays."""
+        import openmc
+        import openmc.lib
+        rmc = self.rmc
+        lib = openmc.MGXSLibrary.from_hdf5(str(self.mg['mgxs']))
+        by_name = {x.name: x for x in lib.xsdatas}
+        mats = self.ctx['mats']                       # index -> material id
+        G = len(rmc.field_groups()) - 1
+        n_mat = len(mats)
+        st, nsf, ab = np.zeros((n_mat, G)), np.zeros((n_mat, G)), np.zeros((n_mat, G))
+        for i, mid in mats.items():
+            xs = None
+            for name, x in by_name.items():
+                if name.endswith(f'_{mid}') or name == f'mat_{mid}':
+                    xs = x
+            if xs is None:
+                continue
+            st[i] = np.asarray(xs.total[0], float)[::-1]
+            ab[i] = np.asarray(xs.absorption[0], float)[::-1]
+            if xs.nu_fission and xs.nu_fission[0] is not None:
+                v = np.asarray(xs.nu_fission[0], float)
+                nsf[i] = (v.sum(axis=-1) if v.ndim == 2 else v)[::-1]
+        self.mg_st, self.mg_nsf, self.mg_abs = st, nsf, ab
+        # band split of each group's flux, per region: lane fraction of the
+        # flux lift (fine bins -> bands by eV overlap, tables.A)
+        with h5py.File(files['lifts']) as lf:
+            fine = lf['fine_edges'][()]
+            hphi = lf['h_phi'][()].reshape(-1, fine.size - 1)
+            mids = lf['material_ids'][()] if 'material_ids' in lf else None
+            rows = lf['region_rows'][()] if 'region_rows' in lf else None
+        if rows is None:
+            id2row = {int(m): j for j, m in enumerate(mids)}
+            rows = np.array([id2row.get(int(mats.get(int(mi), -1)), 0) if mi >= 0 else 0
+                             for mi in self.region_mat])
+        dE = np.diff(fine)
+        edges = np.array(rmc.field_groups())
+        gof = bfm.group_of_fine(fine, edges)
+        R = len(self.V)
+        NL = int(self.off[-1])
+        split = np.zeros((R, G, NL))
+        for r in range(R):
+            if self.region_mat[r] < 0:
+                continue
+            hb = hphi[rows[r]] * dE                   # group-normalized bin masses
+            for g in range(G):
+                A = self.tables.A[g]
+                lane = (A.T @ np.where(gof == g, hb, 0.0))
+                split[r, g, self.off[g]:self.off[g] + lane.size] = lane[:self.off[g + 1] - self.off[g]]
+        self.mg_split = split
+        self.mg_I = np.zeros((2, R, G))
+        self.mg_len = np.zeros(R)
+        self.XLt = dict(X=np.zeros(2), L=np.zeros(2), n=0)
+        rmc.long_ray_set_mg(st)
+        # prior: a multigroup sweep of the frozen field on independent rays
+        n0 = int(self.mg.get('prior_rays', 500))
+        if n0 > 0:
+            rmc.long_ray_residual(n0, 1, 0, self.e_edges, self.e_cdf, phi_cv=None, a=(1.0, 1.0), k=1.0,
+                                  tau_dead=self.tau_dead, active=self.active, seed=987654321)
+            m = rmc.long_ray_get_mg()
+            self.mg_I += m['I']
+            self.mg_len += m['len']
+        self._mg_ver = 1
+
+    def mg_flux(self):
+        """Region-integrated multigroup flux per tag at unit amplitude [2, R, G]
+        (ratio estimate: 4 pi V_R int psi ds / realized track length)."""
+        L = np.where(self.mg_len > 0, self.mg_len, np.inf)
+        return 4.0 * np.pi * self.V[None, :, None] * self.mg_I / L[None, :, None]
+
+    def mg_low(self, a=(1.0, 1.0)):
+        """The frozen field's multigroup sweep balance at amplitudes a:
+        production P, absorption L and k_sweep = P / L."""
+        phi = a[0] * self.mg_flux()[0] + a[1] * self.mg_flux()[1]
+        m = self.region_mat
+        ok = m >= 0
+        P = float((self.mg_nsf[m[ok]] * phi[ok]).sum())
+        L = float((self.mg_abs[m[ok]] * phi[ok]).sum())
+        return dict(P=P, L=L, k_sweep=P / L if L > 0 else float('nan'))
+
+    def mg_control(self):
+        """The control per unit amplitude [R, lanes]: running multigroup flux
+        of the field (both tags at unit amplitude) times the flux lift's band
+        split."""
+        phi = self.mg_flux().sum(0)                   # [R, G]
+        return np.einsum('rg,rgl->rl', phi, self.mg_split)
 
     def _proposal(self, lifts, field):
         """Incident-energy proposal over the fine bins: half the field's
@@ -80,7 +185,15 @@ class LongRayResidual:
         each group in proportion to the group's emission."""
         with h5py.File(lifts) as lf:
             fine = lf['fine_edges'][()]
-            rows = lf['region_rows'][()]
+            if 'region_rows' in lf:
+                rows = lf['region_rows'][()]
+            else:
+                # per-material lifts (multigroup field): row of each region's material
+                mids = lf['material_ids'][()]
+                id2row = {int(m): j for j, m in enumerate(mids)}
+                mats = self.ctx['mats']
+                rows = np.array([id2row.get(int(mats.get(int(mi), -1)), 0) if mi >= 0 else 0
+                                 for mi in self.region_mat])
             hs = lf['h_s'][()].reshape(-1, fine.size - 1)
             hf = lf['h_f'][()].reshape(-1, fine.size - 1)
         with h5py.File(field) as ff:
@@ -110,6 +223,8 @@ class LongRayResidual:
         self.cost['sweeps'] += time.time() - t0
 
     def phi_bar(self):
+        if self.mg is not None:
+            return self.mg_control()
         return (self.n_prior * self.Phi_F + self.S) / (self.n_prior + self.n)
 
     def phi_ctl(self):
@@ -183,6 +298,19 @@ class LongRayResidual:
                                         active=self.active, seed=seed, merge=self.merge)
         self.cost['rays'] += time.time() - t0
         info['rays'] = st
+        if self.mg is not None:
+            # this generation's multigroup lanes and per-tag CE constants join
+            # the running sums after its residual is drawn: the control of a
+            # generation never depends on its own rays (lagged)
+            m = rmc.long_ray_get_mg()
+            self.mg_I += m['I']
+            self.mg_len += m['len']
+            self.XLt['X'] += m['X']
+            self.XLt['L'] += m['L']
+            self.XLt['n'] += 1
+            self.n += 1
+            info['mg'] = self.mg_low(a)
+            info['mg_unit'] = self.mg_low()
         p2 = None
         if self.t2_band is not None:
             t1 = time.time()

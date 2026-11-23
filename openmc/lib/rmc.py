@@ -1264,6 +1264,37 @@ def long_ray_residual(n_rays, K, n_sites, e_edges, e_cdf, phi_cv=None, a=(1.0, 1
     return out, stats
 
 
+def long_ray_set_mg(sigma_t=None):
+    """Multigroup lanes on the long rays: sigma_t [n_mat, G] total cross
+    sections by material index and group (None: off). The rays then also sweep
+    the frozen field's group emission of each tag at unit amplitude."""
+    if sigma_t is None:
+        _dll.openmc_rmc_long_ray_set_mg(c_int(0), c_int(0), None)
+        return
+    st = np.ascontiguousarray(sigma_t, dtype=np.float64)
+    _dll.openmc_rmc_long_ray_set_mg(c_int(st.shape[0]), c_int(st.shape[1]), _dp(st))
+
+
+def long_ray_get_mg(G=None):
+    """The last long_ray_residual's per-tag CE constants at unit amplitude
+    (X [2], L [2]) and, with multigroup lanes, the track integrals I [2, R, G]
+    of the unit-amplitude group fluxes per tag and the scored track length
+    len [R]."""
+    xl = np.zeros(8)
+    dims = np.zeros(2, dtype=np.int64)
+    _dll.openmc_rmc_long_ray_get_mg(_dp(xl), None, None, dims.ctypes.data_as(POINTER(c_int64)))
+    out = dict(X=xl[:2].copy(), L=xl[2:4].copy(),
+               t1_rem_abs=xl[[4, 6]].copy(), t1_lin_abs=xl[[5, 7]].copy())
+    if dims[0] > 0:
+        I = np.empty(int(dims[0]))
+        ln = np.empty(int(dims[1]))
+        _dll.openmc_rmc_long_ray_get_mg(_dp(xl), _dp(I), _dp(ln), dims.ctypes.data_as(POINTER(c_int64)))
+        R = int(dims[1])
+        out['I'] = I.reshape(2, R, -1)
+        out['len'] = ln
+    return out
+
+
 # ---------------------------------------------------------------------------
 # Shaped control of the long-ray residual (linear in space, P1 in angle)
 # ---------------------------------------------------------------------------
@@ -1500,3 +1531,27 @@ def lane_dump(slot=0):
     _dll.openmc_rmc_lane_dump(c_int(slot), byref(ns), byref(nc), _dp(seg),
                               ci.ctypes.data_as(POINTER(c_int64)), _dp(cd))
     return seg[:ns.value], ci[:nc.value], cd[:nc.value]
+
+
+def backward_quadrature_diag(n_z, Ms, depths, phi_cv, e_edges, e_cdf, a=(1.0, 1.0), tau_dead=30.0,
+                             dead_max=500.0, seed=1, slot=1, iid=False):
+    """Common-outgoing-state diagnostic of the elastic residual terms
+    (forward.cpp, backward_quadrature_diag). Returns, per M in Ms, the mean
+    over outgoing states of |T1|/p, |T2|/p, |T1 + T2|/p, (T1 + T2)/p and, per
+    depth, the remainder |R_d|/p and add-back |A_d|/p of the truncated
+    control: a dict of arrays indexed like Ms (and depths)."""
+    Ms = np.ascontiguousarray(Ms, dtype=np.int32)
+    depths = np.ascontiguousarray(depths, dtype=np.float64)
+    e_edges = np.ascontiguousarray(e_edges, dtype=np.float64)
+    e_cdf = np.ascontiguousarray(e_cdf, dtype=np.float64)
+    pc = np.ascontiguousarray(phi_cv, dtype=np.float64)
+    stride = 4 + 2 * depths.size
+    acc = np.zeros(Ms.size * stride)
+    _dll.openmc_rmc_backward_quadrature_diag(
+        c_int64(int(n_z)), c_int(Ms.size), Ms.ctypes.data_as(POINTER(c_int32)), c_int(depths.size),
+        _dp(depths), c_double(tau_dead), c_double(dead_max), c_double(a[0]), c_double(a[1]), _dp(pc),
+        c_int(e_cdf.size), _dp(e_edges), _dp(e_cdf), c_uint64(int(seed)), c_int(slot), c_int(int(iid)),
+        _dp(acc))
+    A = acc.reshape(Ms.size, stride)
+    return dict(M=Ms, T1=A[:, 0], T2=A[:, 1], T12=A[:, 2], T12_net=A[:, 3],
+                rem=A[:, 4::2], add=A[:, 5::2], depths=depths)

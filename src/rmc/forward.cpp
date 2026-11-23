@@ -2515,6 +2515,14 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
       }
       dead = std::max(dead, std::min(o.dead_max, o.tau_dead / smin));
     }
+    if (o.mg_st) {
+      double smin = INFTY;
+      for (int i = 0; i < o.mg_n_mat * o.mg_G; ++i)
+        if (o.mg_st[i] > 0.0)
+          smin = std::min(smin, o.mg_st[i]);
+      if (smin < INFTY)
+        dead = std::max(dead, std::min(o.dead_max, o.tau_dead / smin));
+    }
     dead_sum += dead;
     // trace dead + active
     segs.clear();
@@ -2538,6 +2546,41 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
     vector<double> seg_start(NS + 1, 0.0);
     for (size_t j = 0; j < NS; ++j)
       seg_start[j + 1] = seg_start[j] + segs[j].l;
+    if (o.mg_st) {
+      // multigroup lanes of the frozen field (unit amplitude per tag) on the
+      // same segments: scored track integrals per (tag, region, group) and
+      // the realized scored length per region
+      const int MG = o.mg_G;
+      if (out.mg_I.empty()) {
+        out.mg_I.assign(static_cast<size_t>(2 * R * MG), 0.0);
+        out.mg_len.assign(static_cast<size_t>(R), 0.0);
+      }
+      for (size_t j = 0; j < NS; ++j) {
+        const Seg& q = segs[j];
+        double lo_t = std::max(0.0, dead - seg_start[j]);
+        if (lo_t < q.l && q.r >= 0)
+          out.mg_len[q.r] += q.l - lo_t;
+      }
+      for (int y = 0; y < 2; ++y)
+        for (int g = 0; g < MG; ++g) {
+          double p = 0.0;
+          for (size_t j = 0; j < NS; ++j) {
+            const Seg& q = segs[j];
+            if (q.m == MATERIAL_VOID || q.r < 0 || q.m >= o.mg_n_mat)
+              continue;
+            const double sg = o.mg_st[q.m * MG + g];
+            const double qv = field.emission(q.r, static_cast<Tag>(y), g) / (4.0 * PI);
+            const double qs = sg > 0.0 ? qv / sg : 0.0;
+            auto I0 = [&](double t) {
+              return sg > 0.0 ? qs * t + (p - qs) * (-std::expm1(-sg * t)) / sg : p * t + 0.5 * qv * t * t;
+            };
+            double lo_t = std::max(0.0, dead - seg_start[j]);
+            if (lo_t < q.l)
+              out.mg_I[(static_cast<size_t>(y) * R + q.r) * MG + g] += I0(q.l) - (lo_t > 0.0 ? I0(lo_t) : 0.0);
+            p = sg > 0.0 ? qs + (p - qs) * std::exp(-sg * q.l) : p + qv * q.l;
+          }
+        }
+    }
     for (int kk = 0; kk < o.K; ++kk) {
       const double E = Ek[kk];
       int g, fi;
@@ -2579,14 +2622,28 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
       };
       psi_ce_in.assign(NS, 0.0);
       psi_b_in.assign(NS, 0.0);
+      vector<double> dpsi_in(NS, 0.0);
+      double dp = 0.0;   // tangent-linear deviation of g_k psi_b toward psi_CE
+      // first-order change of the flat-source segment solution f(s, q, p_in, t)
+      // = q/s + (p_in - q/s) e^{-s t} for changes ds, dq, dp_in
+      auto lin = [](double sg, double qv, double pin, double t, double ds, double dq, double dpin) {
+        double e = std::exp(-sg * t);
+        if (!(sg > 0.0))
+          return dpin + dq * t - ds * (pin * t + 0.5 * qv * t * t);
+        double om = -std::expm1(-sg * t);
+        double dfs = -(qv / (sg * sg)) * om - t * (pin - qv / sg) * e;
+        return e * dpin + om / sg * dq + dfs * ds;
+      };
       vector<int64_t> tl_reg;
       vector<double> tl_val;
       cum.assign(NS + 1, 0.0);
       double pc = 0.0, pb = 0.0, at = 0.0;
+      double pct[2] = {0.0, 0.0};   // per-tag CE fluxes at unit amplitude
       for (size_t j = 0; j < NS; ++j) {
         const Seg& q = segs[j];
         psi_ce_in[j] = pc;
         psi_b_in[j] = pb;
+        dpsi_in[j] = dp;
         double mass = 0.0;
         if (q.m != MATERIAL_VOID && q.r >= 0) {
           const XS& c = xs_of(q.m, q.sqrtkT, q.dm, E);
@@ -2615,6 +2672,13 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
             double cl = C0 / pE[kk];
             out.X += cl * c.pf * o.k * Ice;
             out.L += cl * (c.st - c.ps) * Ice;
+            for (int y = 0; y < 2; ++y) {
+              double qy = field.evaluate_bins(q.r, static_cast<Tag>(y), g, fi);
+              double qsy = c.st > 0.0 ? qy / c.st : 0.0;
+              double Iy = I0(qsy, pct[y], c.st, qy, q.l) - (t0s > 0.0 ? I0(qsy, pct[y], c.st, qy, t0s) : 0.0);
+              out.Xt[y] += cl * c.pf * o.k * Iy;
+              out.Lt[y] += cl * (c.st - c.ps) * Iy;
+            }
             if (!tl_reg.empty() && tl_reg.back() == q.r) {
               tl_val.back() += Ib;
             } else {
@@ -2622,6 +2686,11 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
               tl_val.push_back(Ib);
             }
           }
+          for (int y = 0; y < 2; ++y) {
+            double qy = field.evaluate_bins(q.r, static_cast<Tag>(y), g, fi);
+            pct[y] = c.st > 0.0 ? qy / c.st + (pct[y] - qy / c.st) * ece : pct[y] + qy * q.l;
+          }
+          dp = lin(sb, gk * qbv, gk * pb, q.l, c.st - sb, qce - gk * qbv, dp);
           pc = c.st > 0.0 ? qs_ce + (pc - qs_ce) * ece : pc + qce * q.l;
           pb = sb > 0.0 ? qs_b + (pb - qs_b) * eb : pb + qbv * q.l;
           // scored part only: the whole segment lies past the dead length
@@ -2765,6 +2834,7 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
         double psi_band = sb > 0.0 ? qbv / sb + (psi_b_in[j] - qbv / sb) * std::exp(-sb * tpos)
                                    : psi_b_in[j] + qbv * tpos;
         double psi_b = gk * psi_band;
+        double dpsi = lin(sb, gk * qbv, gk * psi_b_in[j], tpos, c.st - sb, qce - gk * qbv, dpsi_in[j]);
         double ref = o.phi_cv ? o.phi_cv[static_cast<size_t>(q.r) * NL + lane] * gk / (4.0 * PI) : 0.0;
         double C = C0 / (pE[kk] * o.n_sites * p_s);
         Position xs_pos = q.start + tpos * q.dir;
@@ -2783,6 +2853,8 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
           if (!(S > 0.0))
             continue;
           double w1 = C * S * (psi_ce - psi_b), w2 = o.t1_only ? 0.0 : C * S * (psi_b - ref);
+          out.t1lin[tg * 2 + 0] += std::abs(w1 - C * S * dpsi);
+          out.t1lin[tg * 2 + 1] += std::abs(C * S * dpsi);
           out.stats[tg * 8 + 0] += w1;
           out.stats[tg * 8 + 1] += std::abs(w1);
           out.stats[tg * 8 + 2] += w2;
@@ -2826,6 +2898,259 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
     }
   }
   out.dead_mean = o.n_rays > 0 ? dead_sum / o.n_rays : 0.0;
+}
+
+
+void backward_quadrature_diag(const FrozenField& field, const BackQuadOptions& o, vector<double>& acc)
+{
+  const auto& lib = resolve_library(o.slot);
+  const int G = lib.n_groups;
+  const int64_t R = field.n_regions();
+  vector<int> offset(G + 1, 0);
+  for (int g = 0; g < G; ++g) {
+    int L = 0;
+    for (int m = 0; m < lib.n_mat; ++m)
+      if (const ResolveBlock* b = lib.get(m, g))
+        L = std::max(L, b->L);
+    offset[g + 1] = offset[g] + L;
+  }
+  const int NL = offset[G];
+  const int nM = static_cast<int>(o.Ms.size());
+  const int nD = static_cast<int>(o.depths.size());
+  const int stride = 4 + 2 * nD;
+  acc.assign(static_cast<size_t>(nM * stride), 0.0);
+  const Position lo = field.box_lower_left(), hi = field.box_upper_right();
+  const double vbox = (hi.x - lo.x) * (hi.y - lo.y) * (hi.z - lo.z);
+  const double sqrtkT0 = std::sqrt(K_BOLTZMANN * 293.6);
+  static thread_local XsProbe probe;
+  CharacteristicTracer tracer(field);
+  SegmentList chunk;
+  struct Seg {
+    double l;
+    int32_t m;
+    int64_t r;
+    double sqrtkT, dm;
+  };
+  vector<Seg> segs;
+  double dmax_depth = 0.0;
+  for (double d : o.depths)
+    dmax_depth = std::max(dmax_depth, d);
+  // band source of a region for (g, kb), as long_ray_residual's qb_of
+  auto qb_of = [&](int64_t r, int g, int kb) {
+    double q = 0.0;
+    int32_t m = field.region_material(r);
+    const ResolveBlock* b = m >= 0 ? lib.get(m, g) : nullptr;
+    if (b) {
+      for (int y = 0; y < 2; ++y) {
+        auto it = lib.source.find(ResolveLibrary::source_key(r, y, g));
+        if (it == lib.source.end())
+          continue;
+        double amp = y == 0 ? o.a_s : o.a_f;
+        q += amp * field.emission(r, static_cast<Tag>(y), g) *
+             std::max(0.0, it->second[kb] * std::sqrt(b->band_mass[kb])) / (4.0 * PI);
+      }
+    }
+    return q;
+  };
+  vector<Direction> dirs;
+  vector<double> sum(static_cast<size_t>(2 + 2 * nD));
+  for (int64_t n = 0; n < o.n_z; ++n) {
+    uint64_t s = future_seed(static_cast<uint64_t>(n) * 104729ULL + 3, o.seed);
+    Position x;
+    for (int j = 0; j < 3; ++j)
+      x[j] = lo[j] + (hi[j] - lo[j]) * prn(&s);
+    Direction uo = isotropic(&s);
+    double xq = prn(&s) * o.e_cdf[o.n_e - 1];
+    int je = static_cast<int>(std::upper_bound(o.e_cdf, o.e_cdf + o.n_e, xq) - o.e_cdf);
+    je = std::min(je, o.n_e - 1);
+    double wj = o.e_edges[je + 1] - o.e_edges[je];
+    double Eo = o.e_edges[je] + prn(&s) * wj;
+    double pE = (o.e_cdf[je] - (je > 0 ? o.e_cdf[je - 1] : 0.0)) / o.e_cdf[o.n_e - 1] / wj;
+    double pz = pE / (vbox * 4.0 * PI);
+    // material at x
+    tracer.begin(x, uo);
+    tracer.extend(1, chunk);
+    if (chunk.size() == 0 || chunk.material[0] == MATERIAL_VOID || chunk.region[0] < 0)
+      continue;
+    const int32_t mx = chunk.material[0];
+    const double sqkx = chunk.sqrtkT[0], dmx = chunk.density_mult[0];
+    const Material& mat = *model::materials[mx];
+    for (int iM = 0; iM < nM; ++iM) {
+      const int M = o.Ms[iM];
+      dirs.clear();
+      if (o.iid) {
+        for (int mm = 0; mm < M; ++mm)
+          dirs.push_back(isotropic(&s));
+      } else {
+        stratified_directions(M, &s, dirs);
+      }
+      std::fill(sum.begin(), sum.end(), 0.0);
+      for (const Direction& om : dirs) {
+        // nuclide images first (energies and kernels), then one trace
+        struct Img {
+          double E, kap;
+        };
+        vector<Img> imgs;
+        double mu0 = std::clamp(om.dot(uo), -1.0, 1.0);
+        for (int j = 0; j < mat.nuclide_.size(); ++j) {
+          int inuc = mat.nuclide_[j];
+          probe.total(mx, Eo, sqkx, dmx); // for elastic_kT
+          ElasticImage im = elastic_stationary(inuc, ChannelRegistry::elastic_kT(inuc, probe), Eo, mu0);
+          if (!(im.density > 0.0))
+            continue;
+          probe.total(mx, im.E_in, sqkx, dmx);
+          double kap = mat.atom_density(j, dmx) * probe.micro_elastic(inuc) * im.density / (2.0 * PI);
+          if (kap > 0.0)
+            imgs.push_back({im.E_in, kap});
+        }
+        if (imgs.empty())
+          continue;
+        // dead length over the images' lanes
+        double dead = dmax_depth;
+        struct Lane {
+          int g, fi, kb, lane;
+          double gk;
+          bool ok;
+        };
+        vector<Lane> lanes(imgs.size());
+        for (size_t i = 0; i < imgs.size(); ++i) {
+          Lane& L = lanes[i];
+          L.ok = false;
+          field.energy_bins(imgs[i].E, L.g, L.fi);
+          if (L.g < 0 || L.fi < 0)
+            continue;
+          const ResolveBlock* bb = nullptr;
+          for (int m = 0; m < lib.n_mat && !bb; ++m)
+            bb = lib.get(m, L.g);
+          if (!bb || bb->band.empty())
+            continue;
+          int jb = static_cast<int>(std::upper_bound(bb->edges.begin(), bb->edges.end(), imgs[i].E) - bb->edges.begin()) - 1;
+          if (jb < 0 || jb >= bb->n)
+            continue;
+          L.kb = bb->band[jb];
+          L.gk = 1.0 / (imgs[i].E * bb->band_mass[L.kb]);
+          L.lane = offset[L.g] + L.kb;
+          L.ok = true;
+          double smin = INFTY;
+          for (int m = 0; m < lib.n_mat; ++m) {
+            double st = probe.total(m, imgs[i].E, sqrtkT0, 1.0);
+            if (st > 0.0)
+              smin = std::min(smin, st);
+            if (const ResolveBlock* b = lib.get(m, L.g))
+              if (b->D[L.kb] > 0.0)
+                smin = std::min(smin, b->D[L.kb]);
+          }
+          dead = std::max(dead, std::min(o.dead_max, o.tau_dead / smin));
+        }
+        // backward trace: segments from x along -Omega_m
+        Direction back = -om;
+        segs.clear();
+        tracer.begin(x, back);
+        double done = 0.0;
+        while (done < dead) {
+          tracer.extend(64, chunk);
+          if (chunk.size() == 0)
+            break;
+          for (int j = 0; j < chunk.size() && done < dead; ++j) {
+            double l = std::min(chunk.length[j], dead - done);
+            segs.push_back({l, chunk.material[j], chunk.region[j], chunk.sqrtkT[j], chunk.density_mult[j]});
+            done += l;
+          }
+          if (chunk.ends_in_vacuum)
+            break;
+        }
+        const size_t NS = segs.size();
+        for (size_t i = 0; i < imgs.size(); ++i) {
+          const Lane& L = lanes[i];
+          if (!L.ok)
+            continue;
+          const double E = imgs[i].E;
+          // per-material CE totals at E (cache)
+          int32_t cm = -2;
+          double cst = 0.0;
+          double pce = 0.0, pb = 0.0;
+          vector<double> pb_at(NS + 1, 0.0);   // band flux entering segment j from upstream
+          // far -> near
+          for (size_t jj = NS; jj-- > 0;) {
+            const Seg& q = segs[jj];
+            if (q.m == MATERIAL_VOID || q.r < 0) {
+              pb_at[jj] = pb;
+              continue;
+            }
+            if (q.m != cm) {
+              cst = probe.total(q.m, E, q.sqrtkT, q.dm);
+              cm = q.m;
+            }
+            double qce = o.a_s * field.evaluate_bins(q.r, Tag::s, L.g, L.fi) +
+                         o.a_f * field.evaluate_bins(q.r, Tag::f, L.g, L.fi);
+            double sb = 0.0;
+            if (const ResolveBlock* b = lib.get(q.m, L.g))
+              sb = b->D[L.kb];
+            double qbv = qb_of(q.r, L.g, L.kb);
+            pce = cst > 0.0 ? qce / cst + (pce - qce / cst) * std::exp(-cst * q.l) : pce + qce * q.l;
+            pb = sb > 0.0 ? qbv / sb + (pb - qbv / sb) * std::exp(-sb * q.l) : pb + qbv * q.l;
+            pb_at[jj] = pb;   // band flux at the near end of segment jj
+          }
+          const double kap = imgs[i].kap;
+          const int64_t r0 = segs.empty() ? -1 : segs[0].r;
+          const double ref = (o.phi_cv && r0 >= 0) ? o.phi_cv[static_cast<size_t>(r0) * NL + L.lane] / (4.0 * PI) : 0.0;
+          sum[0] += kap * (pce - L.gk * pb);
+          sum[1] += kap * L.gk * (pb - ref);
+          // truncated controls
+          for (int id = 0; id < nD; ++id) {
+            const double d = o.depths[id];
+            // segment containing depth d
+            double at = 0.0;
+            size_t jc = 0;
+            while (jc < NS && at + segs[jc].l < d) {
+              at += segs[jc].l;
+              ++jc;
+            }
+            double pt;
+            if (jc >= NS) {
+              pt = 0.0;   // line shorter than d (vacuum): exact closure
+              jc = NS;
+            } else {
+              int64_t rc = segs[jc].r;
+              pt = (o.phi_cv && rc >= 0) ? o.phi_cv[static_cast<size_t>(rc) * NL + L.lane] / (4.0 * PI) : 0.0;
+              // partial segment jc of length d - at
+              const Seg& q = segs[jc];
+              double lpart = d - at;
+              if (q.m != MATERIAL_VOID && q.r >= 0 && lpart > 0.0) {
+                double sb = 0.0;
+                if (const ResolveBlock* b = lib.get(q.m, L.g))
+                  sb = b->D[L.kb];
+                double qbv = qb_of(q.r, L.g, L.kb);
+                pt = sb > 0.0 ? qbv / sb + (pt - qbv / sb) * std::exp(-sb * lpart) : pt + qbv * lpart;
+              }
+            }
+            for (size_t jj = jc; jj-- > 0;) {
+              const Seg& q = segs[jj];
+              if (q.m == MATERIAL_VOID || q.r < 0)
+                continue;
+              double sb = 0.0;
+              if (const ResolveBlock* b = lib.get(q.m, L.g))
+                sb = b->D[L.kb];
+              double qbv = qb_of(q.r, L.g, L.kb);
+              pt = sb > 0.0 ? qbv / sb + (pt - qbv / sb) * std::exp(-sb * q.l) : pt + qbv * q.l;
+            }
+            sum[2 + 2 * id] += kap * L.gk * (pb - pt);
+            sum[3 + 2 * id] += kap * L.gk * (pt - ref);
+          }
+        }
+      }
+      const double f = 4.0 * PI / M / pz / static_cast<double>(o.n_z);
+      double* a = acc.data() + static_cast<size_t>(iM) * stride;
+      a[0] += std::abs(sum[0]) * f;
+      a[1] += std::abs(sum[1]) * f;
+      a[2] += std::abs(sum[0] + sum[1]) * f;
+      a[3] += (sum[0] + sum[1]) * f;
+      for (int id = 0; id < nD; ++id) {
+        a[4 + 2 * id] += std::abs(sum[2 + 2 * id]) * f;
+        a[5 + 2 * id] += std::abs(sum[3 + 2 * id]) * f;
+      }
+    }
+  }
 }
 
 

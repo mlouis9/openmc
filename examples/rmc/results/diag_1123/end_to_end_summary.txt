@@ -1,0 +1,6 @@
+r1/band_exact_0.json dk -175 pcm  per-gen 950 pcm lag1 -0.16 pred_sigma 105 pcm  W 16.1  W0 3.20  t/gen 4.47 s
+   inj {'sT1': np.float64(0.762), 'sT2': np.float64(2.583), 's_rays': np.float64(2.841), 'sT3': np.float64(0.287), 'sT4': np.float64(0.005), 'f_rays': np.float64(0.061), 'fT3': np.float64(0.006), 'fT4': np.float64(0.0)}
+   time residual 1.29 flights 3.18 cancel 0.00  mg k_sweep last None
+r1/mg_exact_0.json dk 239 pcm  per-gen 1779 pcm lag1 0.13 pred_sigma 262 pcm  W 29.2  W0 6.08  t/gen 6.52 s
+   inj {'sT1': np.float64(0.813), 'sT2': np.float64(4.257), 's_rays': np.float64(4.47), 'sT3': np.float64(0.355), 'sT4': np.float64(1.158), 'f_rays': np.float64(0.078), 'fT3': np.float64(0.006), 'fT4': np.float64(0.012)}
+   time residual 3.25 flights 3.26 cancel 0.00  mg k_sweep last 0.7120080946703069
