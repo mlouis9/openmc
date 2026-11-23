@@ -676,6 +676,11 @@ class Stage8Backend(driver.OpenMCBackend):
         xg = bank['xg'] if 'xg' in bank else np.full(len(bank['w']), -1)
         xn = bank['xn'] if 'xn' in bank else np.full(len(bank['w']), -1)
         cand = np.flatnonzero(el & (aux['path'] < d_max) & (xel[par] == 1) & (xg[par] >= 0))
+        if getattr(self, 'x2_skip_same', False) and prev is not None and 'same' in prev and len(cand):
+            keep = ~prev['same'][xg[par[cand]]]
+            info['skipped_same_sign'] = int((~keep).sum())
+            info['W_skipped_same_sign'] = float(np.abs(w[cand[~keep]]).sum())
+            cand = cand[keep]
         info.update(candidates=int(len(cand)), W_cand_before=float(np.abs(w[cand]).sum()))
         # where the ineligible weight is: children of parents without a
         # grandparent record, and of parents with one (own flight or reaction)
@@ -739,8 +744,19 @@ class Stage8Backend(driver.OpenMCBackend):
         gid[order] = np.arange(n) // G
         n_g = (n + G - 1) // G
         off = np.minimum(np.arange(n_g + 1) * G, n).astype(np.int64)
+        # sign structure of the groups: a group whose records all have one
+        # sign removes no absolute weight in expectation (the mixture
+        # reweighting preserves E sum |w| there), so its candidates can be
+        # skipped exactly (the decision uses the records only)
+        ws = bank['w'][order]
+        gpos = np.maximum.reduceat(ws, off[:-1]) > 0
+        gneg = np.minimum.reduceat(ws, off[:-1]) < 0
+        same = ~(gpos & gneg)
+        aw_g = np.add.reduceat(np.abs(ws), off[:-1])
+        info.update(groups=int(n_g), groups_same_sign=int(same.sum()),
+                    W_same_sign_share=float(aw_g[same].sum() / max(aw_g.sum(), 1e-300)))
         self._x2prev = dict(rec=dict(r=bank['r'], u=bank['u'], E=bank['E'], w=bank['w']),
-                            offset=off, members=order.astype(np.int64))
+                            offset=off, members=order.astype(np.int64), same=same)
         if 'xg' not in out:
             out = canc.with_records(out)
         out['xg'] = gid[par]
@@ -1034,6 +1050,12 @@ def main():
                     help='band_lr: keep the multigroup field (band-resolved lifts) instead of the '
                          'band field; multigroup lanes on the long rays give a lagged running '
                          'control and running per-tag field constants X, L')
+    ap.add_argument('--backward-s', type=float, nargs=5, default=None,
+                    metavar=('NZ', 'M', 'J', 'RR_TAU', 'RAYS_F'),
+                    help='band_lr: the scattering residual by the backward common-state '
+                         'estimator (NZ outgoing states, M traced directions each, J cosines for '
+                         'the control add-back, roulette every RR_TAU band optical depths), '
+                         'the fission residual on RAYS_F forward rays')
     ap.add_argument('--mg-prior-rays', type=int, default=500,
                     help='--mg-field: rays of the prior multigroup sweep (independent of the run)')
     ap.add_argument('--lr-K', type=int, default=4, help='incident energies per long ray')
@@ -1048,6 +1070,9 @@ def main():
                     help='exact cancellation of the children of long-ray points against '
                          'their lanes, in chunks of this length (0: off)')
     ap.add_argument('--lane-group', type=int, default=32, help='chunks per lane group')
+    ap.add_argument('--x2-skip-same-sign', action='store_true',
+                    help='two-collision kernel: skip the candidates of groups whose records all '
+                         'have one sign (exact; they remove no absolute weight in expectation)')
     ap.add_argument('--x1-placed', type=int, default=0,
                     help='exact one-collision cancellation of the children of placed (T3, '
                          'T4) particles, groups of this size (0: off)')
@@ -1290,11 +1315,16 @@ def main():
                     lane_control=args.lr_lane_control,
                     t2_band=tuple(args.lr_t2_band) if args.lr_t2_band else None,
                     mg=(dict(mgxs=files['mgxs'], prior_rays=args.mg_prior_rays)
-                        if args.mg_field else None))
+                        if args.mg_field else None),
+                    backward=(dict(Nz=int(args.backward_s[0]), M=int(args.backward_s[1]),
+                                   J=int(args.backward_s[2]), rr_tau=float(args.backward_s[3]),
+                                   rays_f=int(args.backward_s[4]), rr_p=0.5, alpha=0.5)
+                              if args.backward_s else None))
                 backend.lr_running_constants = args.lr_running_constants
                 backend.lr.control_amp = args.lr_control_amp
                 backend.lr.combine_t34 = args.lr_combine_t34
                 backend.x1_placed = args.x1_placed
+                backend.x2_skip_same = args.x2_skip_same_sign
             else:
                 br = np.load(bfm.band_work(files, *band) / 'bracket.npz')
                 backend.band_bracket = {key: br[key] for key in ('E', 'P', 'F_s', 'F_f')}

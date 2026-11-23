@@ -2954,6 +2954,27 @@ void backward_quadrature_diag(const FrozenField& field, const BackQuadOptions& o
   };
   vector<Direction> dirs;
   vector<double> sum(static_cast<size_t>(2 + 2 * nD));
+  // cached source arrays per (region, tag, group) for the fast path
+  vector<const vector<double>*> src(static_cast<size_t>(R) * 2 * G, nullptr);
+  for (int64_t r = 0; r < R; ++r)
+    for (int y = 0; y < 2; ++y)
+      for (int g = 0; g < G; ++g) {
+        auto it = lib.source.find(ResolveLibrary::source_key(r, y, g));
+        if (it != lib.source.end())
+          src[(static_cast<size_t>(r) * 2 + y) * G + g] = &it->second;
+      }
+  auto qb_fast = [&](int64_t r, int32_t m, int g, int kb, const ResolveBlock* b) {
+    double q = 0.0;
+    for (int y = 0; y < 2; ++y) {
+      const vector<double>* v = src[(static_cast<size_t>(r) * 2 + y) * G + g];
+      if (!v)
+        continue;
+      q += (y == 0 ? o.a_s : o.a_f) * field.emission(r, static_cast<Tag>(y), g) *
+           std::max(0.0, (*v)[kb] * std::sqrt(b->band_mass[kb]));
+    }
+    return q / (4.0 * PI);
+  };
+  auto t_start = std::chrono::steady_clock::now();
   for (int64_t n = 0; n < o.n_z; ++n) {
     uint64_t s = future_seed(static_cast<uint64_t>(n) * 104729ULL + 3, o.seed);
     Position x;
@@ -3005,6 +3026,102 @@ void backward_quadrature_diag(const FrozenField& field, const BackQuadOptions& o
         }
         if (imgs.empty())
           continue;
+        if (o.fast) {
+          // one label per direction, proportional to kappa
+          double ktot = 0.0;
+          for (auto& im : imgs)
+            ktot += im.kap;
+          double xi = prn(&s) * ktot, acc_k = 0.0;
+          size_t pick = imgs.size() - 1;
+          for (size_t i = 0; i < imgs.size(); ++i) {
+            acc_k += imgs[i].kap;
+            if (xi < acc_k) {
+              pick = i;
+              break;
+            }
+          }
+          const double E = imgs[pick].E;
+          int g, fi;
+          field.energy_bins(E, g, fi);
+          if (g < 0 || fi < 0)
+            continue;
+          const ResolveBlock* bb = nullptr;
+          for (int m = 0; m < lib.n_mat && !bb; ++m)
+            bb = lib.get(m, g);
+          if (!bb || bb->band.empty())
+            continue;
+          int jb = static_cast<int>(std::upper_bound(bb->edges.begin(), bb->edges.end(), E) - bb->edges.begin()) - 1;
+          if (jb < 0 || jb >= bb->n)
+            continue;
+          const int kb = bb->band[jb];
+          const double gk = 1.0 / (E * bb->band_mass[kb]);
+          const int lane = offset[g] + kb;
+          // near -> far: psi(x) = sum_j T_j f_j q_j + ..., with joint roulette
+          double Tce = 1.0, Tb = 1.0, wrr = 1.0, tau_b = 0.0, next_cp = o.rr_tau;
+          double pce = 0.0, pb = 0.0;
+          int32_t cm = -2;
+          double cst = 0.0;
+          int64_t r0 = -1;
+          bool alive = true;
+          tracer.begin(x, -om);
+          double done = 0.0;
+          while (alive && done < o.dead_max) {
+            tracer.extend(64, chunk);
+            if (chunk.size() == 0)
+              break;
+            for (int j = 0; j < chunk.size() && alive; ++j) {
+              const double l = chunk.length[j];
+              const int32_t m = chunk.material[j];
+              const int64_t r = chunk.region[j];
+              done += l;
+              if (m == MATERIAL_VOID || r < 0)
+                continue;
+              if (r0 < 0)
+                r0 = r;
+              if (m != cm) {
+                cst = probe.total(m, E, chunk.sqrtkT[j], chunk.density_mult[j]);
+                cm = m;
+              }
+              const ResolveBlock* b = lib.get(m, g);
+              const double sb = b ? b->D[kb] : 0.0;
+              const double qce = o.a_s * field.evaluate_bins(r, Tag::s, g, fi) +
+                                 o.a_f * field.evaluate_bins(r, Tag::f, g, fi);
+              const double qbv = b ? qb_fast(r, m, g, kb, b) : 0.0;
+              const double ece = std::exp(-cst * l), eb = std::exp(-sb * l);
+              pce += wrr * Tce * (cst > 0.0 ? qce * (1.0 - ece) / cst : qce * l);
+              pb += wrr * Tb * (sb > 0.0 ? qbv * (1.0 - eb) / sb : qbv * l);
+              Tce *= ece;
+              Tb *= eb;
+              tau_b += sb * l;
+              while (tau_b >= next_cp && alive) {
+                // roulette on the difference from the control: the incoming
+                // flux at this point is c + (psi_far - c) with c the control
+                // flux of the current region (band lane; g_k c for the CE
+                // lane). c is kept deterministically and only the difference
+                // is played: survival adds (1 - 1/p) c and continues with
+                // weight / p, termination adds c. The expectation is the
+                // incoming flux, the variance that of psi_far - c.
+                const double cb = o.phi_cv ? o.phi_cv[static_cast<size_t>(r) * NL + lane] / (4.0 * PI) : 0.0;
+                if (prn(&s) < o.rr_p) {
+                  pb += wrr * Tb * cb * (1.0 - 1.0 / o.rr_p);
+                  pce += wrr * Tce * gk * cb * (1.0 - 1.0 / o.rr_p);
+                  wrr /= o.rr_p;
+                  next_cp += o.rr_tau;
+                } else {
+                  pb += wrr * Tb * cb;
+                  pce += wrr * Tce * gk * cb;
+                  alive = false;
+                }
+              }
+            }
+            if (chunk.ends_in_vacuum)
+              break;
+          }
+          const double ref = (o.phi_cv && r0 >= 0) ? o.phi_cv[static_cast<size_t>(r0) * NL + lane] / (4.0 * PI) : 0.0;
+          sum[0] += ktot * (pce - gk * pb);
+          sum[1] += ktot * gk * (pb - ref);
+          continue;
+        }
         // dead length over the images' lanes
         double dead = dmax_depth;
         struct Lane {
@@ -3141,6 +3258,8 @@ void backward_quadrature_diag(const FrozenField& field, const BackQuadOptions& o
       }
       const double f = 4.0 * PI / M / pz / static_cast<double>(o.n_z);
       double* a = acc.data() + static_cast<size_t>(iM) * stride;
+      if (o.t_out)
+        *o.t_out = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_start).count();
       a[0] += std::abs(sum[0]) * f;
       a[1] += std::abs(sum[1]) * f;
       a[2] += std::abs(sum[0] + sum[1]) * f;
@@ -3150,6 +3269,183 @@ void backward_quadrature_diag(const FrozenField& field, const BackQuadOptions& o
         a[5 + 2 * id] += std::abs(sum[3 + 2 * id]) * f;
       }
     }
+  }
+}
+
+
+void backward_residual_s(const FrozenField& field, const BackResOptions& o, int64_t n,
+  const double* xs, const double* us, const double* Es, vector<double>& out)
+{
+  const auto& lib = resolve_library(o.slot);
+  const int G = lib.n_groups;
+  const int64_t R = field.n_regions();
+  vector<int> offset(G + 1, 0);
+  for (int g = 0; g < G; ++g) {
+    int L = 0;
+    for (int m = 0; m < lib.n_mat; ++m)
+      if (const ResolveBlock* b = lib.get(m, g))
+        L = std::max(L, b->L);
+    offset[g + 1] = offset[g] + L;
+  }
+  const int NL = offset[G];
+  out.assign(static_cast<size_t>(4 * n), 0.0);
+  static thread_local XsProbe probe;
+  CharacteristicTracer tracer(field);
+  SegmentList chunk;
+  vector<Direction> dirs;
+  struct Img {
+    double E, kap;
+  };
+  vector<Img> imgs;
+  // lane of an energy: (g, fi, kb, gk, lane) or false
+  auto lane_of = [&](double E, int& g, int& fi, int& kb, double& gk, int& lane) {
+    field.energy_bins(E, g, fi);
+    if (g < 0 || fi < 0)
+      return false;
+    const ResolveBlock* bb = nullptr;
+    for (int m = 0; m < lib.n_mat && !bb; ++m)
+      bb = lib.get(m, g);
+    if (!bb || bb->band.empty())
+      return false;
+    int jb = static_cast<int>(std::upper_bound(bb->edges.begin(), bb->edges.end(), E) - bb->edges.begin()) - 1;
+    if (jb < 0 || jb >= bb->n)
+      return false;
+    kb = bb->band[jb];
+    gk = 1.0 / (E * bb->band_mass[kb]);
+    lane = offset[g] + kb;
+    return true;
+  };
+  // elastic images of all nuclides of the material at x for (E', mu0)
+  auto images = [&](const Material& mat, int32_t mx, double sqk, double dm, double Eo, double mu0) {
+    imgs.clear();
+    for (int j = 0; j < mat.nuclide_.size(); ++j) {
+      int inuc = mat.nuclide_[j];
+      probe.total(mx, Eo, sqk, dm);
+      ElasticImage im = elastic_stationary(inuc, ChannelRegistry::elastic_kT(inuc, probe), Eo, mu0);
+      if (!(im.density > 0.0))
+        continue;
+      probe.total(mx, im.E_in, sqk, dm);
+      double kap = mat.atom_density(j, dm) * probe.micro_elastic(inuc) * im.density / (2.0 * PI);
+      if (kap > 0.0)
+        imgs.push_back({im.E_in, kap});
+    }
+  };
+  auto pick = [&](uint64_t* s, double& ktot) -> int {
+    ktot = 0.0;
+    for (auto& im : imgs)
+      ktot += im.kap;
+    if (!(ktot > 0.0))
+      return -1;
+    double xi = prn(s) * ktot, acc = 0.0;
+    for (size_t i = 0; i < imgs.size(); ++i) {
+      acc += imgs[i].kap;
+      if (xi < acc)
+        return static_cast<int>(i);
+    }
+    return static_cast<int>(imgs.size()) - 1;
+  };
+  for (int64_t i = 0; i < n; ++i) {
+    uint64_t s = future_seed(static_cast<uint64_t>(i) * 7919ULL + 11, o.seed);
+    Position x {xs[3 * i], xs[3 * i + 1], xs[3 * i + 2]};
+    Direction uo {us[3 * i], us[3 * i + 1], us[3 * i + 2]};
+    const double Eo = Es[i];
+    tracer.begin(x, uo);
+    tracer.extend(1, chunk);
+    if (chunk.size() == 0 || chunk.material[0] == MATERIAL_VOID || chunk.region[0] < 0)
+      continue;
+    const int32_t mx = chunk.material[0];
+    const int64_t r0 = chunk.region[0];
+    const double sqkx = chunk.sqrtkT[0], dmx = chunk.density_mult[0];
+    const Material& mat = *model::materials[mx];
+    // field term
+    int go, fio;
+    field.energy_bins(Eo, go, fio);
+    double Qs = (go >= 0 && fio >= 0) ? field.evaluate_bins(r0, Tag::s, go, fio) : 0.0;
+    double sampled = 0.0, addback = 0.0;
+    // traced directions
+    dirs.clear();
+    stratified_directions(o.M, &s, dirs);
+    for (const Direction& om : dirs) {
+      images(mat, mx, sqkx, dmx, Eo, std::clamp(om.dot(uo), -1.0, 1.0));
+      double ktot;
+      int ip = pick(&s, ktot);
+      if (ip < 0)
+        continue;
+      const double E = imgs[ip].E;
+      int g, fi, kb, lane;
+      double gk;
+      if (!lane_of(E, g, fi, kb, gk, lane))
+        continue;
+      double Tce = 1.0, wrr = 1.0, tau_b = 0.0, next_cp = o.rr_tau, pce = 0.0;
+      int32_t cm = -2;
+      double cst = 0.0;
+      bool alive = true;
+      double done = 0.0;
+      tracer.begin(x, -om);
+      while (alive && done < o.dead_max) {
+        tracer.extend(64, chunk);
+        if (chunk.size() == 0)
+          break;
+        for (int j = 0; j < chunk.size() && alive; ++j) {
+          const double l = chunk.length[j];
+          const int32_t m = chunk.material[j];
+          const int64_t r = chunk.region[j];
+          done += l;
+          if (m == MATERIAL_VOID || r < 0)
+            continue;
+          if (m != cm) {
+            cst = probe.total(m, E, chunk.sqrtkT[j], chunk.density_mult[j]);
+            cm = m;
+          }
+          const ResolveBlock* b = lib.get(m, g);
+          const double sb = b ? b->D[kb] : 0.0;
+          const double qce = o.a_s * field.evaluate_bins(r, Tag::s, g, fi) +
+                             o.a_f * field.evaluate_bins(r, Tag::f, g, fi);
+          const double ece = std::exp(-cst * l);
+          pce += wrr * Tce * (cst > 0.0 ? qce * (1.0 - ece) / cst : qce * l);
+          Tce *= ece;
+          tau_b += sb * l;
+          while (tau_b >= next_cp && alive) {
+            const double cb = o.phi_cv ? gk * o.phi_cv[static_cast<size_t>(r) * NL + lane] / (4.0 * PI) : 0.0;
+            if (prn(&s) < o.rr_p) {
+              pce += wrr * Tce * cb * (1.0 - 1.0 / o.rr_p);
+              wrr /= o.rr_p;
+              next_cp += o.rr_tau;
+            } else {
+              pce += wrr * Tce * cb;
+              alive = false;
+            }
+          }
+        }
+        if (chunk.ends_in_vacuum)
+          break;
+      }
+      const double ref = o.phi_cv ? gk * o.phi_cv[static_cast<size_t>(r0) * NL + lane] / (4.0 * PI) : 0.0;
+      sampled += ktot * (pce - ref) * 4.0 * PI / o.M;
+    }
+    // add-back K_el phi~ at z: the control is isotropic and flat in the
+    // region, so the integrand depends on mu = Omega . Omega' only:
+    // int dOmega = 2 pi int dmu, by J stratified cosines, all nuclides
+    if (o.phi_cv && o.J > 0) {
+      const double u0 = prn(&s);
+      for (int j = 0; j < o.J; ++j) {
+        const double mu = -1.0 + 2.0 * (j + u0) / o.J;
+        images(mat, mx, sqkx, dmx, Eo, mu);
+        for (const Img& im : imgs) {
+          int g, fi, kb, lane;
+          double gk;
+          if (!lane_of(im.E, g, fi, kb, gk, lane))
+            continue;
+          addback += im.kap * gk * o.phi_cv[static_cast<size_t>(r0) * NL + lane] / (4.0 * PI) *
+                     2.0 * PI * 2.0 / o.J;
+        }
+      }
+    }
+    double* q = out.data() + 4 * i;
+    q[1] = sampled;
+    q[2] = addback;
+    q[3] = -o.b_s * Qs;
+    q[0] = q[1] + q[2] + q[3];
   }
 }
 

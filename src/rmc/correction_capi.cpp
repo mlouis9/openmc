@@ -1005,10 +1005,24 @@ extern "C" int openmc_rmc_long_ray_get(double* r, double* u, double* E, double* 
 }
 
 
+extern "C" int openmc_rmc_backward_quadrature_diag2(int64_t n_z, int nM, const int* Ms, int nD,
+  const double* depths, double tau_dead, double dead_max, double a_s, double a_f,
+  const double* phi_cv, int n_e, const double* e_edges, const double* e_cdf, uint64_t seed,
+  int slot, int iid, int fast, double rr_tau, double rr_p, double* acc, double* t_out);
+
 extern "C" int openmc_rmc_backward_quadrature_diag(int64_t n_z, int nM, const int* Ms, int nD,
   const double* depths, double tau_dead, double dead_max, double a_s, double a_f,
   const double* phi_cv, int n_e, const double* e_edges, const double* e_cdf, uint64_t seed,
   int slot, int iid, double* acc)
+{
+  return openmc_rmc_backward_quadrature_diag2(n_z, nM, Ms, nD, depths, tau_dead, dead_max, a_s, a_f,
+    phi_cv, n_e, e_edges, e_cdf, seed, slot, iid, 0, 4.0, 0.5, acc, nullptr);
+}
+
+extern "C" int openmc_rmc_backward_quadrature_diag2(int64_t n_z, int nM, const int* Ms, int nD,
+  const double* depths, double tau_dead, double dead_max, double a_s, double a_f,
+  const double* phi_cv, int n_e, const double* e_edges, const double* e_cdf, uint64_t seed,
+  int slot, int iid, int fast, double rr_tau, double rr_p, double* acc, double* t_out)
 {
   if (int err = prepare())
     return err;
@@ -1019,6 +1033,7 @@ extern "C" int openmc_rmc_backward_quadrature_diag(int64_t n_z, int nM, const in
   o.tau_dead = tau_dead; o.dead_max = dead_max; o.a_s = a_s; o.a_f = a_f;
   o.phi_cv = phi_cv; o.n_e = n_e; o.e_edges = e_edges; o.e_cdf = e_cdf;
   o.seed = seed; o.slot = slot; o.iid = iid != 0;
+  o.fast = fast != 0; o.rr_tau = rr_tau; o.rr_p = rr_p; o.t_out = t_out;
   std::vector<double> out;
   try {
     rmc::backward_quadrature_diag(*rmc::loaded_field, o, out);
@@ -1027,5 +1042,26 @@ extern "C" int openmc_rmc_backward_quadrature_diag(int64_t n_z, int nM, const in
     return OPENMC_E_UNASSIGNED;
   }
   std::copy(out.begin(), out.end(), acc);
+  return 0;
+}
+
+
+extern "C" int openmc_rmc_backward_residual_s(int64_t n, const double* x, const double* u,
+  const double* E, int M, int J, double a_s, double a_f, double b_s, const double* phi_cv,
+  double rr_tau, double rr_p, uint64_t seed, int slot, double* out)
+{
+  if (int err = prepare())
+    return err;
+  rmc::BackResOptions o;
+  o.M = M; o.J = J; o.a_s = a_s; o.a_f = a_f; o.b_s = b_s; o.phi_cv = phi_cv;
+  o.rr_tau = rr_tau; o.rr_p = rr_p; o.seed = seed; o.slot = slot;
+  std::vector<double> v;
+  try {
+    rmc::backward_residual_s(*rmc::loaded_field, o, n, x, u, E, v);
+  } catch (const std::exception& e) {
+    set_errmsg(e.what());
+    return OPENMC_E_UNASSIGNED;
+  }
+  std::copy(v.begin(), v.end(), out);
   return 0;
 }

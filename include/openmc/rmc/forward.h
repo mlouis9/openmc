@@ -313,8 +313,40 @@ struct BackQuadOptions {
   uint64_t seed {1};
   int slot {1};
   bool iid {false};
+  //! fast path: one nuclide label per direction (probability proportional
+  //! to its kernel), near-to-far accumulation traced on demand, and a joint
+  //! Russian-roulette tail for the CE and band lanes at every rr_tau of band
+  //! optical depth (survival rr_p, weight 1/rr_p); no depth controls
+  bool fast {false};
+  double rr_tau {4.0}, rr_p {0.5};
+  //! seconds spent in the M loops (output)
+  double* t_out {nullptr};
 };
 void backward_quadrature_diag(const FrozenField& field, const BackQuadOptions& o, vector<double>& acc);
+
+//! Backward estimate of the scattering (tag s, elastic) residual at given
+//! outgoing states z_i = (x_i, E'_i, Omega'_i):
+//!   r_s(z) = sum_m w_m kappa (psi_CE - g_k phi_ref)              [M traced directions]
+//!          + [K_el phi~](z)                                       [J untraced directions]
+//!          - b_s Q_s(z)
+//! with phi_ref = phi_cv(region of x, lane(E*)) / 4 pi the control (any band
+//! flux per region; the band partner of T1, T2 cancels in the per-direction
+//! sum). Traced lines: one nuclide label per direction (probability by
+//! kappa), CE lane near to far on demand, Russian roulette every rr_tau of
+//! band optical depth on the difference from the control. The add-back
+//! K_el phi~ is estimated by J independent stratified directions with one
+//! label each (no tracing). out[i*4 + 0..3] = r_s, sampled part, add-back,
+//! - b_s Q_s.
+struct BackResOptions {
+  int M {16}, J {64};
+  double a_s {1.0}, a_f {1.0}, b_s {1.0};
+  const double* phi_cv {nullptr}; //!< [R x NL] control band flux per unit volume
+  double rr_tau {2.0}, rr_p {0.5}, dead_max {500.0};
+  uint64_t seed {1};
+  int slot {1};
+};
+void backward_residual_s(const FrozenField& field, const BackResOptions& o, int64_t n,
+  const double* x, const double* u, const double* E, vector<double>& out);
 
 //! T2 = K(psi_b - phi/4pi) on long rays that carry every band (or n_sample
 //! bands per group, Horvitz-Thompson weighted), and the band-flux tally of

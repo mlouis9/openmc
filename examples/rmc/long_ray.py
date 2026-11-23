@@ -29,8 +29,15 @@ class LongRayResidual:
     def __init__(self, rmc, rep, band_files, base_files, ctx, b, m, n_rays=500, K=4, n_sites=8,
                  tau_dead=30.0, active=200.0, band_rays=0, n_prior=25, merge=1,
                  data_term='4_2_8', particles_per_weight=None, chunk_len=0.0, lane_group=32,
-                 refresh_every=1, lane_control=False, t2_band=None, mg=None):
+                 refresh_every=1, lane_control=False, t2_band=None, mg=None, backward=None):
         self.rmc, self.rep, self.ctx = rmc, rep, ctx
+        # backward mode (backward = dict(Nz, M, J, rr_tau, rr_p, alpha, rays_f)):
+        # the scattering residual is evaluated at outgoing states drawn
+        # cell-flat from a proposal (alpha |T3 + T4| + (1 - alpha) |F_s|, on
+        # the sub-bins) by rmc.backward_residual_s, all four terms summed at
+        # the state before the weight; the fission residual stays on forward
+        # rays (rays_f of them) with its own T3, T4
+        self.backward = backward
         # multigroup-field mode (mg = dict(mgxs=..., prior_rays=...)): the field
         # is the multigroup field with band-resolved lifts, the control is the
         # running multigroup flux of the residual's own rays split into bands
@@ -272,6 +279,11 @@ class LongRayResidual:
                     lc=np.full(mm, -1, np.int64), ln=np.full(mm, -1, np.int32),
                     pk=np.ones(mm, np.int8), pElo=edges[j].copy(), pEhi=edges[j + 1].copy())
 
+    def _cell_index(self, reg, E):
+        """Flat index of (region, sub-bin) cells for particles at (reg, E)."""
+        j = np.clip(np.searchsorted(self.sub, E, side='right') - 1, 0, len(self.sub) - 2)
+        return reg * (len(self.sub) - 1) + j
+
     # -- one generation -------------------------------------------------------
     def generation(self, a, b, k, seed):
         """The residual's particles of this generation: dict s, f of banks
@@ -293,7 +305,8 @@ class LongRayResidual:
         t0 = time.time()
         rmc.long_ray_set_lanes(self.chunk_len, 0)
         rmc.long_ray_set_t1_only(self.t2_band is not None)
-        pts, st = rmc.long_ray_residual(self.n_rays, self.K, self.n_sites, self.e_edges, self.e_cdf,
+        n_rays = self.n_rays if self.backward is None else int(self.backward.get('rays_f', self.n_rays))
+        pts, st = rmc.long_ray_residual(n_rays, self.K, self.n_sites, self.e_edges, self.e_cdf,
                                         phi_cv=phi / self.V[:, None], a=a, k=k, tau_dead=self.tau_dead,
                                         active=self.active, seed=seed, merge=self.merge)
         self.cost['rays'] += time.time() - t0
@@ -371,10 +384,42 @@ class LongRayResidual:
             terms = {t: (('T34', T3[t] + np.repeat(T4[t] / self.n_sub, self.n_sub, axis=1), self.sub),)
                      for t in 'sf'}
         self.cost['data'] += time.time() - t0
+        if self.backward is not None:
+            # scattering: backward estimate at sampled outgoing states replaces
+            # the rays' tag-s points and the placed T3, T4 of tag s
+            t0 = time.time()
+            bw = self.backward
+            T34s = T3['s'] + np.repeat(T4['s'] / self.n_sub, self.n_sub, axis=1)
+            Fs = np.repeat(np.abs(self.F['s']) / self.n_sub, self.n_sub, axis=1)
+            al = float(bw.get('alpha', 0.5))
+            prop = al * np.abs(T34s) / max(np.abs(T34s).sum(), 1e-300) + (1 - al) * Fs / Fs.sum()
+            pz = self._place(prop, int(bw.get('Nz', 4000)), self.sub, 0, rng)
+            # pz['w'] = prop_cell / E[n_cell]: E[n_cell] = Nz prop_cell / sum(prop)
+            # weight = r(z) |cell| / E[n_cell], |cell| = V_r dE 4 pi
+            reg = self.rmc.field_locate(pz['r'])
+            dE = pz['pEhi'] - pz['pElo']
+            rr = rmc.backward_residual_s(pz['r'], pz['u'], pz['E'], phi / self.V[:, None],
+                                         M=int(bw.get('M', 16)), J=int(bw.get('J', 64)), a=a, b_s=b[0],
+                                         rr_tau=float(bw.get('rr_tau', 2.0)), rr_p=float(bw.get('rr_p', 0.5)),
+                                         seed=seed + 77)
+            # _place gave w = prop_cell / E[n_cell] = sum(prop) / Nz for every particle
+            n_exp = int(bw.get('Nz', 4000)) / prop.sum()
+            cell_meas = self.V[reg] * dE * 4.0 * np.pi
+            pz['w'] = rr[:, 0] * cell_meas / (n_exp * prop.ravel()[self._cell_index(reg, pz['E'])])
+            self._bw_parts = pz
+            info['s_bw_abs'] = float(np.abs(pz['w']).sum())
+            info['s_bw_net'] = float(pz['w'].sum())
+            info['s_bw_n'] = int(len(pz['w']))
+            info['s_bw_parts'] = [float(np.abs(rr[:, j] * cell_meas / (n_exp * prop.ravel()[self._cell_index(reg, pz['E'])])).sum())
+                                  for j in (1, 2, 3)]
+            self.cost['backward'] = self.cost.get('backward', 0.0) + time.time() - t0
         # particles: the same weight per particle as the rays' points
         t0 = time.time()
         out = {}
         for ti, t in enumerate('sf'):
+            if self.backward is not None and t == 's':
+                out['s'] = {key: self._bw_parts[key] for key in self._bw_parts}
+                continue
             sel = pts['tag'] == ti
             Wr = float(np.abs(pts['w'][sel]).sum())
             w0 = Wr / max(int(sel.sum()), 1) if self.ppw is None else 1.0 / self.ppw

@@ -1534,7 +1534,7 @@ def lane_dump(slot=0):
 
 
 def backward_quadrature_diag(n_z, Ms, depths, phi_cv, e_edges, e_cdf, a=(1.0, 1.0), tau_dead=30.0,
-                             dead_max=500.0, seed=1, slot=1, iid=False):
+                             dead_max=500.0, seed=1, slot=1, iid=False, fast=False, rr_tau=4.0, rr_p=0.5):
     """Common-outgoing-state diagnostic of the elastic residual terms
     (forward.cpp, backward_quadrature_diag). Returns, per M in Ms, the mean
     over outgoing states of |T1|/p, |T2|/p, |T1 + T2|/p, (T1 + T2)/p and, per
@@ -1547,11 +1547,30 @@ def backward_quadrature_diag(n_z, Ms, depths, phi_cv, e_edges, e_cdf, a=(1.0, 1.
     pc = np.ascontiguousarray(phi_cv, dtype=np.float64)
     stride = 4 + 2 * depths.size
     acc = np.zeros(Ms.size * stride)
-    _dll.openmc_rmc_backward_quadrature_diag(
+    tt = np.zeros(1)
+    _dll.openmc_rmc_backward_quadrature_diag2(
         c_int64(int(n_z)), c_int(Ms.size), Ms.ctypes.data_as(POINTER(c_int32)), c_int(depths.size),
         _dp(depths), c_double(tau_dead), c_double(dead_max), c_double(a[0]), c_double(a[1]), _dp(pc),
         c_int(e_cdf.size), _dp(e_edges), _dp(e_cdf), c_uint64(int(seed)), c_int(slot), c_int(int(iid)),
-        _dp(acc))
+        c_int(int(fast)), c_double(rr_tau), c_double(rr_p), _dp(acc), _dp(tt))
     A = acc.reshape(Ms.size, stride)
     return dict(M=Ms, T1=A[:, 0], T2=A[:, 1], T12=A[:, 2], T12_net=A[:, 3],
-                rem=A[:, 4::2], add=A[:, 5::2], depths=depths)
+                rem=A[:, 4::2], add=A[:, 5::2], depths=depths, time=float(tt[0]))
+
+
+def backward_residual_s(x, u, E, phi_cv, M=16, J=64, a=(1.0, 1.0), b_s=1.0, rr_tau=2.0, rr_p=0.5,
+                        seed=1, slot=1):
+    """Backward estimate of the scattering residual at outgoing states
+    (forward.cpp, backward_residual_s). Returns [n, 4]: r_s, the traced
+    part, the control's add-back, and -b_s Q_s."""
+    x = np.ascontiguousarray(x, dtype=np.float64)
+    u = np.ascontiguousarray(u, dtype=np.float64)
+    E = np.ascontiguousarray(E, dtype=np.float64)
+    pc = np.ascontiguousarray(phi_cv, dtype=np.float64)
+    n = E.size
+    out = np.zeros(4 * n)
+    _dll.openmc_rmc_backward_residual_s(c_int64(n), _dp(x), _dp(u), _dp(E), c_int(M), c_int(J),
+                                        c_double(a[0]), c_double(a[1]), c_double(b_s), _dp(pc),
+                                        c_double(rr_tau), c_double(rr_p), c_uint64(int(seed)),
+                                        c_int(slot), _dp(out))
+    return out.reshape(n, 4)
