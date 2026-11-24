@@ -906,6 +906,34 @@ class Stage8Backend(driver.OpenMCBackend):
         X = self._fp_sum / self._fp_n
         return float(a[0] * X[0] + a[1] * X[1])
 
+    def tag_transfer(self):
+        """Running means (X, L) per source tag of the field's first-flight
+        flux, from earlier generations only, or None before they exist."""
+        lr = getattr(self, 'lr', None)
+        if lr is not None and getattr(lr, 'mg', None) is not None and lr.XLt['n'] > 0:
+            return lr.XLt['X'] / lr.XLt['n'], lr.XLt['L'] / lr.XLt['n']
+        if self.constants is not None:
+            return np.asarray(self.constants['X']), np.asarray(self.constants['L'])
+        if self._fl_n == 0:
+            return None
+        # the production per tag is not otherwise estimated when the run's
+        # eigenvalue uses the balance: add one estimate per generation (its
+        # own seed stream), so that the running mean is over earlier and
+        # independent draws
+        X_prev = self._fp_sum / self._fp_n if self._fp_n > 0 else None
+        if getattr(self, 'fp_external', False):
+            # field_production already adds one estimate per generation
+            return None if X_prev is None else (X_prev, self._fl_sum / self._fl_n)
+        self._tt_n = getattr(self, '_tt_n', 0) + 1
+        n_fp, self.fp_points = self.fp_points, max(self.fp_points, 20000)
+        try:
+            self.field_production((1.0, 0.0), seed=987_654_321 + 7919 * self._tt_n)
+        finally:
+            self.fp_points = n_fp
+        if X_prev is None:
+            return None
+        return X_prev, self._fl_sum / self._fl_n
+
     def field_loss(self, a, seed):
         """a_s L_s + a_f L_f: the net loss rate (absorption less the gain of
         multiplying scatterings) of the field's first-flight flux per source
@@ -1115,7 +1143,7 @@ def main():
                     help='where netting places re-sampled particles within a bin')
     ap.add_argument('--b-fixed', type=float, nargs=2, default=[1.0, 1.0],
                     help='the fixed amplitudes b = (b_s, b_f) (diagnostics: the result must not depend on them)')
-    ap.add_argument('--amplitudes', choices=['fixed', 'follow', 'kratio'], default='fixed',
+    ap.add_argument('--amplitudes', choices=['fixed', 'follow', 'kratio', 'matched'], default='fixed',
                     help='field amplitudes b: fixed (1, 1), follow a (b = a; drifts: a random '
                          'walk with no anchor), or kratio (1, k_field / k_n)')
     ap.add_argument('--field-production', type=int, default=0,
@@ -1339,6 +1367,7 @@ def main():
         if backend.grouped is not None:
             backend.grouped.g, backend.grouped.d_max = args.group_size, args.group_dmax
         backend.fp_points = max(args.field_production, 1)
+        backend.fp_external = args.field_production > 0
         backend.fl_points = args.field_loss
         backend.loss_estimator = args.loss_estimator
         backend.fwd_rays, backend.fwd_energies = args.forward_rays, args.forward_energies
@@ -1431,6 +1460,8 @@ def main():
                                             if args.amplitudes == 'follow'
                                             else driver.KRatioAmplitudes(k_mg)
                                             if args.amplitudes == 'kratio'
+                                            else driver.MatchedAmplitudes(k_mg)
+                                            if args.amplitudes == 'matched'
                                             else driver.FixedAmplitudes(tuple(args.b_fixed))))
             t0 = time.perf_counter()
             rows, failure = [], None
@@ -1439,6 +1470,7 @@ def main():
                 rows.append(d)
                 print(f"  {args.variant} rep {rep} gen {d['n']:3d}  k {d['k_next']:.5f}  "
                       + (f"k_bal {d['k_balance']:.5f}  " if d['k_balance'] else '') +
+                      f"a-b {d['a_s'] - d['b_s']:+.4f} {d['a_f'] - d['b_f']:+.4f}  "
                       f"W_abs {d['W_abs']:.4g}  bank {d['size']} -> "
                       f"{d['size_resampled']}  {d['time']:.1f} s", flush=True)
             try:

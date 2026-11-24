@@ -64,6 +64,37 @@ class KRatioAmplitudes:
         return (1.0, self.k_field / state.k)
 
 
+class MatchedAmplitudes:
+    """b = A a / k-scaling: the field's tag masses are matched to what its
+    current first-flight flux emits, so the residual carries no part
+    proportional to a - b. With X_u (CE nu-fission production) and L_u (net
+    loss) of the first-flight flux of field part u, and M_t the tag masses,
+    the field's scattering emission from part u has mass M_u - L_u (no
+    leakage) and its fission emission X_u / k, hence
+        b_s = sum_u a_u (M_u - L_u) / M_s,   b_f = sum_u a_u X_u / (k M_f).
+    X and L are the backend's running means over earlier generations, fixed
+    before the generation's samples. The 2x2 map a -> b has a Perron root
+    near one (fixed by the normalization) and a second root near x - y (the
+    s-from-s and f-from-s fractions), so the split between tags is anchored.
+    Falls back to kratio until the running means exist."""
+
+    def __init__(self, k_field):
+        self.k_field = float(k_field)
+        self.last = None
+
+    def __call__(self, state, backend):
+        XL = backend.tag_transfer() if hasattr(backend, 'tag_transfer') else None
+        if XL is None:
+            return (1.0, self.k_field / state.k)
+        X, L = XL
+        M = (backend.field_mass('s'), backend.field_mass('f'))
+        a = state.a
+        b_s = (a[0] * (M[0] - L[0]) + a[1] * (M[1] - L[1])) / M[0]
+        b_f = (a[0] * X[0] + a[1] * X[1]) / (state.k * M[1])
+        self.last = (b_s, b_f)
+        return (b_s, b_f)
+
+
 class FollowAmplitudes:
     """b = a: the field emits what its normalized flux produces, so its
     residual a K phi^MG - a Q^MG carries no part proportional to a - b. With
