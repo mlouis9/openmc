@@ -1199,6 +1199,26 @@ def propagate_aux(bank, n, k, seed=1, out=None, children=True, region_tally=True
     return out, dict(zip(names, stats)), aux
 
 
+def set_flight_systematic(on):
+    """Parent selection of the flights: systematic (True) or multinomial."""
+    _dll.openmc_rmc_set_flight_systematic(c_int(int(bool(on))))
+
+
+def flight_records():
+    """Per-flight records of the last propagate_aux call: parent index,
+    nu Sigma_f / Sigma_t and Sigma_a / Sigma_t at the first collision (0 if
+    leaked), flight energy and field region of the collision."""
+    n = c_int64()
+    _dll.openmc_rmc_flight_records(byref(n), None, None, None, None, None)
+    m = n.value
+    out = dict(parent=np.empty(m, dtype=np.int64), p=np.empty(m), a=np.empty(m), E=np.empty(m),
+               region=np.empty(m, dtype=np.int64))
+    _dll.openmc_rmc_flight_records(byref(n), out['parent'].ctypes.data_as(POINTER(c_int64)),
+                                   _dp(out['p']), _dp(out['a']), _dp(out['E']),
+                                   out['region'].ctypes.data_as(POINTER(c_int64)))
+    return out
+
+
 _dll.openmc_rmc_long_ray_residual.restype = c_int
 _dll.openmc_rmc_long_ray_residual.errcheck = _error_handler
 _dll.openmc_rmc_long_ray_get.restype = c_int
@@ -1576,6 +1596,34 @@ def set_mu_is(J):
     """Backward estimators: incident cosines importance-sampled from the
     elastic kernel on J cosine bins (0: stratified uniform)."""
     _dll.openmc_rmc_set_mu_is(c_int(int(J)))
+
+
+def long_ray_lanes():
+    """Energy and total site mass M of every lane of the last long_ray_residual."""
+    n = c_int64()
+    _dll.openmc_rmc_long_ray_lanes(byref(n), None, None)
+    E, M = np.empty(n.value), np.empty(n.value)
+    _dll.openmc_rmc_long_ray_lanes(byref(n), _dp(E), _dp(M))
+    return E, M
+
+
+def set_site_expo(on):
+    """Long rays: site positions within a segment from the exponential
+    mixture of the site-density integrand (True) or uniform (False)."""
+    _dll.openmc_rmc_set_site_expo(c_int(int(bool(on))))
+
+
+def set_site_res(on, eps=0.05):
+    """Long rays: site density proportional to a bound on the residual
+    integrand |psi_CE - psi_b| + |psi_b - phi| (plus eps times the flux
+    bound) instead of to the flux."""
+    _dll.openmc_rmc_set_site_res(c_int(int(bool(on))), c_double(float(eps)))
+
+
+def set_split_w(w):
+    """Long rays: a site point of |weight| above w emits ceil(|w_point| / w)
+    independent outgoing draws, each of weight w_point / n (0: one draw)."""
+    _dll.openmc_rmc_set_split_w(c_double(float(w)))
 
 
 def set_carve(on):

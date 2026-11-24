@@ -2637,6 +2637,39 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
         double dfs = -(qv / (sg * sg)) * om - t * (pin - qv / sg) * e;
         return e * dpin + om / sg * dq + dfs * ds;
       };
+      // residual-bound site mixture on the scored part [lo, l] of segment j:
+      // weights of its uniform part and of its e^{-S t}, e^{-S_b t} parts
+      struct Mix {
+        double lo, len, s1, s2, e1, e2, I0, I1, I2;
+      };
+      auto site_mix = [&](size_t j, double ref0) -> Mix {
+        const Seg& q = segs[j];
+        Mix x {};
+        x.lo = std::max(0.0, dead - seg_start[j]);
+        x.len = q.l - x.lo;
+        const XS& c0 = xs_of(q.m, q.sqrtkT, q.dm, E);
+        x.s1 = c0.st;
+        if (const ResolveBlock* b = lib.get(q.m, g))
+          x.s2 = b->D[kb];
+        double qce0 = o.a_s * field.evaluate_bins(q.r, Tag::s, g, fi) +
+                      o.a_f * field.evaluate_bins(q.r, Tag::f, g, fi);
+        double qb0 = qb_of(q.r);
+        double c1 = x.s1 > 0.0 ? qce0 / x.s1 : 0.0, c2 = x.s2 > 0.0 ? gk * qb0 / x.s2 : 0.0;
+        double B1 = psi_ce_in[j] - c1, B2 = x.s2 > 0.0 ? gk * psi_b_in[j] - c2 : 0.0;
+        if (!(x.s1 > 0.0))
+          B1 = 0.0;
+        auto ex = [&](double sg) { return sg > 0.0 ? -std::expm1(-sg * x.len) : 0.0; };
+        x.e1 = ex(x.s1);
+        x.e2 = ex(x.s2);
+        double J1 = (x.s1 > 0.0 && x.e1 > 0.0) ? std::abs(B1) * std::exp(-x.s1 * x.lo) * x.e1 / x.s1 : 0.0;
+        double J2 = (x.s2 > 0.0 && x.e2 > 0.0) ? std::abs(B2) * std::exp(-x.s2 * x.lo) * x.e2 / x.s2 : 0.0;
+        double Ares = std::abs(c1 - c2) + std::abs(c2 - ref0);
+        double Aflux = std::max(0.0, c1) + std::max(0.0, c2) + std::abs(ref0);
+        x.I0 = (Ares + o.site_eps * Aflux) * x.len;
+        x.I1 = (1.0 + o.site_eps) * J1;
+        x.I2 = (2.0 + o.site_eps) * J2;
+        return x;
+      };
       vector<int64_t> tl_reg;
       vector<double> tl_val;
       cum.assign(NS + 1, 0.0);
@@ -2716,6 +2749,10 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
               ref = std::abs(ref) + (std::abs(v) + dv) * gk / (4.0 * PI);
             }
             mass = (c.ps + c.pf) * frac * (std::abs(I_ce) + gk * std::abs(I_b) + std::abs(ref) * q.l);
+            if (o.site_res && !o.phi_grad) {
+              Mix x = site_mix(j, ref);
+              mass = (c.ps + c.pf) * (x.I0 + x.I1 + x.I2);
+            }
           }
         } else {
           // void: fluxes stream unchanged
@@ -2806,6 +2843,8 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
         (void)ch0;
       }
       const double M = cum[NS];
+      out.lane_E.push_back(E);
+      out.lane_M.push_back(M);
       if (!(M > 0.0))
         continue;
       uint64_t s_site = future_seed(static_cast<uint64_t>(n) * 7919ULL + 31ULL * kk + 17, o.site_seed);
@@ -2820,11 +2859,70 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
         if (j >= NS)
           continue;
         const Seg& q = segs[j];
-        // position within the scored part of the segment, uniform
+        // position within the scored part of the segment: uniform, or (site
+        // exponential) from the mixture of the site-density integrand's three
+        // parts, constant + (psi_CE,in - q/S) e^{-S t} + g_k (psi_b,in - q_b/S_b)
+        // e^{-S_b t}, each normalized on [lo, l] and weighted by its |integral|
         double seg_a = seg_start[j];
         double lo_t = std::max(0.0, dead - seg_a), len = q.l - lo_t;
-        double tpos = lo_t + prn(sp) * len;
-        double p_s = (cum[j + 1] - cum[j]) / (M * len);
+        double tpos, p_s;
+        if (o.site_res && !o.phi_grad) {
+          double ref0 = o.phi_cv ? o.phi_cv[static_cast<size_t>(q.r) * NL + lane] * gk / (4.0 * PI) : 0.0;
+          Mix x = site_mix(j, ref0);
+          double It = x.I0 + x.I1 + x.I2;
+          double xc = prn(sp) * It, uu = prn(sp);
+          if (xc < x.I0 || !(It > 0.0))
+            tpos = x.lo + uu * x.len;
+          else if (xc < x.I0 + x.I1)
+            tpos = x.lo - std::log1p(-uu * x.e1) / x.s1;
+          else
+            tpos = x.lo - std::log1p(-uu * x.e2) / x.s2;
+          tpos = std::min(std::max(tpos, x.lo), q.l);
+          double qd = x.I0 / x.len;
+          if (x.I1 > 0.0)
+            qd += x.I1 * x.s1 * std::exp(-x.s1 * (tpos - x.lo)) / x.e1;
+          if (x.I2 > 0.0)
+            qd += x.I2 * x.s2 * std::exp(-x.s2 * (tpos - x.lo)) / x.e2;
+          p_s = (cum[j + 1] - cum[j]) / M * qd / It;
+        } else if (!o.site_expo) {
+          tpos = lo_t + prn(sp) * len;
+          p_s = (cum[j + 1] - cum[j]) / (M * len);
+        } else {
+          const XS& c0 = xs_of(q.m, q.sqrtkT, q.dm, E);
+          double s1 = c0.st, s2 = 0.0;
+          if (const ResolveBlock* b = lib.get(q.m, g))
+            s2 = b->D[kb];
+          double qce0 = o.a_s * field.evaluate_bins(q.r, Tag::s, g, fi) +
+                        o.a_f * field.evaluate_bins(q.r, Tag::f, g, fi);
+          double qb0 = qb_of(q.r);
+          double ref0 = o.phi_cv ? o.phi_cv[static_cast<size_t>(q.r) * NL + lane] * gk / (4.0 * PI) : 0.0;
+          double qs1 = s1 > 0.0 ? qce0 / s1 : 0.0, qs2 = s2 > 0.0 ? qb0 / s2 : 0.0;
+          double A = std::max(0.0, qs1) + gk * std::max(0.0, qs2) + std::abs(ref0);
+          double B1 = psi_ce_in[j] - qs1, B2 = gk * (psi_b_in[j] - qs2);
+          auto ex = [&](double sg) { return sg > 0.0 ? -std::expm1(-sg * len) : 0.0; };
+          double e1 = ex(s1), e2 = ex(s2);
+          double I0 = A * len;
+          double I1 = (s1 > 0.0 && e1 > 0.0) ? std::abs(B1) * std::exp(-s1 * lo_t) * e1 / s1 : 0.0;
+          double I2 = (s2 > 0.0 && e2 > 0.0) ? std::abs(B2) * std::exp(-s2 * lo_t) * e2 / s2 : 0.0;
+          double It = I0 + I1 + I2;
+          if (!(It > 0.0)) {
+            I0 = 1.0; I1 = I2 = 0.0; It = 1.0;
+          }
+          double xc = prn(sp) * It, uu = prn(sp);
+          if (xc < I0)
+            tpos = lo_t + uu * len;
+          else if (xc < I0 + I1)
+            tpos = lo_t - std::log1p(-uu * e1) / s1;
+          else
+            tpos = lo_t - std::log1p(-uu * e2) / s2;
+          tpos = std::min(std::max(tpos, lo_t), q.l);
+          double qd = I0 / len;
+          if (I1 > 0.0)
+            qd += I1 * s1 * std::exp(-s1 * (tpos - lo_t)) / e1;
+          if (I2 > 0.0)
+            qd += I2 * s2 * std::exp(-s2 * (tpos - lo_t)) / e2;
+          p_s = (cum[j + 1] - cum[j]) / M * qd / It;
+        }
         // hybrid control: the band lane swept over the last hyb_d cm from the
         // flat control of the region there, and its tangent-linear CE
         // correction over the same depth (the add-back evaluates the same
@@ -2905,13 +3003,18 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
           out.stats[tg * 8 + 2] += w2;
           out.stats[tg * 8 + 3] += std::abs(w2);
           bool share = o.merge == 2 || (o.merge == 1 && (w1 < 0.0) != (w2 < 0.0));
-          auto draw_one = [&](double w, double c1, double c2, int term) {
-            if (w == 0.0)
+          auto draw_one = [&](double w0, double c1, double c2, int term) {
+            if (w0 == 0.0)
               return;
+            const int nd = o.split_w > 0.0 ? std::max(1, static_cast<int>(std::ceil(std::abs(w0) / o.split_w))) : 1;
+            const double w = w0 / nd;
+            c1 /= nd;
+            c2 /= nd;
+            for (int id = 0; id < nd; ++id) {
             probe.total(q.m, E, q.sqrtkT, q.dm);
             auto smp = sample_sampler_route(reg_all, static_cast<Tag>(tg), q.dir, probe, sp);
             if (!(smp.production > 0.0))
-              return;
+              continue;
             out.r.push_back(xs_pos);
             out.u.push_back(smp.u);
             out.E.push_back(smp.E);
@@ -2931,6 +3034,7 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
             out.ui.push_back(q.dir);
             out.stats[tg * 8 + 4 + (term == 3 ? 2 : 0)] += w;
             out.stats[tg * 8 + 5 + (term == 3 ? 2 : 0)] += std::abs(w);
+            }
           };
           if (share) {
             draw_one(w1 + w2, w1, w2, 3);

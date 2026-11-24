@@ -25,7 +25,15 @@ with pipeline.ce_session(w.model, w.mesh, files['work'] / 'bw_tail'):
             spec['skip'] = tuple(spec['skip'])
         if 'carve' in spec:
             spec['carve'] = tuple(spec['carve'])
-        if kind == 'hybrid':
+        site_expo = spec.pop('site_expo', False)
+        if kind == 'forward':
+            lr = lrm.LongRayResidual(rmc, be.rep, files, base, ctx, 128, 16)
+            lr.site_expo = site_expo
+            lr.lane_adapt = spec.pop('lane_adapt', 0.0)
+            lr.site_res = spec.pop('site_res', None)
+            lr.split_f = spec.pop('split_f', 0.0)
+            mode = 'forward'
+        elif kind == 'hybrid':
             lr = lrm.LongRayResidual(rmc, be.rep, files, base, ctx, 128, 16, hybrid=spec)
             mode = 'hybrid'
         else:
@@ -45,6 +53,8 @@ with pipeline.ce_session(w.model, w.mesh, files['work'] / 'bw_tail'):
         lr = lrm.LongRayResidual(rmc, be.rep, files, base, ctx, 128, 16, backward=bw)
     lr.control_amp = 'b'
     W = []
+    for g in range(8 if (getattr(lr, 'lane_adapt', 0) or getattr(lr, 'split_f', 0)) else 0):
+        lr.generation((1.0, 1.0), (1.0, 1.0), k_field, seed=39000 + 7 * g)
     for rep in range(8):
         parts = lr.generation((1.0, 1.0), (1.0, 1.0), k_field, seed=41000 + 101 * rep)
         if mode == 'forward':

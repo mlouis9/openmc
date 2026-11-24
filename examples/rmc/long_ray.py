@@ -233,6 +233,7 @@ class LongRayResidual:
             p = p * np.where((mid >= lb[0]) & (mid < lb[1]), lb[2], 1.0)
             p = p / p.sum()
         self.e_edges, self.e_cdf = fine, np.cumsum(p)
+        self.p_E0 = p.copy()
         self.M_s, self.M_f = float(m_s.sum()), float(m_f.sum())
         # the lifted scattering emission per (region, fine bin) at unit
         # amplitude: the resonance-resolved birth density for common-state
@@ -376,6 +377,28 @@ class LongRayResidual:
             # the carve-out, and the backward trace leaves it out
             rmc.set_hybrid_skip(*carve)
             rmc.set_carve(True)
+        rmc.set_site_expo(bool(getattr(self, 'site_expo', False)))
+        # splitting of heavy site points into independent outgoing draws:
+        # the threshold is split_f times the previous generation's mean |w|
+        # per ray point (any threshold is exact)
+        sf_ = float(getattr(self, 'split_f', 0.0) or 0.0)
+        prev = getattr(self, '_w_pt', None)
+        rmc.set_split_w(sf_ * prev if (sf_ > 0.0 and prev) else 0.0)
+        sres = getattr(self, 'site_res', None)
+        rmc.set_site_res(sres is not None and sres > 0, float(sres or 0.05))
+        beta = float(getattr(self, 'lane_adapt', 0.0) or 0.0)
+        if beta > 0.0 and getattr(self, '_lane_n', None) is not None and (self._lane_n > 0).any():
+            # lagged lane-energy proposal: a site's weight is proportional to
+            # its lane's total site mass M over p_E(E), so the sum of squared
+            # weights is smallest for p_E(E) proportional to sqrt(E[M^2 | E]);
+            # bins not yet visited keep p_E0's share at the visited scale
+            dE = np.diff(self.e_edges)
+            seen = self._lane_n > 0
+            rms = np.sqrt(self._lane_s2 / np.maximum(self._lane_n, 1)) * dE
+            scale = rms[seen].sum() / max(self.p_E0[seen].sum(), 1e-300)
+            A = np.where(seen, rms, scale * self.p_E0)
+            pn = (1.0 - beta) * self.p_E0 / self.p_E0.sum() + beta * A / A.sum()
+            self.e_cdf = np.cumsum(pn)
         try:
             pts, st = rmc.long_ray_residual(n_rays, self.K, self.n_sites, self.e_edges, self.e_cdf,
                                             phi_cv=phi / self.V[:, None], a=a, k=k, tau_dead=self.tau_dead,
@@ -386,7 +409,21 @@ class LongRayResidual:
             if carve:
                 rmc.set_carve(False)
         self.cost['rays'] += time.time() - t0
+        rmc.set_split_w(0.0)
         info['rays'] = st
+        if len(pts['w']):
+            # mean |w| per unsplit draw: total over the number of site draws
+            self._w_pt = float(np.abs(pts['w']).sum()) / max(1, len(np.unique(
+                np.column_stack([pts['ray'], pts['r'][:, 0]]), axis=0))) if 'ray' in pts else \
+                float(np.abs(pts['w']).mean())
+        if float(getattr(self, 'lane_adapt', 0.0) or 0.0) > 0.0:
+            El, Ml = rmc.long_ray_lanes()
+            nb = len(self.e_edges) - 1
+            if getattr(self, '_lane_n', None) is None:
+                self._lane_n, self._lane_s2 = np.zeros(nb), np.zeros(nb)
+            jb = np.clip(np.searchsorted(self.e_edges, El, side='right') - 1, 0, nb - 1)
+            np.add.at(self._lane_n, jb, 1.0)
+            np.add.at(self._lane_s2, jb, Ml ** 2)
         if self.mg is not None:
             # this generation's multigroup lanes and per-tag CE constants join
             # the running sums after its residual is drawn: the control of a
@@ -548,6 +585,12 @@ class LongRayResidual:
         t0 = time.time()
         out = {}
         for ti, t in enumerate('sf'):
+            if self.backward is not None:
+                self._bw_parts['org'] = np.full(len(self._bw_parts['w']), 4, np.int8)
+                self._bw_parts['age'] = np.zeros(len(self._bw_parts['w']), np.int16)
+            if self._hy_parts is not None:
+                self._hy_parts['org'] = np.full(len(self._hy_parts['w']), 5, np.int8)
+                self._hy_parts['age'] = np.zeros(len(self._hy_parts['w']), np.int16)
             if self.backward is not None and t == 's' and not carve:
                 out['s'] = {key: self._bw_parts[key] for key in self._bw_parts}
                 continue
@@ -560,7 +603,8 @@ class LongRayResidual:
                           tag=np.full(ns_, ti, dtype=np.int32),
                           lc=np.where(lane_ok, pts['chunk'][sel], -1).astype(np.int64),
                           ln=np.where(lane_ok, pts['nuc'][sel], -1).astype(np.int32),
-                          pk=np.zeros(ns_, np.int8), pElo=np.zeros(ns_), pEhi=np.zeros(ns_))]
+                          pk=np.zeros(ns_, np.int8), pElo=np.zeros(ns_), pEhi=np.zeros(ns_),
+                          org=np.full(ns_, 1 if ti == 0 else 6, np.int8), age=np.zeros(ns_, np.int16))]
             if p2 is not None:
                 s2 = p2['tag'] == ti
                 n2 = int(s2.sum())
@@ -575,6 +619,9 @@ class LongRayResidual:
                 nn = int(round(Wt / w0)) if w0 > 0 else 0
                 p = self._place(arr, max(nn, 1), edges, ti, rng)
                 if p is not None:
+                    code = {'T3': 2, 'T4': 3, 'T34': 2}[name] + (5 if ti == 1 else 0)
+                    p['org'] = np.full(len(p['w']), code, np.int8)
+                    p['age'] = np.zeros(len(p['w']), np.int16)
                     parts.append(p)
                     info[f'{t}_{name}_n'] = int(len(p['w']))
             if t == 's' and self._hy_parts is not None:
@@ -585,5 +632,6 @@ class LongRayResidual:
             info[f'{t}_rays_abs'] = Wr
         self.cost['place'] += time.time() - t0
         info['cost'] = dict(self.cost)
+        self._last_pts = pts
         self.info = info
         return out

@@ -44,6 +44,12 @@ void FlightTally::reset()
 
 FlightPropagator::FlightPropagator() {}
 
+bool& flight_systematic()
+{
+  static bool v = false;
+  return v;
+}
+
 FlightPropagator::Collision FlightPropagator::collide(
   Direction u, double k, uint64_t* seed)
 {
@@ -118,13 +124,27 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
     return st;
   const double unit = c / n;
   const int n_E = tally && tally->active() ? tally->E_edges.size() - 1 : 0;
+  const bool sys = flight_systematic();
+  double u_sys = 0.0;
+  if (sys) {
+    uint64_t s0 = future_seed(424242ULL, seed);
+    u_sys = prn(&s0);
+  }
+  const bool rec = aux != nullptr;
+  if (rec) {
+    aux->f_parent.clear();
+    aux->f_p.clear();
+    aux->f_a.clear();
+    aux->f_E.clear();
+    aux->f_region.clear();
+  }
 
   for (int64_t j = 0; j < n; ++j) {
     uint64_t s = future_seed(static_cast<uint64_t>(j) * 999983ULL + 1, seed);
     ++st.flights;
 
-    // Parent by |w|
-    double x = prn(&s) * c;
+    // Parent by |w|: multinomial, or systematic with one shared offset
+    double x = sys ? (static_cast<double>(j) + u_sys) / static_cast<double>(n) * c : prn(&s) * c;
     int64_t i = std::min<int64_t>(
       std::upper_bound(cdf.begin(), cdf.end(), x) - cdf.begin(), m - 1);
     const SignedSite par = in[i];
@@ -197,6 +217,13 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
       }
       if (!collided) {
         ++st.leaked;
+        if (rec && n_col == 0) {
+          aux->f_parent.push_back(i);
+          aux->f_p.push_back(0.0);
+          aux->f_a.push_back(0.0);
+          aux->f_E.push_back(E);
+          aux->f_region.push_back(-1);
+        }
         break;
       }
       ++st.collisions;
@@ -205,6 +232,13 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
         if (xs.total > 0.0) {
           st.absorption += wgt * xs.absorption / xs.total;
           st.nu_fission += wgt * xs.nu_fission / xs.total;
+        }
+        if (rec && n_col == 0) {
+          aux->f_parent.push_back(i);
+          aux->f_p.push_back(xs.total > 0.0 ? xs.nu_fission / xs.total : 0.0);
+          aux->f_a.push_back(xs.total > 0.0 ? xs.absorption / xs.total : 0.0);
+          aux->f_E.push_back(E);
+          aux->f_region.push_back(loaded_field ? loaded_field->locate(g_) : -1);
         }
       }
 

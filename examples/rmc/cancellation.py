@@ -437,6 +437,11 @@ def with_records(bank, kind=-1, E=None, u=None, nuclide=None):
         out['pk'] = np.zeros(n, dtype=np.int8)
         out['pElo'] = np.zeros(n)
         out['pEhi'] = np.zeros(n)
+    # lineage labels (diagnostics): origin class of the injected ancestor
+    # and the number of flights since injection
+    if 'org' not in out:
+        out['org'] = np.zeros(n, dtype=np.int8)
+        out['age'] = np.zeros(n, dtype=np.int16)
     return out
 
 

@@ -44,7 +44,18 @@ struct FlightAux {
   vector<double> region_fission; //!< [R] signed sum of w Sigma_f / Sigma_t
                                  //!< at collisions (if sized to R)
   vector<double> region_nu_fission; //!< [R] the same with nu Sigma_f
+  //! per-flight records (diagnostics): parent index, collision estimates
+  //! nu Sigma_f / Sigma_t and Sigma_a / Sigma_t at the collision (0 if the
+  //! flight leaked), field region of the collision, flight energy
+  vector<int64_t> f_parent;
+  vector<double> f_p, f_a, f_E;
+  vector<int64_t> f_region;
 };
+
+//! Parent selection of propagate(): multinomial by |w| (default) or
+//! systematic (one shared uniform offset, flight j at (j + u) W / n), which
+//! flies every equal-weight parent exactly once when n equals the bank size
+bool& flight_systematic();
 
 //! Diagnostics of one propagate() call
 struct FlightStats {

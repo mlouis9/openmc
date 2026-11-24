@@ -243,6 +243,19 @@ struct LongRayOptions {
   //! the skip region (material hyb_skip_m, lane energy in [lo, hi)), and
   //! backward_residual_s leaves those incident states out of its trace
   bool carve_rays {false};
+  //! site position within the chosen segment from a mixture of a uniform
+  //! and the two exponentials of the lanes' fluxes (proportional to their
+  //! parts of the site-density integrand), instead of uniform
+  bool site_expo {false};
+  // site density proportional to a bound on the residual integrand
+  // |psi_CE - psi_b| + |psi_b - phi| on each segment (plus site_eps times the
+  // flux bound, so that the density is positive wherever the flux is),
+  // instead of to the flux itself
+  bool site_res {false};
+  double site_eps {0.05};
+  // a site point of |weight| above split_w emits ceil(|w| / split_w)
+  // independent outgoing draws of weight w / n each (0: one draw)
+  double split_w {0.0};
   //! Multigroup lanes on the same rays (optional): total cross sections
   //! [mg_n_mat x mg_G] by material index and group. Each ray then also sweeps
   //! the frozen field's group emission of each tag at unit amplitude with these
@@ -282,6 +295,7 @@ struct LongRayPoints {
   //! multigroup lanes: [2 x R x G] int psi_g ds (unit amplitude per tag) and
   //! [R] realized scored track length
   vector<double> mg_I, mg_len;
+  vector<double> lane_E, lane_M;   //!< per lane: energy and total site mass M
   double stats[16] {};     //!< [tag][term]: sum w, sum |w| (tags s, f; terms 1, 2)
   double dead_mean {0.0};
   void clear()
@@ -289,7 +303,7 @@ struct LongRayPoints {
     r.clear(); u.clear(); E.clear(); w.clear(); w1.clear(); w2.clear();
     tag.clear(); term.clear(); ray.clear(); region.clear();
     nuc.clear(); kind.clear(); chunk.clear(); pb.clear(); rf.clear(); lane.clear(); ui.clear();
-    X = L = 0.0; Xt[0] = Xt[1] = Lt[0] = Lt[1] = 0.0; t1lin[0] = t1lin[1] = t1lin[2] = t1lin[3] = 0.0; mg_I.clear(); mg_len.clear(); tl_lane.clear(); tl_region.clear(); tl_value.clear(); tl_pE.clear();
+    X = L = 0.0; Xt[0] = Xt[1] = Lt[0] = Lt[1] = 0.0; t1lin[0] = t1lin[1] = t1lin[2] = t1lin[3] = 0.0; mg_I.clear(); mg_len.clear(); lane_E.clear(); lane_M.clear(); tl_lane.clear(); tl_region.clear(); tl_value.clear(); tl_pE.clear();
     std::fill(std::begin(stats), std::end(stats), 0.0);
     dead_mean = 0.0;
   }

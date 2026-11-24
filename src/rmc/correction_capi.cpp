@@ -1,3 +1,4 @@
+#include <utility>
 #include <array>
 #include <cstdio>
 //! \file correction_capi.cpp
@@ -475,6 +476,26 @@ extern "C" int openmc_rmc_propagate_aux(int32_t in, int64_t n, double k,
   return 0;
 }
 
+extern "C" int openmc_rmc_set_flight_systematic(int on)
+{
+  rmc::flight_systematic() = on != 0;
+  return 0;
+}
+
+extern "C" int openmc_rmc_flight_records(int64_t* n, int64_t* parent, double* p,
+  double* a, double* E, int64_t* region)
+{
+  *n = static_cast<int64_t>(last_aux.f_parent.size());
+  if (!parent)
+    return 0;
+  std::copy(last_aux.f_parent.begin(), last_aux.f_parent.end(), parent);
+  std::copy(last_aux.f_p.begin(), last_aux.f_p.end(), p);
+  std::copy(last_aux.f_a.begin(), last_aux.f_a.end(), a);
+  std::copy(last_aux.f_E.begin(), last_aux.f_E.end(), E);
+  std::copy(last_aux.f_region.begin(), last_aux.f_region.end(), region);
+  return 0;
+}
+
 extern "C" int openmc_rmc_residual_records_aux(double* E_in, int* nuclide);
 
 extern "C" int openmc_rmc_ock_sums(int64_t n_cand, const double* y,
@@ -685,6 +706,42 @@ static int& mu_is_opt()
 extern "C" int openmc_rmc_set_mu_is(int J)
 {
   mu_is_opt() = J;
+  return 0;
+}
+
+static bool& site_expo_opt()
+{
+  static bool v = false;
+  return v;
+}
+
+extern "C" int openmc_rmc_set_site_expo(int on)
+{
+  site_expo_opt() = on != 0;
+  return 0;
+}
+
+static std::pair<bool, double>& site_res_opt()
+{
+  static std::pair<bool, double> v {false, 0.05};
+  return v;
+}
+
+extern "C" int openmc_rmc_set_site_res(int on, double eps)
+{
+  site_res_opt() = {on != 0, eps};
+  return 0;
+}
+
+static double& split_w_opt()
+{
+  static double v = 0.0;
+  return v;
+}
+
+extern "C" int openmc_rmc_set_split_w(double w)
+{
+  split_w_opt() = w;
   return 0;
 }
 
@@ -988,6 +1045,10 @@ extern "C" int openmc_rmc_long_ray_residual(int64_t n_rays, int K, int n_sites, 
   o.hyb_skip_lo = hybrid_opts()[5];
   o.hyb_skip_hi = hybrid_opts()[6];
   o.carve_rays = hybrid_opts()[7] != 0.0;
+  o.site_expo = site_expo_opt();
+  o.site_res = site_res_opt().first;
+  o.site_eps = site_res_opt().second;
+  o.split_w = split_w_opt();
   if (!long_ray_mg_st().empty()) {
     o.mg_st = long_ray_mg_st().data();
     o.mg_n_mat = long_ray_mg_dims()[0];
@@ -1019,6 +1080,17 @@ extern "C" int openmc_rmc_long_ray_residual(int64_t n_rays, int K, int n_sites, 
 //! The last long_ray_residual's per-tag CE constants (xl: X_s, X_f, L_s, L_f
 //! at unit amplitude) and, with multigroup lanes, I [2 x R x G] and len [R]
 //! (pass nullptr to skip). Returns the sizes in dims (R*G*2, R).
+extern "C" int openmc_rmc_long_ray_lanes(int64_t* n, double* E, double* M)
+{
+  auto& p = long_ray_store();
+  *n = static_cast<int64_t>(p.lane_E.size());
+  if (E) {
+    std::copy(p.lane_E.begin(), p.lane_E.end(), E);
+    std::copy(p.lane_M.begin(), p.lane_M.end(), M);
+  }
+  return 0;
+}
+
 extern "C" int openmc_rmc_long_ray_get_mg(double* xl, double* I, double* len, int64_t* dims)
 {
   auto& p = long_ray_store();

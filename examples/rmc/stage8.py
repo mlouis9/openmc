@@ -518,6 +518,18 @@ class Stage8Backend(driver.OpenMCBackend):
         arr = out.arrays()
         out.free()
         b.free()
+        if 'org' in bank and 'parent' in aux and len(aux['parent']) == len(arr['w']):
+            par0 = aux['parent']
+            arr['org'] = bank['org'][par0].astype(np.int8)
+            arr['age'] = np.minimum(bank['age'][par0].astype(np.int32) + 1, 32000).astype(np.int16)
+        fd = getattr(self, 'fd', None)
+        if fd is not None:
+            fd.gen += 1
+            self.info['fd'] = fd.flights(bank, k)
+            fd.region_rows.append(np.asarray(aux['region_nu_fission'], float).copy())
+            lr_ = getattr(self, 'lr', None)
+            fd.snapshot(bank, getattr(self, '_lr_out', None),
+                        getattr(lr_, '_last_pts', None) if lr_ is not None else None)
         if self.grouped is not None:
             arr, ginfo = self.grouped(bank, arr, aux, gid, goff, gmem, n, k)
             self.info['grouped'] = ginfo
@@ -725,6 +737,9 @@ class Stage8Backend(driver.OpenMCBackend):
             ok = den > 0
             w[cand[ok]] = np.abs(w[cand[ok]]) * num[ok] / den[ok]
             info.update(reweighted=int(ok.sum()), missed=int((~ok).sum()))
+            if getattr(self, 'fd', None) is not None:
+                info['grp_stats'] = self.fd.groups(prev, q, arr['w'][cand], w[cand], arr['r'][cand],
+                                                arr['E'][cand])
         info['time'] = time.perf_counter() - t0
         info['W_cand_after'] = float(np.abs(w[cand]).sum())
         out = dict(arr)
@@ -925,6 +940,9 @@ class Stage8Backend(driver.OpenMCBackend):
                                     cutoff=math.exp(-3))
         self._fp_sum = self._fp_sum + X
         self._fp_n += 1
+        if getattr(self, 'fd', None) is not None:
+            self.fd.const.append(dict(kind='X', last=np.asarray(X).tolist(),
+                                      run=(self._fp_sum / self._fp_n).tolist(), n=self._fp_n))
         X = self._fp_sum / self._fp_n
         return float(a[0] * X[0] + a[1] * X[1])
 
@@ -987,6 +1005,9 @@ class Stage8Backend(driver.OpenMCBackend):
                                              cutoff=math.exp(-3), score='loss')
         self._fl_sum = self._fl_sum + L
         self._fl_n += 1
+        if getattr(self, 'fd', None) is not None:
+            self.fd.const.append(dict(kind='L', last=np.asarray(L).tolist(),
+                                      run=(self._fl_sum / self._fl_n).tolist(), n=self._fl_n))
         L = self._fl_sum / self._fl_n
         return float(a[0] * L[0] + a[1] * L[1])
 
@@ -1128,6 +1149,25 @@ def main():
     ap.add_argument('--lifted-proposal', type=float, default=0.0,
                     help='backward and hybrid add-back states: this fraction from the lifted '
                          '(resonance-resolved) scattering emission per lift fine bin')
+    ap.add_argument('--fdiag', default=None,
+                    help='directory for the flight diagnostics (fdiag.py): per-generation balance '
+                         'decomposition, group statistics, snapshots')
+    ap.add_argument('--fdiag-snaps', type=int, nargs='*', default=[45, 70, 99])
+    ap.add_argument('--split-f', type=float, default=0.0,
+                    help='long rays: site points heavier than this multiple of the previous '
+                         "generation's mean point weight emit several independent outgoing draws")
+    ap.add_argument('--site-res', type=float, default=None, metavar='EPS',
+                    help='long rays: site density proportional to a bound on the residual '
+                         'integrand, plus EPS times the flux bound')
+    ap.add_argument('--lane-adapt', type=float, default=0.0,
+                    help='long rays: this share of the lane-energy proposal from a lagged running '
+                         'estimate of sqrt(E[M^2|E]) per lift fine bin (M: lane site mass)')
+    ap.add_argument('--site-expo', action='store_true',
+                    help='long rays: site position within a segment from the exponential mixture '
+                         'of the site-density integrand instead of uniform')
+    ap.add_argument('--flight-systematic', action='store_true',
+                    help='systematic parent selection of the bank flights (every equal-weight '
+                         'parent flown once when N_delta = N_B) instead of multinomial')
     ap.add_argument('--adapt-proposal', action='store_true',
                     help='backward and hybrid add-back states from a defensive mixture of the '
                          'base proposal and a lagged per-cell RMS of the estimate')
@@ -1405,6 +1445,18 @@ def main():
                 backend.x1_placed = args.x1_placed
                 backend.x2_skip_same = args.x2_skip_same_sign
                 backend.x2_sign_balance = args.x2_sign_balance
+                backend.lr.site_expo = args.site_expo
+                backend.lr.lane_adapt = args.lane_adapt
+                backend.lr.site_res = args.site_res
+                backend.lr.split_f = args.split_f
+                if args.fdiag:
+                    import fdiag
+                    fuel_idx = [i for i, mid in ctx['mats'].items() if int(mid) == problems.MAT_FUEL][0]
+                    backend.fd = fdiag.FlightDiag(rmc, args.fdiag, ctx['region_mat'], fuel_idx,
+                                                  snaps=args.fdiag_snaps)
+                    backend.fd.const = []
+                    backend.fd.region_rows = []
+                rmc.set_flight_systematic(args.flight_systematic)
             else:
                 br = np.load(bfm.band_work(files, *band) / 'bracket.npz')
                 backend.band_bracket = {key: br[key] for key in ('E', 'P', 'F_s', 'F_f')}
@@ -1534,6 +1586,9 @@ def main():
                 time_mg = backend.tandem.precompute_time
             results.append(dict(replica=rep, rows=rows, failure=failure, time_mg=time_mg,
                                 time=time.perf_counter() - t0))
+            if getattr(backend, 'fd', None) is not None:
+                backend.fd.write(backend.fd.const, f'const_rep{rep}.json')
+                np.save(backend.fd.out / f'region_nu_fission_rep{rep}.npy', np.array(backend.fd.region_rows))
             # written after every replica, so that an interrupted run keeps them
             out_path.write_text(json.dumps(
                 dict(args=vars(args), k_mg=k_mg, replicas=results), default=float))
