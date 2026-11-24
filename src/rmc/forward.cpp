@@ -2523,6 +2523,8 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
       if (smin < INFTY)
         dead = std::max(dead, std::min(o.dead_max, o.tau_dead / smin));
     }
+    if (o.hyb_d > 0.0)
+      dead = std::max(dead, o.hyb_d * (1.0 + 1e-9) + 1e-9);
     dead_sum += dead;
     // trace dead + active
     segs.clear();
@@ -2822,6 +2824,43 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
         double lo_t = std::max(0.0, dead - seg_a), len = q.l - lo_t;
         double tpos = lo_t + prn(sp) * len;
         double p_s = (cum[j + 1] - cum[j]) / (M * len);
+        // hybrid control: the band lane swept over the last hyb_d cm from the
+        // flat control of the region there, and its tangent-linear CE
+        // correction over the same depth (the add-back evaluates the same
+        // functional on backward lines of length hyb_d)
+        double hyb_psi = 0.0, hyb_dp = 0.0;
+        const bool hyb_on = o.hyb_d > 0.0 &&
+                            !(q.m == o.hyb_skip_m && E >= o.hyb_skip_lo && E < o.hyb_skip_hi);
+        if (hyb_on) {
+          const double s_site = seg_start[j] + tpos;
+          const double s0 = std::max(0.0, s_site - o.hyb_d);
+          size_t j0 = static_cast<size_t>(std::upper_bound(seg_start.begin(), seg_start.begin() + NS, s0) -
+                                          seg_start.begin()) - 1;
+          j0 = std::min(j0, j);
+          const Seg& q0 = segs[j0];
+          double ph = (q0.m != MATERIAL_VOID && q0.r >= 0 && o.phi_cv)
+                        ? o.phi_cv[static_cast<size_t>(q0.r) * NL + lane] / (4.0 * PI) : 0.0;
+          double dph = 0.0;
+          for (size_t jj = j0; jj <= j; ++jj) {
+            const Seg& qq = segs[jj];
+            const double lo = jj == j0 ? s0 - seg_start[j0] : 0.0;
+            const double hi = jj == j ? tpos : qq.l;
+            const double tt = hi - lo;
+            if (!(tt > 0.0) || qq.m == MATERIAL_VOID || qq.r < 0)
+              continue;
+            const double cst = xs_of(qq.m, qq.sqrtkT, qq.dm, E).st;
+            const double qce2 = o.a_s * field.evaluate_bins(qq.r, Tag::s, g, fi) +
+                                o.a_f * field.evaluate_bins(qq.r, Tag::f, g, fi);
+            double sb2 = 0.0;
+            if (const ResolveBlock* b = lib.get(qq.m, g))
+              sb2 = b->D[kb];
+            const double qb2 = qb_of(qq.r);
+            dph = lin(sb2, gk * qb2, gk * ph, tt, cst - sb2, qce2 - gk * qb2, dph);
+            ph = sb2 > 0.0 ? qb2 / sb2 + (ph - qb2 / sb2) * std::exp(-sb2 * tt) : ph + qb2 * tt;
+          }
+          hyb_psi = gk * ph;
+          hyb_dp = o.hyb_t1 ? dph : 0.0;
+        }
         const XS& c = xs_of(q.m, q.sqrtkT, q.dm, E);
         double qce = o.a_s * field.evaluate_bins(q.r, Tag::s, g, fi) +
                      o.a_f * field.evaluate_bins(q.r, Tag::f, g, fi);
@@ -2852,7 +2891,9 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
           double S = tg == 0 ? c.ps : c.pf;
           if (!(S > 0.0))
             continue;
-          double w1 = C * S * (psi_ce - psi_b), w2 = o.t1_only ? 0.0 : C * S * (psi_b - ref);
+          const bool hyb = hyb_on && tg == 0;
+          double w1 = C * S * (psi_ce - psi_b - (hyb ? hyb_dp : 0.0)),
+                 w2 = o.t1_only ? 0.0 : C * S * (psi_b - (hyb ? hyb_psi : ref));
           out.t1lin[tg * 2 + 0] += std::abs(w1 - C * S * dpsi);
           out.t1lin[tg * 2 + 1] += std::abs(C * S * dpsi);
           out.stats[tg * 8 + 0] += w1;
@@ -3297,6 +3338,21 @@ void backward_residual_s(const FrozenField& field, const BackResOptions& o, int6
     double E, kap;
   };
   vector<Img> imgs;
+  struct HSeg {
+    double l;
+    int32_t m;
+    int64_t r;
+    double sqk, dm;
+  };
+  vector<HSeg> hseg;
+  auto hyb_lin = [](double sg, double qv, double pin, double t, double ds, double dq, double dpin) {
+    double e = std::exp(-sg * t);
+    if (!(sg > 0.0))
+      return dpin + dq * t - ds * (pin * t + 0.5 * qv * t * t);
+    double om = -std::expm1(-sg * t);
+    double dfs = -(qv / (sg * sg)) * om - t * (pin - qv / sg) * e;
+    return e * dpin + om / sg * dq + dfs * ds;
+  };
   // lane of an energy: (g, fi, kb, gk, lane) or false
   auto lane_of = [&](double E, int& g, int& fi, int& kb, double& gk, int& lane) {
     field.energy_bins(E, g, fi);
@@ -3376,6 +3432,82 @@ void backward_residual_s(const FrozenField& field, const BackResOptions& o, int6
       double gk;
       if (!lane_of(E, g, fi, kb, gk, lane))
         continue;
+      if (o.hyb_d > 0.0) {
+        if (mx == o.hyb_skip_m && E >= o.hyb_skip_lo && E < o.hyb_skip_hi)
+          continue;   // no hybrid control at these sites: nothing to add back
+        // segments of the backward line to depth hyb_d, then the band lane
+        // and its tangent-linear CE correction swept toward x from the flat
+        // control at the far end
+        hseg.clear();
+        double dn = 0.0;
+        tracer.begin(x, -om);
+        bool stop = false;
+        while (!stop && dn < o.hyb_d) {
+          tracer.extend(64, chunk);
+          if (chunk.size() == 0)
+            break;
+          for (int j = 0; j < chunk.size(); ++j) {
+            double l = std::min(chunk.length[j], o.hyb_d - dn);
+            hseg.push_back({l, chunk.material[j], chunk.region[j], chunk.sqrtkT[j], chunk.density_mult[j]});
+            dn += l;
+            if (dn >= o.hyb_d) {
+              stop = true;
+              break;
+            }
+          }
+          if (chunk.ends_in_vacuum)
+            break;
+        }
+        if (hseg.empty())
+          continue;
+        const HSeg& hf = hseg.back();
+        double ph = (hf.m != MATERIAL_VOID && hf.r >= 0 && o.phi_cv)
+                      ? o.phi_cv[static_cast<size_t>(hf.r) * NL + lane] / (4.0 * PI) : 0.0;
+        double dph = 0.0;
+        int32_t hm = -2;
+        double hst = 0.0, hsq = -1.0, hdm = -1.0;
+        int64_t hr = -2;
+        double h_qce = 0.0, h_qb = 0.0;
+        for (size_t k = hseg.size(); k-- > 0;) {
+          const HSeg& hq = hseg[k];
+          if (!(hq.l > 0.0) || hq.m == MATERIAL_VOID || hq.r < 0)
+            continue;
+          if (hq.m != hm || hq.sqk != hsq || hq.dm != hdm) {
+            hst = probe.total(hq.m, E, hq.sqk, hq.dm);
+            hm = hq.m; hsq = hq.sqk; hdm = hq.dm;
+          }
+          const double cst = hst;
+          double sb2 = 0.0;
+          if (const ResolveBlock* b = lib.get(hq.m, g))
+            sb2 = b->D[kb];
+          if (hq.r != hr) {
+            hr = hq.r;
+            h_qce = o.a_s * field.evaluate_bins(hq.r, Tag::s, g, fi) +
+                    o.a_f * field.evaluate_bins(hq.r, Tag::f, g, fi);
+            h_qb = -1.0;
+          }
+          const double qce2 = h_qce;
+          double qb2 = 0.0;
+          if (h_qb >= 0.0) {
+            qb2 = h_qb;
+          } else if (const ResolveBlock* b = lib.get(field.region_material(hq.r), g)) {
+            for (int y = 0; y < 2; ++y) {
+              auto it = lib.source.find(ResolveLibrary::source_key(hq.r, y, g));
+              if (it == lib.source.end())
+                continue;
+              double amp = y == 0 ? o.a_s : o.a_f;
+              qb2 += amp * field.emission(hq.r, static_cast<Tag>(y), g) *
+                     std::max(0.0, it->second[kb] * std::sqrt(b->band_mass[kb])) / (4.0 * PI);
+            }
+            h_qb = qb2;
+          }
+          dph = hyb_lin(sb2, gk * qb2, gk * ph, hq.l, cst - sb2, qce2 - gk * qb2, dph);
+          ph = sb2 > 0.0 ? qb2 / sb2 + (ph - qb2 / sb2) * std::exp(-sb2 * hq.l) : ph + qb2 * hq.l;
+        }
+        const double ref = o.phi_cv ? gk * o.phi_cv[static_cast<size_t>(r0) * NL + lane] / (4.0 * PI) : 0.0;
+        sampled += ktot * (gk * ph + (o.hyb_t1 ? dph : 0.0) - ref) * 4.0 * PI / o.M;
+        continue;
+      }
       double Tce = 1.0, wrr = 1.0, tau_b = 0.0, next_cp = o.rr_tau, pce = 0.0;
       int32_t cm = -2;
       double cst = 0.0;
@@ -3426,6 +3558,11 @@ void backward_residual_s(const FrozenField& field, const BackResOptions& o, int6
     // add-back K_el phi~ at z: the control is isotropic and flat in the
     // region, so the integrand depends on mu = Omega . Omega' only:
     // int dOmega = 2 pi int dmu, by J stratified cosines, all nuclides
+    if (o.hyb_d > 0.0) {
+      out[4 * i + 1] = sampled;
+      out[4 * i] = sampled;
+      continue;
+    }
     if (o.phi_cv && o.J > 0) {
       const double u0 = prn(&s);
       for (int j = 0; j < o.J; ++j) {

@@ -1558,8 +1558,28 @@ def backward_quadrature_diag(n_z, Ms, depths, phi_cv, e_edges, e_cdf, a=(1.0, 1.
                 rem=A[:, 4::2], add=A[:, 5::2], depths=depths, time=float(tt[0]))
 
 
+_hybrid_state = [0.0, False, 0.0, False]
+
+
+def set_hybrid(d_ray=0.0, t1_ray=False, d_back=None, t1_back=None):
+    """Hybrid forward control: long rays subtract the depth-d band control
+    (and, with t1, its tangent-linear CE correction) at scattering sites;
+    backward_residual_s with d_back > 0 returns their add-back."""
+    _hybrid_state[:] = [float(d_ray), bool(t1_ray),
+                        float(d_ray if d_back is None else d_back),
+                        bool(t1_ray if t1_back is None else t1_back)]
+    _dll.openmc_rmc_set_hybrid(c_double(_hybrid_state[0]), c_int(int(_hybrid_state[1])),
+                               c_double(0.0), c_int(0))
+
+
+def set_hybrid_skip(material=-1, E_lo=0.0, E_hi=0.0):
+    """No hybrid control at sites of this material with lane energy in
+    [E_lo, E_hi) (rays and add-back alike)."""
+    _dll.openmc_rmc_set_hybrid_skip(c_int(int(material)), c_double(E_lo), c_double(E_hi))
+
+
 def backward_residual_s(x, u, E, phi_cv, M=16, J=64, a=(1.0, 1.0), b_s=1.0, rr_tau=2.0, rr_p=0.5,
-                        seed=1, slot=1):
+                        seed=1, slot=1, hybrid=False):
     """Backward estimate of the scattering residual at outgoing states
     (forward.cpp, backward_residual_s). Returns [n, 4]: r_s, the traced
     part, the control's add-back, and -b_s Q_s."""
@@ -1569,8 +1589,12 @@ def backward_residual_s(x, u, E, phi_cv, M=16, J=64, a=(1.0, 1.0), b_s=1.0, rr_t
     pc = np.ascontiguousarray(phi_cv, dtype=np.float64)
     n = E.size
     out = np.zeros(4 * n)
+    h = _hybrid_state
+    _dll.openmc_rmc_set_hybrid(c_double(h[0]), c_int(int(h[1])), c_double(h[2] if hybrid else 0.0),
+                               c_int(int(h[3]) if hybrid else 0))
     _dll.openmc_rmc_backward_residual_s(c_int64(n), _dp(x), _dp(u), _dp(E), c_int(M), c_int(J),
                                         c_double(a[0]), c_double(a[1]), c_double(b_s), _dp(pc),
                                         c_double(rr_tau), c_double(rr_p), c_uint64(int(seed)),
                                         c_int(slot), _dp(out))
+    _dll.openmc_rmc_set_hybrid(c_double(h[0]), c_int(int(h[1])), c_double(0.0), c_int(0))
     return out.reshape(n, 4)

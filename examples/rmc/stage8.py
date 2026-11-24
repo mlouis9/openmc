@@ -1098,6 +1098,16 @@ def main():
                     help='exact cancellation of the children of long-ray points against '
                          'their lanes, in chunks of this length (0: off)')
     ap.add_argument('--lane-group', type=int, default=32, help='chunks per lane group')
+    ap.add_argument('--adapt-proposal', action='store_true',
+                    help='backward and hybrid add-back states from a defensive mixture of the '
+                         'base proposal and a lagged per-cell RMS of the estimate')
+    ap.add_argument('--hybrid-skip', type=float, nargs=3, default=None, metavar=('MAT', 'E_LO', 'E_HI'),
+                    help='no hybrid control at sites of material index MAT with lane energy in '
+                         '[E_LO, E_HI) eV (those keep the flat control on the rays)')
+    ap.add_argument('--hybrid', type=float, nargs=4, default=None, metavar=('D', 'T1', 'NZ', 'M'),
+                    help='hybrid forward control: depth-D band control on the rays (T1=1 adds '
+                         'its tangent-linear CE correction), add-back at NZ states by M '
+                         'backward lines of length D')
     ap.add_argument('--x2-skip-same-sign', action='store_true',
                     help='two-collision kernel: skip the candidates of groups whose records all '
                          'have one sign (exact; they remove no absolute weight in expectation)')
@@ -1346,8 +1356,13 @@ def main():
                         if args.mg_field else None),
                     backward=(dict(Nz=int(args.backward_s[0]), M=int(args.backward_s[1]),
                                    J=int(args.backward_s[2]), rr_tau=float(args.backward_s[3]),
-                                   rays_f=int(args.backward_s[4]), rr_p=0.5, alpha=0.5)
-                              if args.backward_s else None))
+                                   rays_f=int(args.backward_s[4]), rr_p=0.5, alpha=0.5,
+                                   adapt=args.adapt_proposal)
+                              if args.backward_s else None),
+                    hybrid=(dict(d=float(args.hybrid[0]), t1=bool(int(args.hybrid[1])),
+                                 Nz=int(args.hybrid[2]), M=int(args.hybrid[3]), adapt=args.adapt_proposal,
+                                 skip=(tuple(args.hybrid_skip) if args.hybrid_skip else None))
+                            if args.hybrid else None))
                 backend.lr_running_constants = args.lr_running_constants
                 backend.lr.control_amp = args.lr_control_amp
                 backend.lr.combine_t34 = args.lr_combine_t34

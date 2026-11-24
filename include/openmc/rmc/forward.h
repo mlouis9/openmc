@@ -228,6 +228,17 @@ struct LongRayOptions {
   uint64_t site_seed {0};
   //! T1 only (T2 sampled elsewhere, e.g. band_ray_t2)
   bool t1_only {false};
+  //! hybrid forward control (scattering sites): the T2 control is the band
+  //! flux swept over the last hyb_d cm upstream from the flat control, and,
+  //! with hyb_t1, the T1 control is its tangent-linear prediction over the
+  //! same depth. The dead length is raised to at least hyb_d. The add-back
+  //! is backward_residual_s with the same hyb_d and hyb_t1.
+  double hyb_d {0.0};
+  bool hyb_t1 {false};
+  //! the hybrid control is not applied (plain flat control) at sites of
+  //! material hyb_skip_m with lane energy in [hyb_skip_lo, hyb_skip_hi)
+  int32_t hyb_skip_m {-1};
+  double hyb_skip_lo {0.0}, hyb_skip_hi {0.0};
   //! Multigroup lanes on the same rays (optional): total cross sections
   //! [mg_n_mat x mg_G] by material index and group. Each ray then also sweeps
   //! the frozen field's group emission of each tag at unit amplitude with these
@@ -344,6 +355,16 @@ struct BackResOptions {
   double rr_tau {2.0}, rr_p {0.5}, dead_max {500.0};
   uint64_t seed {1};
   int slot {1};
+  //! hybrid add-back mode (hyb_d > 0): out[1] is the common-state estimate of
+  //! K(g_k psi~_d + dpsi_d - phi~) over M directions, the depth-d band sweep
+  //! from the flat control plus (hyb_t1) its tangent-linear CE correction;
+  //! no flat add-back and no field term (out[2] = out[3] = 0)
+  double hyb_d {0.0};
+  bool hyb_t1 {false};
+  //! the hybrid control is not applied (plain flat control) at sites of
+  //! material hyb_skip_m with lane energy in [hyb_skip_lo, hyb_skip_hi)
+  int32_t hyb_skip_m {-1};
+  double hyb_skip_lo {0.0}, hyb_skip_hi {0.0};
 };
 void backward_residual_s(const FrozenField& field, const BackResOptions& o, int64_t n,
   const double* x, const double* u, const double* E, vector<double>& out);

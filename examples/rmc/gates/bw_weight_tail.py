@@ -7,6 +7,7 @@ import h5py, band_field as bfm, fine_lifts as fl, long_ray as lrm, pipeline, sta
 import openmc.lib.rmc as rmc
 
 work, out = sys.argv[1], sys.argv[2]
+mode = sys.argv[3] if len(sys.argv) > 3 else 'backward'   # backward | hybrid:D:T1:M
 w, files, _ = fl.fine_lift_files(work, [200, 200, 200, 200, 200, 4000, 800, 200])
 base = dict(files); files = bfm.band_files(files, 128, 16)
 with h5py.File(files['field']) as f:
@@ -17,31 +18,55 @@ with pipeline.ce_session(w.model, w.mesh, files['work'] / 'bw_tail'):
     be = stage8.Stage8Backend(files, w.mesh, stage8.VARIANTS['band_lr'], 20000, 0, 0, 1, (3, 3))
     ctx = bfm.setup(rmc, files, 128, 16)
     bw = dict(Nz=1000, M=64, J=128, rr_tau=2.0, rr_p=0.5, alpha=0.5, rays_f=100)
-    lr = lrm.LongRayResidual(rmc, be.rep, files, base, ctx, 128, 16, backward=bw)
+    if mode == 'forward':
+        lr = lrm.LongRayResidual(rmc, be.rep, files, base, ctx, 128, 16)
+    elif mode.startswith('hybrid'):
+        f_ = mode.split(':')
+        d, t1, M = f_[1:4]
+        Nz = int(f_[4]) if len(f_) > 4 else 1000
+        skip = (0, 1.0, 1.0e4) if len(f_) > 5 and f_[5] == 'skip' else None
+        lr = lrm.LongRayResidual(rmc, be.rep, files, base, ctx, 128, 16,
+                                 hybrid=dict(d=float(d), t1=bool(int(t1)), Nz=Nz, M=int(M), skip=skip))
+    else:
+        lr = lrm.LongRayResidual(rmc, be.rep, files, base, ctx, 128, 16, backward=bw)
     lr.control_amp = 'b'
     W = []
     for rep in range(8):
         parts = lr.generation((1.0, 1.0), (1.0, 1.0), k_field, seed=41000 + 101 * rep)
-        p = lr._bw_parts
+        if mode == 'forward':
+            pr = parts['s']
+            W.append(dict(w=pr['w'], E=pr['E'], m=lr.region_mat[rmc.field_locate(pr['r'])], ray=True))
+            continue
+        p = lr._hy_parts if mode.startswith('hybrid') else lr._bw_parts
+        if mode.startswith('hybrid'):
+            pr = parts['s']
+            pr = {k: v for k, v in pr.items()}
+            nh = len(p['w'])
+            # the rays' own points (everything but the add-back and T3, T4)
+            W.append(dict(w=pr['w'][:-nh], E=pr['E'][:-nh], m=lr.region_mat[rmc.field_locate(pr['r'][:-nh])], ray=True))
         W.append(dict(w=p['w'], E=p['E'], m=lr.region_mat[rmc.field_locate(p['r'])]))
-    w_ = np.concatenate([x['w'] for x in W]); E = np.concatenate([x['E'] for x in W]); m = np.concatenate([x['m'] for x in W])
-    a = np.abs(w_); o = np.argsort(a)[::-1]
-    w2 = a ** 2
-    res['n'] = int(a.size)
-    res['ess_frac'] = float(a.sum() ** 2 / w2.sum() / a.size)
-    res['top1pct_w2_share'] = float(w2[o[:a.size // 100]].sum() / w2.sum())
-    res['max_over_mean'] = float(a.max() / a.mean())
-    res['per_gen_net_sd'] = float(np.std([x['w'].sum() for x in W], ddof=1))
-    res['per_gen_abs'] = float(np.mean([np.abs(x['w']).sum() for x in W]))
-    # where: material x decade
-    dec = np.floor(np.log10(np.maximum(E, 1e-5))).astype(int)
-    tab = {}
-    for mm in np.unique(m):
-        for d in np.unique(dec):
-            s = (m == mm) & (dec == d)
-            if s.sum() < 5:
-                continue
-            tab[f'mat{mm}_1e{d}'] = dict(n=int(s.sum()), abs_share=float(a[s].sum() / a.sum()),
-                                         w2_share=float(w2[s].sum() / w2.sum()))
-    res['cells'] = dict(sorted(tab.items(), key=lambda kv: -kv[1]['w2_share'])[:10])
+    def stats(Ws):
+        w_ = np.concatenate([x['w'] for x in Ws]); E = np.concatenate([x['E'] for x in Ws])
+        m = np.concatenate([x['m'] for x in Ws])
+        a = np.abs(w_); o = np.argsort(a)[::-1]; w2 = a ** 2
+        r = dict(n=int(a.size), ess_frac=float(a.sum() ** 2 / w2.sum() / a.size),
+                 top1pct_w2_share=float(w2[o[:max(a.size // 100, 1)]].sum() / w2.sum()),
+                 max_over_mean=float(a.max() / a.mean()),
+                 per_gen_abs=float(np.mean([np.abs(x['w']).sum() for x in Ws])),
+                 per_gen_sum_w2=float(np.mean([(x['w'] ** 2).sum() for x in Ws])),
+                 per_gen_net_sd=float(np.std([x['w'].sum() for x in Ws], ddof=1)))
+        dec = np.floor(np.log10(np.maximum(E, 1e-5))).astype(int)
+        tab = {}
+        for mm in np.unique(m):
+            for d in np.unique(dec):
+                sel = (m == mm) & (dec == d)
+                if sel.sum() >= 5:
+                    tab[f'mat{mm}_1e{d}'] = dict(n=int(sel.sum()), abs_share=float(a[sel].sum() / a.sum()),
+                                                 w2_share=float(w2[sel].sum() / w2.sum()))
+        r['cells'] = dict(sorted(tab.items(), key=lambda kv: -kv[1]['w2_share'])[:6])
+        return r
+    if any(not x.get('ray') for x in W):
+        res['injected'] = stats([x for x in W if not x.get('ray')])
+    if any(x.get('ray') for x in W):
+        res['rays'] = stats([x for x in W if x.get('ray')])
 open(out, 'w').write(json.dumps(res, indent=1)); print(json.dumps(res, indent=1))

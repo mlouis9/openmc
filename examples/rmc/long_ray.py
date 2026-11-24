@@ -29,7 +29,8 @@ class LongRayResidual:
     def __init__(self, rmc, rep, band_files, base_files, ctx, b, m, n_rays=500, K=4, n_sites=8,
                  tau_dead=30.0, active=200.0, band_rays=0, n_prior=25, merge=1,
                  data_term='4_2_8', particles_per_weight=None, chunk_len=0.0, lane_group=32,
-                 refresh_every=1, lane_control=False, t2_band=None, mg=None, backward=None):
+                 refresh_every=1, lane_control=False, t2_band=None, mg=None, backward=None,
+                 hybrid=None):
         self.rmc, self.rep, self.ctx = rmc, rep, ctx
         # backward mode (backward = dict(Nz, M, J, rr_tau, rr_p, alpha, rays_f)):
         # the scattering residual is evaluated at outgoing states drawn
@@ -38,6 +39,12 @@ class LongRayResidual:
         # the state before the weight; the fission residual stays on forward
         # rays (rays_f of them) with its own T3, T4
         self.backward = backward
+        # hybrid forward control (hybrid = dict(d, t1, Nz, M)): scattering
+        # sites subtract the depth-d band control (and with t1 its
+        # tangent-linear CE correction); the add-back is estimated at Nz
+        # outgoing states drawn from the field's scattering emission, by M
+        # backward lines of length d each (rmc.backward_residual_s, hybrid)
+        self.hybrid = hybrid
         # multigroup-field mode (mg = dict(mgxs=..., prior_rays=...)): the field
         # is the multigroup field with band-resolved lifts, the control is the
         # running multigroup flux of the residual's own rays split into bands
@@ -279,6 +286,30 @@ class LongRayResidual:
                     lc=np.full(mm, -1, np.int64), ln=np.full(mm, -1, np.int32),
                     pk=np.ones(mm, np.int8), pElo=edges[j].copy(), pEhi=edges[j + 1].copy())
 
+    def _adaptive(self, key, prop0):
+        """Defensive adaptive proposal over (region, sub-bin) cells: half
+        prop0, half a lagged per-cell RMS of the estimate's cell mass
+        |r(z)| |cell| from earlier generations (cells not yet visited take
+        prop0's share at the visited cells' scale). Fixed before this
+        generation's draws, so every weight stays exact."""
+        p0 = prop0 / prop0.sum()
+        st = getattr(self, '_ad', {}).get(key)
+        if st is None or not (st['n'] > 0).any():
+            return p0
+        seen = st['n'] > 0
+        rms = np.sqrt(st['s2'] / np.maximum(st['n'], 1)).reshape(p0.shape)
+        seen = seen.reshape(p0.shape)
+        scale = rms[seen].sum() / max(p0[seen].sum(), 1e-300)
+        A = np.where(seen, rms, scale * p0)
+        return 0.5 * p0 + 0.5 * A / A.sum()
+
+    def _adapt_update(self, key, size, cells, vals):
+        if not hasattr(self, '_ad'):
+            self._ad = {}
+        st = self._ad.setdefault(key, dict(n=np.zeros(size), s2=np.zeros(size)))
+        np.add.at(st['n'], cells, 1.0)
+        np.add.at(st['s2'], cells, vals ** 2)
+
     def _cell_index(self, reg, E):
         """Flat index of (region, sub-bin) cells for particles at (reg, E)."""
         j = np.clip(np.searchsorted(self.sub, E, side='right') - 1, 0, len(self.sub) - 2)
@@ -306,9 +337,17 @@ class LongRayResidual:
         rmc.long_ray_set_lanes(self.chunk_len, 0)
         rmc.long_ray_set_t1_only(self.t2_band is not None)
         n_rays = self.n_rays if self.backward is None else int(self.backward.get('rays_f', self.n_rays))
-        pts, st = rmc.long_ray_residual(n_rays, self.K, self.n_sites, self.e_edges, self.e_cdf,
-                                        phi_cv=phi / self.V[:, None], a=a, k=k, tau_dead=self.tau_dead,
-                                        active=self.active, seed=seed, merge=self.merge)
+        hy = self.hybrid
+        if hy is not None:
+            rmc.set_hybrid(float(hy['d']), bool(hy.get('t1', False)))
+            rmc.set_hybrid_skip(*(hy.get('skip') or (-1, 0.0, 0.0)))
+        try:
+            pts, st = rmc.long_ray_residual(n_rays, self.K, self.n_sites, self.e_edges, self.e_cdf,
+                                            phi_cv=phi / self.V[:, None], a=a, k=k, tau_dead=self.tau_dead,
+                                            active=self.active, seed=seed, merge=self.merge)
+        finally:
+            if hy is not None:
+                rmc.set_hybrid(0.0, False)
         self.cost['rays'] += time.time() - t0
         info['rays'] = st
         if self.mg is not None:
@@ -393,6 +432,8 @@ class LongRayResidual:
             Fs = np.repeat(np.abs(self.F['s']) / self.n_sub, self.n_sub, axis=1)
             al = float(bw.get('alpha', 0.5))
             prop = al * np.abs(T34s) / max(np.abs(T34s).sum(), 1e-300) + (1 - al) * Fs / Fs.sum()
+            if bw.get('adapt'):
+                prop = self._adaptive('bw', prop)
             pz = self._place(prop, int(bw.get('Nz', 4000)), self.sub, 0, rng)
             # pz['w'] = prop_cell / E[n_cell]: E[n_cell] = Nz prop_cell / sum(prop)
             # weight = r(z) |cell| / E[n_cell], |cell| = V_r dE 4 pi
@@ -406,6 +447,8 @@ class LongRayResidual:
             n_exp = int(bw.get('Nz', 4000)) / prop.sum()
             cell_meas = self.V[reg] * dE * 4.0 * np.pi
             pz['w'] = rr[:, 0] * cell_meas / (n_exp * prop.ravel()[self._cell_index(reg, pz['E'])])
+            if bw.get('adapt'):
+                self._adapt_update('bw', prop.size, self._cell_index(reg, pz['E']), np.abs(rr[:, 0]) * cell_meas)
             self._bw_parts = pz
             info['s_bw_abs'] = float(np.abs(pz['w']).sum())
             info['s_bw_net'] = float(pz['w'].sum())
@@ -413,6 +456,40 @@ class LongRayResidual:
             info['s_bw_parts'] = [float(np.abs(rr[:, j] * cell_meas / (n_exp * prop.ravel()[self._cell_index(reg, pz['E'])])).sum())
                                   for j in (1, 2, 3)]
             self.cost['backward'] = self.cost.get('backward', 0.0) + time.time() - t0
+        self._hy_parts = None
+        if hy is not None:
+            # add-back of the hybrid control: K(g psi~_d + dpsi_d - phi~) by
+            # common-state integration at states drawn from |F_s|
+            t0 = time.time()
+            Fs = np.repeat(np.abs(self.F['s']) / self.n_sub, self.n_sub, axis=1)
+            Nz = int(hy.get('Nz', 1000))
+            if hy.get('adapt'):
+                Fs = self._adaptive('hyb', Fs)
+            pz = self._place(Fs, Nz, self.sub, 0, rng)
+            reg = self.rmc.field_locate(pz['r'])
+            dE = pz['pEhi'] - pz['pElo']
+            rmc.set_hybrid(float(hy['d']), bool(hy.get('t1', False)))
+            try:
+                rr = rmc.backward_residual_s(pz['r'], pz['u'], pz['E'], phi / self.V[:, None],
+                                             M=int(hy.get('M', 64)), J=0, a=a, b_s=b[0],
+                                             seed=seed + 79, hybrid=True)
+            finally:
+                rmc.set_hybrid(0.0, False)
+            n_exp = Nz / Fs.sum()
+            cm_ = self.V[reg] * dE * 4.0 * np.pi
+            ci_ = self._cell_index(reg, pz['E'])
+            pz['w'] = rr[:, 0] * cm_ / (n_exp * Fs.ravel()[ci_])
+            if hy.get('adapt'):
+                self._adapt_update('hyb', Fs.size, ci_, np.abs(rr[:, 0]) * cm_)
+            info['s_hyb_ess'] = float(np.abs(pz['w']).sum() ** 2 / max((pz['w'] ** 2).sum(), 1e-300) / len(pz['w']))
+            # the weight depends on the state within the cell, so the parent
+            # law of the placed one-collision kernel (flat, isotropic, constant
+            # weight) does not hold: not marked as placed
+            pz['pk'] = np.zeros(len(pz['w']), np.int8)
+            self._hy_parts = pz
+            info['s_hyb_abs'] = float(np.abs(pz['w']).sum())
+            info['s_hyb_net'] = float(pz['w'].sum())
+            self.cost['hybrid'] = self.cost.get('hybrid', 0.0) + time.time() - t0
         # particles: the same weight per particle as the rays' points
         t0 = time.time()
         out = {}
@@ -446,6 +523,8 @@ class LongRayResidual:
                 if p is not None:
                     parts.append(p)
                     info[f'{t}_{name}_n'] = int(len(p['w']))
+            if t == 's' and self._hy_parts is not None:
+                parts.append({key: self._hy_parts[key] for key in parts[0]})
             out[t] = {key: np.concatenate([pp[key] for pp in parts]) for key in parts[0]}
             info[f'{t}_rays_abs'] = Wr
         self.cost['place'] += time.time() - t0
