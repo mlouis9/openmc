@@ -1657,3 +1657,57 @@ def backward_residual_s(x, u, E, phi_cv, M=16, J=64, a=(1.0, 1.0), b_s=1.0, rr_t
                                         c_int(slot), _dp(out))
     _dll.openmc_rmc_set_hybrid(c_double(h[0]), c_int(int(h[1])), c_double(0.0), c_int(0))
     return out.reshape(n, 4)
+
+
+def path_table_build(nx, ny, nphi, dmax2, box, z=0.0):
+    """Tabulate the ordered paths of an axially invariant geometry on nx x ny
+    position bins over box = (x0, x1, y0, y1) and nphi azimuth bins, each to
+    the projected length dmax2 (path_table.h). Returns path_table_info()."""
+    _dll.openmc_rmc_path_table_build(c_int(nx), c_int(ny), c_int(nphi), c_double(dmax2),
+                                     c_double(box[0]), c_double(box[1]), c_double(box[2]),
+                                     c_double(box[3]), c_double(z))
+    return path_table_info()
+
+
+def path_table_set(on):
+    """Use the tabulated paths for the hybrid control (rays and add-back)."""
+    _dll.openmc_rmc_path_table_set(c_int(int(bool(on))))
+
+
+def path_table_info():
+    out = np.zeros(5)
+    _dll.openmc_rmc_path_table_info(out.ctypes.data_as(POINTER(c_double)))
+    return dict(n_paths=int(out[0]), n_segments=int(out[1]), build_time=float(out[2]),
+                on=bool(out[3]), dmax2=float(out[4]))
+
+
+for _name in ('openmc_rmc_path_table_build', 'openmc_rmc_path_table_set', 'openmc_rmc_path_table_info'):
+    _fn = getattr(_dll, _name)
+    _fn.restype, _fn.errcheck = c_int, _error_handler
+
+
+def flight_expect(bank, k, h, edges, J=4, rr_tau=2.0, rr_p=0.6, seed=1):
+    """Expected-value pass of the importance control (FlightPropagator::expect):
+    per site of bank (unit weight) the expected collision-estimated production
+    P and absorption A of one flight, unbiased estimates of the expected
+    importance of its scattering (Ks) and fission (Kf) children under
+    h[region, group], and h at the site. Returns an (n, 5) array."""
+    h = np.ascontiguousarray(h, dtype=np.float64)
+    edges = np.ascontiguousarray(edges, dtype=np.float64)
+    G = h.shape[1]
+    out = np.zeros((len(bank), 5))
+    _dll.openmc_rmc_flight_expect(c_int32(bank.handle), c_double(k), _dp(h), c_int(G), _dp(edges),
+                                  c_int(int(J)), c_double(rr_tau), c_double(rr_p), c_uint64(int(seed)),
+                                  _dp(out))
+    return out
+
+
+_dll.openmc_rmc_flight_expect.restype = c_int
+_dll.openmc_rmc_flight_expect.errcheck = _error_handler
+
+
+def long_ray_set_mg_stride(stride=1):
+    """Carry the multigroup lanes on every stride-th long ray only (their
+    track integrals are normalized by the scored length, so any stride is
+    consistent)."""
+    _dll.openmc_rmc_long_ray_set_mg_stride(c_int(max(1, int(stride))))

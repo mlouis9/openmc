@@ -114,6 +114,20 @@ public:
     uint64_t seed, SignedBank& out, FlightTally* tally = nullptr,
     FlightAux* aux = nullptr, bool history = false);
 
+  //! Expected-value pass of the importance control of the eigenvalue. For
+  //! each site i of in (unit weight), along its straight path to the first
+  //! collision (traced with roulette at every rr_tau optical depths, survival
+  //! rr_p, so the result is unbiased), the expected collision-estimated
+  //! nu-fission production (out[5i]) and absorption (out[5i+1]) of one flight,
+  //! and unbiased estimates of the expected importance of its scattering
+  //! (out[5i+2]) and fission (out[5i+3]) children under h[region * G + group]
+  //! (group by edges, ascending), whose outgoing groups are estimated from J
+  //! shadow collisions per cell instance met, drawn by the same collision
+  //! routine as the flights; out[5i+4] is h of the site itself.
+  void expect(const SignedBank& in, double k, const double* h, int G,
+    const double* edges, int J, double rr_tau, double rr_p, uint64_t seed,
+    double* out);
+
 private:
   //! Outcome of the collision at the probe's state, for direction u
   struct Collision {

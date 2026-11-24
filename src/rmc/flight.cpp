@@ -1,4 +1,5 @@
 #include "openmc/rmc/flight.h"
+#include "openmc/rmc/tracer.h"
 #include "openmc/rmc/capi.h"
 #include "openmc/rmc/field.h"
 
@@ -296,6 +297,119 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
     }
   }
   return st;
+}
+
+
+void FlightPropagator::expect(const SignedBank& in, double k, const double* h,
+  int G, const double* edges, int J, double rr_tau, double rr_p, uint64_t seed,
+  double* out)
+{
+  if (!loaded_field)
+    fatal_error("RMC expect: no field loaded");
+  const FrozenField& field = *loaded_field;
+  CharacteristicTracer tracer(field);
+  SegmentList chunk;
+  auto group_of = [&](double E) {
+    int g = static_cast<int>(std::upper_bound(edges, edges + G + 1, E) - edges) - 1;
+    return std::clamp(g, 0, G - 1);
+  };
+  struct Inst {
+    int32_t m;
+    double sqk, dm, st, pnf, pa;
+    vector<std::pair<int, double>> qs, qf;   // (bin, factor / J) of the shadows
+  };
+  vector<Inst> cache;
+  const int64_t n = in.size();
+  for (int64_t i = 0; i < n; ++i) {
+    const SignedSite par = in[i];
+    uint64_t s = future_seed(static_cast<uint64_t>(i) * 1000003ULL + 7, seed);
+    const double E = par.E;
+    cache.clear();
+    double P = 0.0, A = 0.0, Ks = 0.0, Kf = 0.0;
+    double tau = 0.0, wrr = 1.0, next_cp = rr_tau;
+    bool alive = true;
+    tracer.begin(par.r, par.u);
+    int64_t r_site = -2;
+    while (alive) {
+      tracer.extend(64, chunk);
+      if (chunk.size() == 0)
+        break;
+      for (int j = 0; j < chunk.size() && alive; ++j) {
+        if (r_site == -2)
+          r_site = chunk.region[j];
+        const int32_t m = chunk.material[j];
+        const int64_t r = chunk.region[j];
+        if (m == MATERIAL_VOID)
+          continue;
+        const double sqk = chunk.sqrtkT[j], dm = chunk.density_mult[j];
+        Inst* e = nullptr;
+        for (auto& c : cache)
+          if (c.m == m && c.sqk == sqk && c.dm == dm) {
+            e = &c;
+            break;
+          }
+        if (!e) {
+          Inst c;
+          c.m = m; c.sqk = sqk; c.dm = dm;
+          c.st = probe_.total(m, E, sqk, dm);
+          const auto& xs = probe_.particle().macro_xs();
+          c.pnf = c.st > 0.0 ? xs.nu_fission / c.st : 0.0;
+          c.pa = c.st > 0.0 ? xs.absorption / c.st : 0.0;
+          for (int jj = 0; jj < J; ++jj) {
+            Collision col = collide(par.u, k, &s);
+            if (col.kind == 1)
+              c.qs.push_back({group_of(col.E), col.factor / J});
+            else if (col.kind == 2)
+              c.qf.push_back({group_of(col.E), col.factor / J});
+          }
+          cache.push_back(std::move(c));
+          e = &cache.back();
+        }
+        double hs = 0.0, hf = 0.0;
+        if (r >= 0 && h) {
+          for (const auto& q : e->qs)
+            hs += q.second * h[r * G + q.first];
+          for (const auto& q : e->qf)
+            hf += q.second * h[r * G + q.first];
+        }
+        // the segment in pieces between roulette checkpoints
+        double rem = chunk.length[j];
+        while (rem > 0.0 && alive) {
+          double piece = rem;
+          bool cp = false;
+          if (e->st > 0.0) {
+            double to_cp = (next_cp - tau) / e->st;
+            if (to_cp <= rem) {
+              piece = std::max(0.0, to_cp);
+              cp = true;
+            }
+          }
+          const double c = wrr * std::exp(-tau) * (-std::expm1(-e->st * piece));
+          P += c * e->pnf;
+          A += c * e->pa;
+          Ks += c * hs;
+          Kf += c * hf;
+          tau += e->st * piece;
+          rem -= piece;
+          if (cp) {
+            if (prn(&s) < rr_p) {
+              wrr /= rr_p;
+              next_cp += rr_tau;
+            } else {
+              alive = false;
+            }
+          }
+        }
+      }
+      if (chunk.ends_in_vacuum)
+        break;
+    }
+    out[5 * i + 0] = P;
+    out[5 * i + 1] = A;
+    out[5 * i + 2] = Ks;
+    out[5 * i + 3] = Kf;
+    out[5 * i + 4] = (h && r_site >= 0) ? h[r_site * G + group_of(E)] : 0.0;
+  }
 }
 
 } // namespace rmc

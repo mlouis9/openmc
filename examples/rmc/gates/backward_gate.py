@@ -19,10 +19,16 @@ def main():
     ap.add_argument('--M', type=int, default=16)
     ap.add_argument('--J', type=int, default=64)
     ap.add_argument('--rr-tau', type=float, default=2.0)
+    ap.add_argument('--modes', nargs='+', default=['forward', 'backward'])
+    ap.add_argument('--carve', action='store_true')
+    ap.add_argument('--mg-lifts', default=None)
+    ap.add_argument('--mg-match', action='store_true')
     args = ap.parse_args()
     import h5py, band_field as bfm, fine_lifts as fl, long_ray as lrm, pipeline, stage8
     import openmc.lib.rmc as rmc
     w, files, _ = fl.fine_lift_files(args.work, [200, 200, 200, 200, 200, 4000, 800, 200])
+    if args.mg_lifts:
+        files['lifts'] = args.mg_lifts
     base = dict(files)
     if args.field == 'band':
         files = bfm.band_files(files, 128, 16)
@@ -33,18 +39,20 @@ def main():
         rmc.field_load(files['field'], files['lifts'], files['volumes'])
         be = stage8.Stage8Backend(files, w.mesh, stage8.VARIANTS['band_lr'], 20000, 0, 0, 1, (3, 3))
         ctx = bfm.setup(rmc, files, 128, 16)
-        mg = dict(mgxs=files['mgxs'], prior_rays=500) if args.field == 'mg' else None
+        mg = dict(mgxs=files['mgxs'], prior_rays=500, match=args.mg_match) if args.field == 'mg' else None
         bw = dict(Nz=args.Nz, M=args.M, J=args.J, rr_tau=args.rr_tau, rr_p=0.5, alpha=0.5, rays_f=500)
         edges = np.array(rmc.field_groups())
         G = len(edges) - 1
         out = {}
-        for mode in ('forward', 'backward'):
-            lr = lrm.LongRayResidual(rmc, be.rep, files, base, ctx, 128, 16, mg=mg,
-                                     backward=bw if mode == 'backward' else None)
+        if args.carve:
+            bw['carve'] = (0, 1.0, 1.0e4)
+        for mode in args.modes:
+            bwm = None if mode == 'forward' else dict(bw, shape=('shape' in mode))
+            lr = lrm.LongRayResidual(rmc, be.rep, files, base, ctx, 128, 16, mg=mg, backward=bwm)
             lr.control_amp = 'b'
             R_ = len(lr.V)
             nmat = lr.region_mat.max() + 1
-            B_mg, B_r, Wabs, T = [], [], [], []
+            B_mg, B_r, Wabs, T, W2, W2b = [], [], [], [], [], []
             for rep in range(args.R):
                 t0 = time.time()
                 parts = lr.generation((1.0, 1.0), (1.0, 1.0), k_field, seed=31000 + 101 * rep)
@@ -56,22 +64,31 @@ def main():
                 B_mg.append(np.bincount(m * G + g, weights=p['w'], minlength=nmat * G))
                 B_r.append(np.bincount(reg, weights=p['w'], minlength=R_))
                 Wabs.append(float(np.abs(p['w']).sum()))
+                W2.append(float((p['w'] ** 2).sum()))
+                pzb = getattr(lr, '_bw_parts', None)
+                W2b.append(float((pzb['w'] ** 2).sum()) if (pzb is not None and mode != 'forward') else 0.0)
                 print(mode, rep, 'W_s %.3f t %.1f' % (Wabs[-1], T[-1]), lr.info.get('s_bw_parts'), flush=True)
-            out[mode] = dict(mg=np.array(B_mg), r=np.array(B_r), W=np.array(Wabs), t=np.array(T))
+            out[mode] = dict(mg=np.array(B_mg), r=np.array(B_r), W=np.array(Wabs), t=np.array(T),
+                             w2=np.array(W2), w2b=np.array(W2b), cost=dict(lr.cost))
         z = {}
-        for key in ('mg', 'r'):
-            a, b = out['forward'][key], out['backward'][key]
+        for mode in [m for m in out if m != 'forward']:
+          z[mode] = {}
+          for key in ('mg', 'r'):
+            a, b = out['forward'][key], out[mode][key]
             d = b.mean(0) - a.mean(0)
             se = np.sqrt(a.var(0, ddof=1) / len(a) + b.var(0, ddof=1) / len(b))
             ok = se > 0
             zz = d[ok] / se[ok]
-            z[key] = dict(mean_z2=float(np.mean(zz ** 2)), max_abs_z=float(np.max(np.abs(zz))),
+            z[mode][key] = dict(mean_z2=float(np.mean(zz ** 2)), max_abs_z=float(np.max(np.abs(zz))),
                           total_diff=float(d.sum()), total_se=float(np.sqrt((a.sum(1).var(ddof=1) / len(a))
                                                                             + b.sum(1).var(ddof=1) / len(b))),
                           n_bins=int(ok.sum()))
         res['z'] = z
         res['W_s'] = {m: [float(out[m]['W'].mean()), float(out[m]['W'].std(ddof=1))] for m in out}
         res['t_gen'] = {m: float(out[m]['t'].mean()) for m in out}
+        res['w2_s'] = {m: float(out[m]['w2'][2:].mean()) for m in out}
+        res['w2_bw'] = {m: float(out[m]['w2b'][2:].mean()) for m in out}
+        res['cost'] = {m: out[m]['cost'] for m in out}
         res['totals'] = {m: [float(out[m]['mg'].sum(1).mean()), float(out[m]['mg'].sum(1).std(ddof=1))] for m in out}
     open(args.out, 'w').write(json.dumps(res, indent=1))
     print(json.dumps(res, indent=1))

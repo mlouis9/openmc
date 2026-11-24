@@ -156,11 +156,46 @@ class LongRayResidual:
                 A = self.tables.A[g]
                 lane = (A.T @ np.where(gof == g, hb, 0.0))
                 split[r, g, self.off[g]:self.off[g] + lane.size] = lane[:self.off[g + 1] - self.off[g]]
+        if self.mg.get('match', False):
+            # collision-matched control: scale each (material, group) band
+            # split so that the band collision of the field's own MG flux has
+            # the MGXS scattering rate out of that group (the band tables'
+            # flat-in-band collision overestimates the fuel's resonance
+            # scattering); a fixed rescaling of the control keeps the
+            # iteration exact
+            ss = np.zeros((n_mat, G))
+            for i, mid in mats.items():
+                for name, x in by_name.items():
+                    if name.endswith(f'_{mid}') or name == f'mat_{mid}':
+                        sm = np.asarray(x.scatter_matrix[0], float)
+                        sm = sm[..., 0] if sm.ndim == 3 else sm
+                        mult = np.asarray(x.multiplicity_matrix[0], float) if getattr(x, 'multiplicity_matrix', None) else None
+                        ss[i] = (sm * (mult if mult is not None else 1.0)).sum(axis=1)[::-1]
+            phi_f = np.array([rmc.field_flux(r) for r in range(R)]) if hasattr(rmc, 'field_flux') else None
+            if phi_f is None:
+                with h5py.File(files['field']) as ff:
+                    phi_f = ff['regions/phi'][()].reshape(R, G)
+            Phi_f = phi_f * self.V[:, None]
+            self.mg_match = np.ones((n_mat, G))
+            for g in range(G):
+                Pb = np.zeros((R, NL))
+                Pb[:, self.off[g]:self.off[g + 1]] = Phi_f[:, g:g + 1] * split[:, g, self.off[g]:self.off[g + 1]]
+                c = self.tables.collide(Pb, self.off, self.region_mat)
+                sc = (c['el'] + c['ne']).sum(axis=1)
+                for i in mats:
+                    rs = self.region_mat == i
+                    want = (ss[i, g] * Phi_f[rs, g]).sum()
+                    have = sc[rs].sum()
+                    if have > 0 and want > 0:
+                        self.mg_match[i, g] = want / have
+                        split[rs, g, :] *= want / have
+            print('  collision-matched control factors (material x group):', np.round(self.mg_match, 4), flush=True)
         self.mg_split = split
         self.mg_I = np.zeros((2, R, G))
         self.mg_len = np.zeros(R)
         self.XLt = dict(X=np.zeros(2), L=np.zeros(2), n=0)
         rmc.long_ray_set_mg(st)
+        rmc.long_ray_set_mg_stride(int(self.mg.get('stride', 1) or 1))
         # prior: a multigroup sweep of the frozen field on independent rays
         n0 = int(self.mg.get('prior_rays', 500))
         if n0 > 0:
@@ -300,6 +335,20 @@ class LongRayResidual:
                     lc=np.full(mm, -1, np.int64), ln=np.full(mm, -1, np.int32),
                     pk=np.ones(mm, np.int8), pElo=edges[j].copy(), pEhi=edges[j + 1].copy())
 
+    def _state_shape(self):
+        """The within-cell (depth x cosine) proposal of the common states
+        (state_shape.py), built once; its exact shell volumes are a
+        precompute cost."""
+        if getattr(self, '_shape', None) is None:
+            import state_shape
+            import os
+            beta = float(os.environ.get('RMC_SHAPE_BETA', 0.5))
+            n_mu = int(os.environ.get('RMC_SHAPE_NMU', 4))
+            self._shape = state_shape.StateShape(self.rmc, self.region_mat, self.rep.lo, self.rep.hi, self.sub,
+                                                 beta=beta, n_mu=n_mu)
+            self.cost['shape_precompute'] = self._shape.precompute_time
+        return self._shape
+
     def _lifted_prop(self, base_sub, beta=0.5):
         """Proposal over (region, lift fine bin): beta times the lifted
         scattering emission (resonance-resolved) plus (1 - beta) times the
@@ -372,6 +421,16 @@ class LongRayResidual:
         if hy is not None:
             rmc.set_hybrid(float(hy['d']), bool(hy.get('t1', False)))
             rmc.set_hybrid_skip(*(hy.get('skip') or (-1, 0.0, 0.0)))
+            if hy.get('table'):
+                # tabulated ordered paths (path_table.h), built once per
+                # geometry and depth; the build time is a precompute cost
+                if getattr(self, '_pt_key', None) != (tuple(hy['table']), float(hy['d'])):
+                    nx, ny, nphi = hy['table']
+                    box = hy.get('box', (-0.63, 0.63, -0.63, 0.63))
+                    self.pt_info = rmc.path_table_build(int(nx), int(ny), int(nphi), float(hy['d']), box)
+                    self._pt_key = (tuple(hy['table']), float(hy['d']))
+                    self.cost['path_table'] = self.cost.get('path_table', 0.0) + self.pt_info['build_time']
+                rmc.path_table_set(True)
         if carve:
             # carve-out backward: the rays' scattering sites emit only inside
             # the carve-out, and the backward trace leaves it out
@@ -406,6 +465,7 @@ class LongRayResidual:
         finally:
             if hy is not None:
                 rmc.set_hybrid(0.0, False)
+                rmc.path_table_set(False)
             if carve:
                 rmc.set_carve(False)
         self.cost['rays'] += time.time() - t0
@@ -513,6 +573,9 @@ class LongRayResidual:
                 prop = self._lifted_prop(prop, float(bw.get('lifted')))
                 pedges, cidx = self.lfine, self._fine_index
             pz = self._place(prop, int(bw.get('Nz', 4000)), pedges, 0, rng)
+            f_sh, cells_sh = None, None
+            if bw.get('shape'):
+                pz, f_sh, cells_sh = self._state_shape().redraw(pz, rng)
             # pz['w'] = prop_cell / E[n_cell]: E[n_cell] = Nz prop_cell / sum(prop)
             # weight = r(z) |cell| / E[n_cell], |cell| = V_r dE 4 pi
             reg = self.rmc.field_locate(pz['r'])
@@ -528,6 +591,11 @@ class LongRayResidual:
             # _place gave w = prop_cell / E[n_cell] = sum(prop) / Nz for every particle
             n_exp = int(bw.get('Nz', 4000)) / prop.sum()
             cell_meas = self.V[reg] * dE * 4.0 * np.pi
+            if f_sh is not None:
+                # within-cell shape: the density relative to the uniform law
+                g_u = rr[:, 0] * cell_meas / (n_exp * prop.ravel()[cidx(reg, pz['E'])])
+                self._shape.update(cells_sh, g_u)
+                cell_meas = cell_meas / f_sh
             pz['w'] = rr[:, 0] * cell_meas / (n_exp * prop.ravel()[cidx(reg, pz['E'])])
             self._bw_rr = rr * (cell_meas / (n_exp * prop.ravel()[cidx(reg, pz['E'])]))[:, None]
             if bw.get('adapt'):
@@ -555,10 +623,14 @@ class LongRayResidual:
                 Fs = self._lifted_prop(Fs, float(hy.get('lifted')))
                 pedges, cidx = self.lfine, self._fine_index
             pz = self._place(Fs, Nz, pedges, 0, rng)
+            f_sh, cells_sh = None, None
+            if hy.get('shape'):
+                pz, f_sh, cells_sh = self._state_shape().redraw(pz, rng)
             reg = self.rmc.field_locate(pz['r'])
             dE = pz['pEhi'] - pz['pElo']
             rmc.set_hybrid(float(hy['d']), bool(hy.get('t1', False)))
             rmc.set_mu_is(int(hy.get('mu_is', 0) or 0))
+            rmc.path_table_set(bool(hy.get('table')))
             try:
                 rr = rmc.backward_residual_s(pz['r'], pz['u'], pz['E'], phi / self.V[:, None],
                                              M=int(hy.get('M', 64)), J=0, a=a, b_s=b[0],
@@ -566,9 +638,13 @@ class LongRayResidual:
             finally:
                 rmc.set_hybrid(0.0, False)
                 rmc.set_mu_is(0)
+                rmc.path_table_set(False)
             n_exp = Nz / Fs.sum()
             cm_ = self.V[reg] * dE * 4.0 * np.pi
             ci_ = cidx(reg, pz['E'])
+            if f_sh is not None:
+                self._shape.update(cells_sh, rr[:, 0] * cm_ / (n_exp * Fs.ravel()[ci_]))
+                cm_ = cm_ / f_sh
             pz['w'] = rr[:, 0] * cm_ / (n_exp * Fs.ravel()[ci_])
             if hy.get('adapt'):
                 self._adapt_update('hyb', Fs.size, ci_, np.abs(rr[:, 0]) * cm_)

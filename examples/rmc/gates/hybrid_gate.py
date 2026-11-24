@@ -17,6 +17,7 @@ def main():
     ap.add_argument('--Nz', type=int, default=1000)
     ap.add_argument('--M', type=int, default=64)
     ap.add_argument('--configs', nargs='+', default=['8,0', '8,1'])
+    ap.add_argument('--no-ref', action='store_true')
     args = ap.parse_args()
     import h5py, band_field as bfm, fine_lifts as fl, long_ray as lrm, pipeline, stage8
     import openmc.lib.rmc as rmc
@@ -37,7 +38,7 @@ def main():
             lr = lrm.LongRayResidual(rmc, be.rep, files, base, ctx, 128, 16, hybrid=hy)
             lr.control_amp = 'b'
             nmat = lr.region_mat.max() + 1
-            B, Wtot, T, ray, hyb = [], [], [], [], []
+            B, Wtot, T, ray, hyb, w2 = [], [], [], [], [], []
             for rep in range(args.R):
                 t0 = time.time()
                 parts = lr.generation((1.0, 1.0), (1.0, 1.0), k_field, seed=51000 + 101 * rep)
@@ -50,20 +51,27 @@ def main():
                 st = lr.info['rays']
                 ray.append([st['s_T1_abs'], st['s_T2_abs']])
                 hyb.append(lr.info.get('s_hyb_abs', 0.0))
+                pz = getattr(lr, '_hy_parts', None)
+                w2.append([float((p['w'] ** 2).sum()),
+                           float((pz['w'] ** 2).sum()) if pz is not None else 0.0])
                 print(hy, rep, 'W_s %.3f T1 %.3f T2 %.3f hyb %.3f t %.1f' % (Wtot[-1], ray[-1][0], ray[-1][1], hyb[-1], T[-1]),
                       flush=True)
             return dict(B=np.array(B), W=np.array(Wtot), T=np.array(T), ray=np.array(ray), hyb=np.array(hyb),
-                        info=lr.info)
+                        w2=np.array(w2), info=lr.info, pt=getattr(lr, 'pt_info', None), cost=dict(lr.cost))
 
         ref = run(None)
         res['forward'] = dict(W_s=float(ref['W'].mean()), T1=float(ref['ray'][:, 0].mean()),
                               T2=float(ref['ray'][:, 1].mean()), t=float(ref['T'].mean()),
-                              T34=float(ref['info'].get('s_T3_abs', 0) + ref['info'].get('s_T4_abs', 0)))
+                              T34=float(ref['info'].get('s_T3_abs', 0) + ref['info'].get('s_T4_abs', 0)),
+                              w2_s=float(ref['w2'][:, 0].mean()), cost=ref['cost'])
         for c in args.configs:
             f_ = c.split(',')
             d, t1 = f_[:2]
             hy = dict(d=float(d), t1=bool(int(t1)), Nz=args.Nz, M=args.M,
                       skip=(0, 1.0, 1.0e4) if 'skip' in f_ else None)
+            for tok in f_[2:]:
+                if tok.startswith('tab='):
+                    hy['table'] = tuple(int(v) for v in tok[4:].split('x'))
             o = run(hy)
             a, b = ref['B'], o['B']
             dd = b.mean(0) - a.mean(0)
@@ -76,7 +84,8 @@ def main():
                                      max_abs_z=float(np.max(np.abs(zz))), n_bins=int(ok.sum()),
                                      total_diff=float(dd.sum()),
                                      total_se=float(np.sqrt(a.sum(1).var(ddof=1) / len(a) + b.sum(1).var(ddof=1) / len(b))),
-                                     cost=o['info'].get('cost'))
+                                     w2_s=float(o['w2'][:, 0].mean()), w2_addback=float(o['w2'][:, 1].mean()),
+                                     path_table=o['pt'], cost=o['cost'])
             print(json.dumps(res['configs'][c]), flush=True)
             open(args.out, 'w').write(json.dumps(res, indent=1, default=float))
     open(args.out, 'w').write(json.dumps(res, indent=1, default=float))

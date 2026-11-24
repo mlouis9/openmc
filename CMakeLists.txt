@@ -409,6 +409,7 @@ list(APPEND libopenmc_SOURCES
   src/rmc/residual.cpp
   src/rmc/residual_capi.cpp
   src/rmc/tracer.cpp
+  src/rmc/path_table.cpp
   src/rmc/tracer_capi.cpp
   src/rmc/xs_probe.cpp
   src/ray.cpp

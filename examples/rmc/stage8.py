@@ -172,6 +172,7 @@ class Stage8Backend(driver.OpenMCBackend):
         self.x2_group = 8
 
     def residual(self, t, n, a, b, k, seed):
+        self._k_cur = k
         if self.v.get('tandem'):
             return self._tandem_points(t, n, a, b, k, seed)
         if self.v.get('band'):
@@ -497,6 +498,82 @@ class Stage8Backend(driver.OpenMCBackend):
     def empty(self):
         return self._rec(driver.OpenMCBackend.empty())
 
+    def imp_load(self, path, expect=False, J=4, rr_tau=2.0, rr_p=0.6, learn=0, alpha=0.3,
+                 fine_edges=None):
+        """Load an MG importance h[region, group] (mg_adjoint.py) for the
+        per-generation importance diagnostics of driver.generation; with
+        expect, the expected-value pass of every flown bank as well. With
+        learn > 0 and fine_edges, the importance is h_MG plus a correction
+        per (material, fine energy bin) learned over the first learn
+        generations by temporal-difference updates toward the expected
+        one-flight value x + K h at the bank's sites (the importance is
+        frozen afterwards, so the controlled estimator stays exact)."""
+        d = np.load(path)
+        h0 = np.asarray(d['h'], float)
+        e0 = np.asarray(d['edges'], float)
+        self._imp = dict(h=h0, edges=e0, h0=h0, e0=e0, expect=expect, J=J, rr_tau=rr_tau, rr_p=rr_p,
+                         learn=int(learn), alpha=float(alpha), gen=0, pending=None)
+        self.imp_score = self._imp_score
+        if learn and fine_edges is not None:
+            fe = np.asarray(fine_edges, float)
+            mid = np.sqrt(np.maximum(fe[:-1], 1e-5) * fe[1:])
+            g_of = np.clip(np.searchsorted(e0, mid, side='right') - 1, 0, h0.shape[1] - 1)
+            rm = np.maximum(np.asarray(d['region_mat'], int), 0)
+            self._imp.update(fe=fe, g_of=g_of, rm=rm, delta=np.zeros((rm.max() + 1, len(fe) - 1)))
+            self._imp_rebuild()
+
+    def _imp_rebuild(self):
+        ip = self._imp
+        ip['h'] = ip['h0'][:, ip['g_of']] + ip['delta'][ip['rm']]
+        ip['edges'] = ip['fe']
+
+    def _imp_learn(self, bank, ex):
+        """Per (material, fine bin) mean of x + K h - h_MG at the flown
+        sites; applied at the end of the generation (imp_end)."""
+        ip = self._imp
+        reg = self.rmc.field_locate(bank['r'])
+        ok = reg >= 0
+        j = np.clip(np.searchsorted(ip['fe'], bank['E'], side='right') - 1, 0, len(ip['fe']) - 2)
+        m = ip['rm'][np.maximum(reg, 0)]
+        y = ex[:, 0] - self._k_imp * ex[:, 1] + ex[:, 2] + ex[:, 3]
+        t = y - ip['h0'][np.maximum(reg, 0), ip['g_of'][j]]
+        key = (m * (len(ip['fe']) - 1) + j)[ok]
+        nk = ip['delta'].size
+        cnt = np.bincount(key, minlength=nk)
+        sm = np.bincount(key, weights=t[ok], minlength=nk)
+        ip['pending'] = (cnt.reshape(ip['delta'].shape), sm.reshape(ip['delta'].shape))
+
+    def imp_end(self):
+        ip = getattr(self, '_imp', None)
+        if ip is None or ip.get('pending') is None:
+            return
+        cnt, sm = ip['pending']
+        ip['pending'] = None
+        seen = cnt > 0
+        mean = np.where(seen, sm / np.maximum(cnt, 1), 0.0)
+        a = ip['alpha']
+        # bins seen for the first time take the batch mean; others relax
+        first = seen & (ip.setdefault('seen', np.zeros_like(seen)) == 0)
+        ip['delta'] = np.where(first, mean, np.where(seen, (1 - a) * ip['delta'] + a * mean, ip['delta']))
+        ip['seen'] = ip['seen'] | seen
+        self._imp_rebuild()
+        self.imp_score = self._imp_score
+
+    def _imp_h(self, bank):
+        h, e = self._imp['h'], self._imp['edges']
+        reg = self.rmc.field_locate(bank['r'])
+        g = np.clip(np.searchsorted(e, bank['E']) - 1, 0, h.shape[1] - 1)
+        return np.where(reg >= 0, h[np.maximum(reg, 0), g], 0.0)
+
+    def _imp_score(self, bank):
+        """Importance sums of a bank: sum w h over all sites and per tag,
+        and sum |w h|."""
+        if len(bank['w']) == 0:
+            return [0.0, 0.0, 0.0, 0.0]
+        wh = bank['w'] * self._imp_h(bank)
+        f = bank['tag'] == 1
+        return [float(wh.sum()), float(wh[~f].sum()), float(wh[f].sum()), float(np.abs(wh).sum())]
+
     def propagate(self, bank, n, k, seed):
         rmc = self.rmc
         self._flight_stats = None
@@ -505,6 +582,22 @@ class Stage8Backend(driver.OpenMCBackend):
             return self.empty()
         core = {key: bank[key] for key in ('r', 'u', 'E', 'w', 'tag')}
         b = rmc.Bank(**core)
+        ip = getattr(self, '_imp', None)
+        self._imp_exp = None
+        if ip is not None and ip.get('expect'):
+            # expected-value pass of the importance control: sums over the
+            # bank of w times (P, A, K_s h, K_f h, h) per unit-weight flight
+            t_e = time.perf_counter()
+            ex = rmc.flight_expect(b, k, ip['h'], ip['edges'], J=ip['J'], rr_tau=ip['rr_tau'],
+                                   rr_p=ip['rr_p'], seed=seed + 977)
+            ip['gen'] += 1
+            self._k_imp = k
+            if ip['learn'] and ip['gen'] <= ip['learn'] and 'fe' in ip:
+                self._imp_learn(bank, ex)
+            w_ = np.asarray(bank['w'], float)
+            self._imp_exp = [float(v) for v in (w_[:, None] * ex).sum(0)] + \
+                [float(v) for v in (np.abs(w_)[:, None] * np.abs(ex)).sum(0)] + \
+                [time.perf_counter() - t_e]
         if self.grouped is not None:
             gid, goff, gmem = self.grouped.groups(bank, np.random.default_rng(seed + 2))
         t_fl = time.perf_counter()
@@ -923,6 +1016,27 @@ class Stage8Backend(driver.OpenMCBackend):
         first-flight flux per source tag."""
         rmc = self.rmc
         lr = getattr(self, 'lr', None)
+        cb = getattr(self, 'cbal', None)
+        if cb is not None:
+            # load-balanced running means (balance_ctl): sample this
+            # generation only if the constants' share of the variance exceeds
+            # their share of the time
+            P_B, A_B = self.bank_balance()
+            k = getattr(self, '_k_cur', 1.0)
+            Lm = cb.mean('L')
+            L_now = float(Lm.sum()) + A_B if Lm is not None else 1.0 / k
+            cb.start_generation(k, P_B, A_B, L_now, time.perf_counter())
+            if cb.gen > cb.reset:
+                cb.act.append((np.asarray(a, float), P_B, A_B))
+            if cb.on:
+                t0 = time.perf_counter()
+                X, _ = rmc.field_production(self.fp_points, self.fp_energies, seed=seed, cutoff=math.exp(-3))
+                cb.add('X', X, time.perf_counter() - t0)
+                if getattr(self, 'fd', None) is not None:
+                    self.fd.const.append(dict(kind='X', last=np.asarray(X).tolist(),
+                                              run=cb.mean('X').tolist(), n=len(cb.X)))
+            X = cb.mean('X')
+            return float(a[0] * X[0] + a[1] * X[1])
         if lr is not None and getattr(lr, 'mg', None) is not None and lr.XLt['n'] > 0:
             X = lr.XLt['X'] / lr.XLt['n']            # running per-tag means
             return float(a[0] * X[0] + a[1] * X[1])
@@ -950,6 +1064,9 @@ class Stage8Backend(driver.OpenMCBackend):
         """Running means (X, L) per source tag of the field's first-flight
         flux, from earlier generations only, or None before they exist."""
         lr = getattr(self, 'lr', None)
+        cb = getattr(self, 'cbal', None)
+        if cb is not None:
+            return None if (not cb.X or not cb.L) else (cb.mean('X'), cb.mean('L'))
         if lr is not None and getattr(lr, 'mg', None) is not None and lr.XLt['n'] > 0:
             return lr.XLt['X'] / lr.XLt['n'], lr.XLt['L'] / lr.XLt['n']
         if self.constants is not None:
@@ -988,6 +1105,17 @@ class Stage8Backend(driver.OpenMCBackend):
 
     def _field_loss(self, a, seed):
         lr = getattr(self, 'lr', None)
+        cb = getattr(self, 'cbal', None)
+        if cb is not None:
+            if cb.on or not cb.L:
+                t0 = time.perf_counter()
+                _, L, _, _ = self.rmc.field_first_flight_rates(self.fl_points, 1, seed=seed)
+                cb.add('L', L, time.perf_counter() - t0)
+                if getattr(self, 'fd', None) is not None:
+                    self.fd.const.append(dict(kind='L', last=np.asarray(L).tolist(),
+                                              run=cb.mean('L').tolist(), n=len(cb.L)))
+            L = cb.mean('L')
+            return float(a[0] * L[0] + a[1] * L[1])
         if lr is not None and getattr(lr, 'mg', None) is not None and lr.XLt['n'] > 0:
             L = lr.XLt['L'] / lr.XLt['n']
             return float(a[0] * L[0] + a[1] * L[1])
@@ -1023,6 +1151,14 @@ class Stage8Backend(driver.OpenMCBackend):
     def tally(self, a, f, seed):
         if self.no_tally:
             return None
+        qa = getattr(self, 'qoi', None)
+        if qa is not None:
+            tl = self.tallier
+
+            def sample(j=0):
+                fr, nf, sq = self.rmc.field_tally(tl.n_points, tl.n_E, seed=seed + 7919 * j)
+                return nf if getattr(self, 'nu', False) else fr
+            return qa.step(a, f, self._bank_tally, sample, time.perf_counter()).tolist()
         X = self.tallier.field_part(a, seed)
         return ((X + self._bank_tally) / f).tolist()
 
@@ -1153,6 +1289,26 @@ def main():
                     help='directory for the flight diagnostics (fdiag.py): per-generation balance '
                          'decomposition, group statistics, snapshots')
     ap.add_argument('--fdiag-snaps', type=int, nargs='*', default=[45, 70, 99])
+    ap.add_argument('--const-balance', action='store_true',
+                    help='load-balanced on-the-fly field constants (balance_ctl), with the dedicated '
+                         'estimators also in the MG-field mode')
+    ap.add_argument('--importance', default=None,
+                    help='MG importance file (mg_adjoint.py) for importance diagnostics')
+    ap.add_argument('--imp-expect', action='store_true',
+                    help='with --importance: expected-value pass of every flown bank')
+    ap.add_argument('--imp-learn', type=int, default=0,
+                    help='learn a (material, fine bin) importance correction over this many generations')
+    ap.add_argument('--imp-alpha', type=float, default=0.3)
+    ap.add_argument('--imp-J', type=int, default=4,
+                    help='shadow collisions per cell instance in the expected-value pass')
+    ap.add_argument('--qoi-active', action='store_true',
+                    help='regional tallies: running field part (load balanced) and on-the-fly active '
+                         'averages with batch-means uncertainty')
+    ap.add_argument('--mg-lifts', default=None, help='MG field: lift file to use instead of the CE-tallied one')
+    ap.add_argument('--mg-stride', type=int, default=1,
+                    help='MG field: the multigroup lanes ride on every this-many-th residual ray')
+    ap.add_argument('--mg-match', action='store_true',
+                    help='MG field: collision-matched control (per material and group)')
     ap.add_argument('--split-f', type=float, default=0.0,
                     help='long rays: site points heavier than this multiple of the previous '
                          "generation's mean point weight emit several independent outgoing draws")
@@ -1174,6 +1330,9 @@ def main():
     ap.add_argument('--hybrid-skip', type=float, nargs=3, default=None, metavar=('MAT', 'E_LO', 'E_HI'),
                     help='no hybrid control at sites of material index MAT with lane energy in '
                          '[E_LO, E_HI) eV (those keep the flat control on the rays)')
+    ap.add_argument('--hybrid-table', type=int, nargs=3, default=None, metavar=('NX', 'NY', 'NPHI'),
+                    help='hybrid control from tabulated ordered paths (path_table.h) on NX x NY '
+                         'position and NPHI azimuth bins, for the rays and the add-back')
     ap.add_argument('--hybrid', type=float, nargs=4, default=None, metavar=('D', 'T1', 'NZ', 'M'),
                     help='hybrid forward control: depth-D band control on the rays (T1=1 adds '
                          'its tangent-linear CE correction), add-back at NZ states by M '
@@ -1370,6 +1529,8 @@ def main():
         Path(args.out or 'stage8_reference.json').write_text(json.dumps(res, indent=1))
         return
 
+    if getattr(args, 'mg_lifts', None):
+        files = dict(files, lifts=Path(args.mg_lifts))
     import openmc.lib.rmc as rmc
     results = []
     out_path = Path(args.out or f'stage8_{args.variant}.json').resolve()
@@ -1425,7 +1586,7 @@ def main():
                     lane_group=args.lane_group, refresh_every=args.lr_refresh,
                     lane_control=args.lr_lane_control,
                     t2_band=tuple(args.lr_t2_band) if args.lr_t2_band else None,
-                    mg=(dict(mgxs=files['mgxs'], prior_rays=args.mg_prior_rays)
+                    mg=(dict(mgxs=files['mgxs'], prior_rays=args.mg_prior_rays, match=args.mg_match, stride=args.mg_stride)
                         if args.mg_field else None),
                     backward=(dict(Nz=int(args.backward_s[0]), M=int(args.backward_s[1]),
                                    J=int(args.backward_s[2]), rr_tau=float(args.backward_s[3]),
@@ -1434,6 +1595,7 @@ def main():
                                    carve=(tuple(args.hybrid_skip) if args.hybrid_skip else None))
                               if args.backward_s else None),
                     hybrid=(dict(d=float(args.hybrid[0]), t1=bool(int(args.hybrid[1])),
+                                 table=(tuple(args.hybrid_table) if args.hybrid_table else None),
                                  Nz=int(args.hybrid[2]), M=int(args.hybrid[3]), adapt=args.adapt_proposal,
                                  skip=(tuple(args.hybrid_skip) if args.hybrid_skip else None),
                                  lifted=args.lifted_proposal, mu_is=args.mu_is)
@@ -1567,6 +1729,20 @@ def main():
                                             else driver.MatchedAmplitudes(k_mg)
                                             if args.amplitudes == 'matched'
                                             else driver.FixedAmplitudes(tuple(args.b_fixed))))
+            if args.const_balance:
+                import balance_ctl as bctl
+                backend.cbal = bctl.ConstantBalancer(args.balance_reset)
+                backend.cbal.act = []
+            if args.qoi_active and args.tally_points > 0:
+                import balance_ctl as bctl
+                backend.qoi = bctl.QoiAccumulator(args.balance_reset, fuel_regions(files)[0])
+            if args.importance:
+                fe_ = None
+                if args.imp_learn:
+                    with h5py.File(files['lifts']) as f_:
+                        fe_ = f_['fine_edges'][()]
+                backend.imp_load(args.importance, expect=args.imp_expect, J=args.imp_J,
+                                 learn=args.imp_learn, alpha=args.imp_alpha, fine_edges=fe_)
             t0 = time.perf_counter()
             rows, failure = [], None
 
@@ -1586,6 +1762,27 @@ def main():
                 time_mg = backend.tandem.precompute_time
             results.append(dict(replica=rep, rows=rows, failure=failure, time_mg=time_mg,
                                 time=time.perf_counter() - t0))
+            cbal = getattr(backend, 'cbal', None)
+            if cbal is not None and cbal.act:
+                # the eigenvalue recomputed with the final constants applied to
+                # every active generation (the iteration itself used the
+                # running means available at each generation)
+                Xf, Lf = cbal.mean('X'), cbal.mean('L')
+                num = sum(float(a @ Xf) + P for a, P, _ in cbal.act)
+                den = sum(float(a @ Lf) + A for a, _, A in cbal.act)
+                kf = num / den
+                results[-1]['const_balance'] = dict(cbal.summary(kf), k_final=kf)
+                print(f"  constants: {results[-1]['const_balance']['samples']} samples, "
+                      f"on {results[-1]['const_balance']['on_share']:.2f} of generations, "
+                      f"sigma_c {1e5 * (results[-1]['const_balance']['sigma_c'] or 0):.1f} pcm, "
+                      f"k_final {kf:.5f}", flush=True)
+            if getattr(backend, 'qoi', None) is not None:
+                results[-1]['qoi'] = backend.qoi.summary()
+                q = results[-1]['qoi']
+                if q:
+                    print(f"  pin rates: rel sd {100 * q['rel_rms']:.3f}% (bank {100 * q['rel_bank_rms']:.3f}%, "
+                          f"field {100 * q['rel_field_rms']:.3f}%), field sampled in {q['on_share']:.2f} of "
+                          f"generations", flush=True)
             if getattr(backend, 'fd', None) is not None:
                 backend.fd.write(backend.fd.const, f'const_rep{rep}.json')
                 np.save(backend.fd.out / f'region_nu_fission_rep{rep}.npy', np.array(backend.fd.region_rows))

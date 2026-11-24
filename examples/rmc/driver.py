@@ -196,9 +196,17 @@ def generation(state, backend, cfg):
         r = backend.residual(t, cfg.N[t], state.a, b, k, seed_of(cfg.seed, n, 'res_' + t))
         cand = backend.concat(cand, r)
     residual_f = backend.tag_sum(cand, 'f')
+    imp = getattr(backend, 'imp_score', None)
+    H = {}
+    if imp is not None:
+        H['inj'] = imp(cand)
+        H['bank'] = imp(state.bank)
     t1 = time.perf_counter()
     children = backend.propagate(state.bank, cfg.N_delta, k, seed_of(cfg.seed, n, 'flight'))
     children_f = backend.tag_sum(children, 'f')
+    if imp is not None:
+        H['children'] = imp(children)
+        H['exp'] = getattr(backend, '_imp_exp', None)
     cand = backend.concat(cand, children)
     t2 = time.perf_counter()
 
@@ -207,6 +215,8 @@ def generation(state, backend, cfg):
     cancel_info = None
     if hasattr(backend, 'cancel'):
         cand, cancel_info = backend.cancel(cand, b, seed_of(cfg.seed, n, 'cancel'))
+    if imp is not None:
+        H['cancelled'] = imp(cand)
     t3 = time.perf_counter()
 
     # Fission production, eigenvalue, normalization (never clipped). With a
@@ -240,6 +250,11 @@ def generation(state, backend, cfg):
     s_s, s_f = 1.0 / g, k / (k_next * g)
     cand = backend.scale(cand, s_s, s_f)
     a_next = (b[0] * s_s, b[1] * s_f)
+    if imp is not None:
+        H['scaled'] = imp(cand)
+        H['s_s'], H['s_f'] = s_s, s_f
+        if bank_bal is not None:
+            H['P_B'], H['A_B'] = bank_bal[0], bank_bal[1]
 
     # Generation estimate: production after one generation over production
     # before it (state.P = 1 without damping)
@@ -257,6 +272,11 @@ def generation(state, backend, cfg):
         diag['tally'] = backend.tally(state.a, f, seed_of(cfg.seed, n, 'tally'))
     cand = backend.resample(cand, cfg.N_B, seed_of(cfg.seed, n, 'resample'))
     diag['size_resampled'] = backend.size(cand)
+    if imp is not None:
+        H['combed'] = imp(cand)
+        diag['imp'] = H
+        if hasattr(backend, 'imp_end'):
+            backend.imp_end()
     diag['time'] = time.perf_counter() - t0
     return State(k=k_next, a=a_next, b=b, bank=cand, n=n + 1, P=f / g, balance=balance), diag
 

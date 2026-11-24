@@ -751,6 +751,18 @@ extern "C" int openmc_rmc_set_carve(int on)
   return 0;
 }
 
+static int& long_ray_mg_stride()
+{
+  static int v = 1;
+  return v;
+}
+
+extern "C" int openmc_rmc_long_ray_set_mg_stride(int stride)
+{
+  long_ray_mg_stride() = std::max(1, stride);
+  return 0;
+}
+
 extern "C" int openmc_rmc_long_ray_set_mg(int n_mat, int G, const double* st)
 {
   auto& v = long_ray_mg_st();
@@ -1053,6 +1065,7 @@ extern "C" int openmc_rmc_long_ray_residual(int64_t n_rays, int K, int n_sites, 
     o.mg_st = long_ray_mg_st().data();
     o.mg_n_mat = long_ray_mg_dims()[0];
     o.mg_G = long_ray_mg_dims()[1];
+    o.mg_stride = long_ray_mg_stride();
   }
   auto& sh = long_ray_shape();
   if (!sh[0].empty()) {
@@ -1186,5 +1199,23 @@ extern "C" int openmc_rmc_backward_residual_s(int64_t n, const double* x, const 
     return OPENMC_E_UNASSIGNED;
   }
   std::copy(v.begin(), v.end(), out);
+  return 0;
+}
+
+extern "C" int openmc_rmc_flight_expect(int32_t in, double k, const double* h, int G,
+  const double* edges, int J, double rr_tau, double rr_p, uint64_t seed, double* out)
+{
+  auto* bi = rmc::bank_of(in);
+  if (!bi)
+    return OPENMC_E_INVALID_ID;
+  if (int err = prepare())
+    return err;
+  try {
+    rmc::FlightPropagator prop;
+    prop.expect(*bi, k, h, G, edges, J, rr_tau, rr_p, seed, out);
+  } catch (const std::exception& e) {
+    set_errmsg(e.what());
+    return OPENMC_E_UNASSIGNED;
+  }
   return 0;
 }

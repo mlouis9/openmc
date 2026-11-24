@@ -264,6 +264,8 @@ struct LongRayOptions {
   //! per region. The field is not updated.
   const double* mg_st {nullptr};
   int mg_n_mat {0}, mg_G {0};
+  //! the multigroup lanes ride on every mg_stride-th ray only
+  int mg_stride {1};
 };
 struct LongRayPoints {
   vector<Position> r;
