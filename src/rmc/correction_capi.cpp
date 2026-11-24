@@ -655,10 +655,10 @@ static std::array<int, 2>& long_ray_mg_dims()
   return d;
 }
 
-static std::array<double, 7>& hybrid_opts()
+static std::array<double, 8>& hybrid_opts()
 {
   // ray d, ray t1, back d, back t1, skip material, skip E lo, skip E hi
-  static std::array<double, 7> h {0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0};
+  static std::array<double, 8> h {0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0};
   return h;
 }
 
@@ -673,6 +673,24 @@ extern "C" int openmc_rmc_set_hybrid_skip(int m, double lo, double hi)
 {
   auto& h = hybrid_opts();
   h[4] = m; h[5] = lo; h[6] = hi;
+  return 0;
+}
+
+static int& mu_is_opt()
+{
+  static int v = 0;
+  return v;
+}
+
+extern "C" int openmc_rmc_set_mu_is(int J)
+{
+  mu_is_opt() = J;
+  return 0;
+}
+
+extern "C" int openmc_rmc_set_carve(int on)
+{
+  hybrid_opts()[7] = on;
   return 0;
 }
 
@@ -969,6 +987,7 @@ extern "C" int openmc_rmc_long_ray_residual(int64_t n_rays, int K, int n_sites, 
   o.hyb_skip_m = static_cast<int32_t>(hybrid_opts()[4]);
   o.hyb_skip_lo = hybrid_opts()[5];
   o.hyb_skip_hi = hybrid_opts()[6];
+  o.carve_rays = hybrid_opts()[7] != 0.0;
   if (!long_ray_mg_st().empty()) {
     o.mg_st = long_ray_mg_st().data();
     o.mg_n_mat = long_ray_mg_dims()[0];
@@ -1083,6 +1102,7 @@ extern "C" int openmc_rmc_backward_residual_s(int64_t n, const double* x, const 
   o.rr_tau = rr_tau; o.rr_p = rr_p; o.seed = seed; o.slot = slot;
   o.hyb_d = hybrid_opts()[2];
   o.hyb_t1 = hybrid_opts()[3] != 0.0;
+  o.mu_is = mu_is_opt();
   o.hyb_skip_m = static_cast<int32_t>(hybrid_opts()[4]);
   o.hyb_skip_lo = hybrid_opts()[5];
   o.hyb_skip_hi = hybrid_opts()[6];

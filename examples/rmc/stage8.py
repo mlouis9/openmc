@@ -734,7 +734,27 @@ class Stage8Backend(driver.OpenMCBackend):
         reg = np.maximum(rmc.field_locate(bank['r']), 0)
         n = len(bank['w'])
         ekey = np.floor(np.log10(np.maximum(bank['E'], 1e-6)) * getattr(self, 'x2_per_decade', 2))
-        if getattr(self, 'x2_order', 'zone') == 'fsr':
+        if getattr(self, 'x2_sign_balance', False):
+            # sign-aware groups: within each (energy key, FSR) stratum the
+            # records of each sign are put in random order and keyed by their
+            # cumulative |w| fraction within that sign, so that the merged
+            # order interleaves the signs by mass and every group of G holds
+            # positive and negative weight in the stratum's proportion
+            sid = np.unique(np.column_stack([ekey, reg]), axis=0, return_inverse=True)[1].ravel()
+            neg = (bank['w'] < 0).astype(np.int64)
+            o2 = np.lexsort((rng.random(n), neg, sid))
+            seg = sid[o2] * 2 + neg[o2]
+            aw2 = np.abs(bank['w'][o2])
+            cs = np.cumsum(aw2)
+            start = np.r_[0, np.flatnonzero(np.diff(seg)) + 1]
+            seg_id = np.repeat(np.arange(len(start)), np.diff(np.r_[start, n]))
+            base = np.r_[0.0, cs][start][seg_id]
+            tot = np.add.reduceat(aw2, start)[seg_id]
+            frac = np.empty(n)
+            frac[o2] = (cs - base - 0.5 * aw2) / np.maximum(tot, 1e-300)
+            order = np.lexsort((frac, sid))
+            info['sign_balance'] = True
+        elif getattr(self, 'x2_order', 'zone') == 'fsr':
             order = np.lexsort((rng.random(n), reg, ekey))     # energy, then FSR
         else:
             order = np.lexsort((rng.random(n), np.round(bank['r'][:, 1], 2), np.round(bank['r'][:, 0], 2),
@@ -753,6 +773,8 @@ class Stage8Backend(driver.OpenMCBackend):
         gneg = np.minimum.reduceat(ws, off[:-1]) < 0
         same = ~(gpos & gneg)
         aw_g = np.add.reduceat(np.abs(ws), off[:-1])
+        wp_g = np.add.reduceat(np.maximum(ws, 0.0), off[:-1])
+        info['minority_share'] = float(np.minimum(wp_g, aw_g - wp_g).sum() / max(aw_g.sum(), 1e-300))
         info.update(groups=int(n_g), groups_same_sign=int(same.sum()),
                     W_same_sign_share=float(aw_g[same].sum() / max(aw_g.sum(), 1e-300)))
         self._x2prev = dict(rec=dict(r=bank['r'], u=bank['u'], E=bank['E'], w=bank['w']),
@@ -1098,6 +1120,14 @@ def main():
                     help='exact cancellation of the children of long-ray points against '
                          'their lanes, in chunks of this length (0: off)')
     ap.add_argument('--lane-group', type=int, default=32, help='chunks per lane group')
+    ap.add_argument('--mu-is', type=int, default=0,
+                    help='backward and add-back incident cosines importance-sampled from the elastic '
+                         'kernel on this many cosine bins (0: stratified uniform)')
+    ap.add_argument('--lane-boost', type=float, nargs=3, default=None, metavar=('E_LO', 'E_HI', 'B'),
+                    help='multiply the long rays\' lane-energy density by B in [E_LO, E_HI) eV')
+    ap.add_argument('--lifted-proposal', type=float, default=0.0,
+                    help='backward and hybrid add-back states: this fraction from the lifted '
+                         '(resonance-resolved) scattering emission per lift fine bin')
     ap.add_argument('--adapt-proposal', action='store_true',
                     help='backward and hybrid add-back states from a defensive mixture of the '
                          'base proposal and a lagged per-cell RMS of the estimate')
@@ -1108,6 +1138,9 @@ def main():
                     help='hybrid forward control: depth-D band control on the rays (T1=1 adds '
                          'its tangent-linear CE correction), add-back at NZ states by M '
                          'backward lines of length D')
+    ap.add_argument('--x2-sign-balance', action='store_true',
+                    help='two-collision groups interleave the signs by mass within each '
+                         '(energy, FSR) stratum')
     ap.add_argument('--x2-skip-same-sign', action='store_true',
                     help='two-collision kernel: skip the candidates of groups whose records all '
                          'have one sign (exact; they remove no absolute weight in expectation)')
@@ -1357,17 +1390,21 @@ def main():
                     backward=(dict(Nz=int(args.backward_s[0]), M=int(args.backward_s[1]),
                                    J=int(args.backward_s[2]), rr_tau=float(args.backward_s[3]),
                                    rays_f=int(args.backward_s[4]), rr_p=0.5, alpha=0.5,
-                                   adapt=args.adapt_proposal)
+                                   adapt=args.adapt_proposal, lifted=args.lifted_proposal, mu_is=args.mu_is,
+                                   carve=(tuple(args.hybrid_skip) if args.hybrid_skip else None))
                               if args.backward_s else None),
                     hybrid=(dict(d=float(args.hybrid[0]), t1=bool(int(args.hybrid[1])),
                                  Nz=int(args.hybrid[2]), M=int(args.hybrid[3]), adapt=args.adapt_proposal,
-                                 skip=(tuple(args.hybrid_skip) if args.hybrid_skip else None))
-                            if args.hybrid else None))
+                                 skip=(tuple(args.hybrid_skip) if args.hybrid_skip else None),
+                                 lifted=args.lifted_proposal, mu_is=args.mu_is)
+                            if args.hybrid else None),
+                    lane_boost=(tuple(args.lane_boost) if args.lane_boost else None))
                 backend.lr_running_constants = args.lr_running_constants
                 backend.lr.control_amp = args.lr_control_amp
                 backend.lr.combine_t34 = args.lr_combine_t34
                 backend.x1_placed = args.x1_placed
                 backend.x2_skip_same = args.x2_skip_same_sign
+                backend.x2_sign_balance = args.x2_sign_balance
             else:
                 br = np.load(bfm.band_work(files, *band) / 'bracket.npz')
                 backend.band_bracket = {key: br[key] for key in ('E', 'P', 'F_s', 'F_f')}

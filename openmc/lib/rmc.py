@@ -1572,6 +1572,17 @@ def set_hybrid(d_ray=0.0, t1_ray=False, d_back=None, t1_back=None):
                                c_double(0.0), c_int(0))
 
 
+def set_mu_is(J):
+    """Backward estimators: incident cosines importance-sampled from the
+    elastic kernel on J cosine bins (0: stratified uniform)."""
+    _dll.openmc_rmc_set_mu_is(c_int(int(J)))
+
+
+def set_carve(on):
+    """Carve-out backward mode for the long rays' scattering sites."""
+    _dll.openmc_rmc_set_carve(c_int(int(bool(on))))
+
+
 def set_hybrid_skip(material=-1, E_lo=0.0, E_hi=0.0):
     """No hybrid control at sites of this material with lane energy in
     [E_lo, E_hi) (rays and add-back alike)."""

@@ -239,6 +239,10 @@ struct LongRayOptions {
   //! material hyb_skip_m with lane energy in [hyb_skip_lo, hyb_skip_hi)
   int32_t hyb_skip_m {-1};
   double hyb_skip_lo {0.0}, hyb_skip_hi {0.0};
+  //! carve-out backward mode: scattering sites emit their T1 + T2 only inside
+  //! the skip region (material hyb_skip_m, lane energy in [lo, hi)), and
+  //! backward_residual_s leaves those incident states out of its trace
+  bool carve_rays {false};
   //! Multigroup lanes on the same rays (optional): total cross sections
   //! [mg_n_mat x mg_G] by material index and group. Each ray then also sweeps
   //! the frozen field's group emission of each tag at unit amplitude with these
@@ -361,6 +365,10 @@ struct BackResOptions {
   //! no flat add-back and no field term (out[2] = out[3] = 0)
   double hyb_d {0.0};
   bool hyb_t1 {false};
+  //! incident cosines from a density proportional (half) to the elastic
+  //! kernel's total kappa(mu) on mu_is cosine bins, half uniform (0: the
+  //! stratified uniform directions)
+  int mu_is {0};
   //! the hybrid control is not applied (plain flat control) at sites of
   //! material hyb_skip_m with lane energy in [hyb_skip_lo, hyb_skip_hi)
   int32_t hyb_skip_m {-1};

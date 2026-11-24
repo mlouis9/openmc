@@ -1,4 +1,5 @@
 #include <chrono>
+#include "openmc/math_functions.h"
 #include "openmc/rmc/forward.h"
 
 #include <algorithm>
@@ -2892,6 +2893,9 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
           if (!(S > 0.0))
             continue;
           const bool hyb = hyb_on && tg == 0;
+          if (o.carve_rays && tg == 0 &&
+              !(q.m == o.hyb_skip_m && E >= o.hyb_skip_lo && E < o.hyb_skip_hi))
+            continue;   // carve-out backward: the backward estimator has these
           double w1 = C * S * (psi_ce - psi_b - (hyb ? hyb_dp : 0.0)),
                  w2 = o.t1_only ? 0.0 : C * S * (psi_b - (hyb ? hyb_psi : ref));
           out.t1lin[tg * 2 + 0] += std::abs(w1 - C * S * dpsi);
@@ -3345,6 +3349,7 @@ void backward_residual_s(const FrozenField& field, const BackResOptions& o, int6
     double sqk, dm;
   };
   vector<HSeg> hseg;
+  vector<double> dws, kgrid, kcdf;
   auto hyb_lin = [](double sg, double qv, double pin, double t, double ds, double dq, double dpin) {
     double e = std::exp(-sg * t);
     if (!(sg > 0.0))
@@ -3420,8 +3425,41 @@ void backward_residual_s(const FrozenField& field, const BackResOptions& o, int6
     double sampled = 0.0, addback = 0.0;
     // traced directions
     dirs.clear();
-    stratified_directions(o.M, &s, dirs);
-    for (const Direction& om : dirs) {
+    dws.clear();
+    if (o.mu_is > 0) {
+      // resonance-following incident cosines: kappa_tot(mu) on mu_is bins
+      // locates the image energies that sit on elastic resonances
+      const int Jm = o.mu_is;
+      kgrid.assign(Jm, 0.0);
+      double ksum = 0.0;
+      for (int j = 0; j < Jm; ++j) {
+        images(mat, mx, sqkx, dmx, Eo, -1.0 + (j + 0.5) * 2.0 / Jm);
+        double kt = 0.0;
+        for (const auto& im : imgs)
+          kt += im.kap;
+        kgrid[j] = kt;
+        ksum += kt;
+      }
+      kcdf.resize(Jm + 1);
+      kcdf[0] = 0.0;
+      for (int j = 0; j < Jm; ++j)
+        kcdf[j + 1] = kcdf[j] + (ksum > 0.0 ? 0.5 * kgrid[j] / ksum : 0.0) + (ksum > 0.0 ? 0.5 : 1.0) / Jm;
+      for (int i2 = 0; i2 < o.M; ++i2) {
+        double xu = (i2 + prn(&s)) / o.M * kcdf[Jm];
+        int j = static_cast<int>(std::upper_bound(kcdf.begin(), kcdf.end(), xu) - kcdf.begin()) - 1;
+        j = std::clamp(j, 0, Jm - 1);
+        double pj = (kcdf[j + 1] - kcdf[j]) / kcdf[Jm];
+        double mu = -1.0 + (j + prn(&s)) * 2.0 / Jm;
+        dirs.push_back(rotate_angle(uo, mu, nullptr, &s));
+        dws.push_back(2.0 * PI / (pj * Jm / 2.0));     // 1 / (p(mu) / 2 pi)
+      }
+    } else {
+      stratified_directions(o.M, &s, dirs);
+      dws.assign(dirs.size(), 4.0 * PI);
+    }
+    for (size_t idir = 0; idir < dirs.size(); ++idir) {
+      const Direction& om = dirs[idir];
+      const double dw = dws[idir];
       images(mat, mx, sqkx, dmx, Eo, std::clamp(om.dot(uo), -1.0, 1.0));
       double ktot;
       int ip = pick(&s, ktot);
@@ -3505,9 +3543,11 @@ void backward_residual_s(const FrozenField& field, const BackResOptions& o, int6
           ph = sb2 > 0.0 ? qb2 / sb2 + (ph - qb2 / sb2) * std::exp(-sb2 * hq.l) : ph + qb2 * hq.l;
         }
         const double ref = o.phi_cv ? gk * o.phi_cv[static_cast<size_t>(r0) * NL + lane] / (4.0 * PI) : 0.0;
-        sampled += ktot * (gk * ph + (o.hyb_t1 ? dph : 0.0) - ref) * 4.0 * PI / o.M;
+        sampled += ktot * (gk * ph + (o.hyb_t1 ? dph : 0.0) - ref) * dw / o.M;
         continue;
       }
+      if (mx == o.hyb_skip_m && E >= o.hyb_skip_lo && E < o.hyb_skip_hi)
+        continue;   // carve-out: the forward rays emit CE - control for these
       double Tce = 1.0, wrr = 1.0, tau_b = 0.0, next_cp = o.rr_tau, pce = 0.0;
       int32_t cm = -2;
       double cst = 0.0;
@@ -3553,7 +3593,7 @@ void backward_residual_s(const FrozenField& field, const BackResOptions& o, int6
           break;
       }
       const double ref = o.phi_cv ? gk * o.phi_cv[static_cast<size_t>(r0) * NL + lane] / (4.0 * PI) : 0.0;
-      sampled += ktot * (pce - ref) * 4.0 * PI / o.M;
+      sampled += ktot * (pce - ref) * dw / o.M;
     }
     // add-back K_el phi~ at z: the control is isotropic and flat in the
     // region, so the integrand depends on mu = Omega . Omega' only:

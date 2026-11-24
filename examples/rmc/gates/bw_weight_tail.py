@@ -18,7 +18,21 @@ with pipeline.ce_session(w.model, w.mesh, files['work'] / 'bw_tail'):
     be = stage8.Stage8Backend(files, w.mesh, stage8.VARIANTS['band_lr'], 20000, 0, 0, 1, (3, 3))
     ctx = bfm.setup(rmc, files, 128, 16)
     bw = dict(Nz=1000, M=64, J=128, rr_tau=2.0, rr_p=0.5, alpha=0.5, rays_f=100)
-    if mode == 'forward':
+    if mode.startswith('{'):
+        spec = json.loads(mode)
+        kind = spec.pop('kind')
+        if 'skip' in spec:
+            spec['skip'] = tuple(spec['skip'])
+        if 'carve' in spec:
+            spec['carve'] = tuple(spec['carve'])
+        if kind == 'hybrid':
+            lr = lrm.LongRayResidual(rmc, be.rep, files, base, ctx, 128, 16, hybrid=spec)
+            mode = 'hybrid'
+        else:
+            b2 = dict(bw); b2.update(spec)
+            lr = lrm.LongRayResidual(rmc, be.rep, files, base, ctx, 128, 16, backward=b2)
+            mode = 'backward_carve' if 'carve' in spec else 'backward'
+    elif mode == 'forward':
         lr = lrm.LongRayResidual(rmc, be.rep, files, base, ctx, 128, 16)
     elif mode.startswith('hybrid'):
         f_ = mode.split(':')
@@ -38,6 +52,10 @@ with pipeline.ce_session(w.model, w.mesh, files['work'] / 'bw_tail'):
             W.append(dict(w=pr['w'], E=pr['E'], m=lr.region_mat[rmc.field_locate(pr['r'])], ray=True))
             continue
         p = lr._hy_parts if mode.startswith('hybrid') else lr._bw_parts
+        if mode == 'backward_carve':
+            pr = parts['s']
+            nh = len(p['w'])
+            W.append(dict(w=pr['w'][:-nh], E=pr['E'][:-nh], m=lr.region_mat[rmc.field_locate(pr['r'][:-nh])], ray=True))
         if mode.startswith('hybrid'):
             pr = parts['s']
             pr = {k: v for k, v in pr.items()}
@@ -45,6 +63,13 @@ with pipeline.ce_session(w.model, w.mesh, files['work'] / 'bw_tail'):
             # the rays' own points (everything but the add-back and T3, T4)
             W.append(dict(w=pr['w'][:-nh], E=pr['E'][:-nh], m=lr.region_mat[rmc.field_locate(pr['r'][:-nh])], ray=True))
         W.append(dict(w=p['w'], E=p['E'], m=lr.region_mat[rmc.field_locate(p['r'])]))
+        if getattr(lr, '_bw_rr', None) is not None and not mode.startswith('hybrid'):
+            rr_ = lr._bw_rr
+            res.setdefault('comp_w2', []).append([float((rr_[:, j] ** 2).sum()) for j in range(4)])
+            res.setdefault('comp_abs', []).append([float(np.abs(rr_[:, j]).sum()) for j in range(4)])
+    for key in ('comp_w2', 'comp_abs'):
+        if key in res:
+            res[key] = list(np.mean(res[key], axis=0))
     def stats(Ws):
         w_ = np.concatenate([x['w'] for x in Ws]); E = np.concatenate([x['E'] for x in Ws])
         m = np.concatenate([x['m'] for x in Ws])

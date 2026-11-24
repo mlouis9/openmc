@@ -30,8 +30,9 @@ class LongRayResidual:
                  tau_dead=30.0, active=200.0, band_rays=0, n_prior=25, merge=1,
                  data_term='4_2_8', particles_per_weight=None, chunk_len=0.0, lane_group=32,
                  refresh_every=1, lane_control=False, t2_band=None, mg=None, backward=None,
-                 hybrid=None):
+                 hybrid=None, lane_boost=None):
         self.rmc, self.rep, self.ctx = rmc, rep, ctx
+        self.lane_boost = lane_boost
         # backward mode (backward = dict(Nz, M, J, rr_tau, rr_p, alpha, rays_f)):
         # the scattering residual is evaluated at outgoing states drawn
         # cell-flat from a proposal (alpha |T3 + T4| + (1 - alpha) |F_s|, on
@@ -224,8 +225,20 @@ class LongRayResidual:
         du = np.diff(np.log(fine))
         ul = gm[gof] * du / np.bincount(gof, weights=du, minlength=G)[gof]
         p = 0.5 * mm / mm.sum() + 0.5 * ul / ul.sum()
+        lb = getattr(self, 'lane_boost', None)
+        if lb:
+            # importance for the loss: more lanes (with proportionally
+            # smaller weights) in an energy range, e.g. the fuel resonances
+            mid = 0.5 * (fine[:-1] + fine[1:])
+            p = p * np.where((mid >= lb[0]) & (mid < lb[1]), lb[2], 1.0)
+            p = p / p.sum()
         self.e_edges, self.e_cdf = fine, np.cumsum(p)
         self.M_s, self.M_f = float(m_s.sum()), float(m_f.sum())
+        # the lifted scattering emission per (region, fine bin) at unit
+        # amplitude: the resonance-resolved birth density for common-state
+        # estimators
+        self.lfine = fine
+        self.lift_s = np.abs(self.V[:, None] * Qs[:, gof] * hs[rows] * dE)
 
     # -- the control flux ---------------------------------------------------
     def _sweep(self, seed):
@@ -286,6 +299,22 @@ class LongRayResidual:
                     lc=np.full(mm, -1, np.int64), ln=np.full(mm, -1, np.int32),
                     pk=np.ones(mm, np.int8), pElo=edges[j].copy(), pEhi=edges[j + 1].copy())
 
+    def _lifted_prop(self, base_sub, beta=0.5):
+        """Proposal over (region, lift fine bin): beta times the lifted
+        scattering emission (resonance-resolved) plus (1 - beta) times the
+        sub-bin proposal base_sub spread flat in energy over the fine bins."""
+        fine = self.lfine
+        mid = 0.5 * (fine[:-1] + fine[1:])
+        sb = np.clip(np.searchsorted(self.sub, mid, side='right') - 1, 0, len(self.sub) - 2)
+        frac = np.diff(fine) / np.diff(self.sub)[sb]
+        b = base_sub[:, sb] * frac[None, :]
+        return beta * self.lift_s / self.lift_s.sum() + (1 - beta) * b / b.sum()
+
+    def _fine_index(self, reg, E):
+        nf = len(self.lfine) - 1
+        j = np.clip(np.searchsorted(self.lfine, E, side='right') - 1, 0, nf - 1)
+        return reg * nf + j
+
     def _adaptive(self, key, prop0):
         """Defensive adaptive proposal over (region, sub-bin) cells: half
         prop0, half a lagged per-cell RMS of the estimate's cell mass
@@ -338,9 +367,15 @@ class LongRayResidual:
         rmc.long_ray_set_t1_only(self.t2_band is not None)
         n_rays = self.n_rays if self.backward is None else int(self.backward.get('rays_f', self.n_rays))
         hy = self.hybrid
+        carve = (self.backward or {}).get('carve')
         if hy is not None:
             rmc.set_hybrid(float(hy['d']), bool(hy.get('t1', False)))
             rmc.set_hybrid_skip(*(hy.get('skip') or (-1, 0.0, 0.0)))
+        if carve:
+            # carve-out backward: the rays' scattering sites emit only inside
+            # the carve-out, and the backward trace leaves it out
+            rmc.set_hybrid_skip(*carve)
+            rmc.set_carve(True)
         try:
             pts, st = rmc.long_ray_residual(n_rays, self.K, self.n_sites, self.e_edges, self.e_cdf,
                                             phi_cv=phi / self.V[:, None], a=a, k=k, tau_dead=self.tau_dead,
@@ -348,6 +383,8 @@ class LongRayResidual:
         finally:
             if hy is not None:
                 rmc.set_hybrid(0.0, False)
+            if carve:
+                rmc.set_carve(False)
         self.cost['rays'] += time.time() - t0
         info['rays'] = st
         if self.mg is not None:
@@ -434,26 +471,37 @@ class LongRayResidual:
             prop = al * np.abs(T34s) / max(np.abs(T34s).sum(), 1e-300) + (1 - al) * Fs / Fs.sum()
             if bw.get('adapt'):
                 prop = self._adaptive('bw', prop)
-            pz = self._place(prop, int(bw.get('Nz', 4000)), self.sub, 0, rng)
+            pedges, cidx = self.sub, self._cell_index
+            if bw.get('lifted'):
+                prop = self._lifted_prop(prop, float(bw.get('lifted')))
+                pedges, cidx = self.lfine, self._fine_index
+            pz = self._place(prop, int(bw.get('Nz', 4000)), pedges, 0, rng)
             # pz['w'] = prop_cell / E[n_cell]: E[n_cell] = Nz prop_cell / sum(prop)
             # weight = r(z) |cell| / E[n_cell], |cell| = V_r dE 4 pi
             reg = self.rmc.field_locate(pz['r'])
             dE = pz['pEhi'] - pz['pElo']
+            rmc.set_mu_is(int(bw.get('mu_is', 0) or 0))
             rr = rmc.backward_residual_s(pz['r'], pz['u'], pz['E'], phi / self.V[:, None],
                                          M=int(bw.get('M', 16)), J=int(bw.get('J', 64)), a=a, b_s=b[0],
                                          rr_tau=float(bw.get('rr_tau', 2.0)), rr_p=float(bw.get('rr_p', 0.5)),
                                          seed=seed + 77)
+            rmc.set_mu_is(0)
+            if carve:
+                rmc.set_hybrid_skip(-1, 0.0, 0.0)
             # _place gave w = prop_cell / E[n_cell] = sum(prop) / Nz for every particle
             n_exp = int(bw.get('Nz', 4000)) / prop.sum()
             cell_meas = self.V[reg] * dE * 4.0 * np.pi
-            pz['w'] = rr[:, 0] * cell_meas / (n_exp * prop.ravel()[self._cell_index(reg, pz['E'])])
+            pz['w'] = rr[:, 0] * cell_meas / (n_exp * prop.ravel()[cidx(reg, pz['E'])])
+            self._bw_rr = rr * (cell_meas / (n_exp * prop.ravel()[cidx(reg, pz['E'])]))[:, None]
             if bw.get('adapt'):
-                self._adapt_update('bw', prop.size, self._cell_index(reg, pz['E']), np.abs(rr[:, 0]) * cell_meas)
+                self._adapt_update('bw', prop.size, cidx(reg, pz['E']), np.abs(rr[:, 0]) * cell_meas)
+            pz['pk'] = np.zeros(len(pz['w']), np.int8)
+            info['s_bw_ess'] = float(np.abs(pz['w']).sum() ** 2 / max((pz['w'] ** 2).sum(), 1e-300) / len(pz['w']))
             self._bw_parts = pz
             info['s_bw_abs'] = float(np.abs(pz['w']).sum())
             info['s_bw_net'] = float(pz['w'].sum())
             info['s_bw_n'] = int(len(pz['w']))
-            info['s_bw_parts'] = [float(np.abs(rr[:, j] * cell_meas / (n_exp * prop.ravel()[self._cell_index(reg, pz['E'])])).sum())
+            info['s_bw_parts'] = [float(np.abs(rr[:, j] * cell_meas / (n_exp * prop.ravel()[cidx(reg, pz["E"])])).sum())
                                   for j in (1, 2, 3)]
             self.cost['backward'] = self.cost.get('backward', 0.0) + time.time() - t0
         self._hy_parts = None
@@ -465,19 +513,25 @@ class LongRayResidual:
             Nz = int(hy.get('Nz', 1000))
             if hy.get('adapt'):
                 Fs = self._adaptive('hyb', Fs)
-            pz = self._place(Fs, Nz, self.sub, 0, rng)
+            pedges, cidx = self.sub, self._cell_index
+            if hy.get('lifted'):
+                Fs = self._lifted_prop(Fs, float(hy.get('lifted')))
+                pedges, cidx = self.lfine, self._fine_index
+            pz = self._place(Fs, Nz, pedges, 0, rng)
             reg = self.rmc.field_locate(pz['r'])
             dE = pz['pEhi'] - pz['pElo']
             rmc.set_hybrid(float(hy['d']), bool(hy.get('t1', False)))
+            rmc.set_mu_is(int(hy.get('mu_is', 0) or 0))
             try:
                 rr = rmc.backward_residual_s(pz['r'], pz['u'], pz['E'], phi / self.V[:, None],
                                              M=int(hy.get('M', 64)), J=0, a=a, b_s=b[0],
                                              seed=seed + 79, hybrid=True)
             finally:
                 rmc.set_hybrid(0.0, False)
+                rmc.set_mu_is(0)
             n_exp = Nz / Fs.sum()
             cm_ = self.V[reg] * dE * 4.0 * np.pi
-            ci_ = self._cell_index(reg, pz['E'])
+            ci_ = cidx(reg, pz['E'])
             pz['w'] = rr[:, 0] * cm_ / (n_exp * Fs.ravel()[ci_])
             if hy.get('adapt'):
                 self._adapt_update('hyb', Fs.size, ci_, np.abs(rr[:, 0]) * cm_)
@@ -494,7 +548,7 @@ class LongRayResidual:
         t0 = time.time()
         out = {}
         for ti, t in enumerate('sf'):
-            if self.backward is not None and t == 's':
+            if self.backward is not None and t == 's' and not carve:
                 out['s'] = {key: self._bw_parts[key] for key in self._bw_parts}
                 continue
             sel = pts['tag'] == ti
@@ -515,7 +569,7 @@ class LongRayResidual:
                                   ln=np.full(n2, -1, np.int32), pk=np.zeros(n2, np.int8),
                                   pElo=np.zeros(n2), pEhi=np.zeros(n2)))
                 info[f'{t}_t2band_abs'] = float(np.abs(p2['w'][s2]).sum())
-            for name, arr, edges in terms[t]:
+            for name, arr, edges in (terms[t] if not (carve and t == 's') else ()):
                 Wt = float(np.abs(arr).sum())
                 info[f'{t}_{name}_abs'], info[f'{t}_{name}_net'] = Wt, float(arr.sum())
                 nn = int(round(Wt / w0)) if w0 > 0 else 0
@@ -525,6 +579,8 @@ class LongRayResidual:
                     info[f'{t}_{name}_n'] = int(len(p['w']))
             if t == 's' and self._hy_parts is not None:
                 parts.append({key: self._hy_parts[key] for key in parts[0]})
+            if t == 's' and carve:
+                parts.append({key: self._bw_parts[key] for key in parts[0]})
             out[t] = {key: np.concatenate([pp[key] for pp in parts]) for key in parts[0]}
             info[f'{t}_rays_abs'] = Wr
         self.cost['place'] += time.time() - t0
