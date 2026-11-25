@@ -15,6 +15,7 @@ the d = 4 cm tabulated hybrid with the carve-out. Band field: 'band' and
 """
 import argparse
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -99,6 +100,19 @@ def main():
     ap.add_argument('--pair', action='store_true')
     ap.add_argument('--n-sites', type=int, default=8)
     ap.add_argument('--n-rays', type=int, default=500)
+    ap.add_argument('--nz', type=int, default=1000)
+    ap.add_argument('--m', type=int, default=64)
+    ap.add_argument('--lane-adapt', type=float, default=0.0)
+    ap.add_argument('--site-res', type=float, default=None)
+    ap.add_argument('--tag', default='')
+    ap.add_argument('--inc', type=int, nargs=2, default=None, metavar=('N', 'M'),
+                    help='incident-first near part with N states and M rotations')
+    ap.add_argument('--reflect', action='store_true')
+    ap.add_argument('--noskip', action='store_true')
+    ap.add_argument('--alpha', type=float, default=0.1)
+    ap.add_argument('--site-alloc', type=float, default=0.0)
+    ap.add_argument('--site-nmax', type=int, default=16)
+    ap.add_argument('--not1', action='store_true')
     args = ap.parse_args()
     import h5py
     import openmc.lib.rmc as rmc
@@ -131,13 +145,19 @@ def main():
                     tab = (48, 48, 96)
                 if 'tr' in spec:
                     tab = None
-                hy = dict(d=dd, t1=True, Nz=1000, M=64, skip=(0, 1.0, 1.0e4), table=tab)
+                hy = dict(d=dd, t1=not args.not1, Nz=args.nz, M=args.m, skip=None if args.noskip else (0, 1.0, 1.0e4), table=tab)
+                if args.inc:
+                    hy['inc'] = dict(N=args.inc[0], M=args.inc[1], reflect=args.reflect, alpha=args.alpha)
             mg = dict(mgxs=files['mgxs'], prior_rays=500, match=True) if args.field == 'mg' else None
             lr = lrm.LongRayResidual(rmc, be.rep, files, base, ctx, 128, 16, mg=mg, hybrid=hy)
             lr.control_amp = 'b'
             lr.pair = args.pair
             lr.n_rays = args.n_rays
             lr.n_sites = args.n_sites
+            lr.lane_adapt = args.lane_adapt
+            lr.site_res = args.site_res
+            lr.site_alloc = args.site_alloc
+            lr.site_nmax = args.site_nmax
             kind = c.split('+')[0]
             extra = {}
             if args.field == 'mg' and (kind in ('oracle', 'nr', 'matavg') or kind.startswith('sweep')):
@@ -168,13 +188,33 @@ def main():
                 lr.set_mg_split(orc, files, match=True)
                 extra['match'] = np.round(lr.mg_match, 4).tolist()
             W, comp, w2, T, NB = [], [], [], [], []
+            w2o, Wo, No = {}, {}, {}
+            w2me = np.zeros((3, 7, 7))   # org(1 ray, 5 near part, other) x material(+void) x energy decade bins
             for rep in range(args.R):
                 t0 = time.time()
                 parts = lr.generation((1.0, 1.0), (1.0, 1.0), k_field, seed=71000 + 101 * rep)
                 T.append(time.time() - t0)
                 p = parts['s']
+                pf_ = parts['f']
+                w2o.setdefault(99, []).append(float((pf_['w'] ** 2).sum()))
+                Wo.setdefault(99, []).append(float(np.abs(pf_['w']).sum()))
+                No.setdefault(99, []).append(int(len(pf_['w'])))
                 W.append(float(np.abs(p['w']).sum()))
                 w2.append(float((p['w'] ** 2).sum()))
+                if rep == args.R - 1 and os.environ.get('RMC_LANE_DUMP'):
+                    El, Ml = rmc.long_ray_lanes()
+                    np.savez(os.environ['RMC_LANE_DUMP'], E=El, M=Ml, e_edges=lr.e_edges, e_cdf=lr.e_cdf,
+                             w=p['w'], org=p['org'], Eo=p['E'], r=p['r'])
+                regp = rmc.field_locate(p['r'])
+                mp = np.where(regp >= 0, lr.region_mat[np.maximum(regp, 0)], 2)
+                ed = np.clip(np.floor((np.log10(p['E']) + 3) / 1.5).astype(int), 0, 6)
+                oi = np.where(p['org'] == 1, 0, np.where(p['org'] == 5, 1, 2))
+                np.add.at(w2me, (oi, np.clip(mp, 0, 6), ed), p['w'] ** 2)
+                for oc in np.unique(p['org']):
+                    so = p['org'] == oc
+                    w2o.setdefault(int(oc), []).append(float((p['w'][so] ** 2).sum()))
+                    Wo.setdefault(int(oc), []).append(float(np.abs(p['w'][so]).sum()))
+                    No.setdefault(int(oc), []).append(int(so.sum()))
                 st = lr.info['rays']
                 comp.append([st['s_T1_abs'], st['s_T2_abs'], lr.info.get('s_T3_abs', 0.0),
                              lr.info.get('s_T4_abs', 0.0), lr.info.get('s_hyb_abs', 0.0)])
@@ -183,6 +223,8 @@ def main():
                 ok = reg >= 0
                 key = reg[ok] * (ebins.size - 1) + eb[ok]
                 NB.append(np.bincount(key, weights=p['w'][ok], minlength=len(lr.V) * (ebins.size - 1)))
+                if 'inc' in lr.info:
+                    print('   inc', json.dumps(lr.info['inc']), 'hyb W %.4f ess %.3f' % (lr.info['s_hyb_abs'], lr.info['s_hyb_ess']), flush=True)
                 print(c, rep, 'W_s %.3f  T1 %.3f T2 %.3f T3 %.3f T4 %.3f add %.3f  t %.1f' %
                       ((W[-1],) + tuple(comp[-1]) + (T[-1],)), flush=True)
             NB = np.array(NB)
@@ -205,8 +247,12 @@ def main():
                 T4=float(comp[:, 3].mean()), addback=float(comp[:, 4].mean()),
                 net_total=float(NB.sum(1).mean()), net_total_sd=float(NB.sum(1).std(ddof=1)),
                 l1_n=ns, l1=l1, r_norm_binned=float(coef[0]), t=float(np.mean(T[1:])),
-                cost=dict(lr.cost), **extra)
+                cost=dict(lr.cost),
+                w2_by_org_mat_E=(w2me / args.R).tolist(),
+                by_org={str(o): dict(W=float(np.mean(Wo[o])), w2=float(np.mean(w2o[o])), n=float(np.mean(No[o]))) for o in w2o},
+                **extra)
             print(json.dumps({k: v for k, v in res['configs'][c].items() if k != 'match'}), flush=True)
+            res['args'] = vars(args)
             open(args.out, 'w').write(json.dumps(res, indent=1, default=float))
     print('done')
 

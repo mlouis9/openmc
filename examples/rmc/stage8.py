@@ -1149,6 +1149,10 @@ class Stage8Backend(driver.OpenMCBackend):
         return st['nu_fission'], st['absorption'] - st['multiplied']
 
     def tally(self, a, f, seed):
+        rq = getattr(self, 'ray_qoi', None)
+        if rq is not None:
+            a_, b_, k_ = self._abk
+            rq.step(a, f, self._bank_tally, self.k_mg_field, k_, int(self.lr.mg.get('stride', 1) or 1))
         if self.no_tally:
             return None
         qa = getattr(self, 'qoi', None)
@@ -1301,6 +1305,8 @@ def main():
     ap.add_argument('--imp-alpha', type=float, default=0.3)
     ap.add_argument('--imp-J', type=int, default=4,
                     help='shadow collisions per cell instance in the expected-value pass')
+    ap.add_argument('--ray-qoi', action='store_true',
+                    help='fuel-region nu-fission rates with the field part on the residual rays (MG low part + first-flight difference)')
     ap.add_argument('--qoi-active', action='store_true',
                     help='regional tallies: running field part (load balanced) and on-the-fly active '
                          'averages with batch-means uncertainty')
@@ -1334,6 +1340,13 @@ def main():
     ap.add_argument('--hybrid-skip', type=float, nargs=3, default=None, metavar=('MAT', 'E_LO', 'E_HI'),
                     help='no hybrid control at sites of material index MAT with lane energy in '
                          '[E_LO, E_HI) eV (those keep the flat control on the rays)')
+    ap.add_argument('--hybrid-inc', type=int, nargs=2, default=None, metavar=('N', 'M'),
+                    help='hybrid near part by incident-first sampling: N states, M rotations about Omega\'')
+    ap.add_argument('--hybrid-reflect', action='store_true',
+                    help='with --hybrid-inc: also the reflected incident direction at its image energy')
+    ap.add_argument('--site-alloc', type=float, default=0.0,
+                    help='mass-proportional site counts: reference site weight = this x mean lane bound')
+    ap.add_argument('--site-nmax', type=int, default=16)
     ap.add_argument('--hybrid-table', type=int, nargs=3, default=None, metavar=('NX', 'NY', 'NPHI'),
                     help='hybrid control from tabulated ordered paths (path_table.h) on NX x NY '
                          'position and NPHI azimuth bins, for the rays and the add-back')
@@ -1602,7 +1615,10 @@ def main():
                                  table=(tuple(args.hybrid_table) if args.hybrid_table else None),
                                  Nz=int(args.hybrid[2]), M=int(args.hybrid[3]), adapt=args.adapt_proposal,
                                  skip=(tuple(args.hybrid_skip) if args.hybrid_skip else None),
-                                 lifted=args.lifted_proposal, mu_is=args.mu_is)
+                                 lifted=args.lifted_proposal, mu_is=args.mu_is,
+                                 **({'inc': dict(N=int(args.hybrid_inc[0]), M=int(args.hybrid_inc[1]),
+                                                 reflect=args.hybrid_reflect, alpha=0.1)}
+                                    if args.hybrid_inc else {}))
                             if args.hybrid else None),
                     lane_boost=(tuple(args.lane_boost) if args.lane_boost else None))
                 backend.lr_running_constants = args.lr_running_constants
@@ -1621,6 +1637,8 @@ def main():
                 backend.lr.lane_adapt = args.lane_adapt
                 backend.lr.site_res = args.site_res
                 backend.lr.split_f = args.split_f
+                backend.lr.site_alloc = args.site_alloc
+                backend.lr.site_nmax = args.site_nmax
                 if args.fdiag:
                     import fdiag
                     fuel_idx = [i for i, mid in ctx['mats'].items() if int(mid) == problems.MAT_FUEL][0]
@@ -1743,6 +1761,13 @@ def main():
                 import balance_ctl as bctl
                 backend.cbal = bctl.ConstantBalancer(args.balance_reset)
                 backend.cbal.act = []
+            if args.ray_qoi:
+                backend.nu = True
+                backend.no_tally = False if args.tally_points > 0 else backend.no_tally
+                with h5py.File(files['field']) as f_:
+                    backend.k_mg_field = float(f_.attrs['k_mg'])
+                backend.ray_qoi = bctl.RayQoi(rmc, backend.lr, args.mg_lifts, args.balance_reset,
+                                              fuel_regions(files)[0])
             if args.qoi_active and args.tally_points > 0:
                 import balance_ctl as bctl
                 backend.qoi = bctl.QoiAccumulator(args.balance_reset, fuel_regions(files)[0])
@@ -1786,6 +1811,11 @@ def main():
                       f"on {results[-1]['const_balance']['on_share']:.2f} of generations, "
                       f"sigma_c {1e5 * (results[-1]['const_balance']['sigma_c'] or 0):.1f} pcm, "
                       f"k_final {kf:.5f}", flush=True)
+            if getattr(backend, 'ray_qoi', None) is not None:
+                results[-1]['ray_qoi'] = backend.ray_qoi.summary()
+                rq_ = results[-1]['ray_qoi']
+                print('  ray QOI: rel %.4f%%  bank %.4f%%  diff %.4f%%' % (100 * rq_['rel_rms'], 100 * rq_['rel_bank_rms'],
+                                                                        100 * rq_['rel_diff_rms']), flush=True)
             if getattr(backend, 'qoi', None) is not None:
                 results[-1]['qoi'] = backend.qoi.summary()
                 q = results[-1]['qoi']

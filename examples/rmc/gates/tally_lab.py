@@ -64,7 +64,33 @@ def main():
         lr.set_mg_split(np.load(args.split)['sweep10'].astype(float), files, match=True)
         R = len(lr.V)
         fuel = np.flatnonzero(lr.region_mat == 0)
-        rows = dict(MG=[], CE=[], CEB=[], CEC=[], BL=[], FLD=[])
+        rows = dict(MG=[], CE=[], CEB=[], CEC=[], BL=[], FLD=[], LMG=[], DMG=[], FMG=[], LMGr=[], FMGr=[])
+        # MG-consistent decomposition: the flux lift h_mg(E) (per eV, unit
+        # integral over each group) reconstructs the MG flux in energy; the low
+        # part uses sigma_mg = int_g nuSf(E)/k h_mg(E) dE, integrated exactly
+        # (trapezoid on the union grid refined by the lift edges, lin-lin data)
+        edges_f = np.array(rmc.field_groups())
+        with h5py.File(files['lifts']) as lf:
+            fine = lf['fine_edges'][()]
+            hphi = lf['h_phi'][()].reshape(-1, fine.size - 1)
+            mids = lf['material_ids'][()]
+        id2row = {int(mm): j for j, mm in enumerate(mids)}
+        Gf = edges_f.size - 1
+        sig_mg = np.zeros((len(ctx['mats']), Gf))
+        for mi, mid in ctx['mats'].items():
+            row = id2row.get(int(mid), 0)
+            for g in range(Gf):
+                pts = np.union1d(np.asarray(ctx['grids'][g], float),
+                                 fine[(fine >= edges_f[g]) & (fine <= edges_f[g + 1])])
+                pts = pts[(pts >= max(edges_f[g], 1e-5)) & (pts <= edges_f[g + 1])]
+                _, _, nf = rmc.xs(mid, pts)
+                jb = np.clip(np.searchsorted(fine, 0.5 * (pts[:-1] + pts[1:]), side='right') - 1, 0, fine.size - 2)
+                hv = hphi[row, jb]
+                sig_mg[mi, g] = float(np.sum(0.5 * (nf[:-1] + nf[1:]) * np.diff(pts) * hv)) / k_field
+        res_sig = sig_mg.tolist()
+        matrow = np.array([id2row.get(int(ctx['mats'][mi]), 0) for mi in sorted(ctx['mats'])])
+        mgC = 4.0 * np.pi * lr.vbox / (lr.active * lr.n_rays)
+        dbg_rec, dbg_low, dbg_ce = [], [], []
         off = bfm.offsets(lr.tables)
         NF = np.zeros((len(lr.tables.mats), off[-1]))
         for mi in lr.tables.mats:
@@ -83,6 +109,8 @@ def main():
             phi = phi.sum(0)                                         # both tags at unit amplitude
             m = np.maximum(lr.region_mat, 0)
             rows['MG'].append((lr.mg_nsf[m] * phi).sum(1))
+            rows['LMG'].append(k_field * mgC * (sig_mg[m] * dI.sum(0)).sum(1))
+            rows['LMGr'].append(k_field * (sig_mg[m] * phi).sum(1))
             tl = getattr(lr, '_last_tallies', None)
             tl_all.append(dict(region=tl['region'].copy(), lane=tl['lane'].copy(), ck=tl['ck'].copy(), value=tl['value'].copy()))
             if tl is None:
@@ -90,11 +118,25 @@ def main():
             reg = tl['region']
             for key, val in (('CE', tl['fce']), ('CEB', tl['fce'] - tl['fb']), ('CEC', tl['fce'] - tl['fr'])):
                 rows[key].append(np.bincount(reg, weights=val, minlength=R))
+            mreg = np.maximum(lr.region_mat[reg], 0)
+            jf = np.clip(np.searchsorted(fine, tl['E'], side='right') - 1, 0, fine.size - 2)
+            hrow = matrow[mreg]
+            dmg = tl['fce'] - tl['ck'] * tl['pf'] * hphi[hrow, jf] * (tl['m0'] + tl['m1'])
+            gq = np.clip(np.searchsorted(edges_f, tl['E'], side='right') - 1, 0, Gf - 1)
+            sub = tl['ck'] * tl['pf'] * hphi[hrow, jf] * (tl['m0'] + tl['m1'])
+            fz = lr.region_mat[reg] == 0
+            dbg_rec.append(np.bincount(gq[fz], weights=sub[fz], minlength=Gf))
+            dbg_low.append(k_field * mgC * (sig_mg[0][None, :] * dI.sum(0)[lr.region_mat == 0]).sum(0))
+            dbg_ce.append(np.bincount(gq[fz], weights=tl['fce'][fz], minlength=Gf))
+            rows['DMG'].append(np.bincount(reg, weights=np.nan_to_num(dmg), minlength=R))
+            rows['FMG'].append(rows['LMG'][-1] + rows['DMG'][-1])
+            rows['FMGr'].append(rows['LMGr'][-1] + rows['DMG'][-1])
             bl = NF[np.maximum(lr.region_mat[reg], 0), tl['lane']] / k_field * tl['ck'] * tl['value']
             rows['BL'].append(np.bincount(reg, weights=bl, minlength=R))
             rows['FLD'].append(rows['BL'][-1] + rows['CEB'][-1])
             print(rep, 't %.1f' % T[-1], flush=True)
-        res = dict(R=args.R, stride=args.stride, t=float(np.mean(T[1:])))
+        res = dict(R=args.R, stride=args.stride, t=float(np.mean(T[1:])), sig_mg=res_sig,
+                   dbg_rec=np.mean(dbg_rec, 0).tolist(), dbg_low=np.mean(dbg_low, 0).tolist(), dbg_ce=np.mean(dbg_ce, 0).tolist())
         # the band field's production from full band sweeps (every lane):
         # low_r = sum_l <nu Sigma_f>_l / k_field Phi_b[r, l]
         fbm = np.array(rows['CE']).mean(0) - np.array(rows['CEB']).mean(0)
@@ -142,6 +184,11 @@ def main():
             res[f'sweep{nr}'] = dict(t=float(np.mean(ts)), rel_sd_rms=float(np.sqrt(np.mean((lows.std(0, ddof=1) / lows.mean(0)) ** 2))),
                                      ratio_mean=float(ratio.mean()), ratio_sd=float(ratio.std()))
         ref = np.array(rows['CE']).mean(0)[fuel]
+        glob = {}
+        for key in ('CE', 'FMG', 'FMGr', 'LMGr', 'DMG', 'MG'):
+            gsum = np.array(rows[key])[:, fuel].sum(1) / np.array(rows['CE'])[:, fuel].sum(1).mean()
+            glob[key] = [float(gsum.mean()), float(gsum.std(ddof=1) / np.sqrt(len(gsum))), float(gsum.std(ddof=1))]
+        res['global_over_CEmean'] = glob
         for key, v in rows.items():
             v = np.array(v)[:, fuel]
             rel = v.std(0, ddof=1) / np.abs(ref)

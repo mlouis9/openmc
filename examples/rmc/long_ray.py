@@ -360,6 +360,152 @@ class LongRayResidual:
                     lc=np.full(mm, -1, np.int64), ln=np.full(mm, -1, np.int32),
                     pk=np.ones(mm, np.int8), pElo=edges[j].copy(), pEhi=edges[j + 1].copy())
 
+    # -- incident-first near part (forward-backward hybrid) ------------------
+    def _inc_tables(self):
+        """Per (material, group): bin edges, lane of every bin, elastic cross
+        section per bin and the bins sorted by lane with cumulative draw
+        weights du * Sigma_el (built once)."""
+        if getattr(self, '_inc_tab', None) is not None:
+            return self._inc_tab
+        ctx = self.ctx
+        tab = {}
+        for (mi, g), inf in ctx['info'].items():
+            e = np.asarray(ctx['grids'][g], float)
+            du = np.diff(np.log(e))
+            band = np.asarray(inf['band'], np.int64)
+            sel = np.maximum(np.asarray(inf['sigma_el'], float), 0.0)
+            w = du * sel
+            order = np.argsort(band, kind='stable')
+            L = int(np.asarray(inf['mass']).size)
+            cnt = np.bincount(band, minlength=L)
+            start = np.concatenate([[0], np.cumsum(cnt)])
+            cw = np.cumsum(w[order])
+            Wl = np.bincount(band, weights=w, minlength=L)
+            tab[(mi, g)] = dict(e=e, du=du, band=band, sel=sel, order=order, start=start, cw=cw, W=Wl,
+                                mass=np.asarray(inf['mass'], float))
+        self._inc_tab = tab
+        return tab
+
+    def _inc_lane_table(self, phi, alpha, skip):
+        """P(r, l): (1 - alpha) by the control's elastic collision mass V_r
+        phi_rl <Sigma_el>_l, alpha by its flux mass V_r phi_rl; lanes wholly
+        inside the carve-out (material skip[0], energies skip[1:3]) excluded."""
+        tab = self._inc_tables()
+        R, NL = phi.shape
+        Wm = np.zeros((len(self.ctx['mats']), NL))
+        inside = np.zeros((len(self.ctx['mats']), NL), bool)
+        for (mi, g), t in tab.items():
+            lo, hi = self.off[g], self.off[g] + t['W'].size
+            Wm[mi, lo:hi] = t['W'] / np.maximum(t['mass'], 1e-300)
+            if skip is not None and mi == skip[0]:
+                e = t['e']
+                emin = np.full(t['W'].size, np.inf)
+                emax = np.zeros(t['W'].size)
+                np.minimum.at(emin, t['band'], e[:-1])
+                np.maximum.at(emax, t['band'], e[1:])
+                inside[mi, lo:hi] = (emin >= skip[1]) & (emax <= skip[2])
+        m = np.maximum(self.region_mat, 0)
+        ok = (self.region_mat >= 0)[:, None] & ~inside[m]
+        flux = np.where(ok, np.maximum(phi, 0.0), 0.0)            # region-integrated
+        P1 = flux * Wm[m]
+        P = (1.0 - alpha) * P1 / max(P1.sum(), 1e-300) + alpha * flux / max(flux.sum(), 1e-300)
+        return P
+
+    def _inc_density(self, P, reg, E):
+        """Incident density per unit volume and energy (direction excluded)
+        at regions reg and energies E: P(r, l) / V_r * Sigma_el,j / (W_ml E)."""
+        tab = self._inc_tables()
+        edges = np.array(self.rmc.field_groups())
+        out = np.zeros(len(E))
+        g = np.searchsorted(edges, E, side='right') - 1
+        m = np.maximum(self.region_mat[reg], 0)
+        for (mi, gg), t in tab.items():
+            s = (g == gg) & (m == mi) & (reg >= 0)
+            if not s.any():
+                continue
+            j = np.searchsorted(t['e'], E[s], side='right') - 1
+            okj = (j >= 0) & (j < t['band'].size)
+            jj = np.clip(j, 0, t['band'].size - 1)
+            kb = t['band'][jj]
+            Wl = t['W'][kb]
+            val = P[reg[s], self.off[gg] + kb] / self.V[reg[s]] * t['sel'][jj] / np.where(Wl > 0, Wl, np.inf) / E[s]
+            out[s] = np.where(okj, val, 0.0)
+        return out
+
+    def _inc_sample(self, P, N, rng):
+        """N incident states (x, E, Omega) from P(r, l) x (du Sigma_el)/W in
+        the lane x log-uniform in the bin, uniform in the region, isotropic."""
+        tab = self._inc_tables()
+        R, NL = P.shape
+        cdf = np.cumsum(P.ravel())
+        cell = np.minimum(np.searchsorted(cdf, rng.random(N) * cdf[-1], side='right'), cdf.size - 1)
+        reg, lane = cell // NL, cell % NL
+        g = np.searchsorted(self.off, lane, side='right') - 1
+        kb = lane - self.off[g]
+        m = np.maximum(self.region_mat[reg], 0)
+        E = np.zeros(N)
+        for (mi, gg), t in tab.items():
+            s = np.flatnonzero((g == gg) & (m == mi))
+            if s.size == 0:
+                continue
+            k = kb[s]
+            c0 = np.where(t['start'][k] > 0, t['cw'][np.maximum(t['start'][k] - 1, 0)], 0.0)
+            xq = c0 + rng.random(s.size) * t['W'][k]
+            pos = np.searchsorted(t['cw'], xq, side='right')
+            pos = np.clip(pos, t['start'][k], t['start'][k + 1] - 1)
+            j = t['order'][pos]
+            E[s] = t['e'][j] * np.exp(rng.random(s.size) * t['du'][j])
+        rep = self.rep
+        r = np.empty((N, 3))
+        todo = np.arange(N)
+        while todo.size:
+            lo, hi = rep.lo[reg[todo]], rep.hi[reg[todo]]
+            cand = lo + (hi - lo) * rng.random((todo.size, 3))
+            ok = self.rmc.field_locate(cand) == reg[todo]
+            r[todo[ok]] = cand[ok]
+            todo = todo[~ok]
+        mu = 2 * rng.random(N) - 1
+        ph = 2 * np.pi * rng.random(N)
+        st = np.sqrt(np.maximum(0.0, 1 - mu ** 2))
+        u = np.column_stack([st * np.cos(ph), st * np.sin(ph), mu])
+        return r, u, E, reg
+
+    def _inc_nearpart(self, phi, a, hy, seed, rng):
+        """The hybrid add-back by incident-first sampling with rotation (and
+        optionally reflection) averaging at the sampled outgoing state."""
+        inc = hy['inc']
+        N, M = int(inc.get('N', 8000)), int(inc.get('M', 8))
+        reflect = bool(inc.get('reflect', False))
+        skip = hy.get('skip')
+        P = self._inc_lane_table(phi, float(inc.get('alpha', 0.1)), skip)
+        x, u, E, reg = self._inc_sample(P, N, rng)
+        out = self.rmc.incident_nearpart(x, u, E, phi / self.V[:, None], M=M, reflect=reflect, a=a, seed=seed)
+        p1 = self._inc_density(P, reg, E)
+        import os as _os
+        if _os.environ.get('RMC_INC_DUMP'):
+            np.savez(_os.environ['RMC_INC_DUMP'], out=out, p1=p1, E=E, reg=reg, x=x, P=P)
+        valid = out[:, 13] > 0
+        S, A0, Ab = out[:, 4], out[:, 5], out[:, 6]
+        w = np.zeros(N)
+        good = valid & (p1 > 0)
+        w[good] = 4.0 * np.pi * S[good] * (A0[good] if inc.get('plain') else Ab[good]) / p1[good] / N
+        if reflect:
+            k1, k2, E2, s1, s2, Ar = out[:, 7], out[:, 8], out[:, 9], out[:, 10], out[:, 11], out[:, 12]
+            rs = good & (k1 > 0) & (k2 > 0) & (s1 > 0) & (s2 > 0)
+            p2 = np.zeros(N)
+            p2[rs] = self._inc_density(P, reg[rs], E2[rs])
+            num = k1[rs] * Ab[rs] + k2[rs] * Ar[rs]
+            den = k1[rs] * p1[rs] / (4.0 * np.pi * s1[rs]) + k2[rs] * p2[rs] / (4.0 * np.pi * s2[rs])
+            w[rs] = num / den / N
+        keep = valid & (w != 0.0)
+        n = int(keep.sum())
+        pz = dict(r=x[keep], u=out[keep, 1:4], E=out[keep, 0], w=w[keep], tag=np.zeros(n, np.int32),
+                  lc=np.full(n, -1, np.int64), ln=np.full(n, -1, np.int32), pk=np.zeros(n, np.int8),
+                  pElo=np.zeros(n), pEhi=np.zeros(n))
+        self.info_inc = dict(N=N, M=M, n=n, W_plain=float(np.abs(4.0 * np.pi * S[good] * A0[good] / p1[good] / N).sum()),
+                             w2_plain=float(((4.0 * np.pi * S[good] * A0[good] / p1[good] / N) ** 2).sum()))
+        return pz
+
     def _state_shape(self):
         """The within-cell (depth x cosine) proposal of the common states
         (state_shape.py), built once; its exact shell volumes are a
@@ -483,6 +629,14 @@ class LongRayResidual:
             A = np.where(seen, rms, scale * self.p_E0)
             pn = (1.0 - beta) * self.p_E0 / self.p_E0.sum() + beta * A / A.sum()
             self.e_cdf = np.cumsum(pn)
+        # mass-proportional site allocation: the reference site weight is
+        # site_alloc times the previous generation's mean lane bound
+        # C0 M / (p_E n_sites) (deterministic given the past, so exact)
+        sal = float(getattr(self, 'site_alloc', 0.0) or 0.0)
+        if sal > 0.0 and getattr(self, '_lane_bound', None):
+            rmc.set_site_wref(sal * self._lane_bound, int(getattr(self, 'site_nmax', 16)))
+        else:
+            rmc.set_site_wref(0.0)
         try:
             rmc.long_ray_set_pair(bool(getattr(self, 'pair', False)))
             pts, st = rmc.long_ray_residual(n_rays, self.K, self.n_sites, self.e_edges, self.e_cdf,
@@ -496,6 +650,16 @@ class LongRayResidual:
                 rmc.set_carve(False)
         self.cost['rays'] += time.time() - t0
         rmc.set_split_w(0.0)
+        rmc.set_site_wref(0.0)
+        if sal > 0.0:
+            El, Ml = rmc.long_ray_lanes()
+            if len(El):
+                cdf = self.e_cdf
+                jb = np.clip(np.searchsorted(self.e_edges, El, side='right') - 1, 0, len(cdf) - 1)
+                pj = np.diff(np.concatenate([[0.0], cdf]))[jb] / cdf[-1] / np.diff(self.e_edges)[jb]
+                C0 = 4.0 * np.pi * self.vbox / (self.active * n_rays * self.K) * (0.5 if getattr(self, 'pair', False) else 1.0)
+                self._lane_bound = float(np.mean(C0 * Ml / (pj * self.n_sites)))
+            info['sites_drawn'] = st.get('sites_drawn', 0.0)
         info['rays'] = st
         if len(pts['w']):
             # mean |w| per unsplit draw: total over the number of site draws
@@ -651,41 +815,56 @@ class LongRayResidual:
             if hy.get('lifted'):
                 Fs = self._lifted_prop(Fs, float(hy.get('lifted')))
                 pedges, cidx = self.lfine, self._fine_index
-            pz = self._place(Fs, Nz, pedges, 0, rng)
-            f_sh, cells_sh = None, None
-            if hy.get('shape'):
-                pz, f_sh, cells_sh = self._state_shape().redraw(pz, rng)
-            reg = self.rmc.field_locate(pz['r'])
-            dE = pz['pEhi'] - pz['pElo']
-            rmc.set_hybrid(float(hy['d']), bool(hy.get('t1', False)))
-            rmc.set_mu_is(int(hy.get('mu_is', 0) or 0))
-            rmc.path_table_set(bool(hy.get('table')))
-            try:
-                rr = rmc.backward_residual_s(pz['r'], pz['u'], pz['E'], phi / self.V[:, None],
-                                             M=int(hy.get('M', 64)), J=0, a=a, b_s=b[0],
-                                             seed=seed + 79, hybrid=True)
-            finally:
-                rmc.set_hybrid(0.0, False)
-                rmc.set_mu_is(0)
-                rmc.path_table_set(False)
-            n_exp = Nz / Fs.sum()
-            cm_ = self.V[reg] * dE * 4.0 * np.pi
-            ci_ = cidx(reg, pz['E'])
-            if f_sh is not None:
-                self._shape.update(cells_sh, rr[:, 0] * cm_ / (n_exp * Fs.ravel()[ci_]))
-                cm_ = cm_ / f_sh
-            pz['w'] = rr[:, 0] * cm_ / (n_exp * Fs.ravel()[ci_])
-            if hy.get('adapt'):
-                self._adapt_update('hyb', Fs.size, ci_, np.abs(rr[:, 0]) * cm_)
-            info['s_hyb_ess'] = float(np.abs(pz['w']).sum() ** 2 / max((pz['w'] ** 2).sum(), 1e-300) / len(pz['w']))
-            # the weight depends on the state within the cell, so the parent
-            # law of the placed one-collision kernel (flat, isotropic, constant
-            # weight) does not hold: not marked as placed
-            pz['pk'] = np.zeros(len(pz['w']), np.int8)
-            self._hy_parts = pz
-            info['s_hyb_abs'] = float(np.abs(pz['w']).sum())
-            info['s_hyb_net'] = float(pz['w'].sum())
-            self.cost['hybrid'] = self.cost.get('hybrid', 0.0) + time.time() - t0
+            if hy.get('inc'):
+                rmc.set_hybrid(float(hy['d']), bool(hy.get('t1', False)))
+                rmc.path_table_set(bool(hy.get('table')))
+                try:
+                    pz = self._inc_nearpart(phi, a, hy, seed + 79, rng)
+                finally:
+                    rmc.set_hybrid(0.0, False)
+                    rmc.path_table_set(False)
+                self._hy_parts = pz
+                info['s_hyb_abs'] = float(np.abs(pz['w']).sum())
+                info['s_hyb_net'] = float(pz['w'].sum())
+                info['s_hyb_ess'] = float(np.abs(pz['w']).sum() ** 2 / max((pz['w'] ** 2).sum(), 1e-300) / max(len(pz['w']), 1))
+                info['inc'] = self.info_inc
+                self.cost['hybrid'] = self.cost.get('hybrid', 0.0) + time.time() - t0
+            else:
+                pz = self._place(Fs, Nz, pedges, 0, rng)
+                f_sh, cells_sh = None, None
+                if hy.get('shape'):
+                    pz, f_sh, cells_sh = self._state_shape().redraw(pz, rng)
+                reg = self.rmc.field_locate(pz['r'])
+                dE = pz['pEhi'] - pz['pElo']
+                rmc.set_hybrid(float(hy['d']), bool(hy.get('t1', False)))
+                rmc.set_mu_is(int(hy.get('mu_is', 0) or 0))
+                rmc.path_table_set(bool(hy.get('table')))
+                try:
+                    rr = rmc.backward_residual_s(pz['r'], pz['u'], pz['E'], phi / self.V[:, None],
+                                                 M=int(hy.get('M', 64)), J=0, a=a, b_s=b[0],
+                                                 seed=seed + 79, hybrid=True)
+                finally:
+                    rmc.set_hybrid(0.0, False)
+                    rmc.set_mu_is(0)
+                    rmc.path_table_set(False)
+                n_exp = Nz / Fs.sum()
+                cm_ = self.V[reg] * dE * 4.0 * np.pi
+                ci_ = cidx(reg, pz['E'])
+                if f_sh is not None:
+                    self._shape.update(cells_sh, rr[:, 0] * cm_ / (n_exp * Fs.ravel()[ci_]))
+                    cm_ = cm_ / f_sh
+                pz['w'] = rr[:, 0] * cm_ / (n_exp * Fs.ravel()[ci_])
+                if hy.get('adapt'):
+                    self._adapt_update('hyb', Fs.size, ci_, np.abs(rr[:, 0]) * cm_)
+                info['s_hyb_ess'] = float(np.abs(pz['w']).sum() ** 2 / max((pz['w'] ** 2).sum(), 1e-300) / len(pz['w']))
+                # the weight depends on the state within the cell, so the parent
+                # law of the placed one-collision kernel (flat, isotropic, constant
+                # weight) does not hold: not marked as placed
+                pz['pk'] = np.zeros(len(pz['w']), np.int8)
+                self._hy_parts = pz
+                info['s_hyb_abs'] = float(np.abs(pz['w']).sum())
+                info['s_hyb_net'] = float(pz['w'].sum())
+                self.cost['hybrid'] = self.cost.get('hybrid', 0.0) + time.time() - t0
         # particles: the same weight per particle as the rays' points
         t0 = time.time()
         out = {}

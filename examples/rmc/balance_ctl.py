@@ -258,3 +258,100 @@ class QoiAccumulator:
                     rel_field_rms=float(np.sqrt(np.mean((sd_field / np.maximum(R, 1e-300))[R > 0] ** 2))),
                     samples=len(self.Xs), on_share=float(np.mean(on)) if on else 0.0,
                     T_C=self.gate.T_C, T_B=self.gate.T_B, n_active=len(F))
+
+
+class RayQoi:
+    """Regional nu-fission rates with the field part tallied on the residual
+    rays (MG-consistent first-flight decomposition, no separate sampling):
+
+        R_r = ( sum_n [ L_r(a_n) + D_r,n ] + sum_n B_r,n ) / sum_n f_n,
+
+    L_r(a) = sum_g sigma_rg (a_s Phi_s,rg + a_f Phi_f,rg) the low part from the
+    tandem MG sweeps (Phi accumulated over the run, ratio estimate), sigma_rg =
+    int_g nuSigma_f(E) h_rg(E) dE with the region's flux lift h, and D_r,n the
+    rays' CE-minus-reconstructed-MG first-flight difference of generation n
+    (lane records of the MG rays, scaled by the MG stride). B the bank's
+    collision estimate of nu-fission."""
+
+    def __init__(self, rmc, lr, lifts, reset_gen, regions):
+        import h5py
+        self.lr, self.reset, self.regions = lr, reset_gen, np.asarray(regions)
+        self.gen = -1
+        edges = np.array(rmc.field_groups())
+        with h5py.File(lifts) as lf:
+            self.fine = lf['fine_edges'][()]
+            self.hphi = lf['h_phi'][()].reshape(-1, self.fine.size - 1)
+            if 'region_rows' in lf:
+                self.rows = lf['region_rows'][()]
+            else:
+                mids = lf['material_ids'][()]
+                id2row = {int(m): j for j, m in enumerate(mids)}
+                self.rows = np.array([id2row.get(int(lr.ctx['mats'].get(int(mi), -1)), 0) if mi >= 0 else 0
+                                      for mi in lr.region_mat])
+        R, G = len(lr.V), edges.size - 1
+        self.sig = np.zeros((R, G))
+        fine = self.fine
+        for mi, mid in lr.ctx['mats'].items():
+            regs = np.flatnonzero(lr.region_mat == mi)
+            if regs.size == 0:
+                continue
+            for g in range(G):
+                pts = np.union1d(np.asarray(lr.ctx['grids'][g], float),
+                                 fine[(fine >= edges[g]) & (fine <= edges[g + 1])])
+                pts = pts[(pts >= max(edges[g], 1e-5)) & (pts <= edges[g + 1])]
+                _, _, nf = rmc.xs(mid, pts)
+                if not np.any(nf > 0):
+                    continue
+                jb = np.clip(np.searchsorted(fine, 0.5 * (pts[:-1] + pts[1:]), side='right') - 1, 0, fine.size - 2)
+                seg = 0.5 * (nf[:-1] + nf[1:]) * np.diff(pts)
+                for r in regs:
+                    self.sig[r, g] = float(np.sum(seg * self.hphi[self.rows[r], jb]))
+        self.k_mg = None
+        self.a, self.D, self.B, self.f = [], [], [], []
+
+    def step(self, a, f, B, k_mg, k_n, stride):
+        """After a generation: the rays' difference term from its lane records."""
+        self.gen += 1
+        lr = self.lr
+        tl = lr._last_tallies
+        R = len(lr.V)
+        D = np.zeros(R)
+        if tl is not None and len(tl.get('E', [])):
+            ok = np.isfinite(tl['m0']) & np.isfinite(tl['m1'])
+            reg = tl['region'][ok]
+            jf = np.clip(np.searchsorted(self.fine, tl['E'][ok], side='right') - 1, 0, self.fine.size - 2)
+            h = self.hphi[self.rows[reg], jf]
+            d = tl['fce'][ok] - tl['ck'][ok] * tl['pf'][ok] * h * (a[0] * tl['m0'][ok] + a[1] * tl['m1'][ok])
+            # fce carries nuSigma_f k_n / k_mg: back to nuSigma_f
+            D = np.bincount(reg, weights=d, minlength=R) * stride * k_mg / k_n
+        if self.gen > self.reset:
+            self.a.append(np.asarray(a, float))
+            self.D.append(D[self.regions])
+            self.B.append(np.asarray(B, float)[self.regions])
+            self.f.append(float(f))
+
+    def low(self, a):
+        Phi = self.lr.mg_flux()          # [2, R, G] region-integrated, unit amplitude
+        L = (self.sig * (a[0] * Phi[0] + a[1] * Phi[1])).sum(1)
+        return L[self.regions]
+
+    def summary(self):
+        if not self.f:
+            return None
+        A = np.array(self.a)
+        Dn, Bn, F = np.array(self.D), np.array(self.B), np.array(self.f)
+        Ln = np.array([self.low(a) for a in A])          # final accumulated low-order flux
+        y = (Ln + Dn + Bn) / F[:, None]
+        R = (Ln + Dn + Bn).sum(0) / F.sum()
+        nb = 10 if len(F) >= 50 else max(2, len(F) // 5)
+        def bm(v):
+            m = v[: (len(v) // nb) * nb].reshape(nb, -1, v.shape[1]).mean(axis=1)
+            return m.std(axis=0, ddof=1) / np.sqrt(nb)
+        sd = bm(y)
+        sd_bank = bm(Bn / F[:, None])
+        sd_diff = bm(Dn / F[:, None])
+        pos = R > 0
+        rel = lambda s: float(np.sqrt(np.mean((s[pos] / R[pos]) ** 2)))
+        return dict(R=R.tolist(), sd=sd.tolist(), rel_rms=rel(sd), rel_bank_rms=rel(sd_bank), rel_diff_rms=rel(sd_diff),
+                    low_share=float((Ln.sum(0) / (Ln + Dn + Bn).sum(0)).mean()),
+                    diff_share=float((Dn.sum(0) / (Ln + Dn + Bn).sum(0)).mean()), n_active=len(F))

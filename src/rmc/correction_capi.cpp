@@ -745,6 +745,18 @@ extern "C" int openmc_rmc_set_split_w(double w)
   return 0;
 }
 
+static std::pair<double, int>& site_wref_opt()
+{
+  static std::pair<double, int> v {0.0, 16};
+  return v;
+}
+
+extern "C" int openmc_rmc_set_site_wref(double w, int nmax)
+{
+  site_wref_opt() = {w, nmax};
+  return 0;
+}
+
 extern "C" int openmc_rmc_set_carve(int on)
 {
   hybrid_opts()[7] = on;
@@ -1073,6 +1085,8 @@ extern "C" int openmc_rmc_long_ray_residual(int64_t n_rays, int K, int n_sites, 
   o.site_res = site_res_opt().first;
   o.site_eps = site_res_opt().second;
   o.split_w = split_w_opt();
+  o.site_wref = site_wref_opt().first;
+  o.site_nmax = site_wref_opt().second;
   if (!long_ray_mg_st().empty()) {
     o.mg_st = long_ray_mg_st().data();
     o.mg_n_mat = long_ray_mg_dims()[0];
@@ -1100,6 +1114,7 @@ extern "C" int openmc_rmc_long_ray_residual(int64_t n_rays, int K, int n_sites, 
   stats[17] = out.X;
   stats[18] = out.L;
   stats[19] = static_cast<double>(out.tl_lane.size());
+  stats[20] = out.sites_drawn;
   return 0;
 }
 
@@ -1215,6 +1230,30 @@ extern "C" int openmc_rmc_backward_residual_s(int64_t n, const double* x, const 
   return 0;
 }
 
+extern "C" int openmc_rmc_incident_nearpart(int64_t n, const double* x, const double* u,
+  const double* E, int M, int reflect, double a_s, double a_f, const double* phi_cv, uint64_t seed,
+  int slot, double* out)
+{
+  if (int err = prepare())
+    return err;
+  rmc::BackResOptions o;
+  o.M = M; o.a_s = a_s; o.a_f = a_f; o.phi_cv = phi_cv; o.seed = seed; o.slot = slot;
+  o.hyb_d = hybrid_opts()[2];
+  o.hyb_t1 = hybrid_opts()[3] != 0.0;
+  o.hyb_skip_m = static_cast<int32_t>(hybrid_opts()[4]);
+  o.hyb_skip_lo = hybrid_opts()[5];
+  o.hyb_skip_hi = hybrid_opts()[6];
+  std::vector<double> v;
+  try {
+    rmc::incident_nearpart(*rmc::loaded_field, o, n, x, u, E, reflect, v);
+  } catch (const std::exception& e) {
+    set_errmsg(e.what());
+    return OPENMC_E_UNASSIGNED;
+  }
+  std::copy(v.begin(), v.end(), out);
+  return 0;
+}
+
 extern "C" int openmc_rmc_flight_expect(int32_t in, double k, const double* h, int G,
   const double* edges, int J, double rr_tau, double rr_p, uint64_t seed, double* out)
 {
@@ -1249,5 +1288,17 @@ extern "C" int openmc_rmc_long_ray_get_tallies3(double* ck)
   auto& p = long_ray_store();
   for (size_t i = 0; i < p.tl_ck.size(); ++i)
     ck[i] = p.tl_ck[i];
+  return 0;
+}
+
+extern "C" int openmc_rmc_long_ray_get_tallies4(double* E, double* m0, double* m1, double* pf)
+{
+  auto& p = long_ray_store();
+  for (size_t i = 0; i < p.tl_E.size(); ++i) {
+    E[i] = p.tl_E[i];
+    m0[i] = p.tl_m0[i];
+    m1[i] = p.tl_m1[i];
+    pf[i] = p.tl_pf[i];
+  }
   return 0;
 }

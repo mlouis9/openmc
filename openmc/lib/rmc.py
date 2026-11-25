@@ -1237,7 +1237,7 @@ def long_ray_residual(n_rays, K, n_sites, e_edges, e_cdf, phi_cv=None, a=(1.0, 1
     e_cdf = np.ascontiguousarray(e_cdf, dtype=np.float64)
     pc = None if phi_cv is None else np.ascontiguousarray(phi_cv, dtype=np.float64)
     n = c_int64()
-    st = np.zeros(20)
+    st = np.zeros(21)
     _dll.openmc_rmc_long_ray_residual(
         c_int64(int(n_rays)), c_int(int(K)), c_int(int(n_sites)), c_double(tau_dead),
         c_double(dead_max), c_double(active), c_double(a[0]), c_double(a[1]), c_double(k),
@@ -1274,6 +1274,7 @@ def long_ray_residual(n_rays, K, n_sites, e_edges, e_cdf, phi_cv=None, a=(1.0, 1
     stats = dict(zip(names, st[:16].tolist()))
     stats['dead_mean'] = float(st[16])
     stats['X'], stats['L'] = float(st[17]), float(st[18])
+    stats['sites_drawn'] = float(st[20])
     nt = int(st[19])
     tl = dict(lane=np.empty(nt, np.int32), region=np.empty(nt, np.int64), value=np.empty(nt), pE=np.empty(nt))
     if nt:
@@ -1284,6 +1285,9 @@ def long_ray_residual(n_rays, K, n_sites, e_edges, e_cdf, phi_cv=None, a=(1.0, 1
         _dll.openmc_rmc_long_ray_get_tallies2(_dp(tl['fce']), _dp(tl['fb']), _dp(tl['fr']))
         tl['ck'] = np.empty(nt)
         _dll.openmc_rmc_long_ray_get_tallies3(_dp(tl['ck']))
+        for kk_ in ('E', 'm0', 'm1', 'pf'):
+            tl[kk_] = np.empty(nt)
+        _dll.openmc_rmc_long_ray_get_tallies4(_dp(tl['E']), _dp(tl['m0']), _dp(tl['m1']), _dp(tl['pf']))
     out['tallies'] = tl
     return out, stats
 
@@ -1624,6 +1628,12 @@ def set_site_res(on, eps=0.05):
     _dll.openmc_rmc_set_site_res(c_int(int(bool(on))), c_double(float(eps)))
 
 
+def set_site_wref(w, nmax=16):
+    """Long rays: lanes whose site-weight bound C0 M / (p_E n_sites) exceeds
+    w get ceil(bound / w) times the sites (at most nmax times); 0: off."""
+    _dll.openmc_rmc_set_site_wref(c_double(float(w)), c_int(int(nmax)))
+
+
 def set_split_w(w):
     """Long rays: a site point of |weight| above w emits ceil(|w_point| / w)
     independent outgoing draws, each of weight w_point / n (0: one draw)."""
@@ -1639,6 +1649,27 @@ def set_hybrid_skip(material=-1, E_lo=0.0, E_hi=0.0):
     """No hybrid control at sites of this material with lane energy in
     [E_lo, E_hi) (rays and add-back alike)."""
     _dll.openmc_rmc_set_hybrid_skip(c_int(int(material)), c_double(E_lo), c_double(E_hi))
+
+
+def incident_nearpart(x, u, E, phi_cv, M=8, reflect=False, a=(1.0, 1.0), seed=1, slot=1):
+    """Incident-first near part of the hybrid control (see forward.h):
+    per state 14 values (E', Omega', S, A, mean A over M rotations, kappa,
+    kappa_R, E2, Sigma_el(E), Sigma_el(E2), mean A over the reflected
+    rotations, valid). The depth and tangent-linear switch come from
+    set_hybrid."""
+    x = np.ascontiguousarray(x, dtype=np.float64)
+    u = np.ascontiguousarray(u, dtype=np.float64)
+    E = np.ascontiguousarray(E, dtype=np.float64)
+    n = len(E)
+    phi = np.ascontiguousarray(phi_cv, dtype=np.float64)
+    out = np.zeros(14 * max(n, 1))
+    h = _hybrid_state
+    _dll.openmc_rmc_set_hybrid(c_double(h[0]), c_int(int(h[1])), c_double(h[2]), c_int(int(h[3])))
+    _dll.openmc_rmc_incident_nearpart(c_int64(n), _dp(x), _dp(u), _dp(E), c_int(int(M)), c_int(int(bool(reflect))),
+                                      c_double(a[0]), c_double(a[1]), _dp(phi), c_uint64(int(seed)), c_int(slot),
+                                      _dp(out))
+    _dll.openmc_rmc_set_hybrid(c_double(h[0]), c_int(int(h[1])), c_double(0.0), c_int(0))
+    return out[:14 * n].reshape(n, 14)
 
 
 def backward_residual_s(x, u, E, phi_cv, M=16, J=64, a=(1.0, 1.0), b_s=1.0, rr_tau=2.0, rr_p=0.5,

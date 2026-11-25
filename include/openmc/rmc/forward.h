@@ -256,6 +256,10 @@ struct LongRayOptions {
   // a site point of |weight| above split_w emits ceil(|w| / split_w)
   // independent outgoing draws of weight w / n each (0: one draw)
   double split_w {0.0};
+  //! > 0: lanes whose site-weight bound C0 M / (p_E n_sites) exceeds site_wref
+  //! get ceil(bound / site_wref) times n_sites sites (at most site_nmax times)
+  double site_wref {0.0};
+  int site_nmax {16};
   //! Multigroup lanes on the same rays (optional): total cross sections
   //! [mg_n_mat x mg_G] by material index and group. Each ray then also sweeps
   //! the frozen field's group emission of each tag at unit amplitude with these
@@ -291,7 +295,9 @@ struct LongRayPoints {
   //! per (lane, region): CE production nu-Sigma_f psi_CE and the same CE
   //! production density times the lane's band flux, over the scored length
   vector<double> tl_fce, tl_fb, tl_fr;   // tl_fr: the flat control's production
+  double sites_drawn {0.0};
   vector<double> tl_ck;   //!< C0 k / p(E) of each lane record (deterministic lane production)
+  vector<double> tl_E, tl_m0, tl_m1, tl_pf;   //!< lane energy, MG track integrals of its group (tags s, f), CE production / k
   vector<int64_t> ray, region;
   //! per source tag at unit amplitude: CE production and net loss of the
   //! field's uncollided flux on the scored parts (X = a_s Xt[0] + a_f Xt[1])
@@ -311,7 +317,7 @@ struct LongRayPoints {
     r.clear(); u.clear(); E.clear(); w.clear(); w1.clear(); w2.clear();
     tag.clear(); term.clear(); ray.clear(); region.clear();
     nuc.clear(); kind.clear(); chunk.clear(); pb.clear(); rf.clear(); lane.clear(); ui.clear();
-    X = L = 0.0; Xt[0] = Xt[1] = Lt[0] = Lt[1] = 0.0; t1lin[0] = t1lin[1] = t1lin[2] = t1lin[3] = 0.0; mg_I.clear(); mg_len.clear(); lane_E.clear(); lane_M.clear(); tl_lane.clear(); tl_region.clear(); tl_value.clear(); tl_pE.clear(); tl_fce.clear(); tl_fb.clear(); tl_fr.clear(); tl_ck.clear();
+    X = L = 0.0; Xt[0] = Xt[1] = Lt[0] = Lt[1] = 0.0; t1lin[0] = t1lin[1] = t1lin[2] = t1lin[3] = 0.0; mg_I.clear(); mg_len.clear(); lane_E.clear(); lane_M.clear(); tl_lane.clear(); tl_region.clear(); tl_value.clear(); tl_pE.clear(); tl_fce.clear(); tl_fb.clear(); tl_fr.clear(); tl_ck.clear(); sites_drawn = 0.0; tl_E.clear(); tl_m0.clear(); tl_m1.clear(); tl_pf.clear();
     std::fill(std::begin(stats), std::end(stats), 0.0);
     dead_mean = 0.0;
   }
@@ -398,6 +404,22 @@ struct BackResOptions {
 };
 void backward_residual_s(const FrozenField& field, const BackResOptions& o, int64_t n,
   const double* x, const double* u, const double* E, vector<double>& out);
+
+//! Incident-first near part of the hybrid control (forward-backward hybrid):
+//! at n incident states (x, E, Omega) drawn by the caller from a density that
+//! does not depend on Omega, one outgoing state z = (E', Omega') is drawn from
+//! OpenMC's scattering law, and the near-part integrand
+//!   A(x, E, Omega) = g_k psi~_d + dpsi_d - phi~/4pi   (depth hyb_d, as in
+//! backward_residual_s's hybrid mode) is averaged over the M rotations of
+//! Omega about Omega' (fixed mu0, so E and the kernel density are unchanged).
+//! With reflect, also over the M rotations of the reflected direction
+//! Omega_R = Omega - 2 mu0 Omega' at the elastic image energy E2 of E' at
+//! -mu0 (same nuclide). Per state, out[14 i + ...]: 0 E', 1-3 Omega', 4
+//! scattering production S(E), 5 A(Omega) alone, 6 mean A over the rotations,
+//! 7 kappa(E, mu0), 8 kappa(E2, -mu0), 9 E2, 10 Sigma_el(E), 11 Sigma_el(E2),
+//! 12 mean A over the reflected rotations, 13 1 if valid.
+void incident_nearpart(const FrozenField& field, const BackResOptions& o, int64_t n,
+  const double* x, const double* u, const double* E, int reflect, vector<double>& out);
 
 //! T2 = K(psi_b - phi/4pi) on long rays that carry every band (or n_sample
 //! bands per group, Horvitz-Thompson weighted), and the band-flux tally of

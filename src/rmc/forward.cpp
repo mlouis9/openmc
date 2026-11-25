@@ -2480,6 +2480,7 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
   const double tot_len_active = o.active;
   const double C0_all = 4.0 * PI * vbox / (tot_len_active * static_cast<double>(o.n_rays) * o.K);
   double dead_sum = 0.0;
+  vector<double> seg_mg;   // per scored segment: MG track integrals [seg][tag][group]
   for (int64_t n = 0; n < o.n_rays; ++n) {
     uint64_t s = future_seed(static_cast<uint64_t>(n) * 7919ULL + 11, o.seed);
     Position x;
@@ -2581,6 +2582,7 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
     vector<double> seg_start(NS + 1, 0.0);
     for (size_t j = 0; j < NS; ++j)
       seg_start[j + 1] = seg_start[j] + segs[j].l;
+    seg_mg.clear();
     if (mg_ray) {
       // multigroup lanes of the frozen field (unit amplitude per tag) on the
       // same segments: scored track integrals per (tag, region, group) and
@@ -2596,6 +2598,7 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
         if (lo_t < q.l && q.r >= 0)
           out.mg_len[q.r] += q.l - lo_t;
       }
+      seg_mg.assign(NS * 2 * MG, 0.0);
       for (int y = 0; y < 2; ++y)
         for (int g = 0; g < MG; ++g) {
           double p = 0.0;
@@ -2610,8 +2613,11 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
               return sg > 0.0 ? qs * t + (p - qs) * (-std::expm1(-sg * t)) / sg : p * t + 0.5 * qv * t * t;
             };
             double lo_t = std::max(0.0, dead - seg_start[j]);
-            if (lo_t < q.l)
-              out.mg_I[(static_cast<size_t>(y) * R + q.r) * MG + g] += I0(q.l) - (lo_t > 0.0 ? I0(lo_t) : 0.0);
+            if (lo_t < q.l) {
+              const double Iv = I0(q.l) - (lo_t > 0.0 ? I0(lo_t) : 0.0);
+              out.mg_I[(static_cast<size_t>(y) * R + q.r) * MG + g] += Iv;
+              seg_mg[(j * 2 + y) * MG + g] = Iv;
+            }
             p = sg > 0.0 ? qs + (p - qs) * std::exp(-sg * q.l) : p + qv * q.l;
           }
         }
@@ -2703,7 +2709,11 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
         return x;
       };
       vector<int64_t> tl_reg;
-      vector<double> tl_val, tl_f1, tl_f2, tl_f3;
+      vector<double> tl_val, tl_f1, tl_f2, tl_f3, tl_m0, tl_m1, tl_pfv;
+      const int MGg = o.mg_G;
+      auto segmg = [&](size_t j, int y) {
+        return seg_mg.empty() ? std::numeric_limits<double>::quiet_NaN() : seg_mg[(j * 2 + y) * MGg + g];
+      };
       cum.assign(NS + 1, 0.0);
       double pc = 0.0, pb = 0.0, at = 0.0;
       double pct[2] = {0.0, 0.0};   // per-tag CE fluxes at unit amplitude
@@ -2754,12 +2764,18 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
               tl_f1.back() += c.pf * o.k * Ice;
               tl_f2.back() += c.pf * o.k * gk * Ib;
               tl_f3.back() += Fr;
+              tl_m0.back() += segmg(j, 0);
+              tl_m1.back() += segmg(j, 1);
+              tl_pfv.back() = c.pf;
             } else {
               tl_reg.push_back(q.r);
               tl_val.push_back(Ib);
               tl_f1.push_back(c.pf * o.k * Ice);
               tl_f2.push_back(c.pf * o.k * gk * Ib);
               tl_f3.push_back(Fr);
+              tl_m0.push_back(segmg(j, 0));
+              tl_m1.push_back(segmg(j, 1));
+              tl_pfv.push_back(c.pf);
             }
           }
           for (int y = 0; y < 2; ++y) {
@@ -2802,7 +2818,7 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
       }
       {
         // band-flux track integrals of this lane per region (merged)
-        std::unordered_map<int64_t, std::array<double, 4>> acc;
+        std::unordered_map<int64_t, std::array<double, 7>> acc;
         for (size_t t = 0; t < tl_reg.size(); ++t)
           if (tl_reg[t] >= 0) {
             auto& a3 = acc[tl_reg[t]];
@@ -2810,6 +2826,9 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
             a3[1] += tl_f1[t];
             a3[2] += tl_f2[t];
             a3[3] += tl_f3[t];
+            a3[4] += tl_m0[t];
+            a3[5] += tl_m1[t];
+            a3[6] = tl_pfv[t];
           }
         for (const auto& kv : acc) {
           out.tl_lane.push_back(lane);
@@ -2820,6 +2839,10 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
           out.tl_fb.push_back(kv.second[2] * C0 / pE[kk]);
           out.tl_fr.push_back(kv.second[3] * C0 / pE[kk]);
           out.tl_ck.push_back(C0 * o.k / pE[kk]);
+          out.tl_E.push_back(E);
+          out.tl_m0.push_back(kv.second[4]);
+          out.tl_m1.push_back(kv.second[5]);
+          out.tl_pf.push_back(kv.second[6]);
         }
       }
       // lanes as records: the scored part of every segment, in chunks
@@ -2899,8 +2922,18 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
       uint64_t s_site = future_seed(static_cast<uint64_t>(n) * 7919ULL + 31ULL * kk + 17 + 1000003ULL * ori, o.site_seed);
       uint64_t* sp = o.site_seed ? &s_site : &s;
       double shift = prn(sp);
-      for (int t = 0; t < o.n_sites; ++t) {
-        double xq = (t + shift) / o.n_sites * M;
+      // mass-proportional site count: a lane whose site-weight bound
+      // C0 M / (p_E n_sites) exceeds site_wref gets proportionally more sites
+      // (a deterministic function of the lane, so exact)
+      int nk = o.n_sites;
+      if (o.site_wref > 0.0) {
+        const double wl = C0 * M / (pE[kk] * o.n_sites);
+        const double f = std::ceil(wl / o.site_wref);
+        nk = static_cast<int>(std::min<double>(o.n_sites * std::max(1.0, f), o.n_sites * o.site_nmax));
+      }
+      out.sites_drawn += nk;
+      for (int t = 0; t < nk; ++t) {
+        double xq = (t + shift) / nk * M;
         size_t j = std::upper_bound(cum.begin() + 1, cum.end(), xq) - cum.begin() - 1;
         j = std::min(j, NS - 1);
         while (j < NS && !(cum[j + 1] > cum[j]))
@@ -3054,7 +3087,7 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
         double psi_b = gk * psi_band;
         double dpsi = lin(sb, gk * qbv, gk * psi_b_in[j], tpos, c.st - sb, qce - gk * qbv, dpsi_in[j]);
         double ref = o.phi_cv ? o.phi_cv[static_cast<size_t>(q.r) * NL + lane] * gk / (4.0 * PI) : 0.0;
-        double C = C0 / (pE[kk] * o.n_sites * p_s);
+        double C = C0 / (pE[kk] * nk * p_s);
         Position xs_pos = q.start + tpos * q.dir;
         if (o.phi_grad) {
           // shaped control: g_k/4pi (grad.(x - x_R) + 3 j.Omega) added
@@ -3834,6 +3867,225 @@ void backward_residual_s(const FrozenField& field, const BackResOptions& o, int6
     q[2] = addback;
     q[3] = -o.b_s * Qs;
     q[0] = q[1] + q[2] + q[3];
+  }
+}
+
+void incident_nearpart(const FrozenField& field, const BackResOptions& o, int64_t n,
+  const double* xs, const double* us, const double* Es, int reflect, vector<double>& out)
+{
+  const auto& lib = resolve_library(o.slot);
+  const int G = lib.n_groups;
+  const int64_t R = field.n_regions();
+  vector<int> offset(G + 1, 0);
+  for (int g = 0; g < G; ++g) {
+    int L = 0;
+    for (int m = 0; m < lib.n_mat; ++m)
+      if (const ResolveBlock* b = lib.get(m, g))
+        L = std::max(L, b->L);
+    offset[g + 1] = offset[g] + L;
+  }
+  const int NL = offset[G];
+  constexpr int NO = 14;
+  out.assign(static_cast<size_t>(NO * n), 0.0);
+  static ChannelRegistry reg_all(true);
+  static thread_local XsProbe probe;
+  CharacteristicTracer tracer(field);
+  SegmentList chunk;
+  struct HSeg {
+    double l;
+    int32_t m;
+    int64_t r;
+    double sqk, dm;
+  };
+  vector<HSeg> hseg;
+  vector<std::pair<double, const TabSeg*>> tab_h;
+  vector<double> qb_flat(static_cast<size_t>(R) * NL, -1.0);
+  auto hyb_lin = [](double sg, double qv, double pin, double t, double ds, double dq, double dpin) {
+    double e = std::exp(-sg * t);
+    if (!(sg > 0.0))
+      return dpin + dq * t - ds * (pin * t + 0.5 * qv * t * t);
+    double om = -std::expm1(-sg * t);
+    double dfs = -(qv / (sg * sg)) * om - t * (pin - qv / sg) * e;
+    return e * dpin + om / sg * dq + dfs * ds;
+  };
+  auto lane_of = [&](double E, int& g, int& fi, int& kb, double& gk, int& lane) {
+    field.energy_bins(E, g, fi);
+    if (g < 0 || fi < 0)
+      return false;
+    const ResolveBlock* bb = nullptr;
+    for (int m = 0; m < lib.n_mat && !bb; ++m)
+      bb = lib.get(m, g);
+    if (!bb || bb->band.empty())
+      return false;
+    int jb = static_cast<int>(std::upper_bound(bb->edges.begin(), bb->edges.end(), E) - bb->edges.begin()) - 1;
+    if (jb < 0 || jb >= bb->n)
+      return false;
+    kb = bb->band[jb];
+    gk = 1.0 / (E * bb->band_mass[kb]);
+    lane = offset[g] + kb;
+    return true;
+  };
+  // near-part integrand at (x, E, incident om) in region r0 of material mx
+  auto near_A = [&](const Position& x, const Direction& om, double E, int32_t mx, int64_t r0) -> double {
+    int g, fi, kb, lane;
+    double gk;
+    if (!lane_of(E, g, fi, kb, gk, lane))
+      return 0.0;
+    if (mx == o.hyb_skip_m && E >= o.hyb_skip_lo && E < o.hyb_skip_hi)
+      return 0.0;   // no hybrid control here: the rays carry the whole difference
+    hseg.clear();
+    double dn = 0.0;
+    bool stop = false;
+    if (path_table().on) {
+      path_table().gather(x, om, o.hyb_d, tab_h);
+      for (const auto& t : tab_h)
+        hseg.push_back({t.first, t.second->m, t.second->r, path_table().inst[t.second->inst].first,
+                        path_table().inst[t.second->inst].second});
+      stop = true;
+    } else {
+      tracer.begin(x, -om);
+    }
+    while (!stop && dn < o.hyb_d) {
+      tracer.extend(64, chunk);
+      if (chunk.size() == 0)
+        break;
+      for (int j = 0; j < chunk.size(); ++j) {
+        double l = std::min(chunk.length[j], o.hyb_d - dn);
+        hseg.push_back({l, chunk.material[j], chunk.region[j], chunk.sqrtkT[j], chunk.density_mult[j]});
+        dn += l;
+        if (dn >= o.hyb_d) {
+          stop = true;
+          break;
+        }
+      }
+      if (chunk.ends_in_vacuum)
+        break;
+    }
+    if (hseg.empty())
+      return 0.0;
+    const HSeg& hf = hseg.back();
+    double ph = (hf.m != MATERIAL_VOID && hf.r >= 0 && o.phi_cv)
+                  ? o.phi_cv[static_cast<size_t>(hf.r) * NL + lane] / (4.0 * PI) : 0.0;
+    double dph = 0.0;
+    for (size_t k = hseg.size(); k-- > 0;) {
+      const HSeg& hq = hseg[k];
+      if (!(hq.l > 0.0) || hq.m == MATERIAL_VOID || hq.r < 0)
+        continue;
+      double sb2 = 0.0;
+      if (const ResolveBlock* b = lib.get(hq.m, g))
+        sb2 = b->D[kb];
+      const size_t qi = static_cast<size_t>(hq.r) * NL + lane;
+      double qb2 = qb_flat[qi];
+      if (!(qb2 >= 0.0)) {
+        qb2 = 0.0;
+        if (const ResolveBlock* b = lib.get(field.region_material(hq.r), g)) {
+          for (int y = 0; y < 2; ++y) {
+            auto it = lib.source.find(ResolveLibrary::source_key(hq.r, y, g));
+            if (it == lib.source.end())
+              continue;
+            double amp = y == 0 ? o.a_s : o.a_f;
+            qb2 += amp * field.emission(hq.r, static_cast<Tag>(y), g) *
+                   std::max(0.0, it->second[kb] * std::sqrt(b->band_mass[kb])) / (4.0 * PI);
+          }
+        }
+        qb_flat[qi] = qb2;
+      }
+      if (o.hyb_t1) {
+        double cst = probe.total(hq.m, E, hq.sqk, hq.dm);
+        double qce = o.a_s * field.evaluate_bins(hq.r, Tag::s, g, fi) +
+                     o.a_f * field.evaluate_bins(hq.r, Tag::f, g, fi);
+        dph = hyb_lin(sb2, gk * qb2, gk * ph, hq.l, cst - sb2, qce - gk * qb2, dph);
+      }
+      ph = sb2 > 0.0 ? qb2 / sb2 + (ph - qb2 / sb2) * std::exp(-sb2 * hq.l) : ph + qb2 * hq.l;
+    }
+    const double ref = o.phi_cv ? gk * o.phi_cv[static_cast<size_t>(r0) * NL + lane] / (4.0 * PI) : 0.0;
+    return gk * ph + (o.hyb_t1 ? dph : 0.0) - ref;
+  };
+  // rotation of v about the unit axis k by angle th (Rodrigues)
+  auto rot = [](const Direction& v, const Direction& k, double th) {
+    double c = std::cos(th), s = std::sin(th), kv = k.dot(v);
+    Direction kx {k.y * v.z - k.z * v.y, k.z * v.x - k.x * v.z, k.x * v.y - k.y * v.x};
+    Direction r {v.x * c + kx.x * s + k.x * kv * (1.0 - c), v.y * c + kx.y * s + k.y * kv * (1.0 - c),
+                 v.z * c + kx.z * s + k.z * kv * (1.0 - c)};
+    double nr = std::sqrt(r.dot(r));
+    return Direction {r.x / nr, r.y / nr, r.z / nr};
+  };
+  auto sigma_el = [&](const Material& mat, double dm) {
+    double se = 0.0;
+    for (int j = 0; j < mat.nuclide_.size(); ++j)
+      se += mat.atom_density(j, dm) * probe.micro_elastic(mat.nuclide_[j]);
+    return se;
+  };
+  const int M = std::max(1, o.M);
+  for (int64_t i = 0; i < n; ++i) {
+    uint64_t s = future_seed(static_cast<uint64_t>(i) * 7919ULL + 13, o.seed);
+    Position x {xs[3 * i], xs[3 * i + 1], xs[3 * i + 2]};
+    Direction ui {us[3 * i], us[3 * i + 1], us[3 * i + 2]};
+    const double E = Es[i];
+    double* q = out.data() + NO * i;
+    tracer.begin(x, ui);
+    tracer.extend(1, chunk);
+    if (chunk.size() == 0 || chunk.material[0] == MATERIAL_VOID || chunk.region[0] < 0)
+      continue;
+    const int32_t mx = chunk.material[0];
+    const int64_t r0 = chunk.region[0];
+    const double sqkx = chunk.sqrtkT[0], dmx = chunk.density_mult[0];
+    const Material& mat = *model::materials[mx];
+    probe.total(mx, E, sqkx, dmx);
+    const double sel1 = sigma_el(mat, dmx);
+    auto smp = sample_sampler_route(reg_all, Tag::s, ui, probe, &s);
+    if (!(smp.production > 0.0))
+      continue;
+    const Direction uo = smp.u;
+    const double Eo = smp.E;
+    const double mu0 = std::clamp(ui.dot(uo), -1.0, 1.0);
+    q[0] = Eo;
+    q[1] = uo.x; q[2] = uo.y; q[3] = uo.z;
+    q[4] = smp.production;
+    q[10] = sel1;
+    // rotations about Omega' (random offset): same mu0, same E
+    const double ph0 = 2.0 * PI * prn(&s);
+    double Abar = 0.0;
+    for (int m = 0; m < M; ++m) {
+      double th = ph0 + 2.0 * PI * m / M;
+      double A = near_A(x, rot(ui, uo, th), E, mx, r0);
+      Abar += A / M;
+    }
+    q[5] = near_A(x, ui, E, mx, r0);
+    q[6] = Abar;
+    q[13] = 1.0;
+    if (!reflect || smp.kind != ChannelKind::elastic || smp.i_nuclide < 0)
+      continue;
+    // reflected incident direction at the elastic image energy of (E', -mu0)
+    int jn = -1;
+    for (int j = 0; j < mat.nuclide_.size(); ++j)
+      if (mat.nuclide_[j] == smp.i_nuclide)
+        jn = j;
+    if (jn < 0)
+      continue;
+    probe.total(mx, Eo, sqkx, dmx);
+    const double kT = ChannelRegistry::elastic_kT(smp.i_nuclide, probe);
+    ElasticImage im1 = elastic_stationary(smp.i_nuclide, kT, Eo, mu0);
+    ElasticImage im2 = elastic_stationary(smp.i_nuclide, kT, Eo, -mu0);
+    if (!(im1.density > 0.0))
+      continue;
+    probe.total(mx, im1.E_in, sqkx, dmx);
+    q[7] = mat.atom_density(jn, dmx) * probe.micro_elastic(smp.i_nuclide) * im1.density / (2.0 * PI);
+    if (!(im2.density > 0.0))
+      continue;
+    probe.total(mx, im2.E_in, sqkx, dmx);
+    q[8] = mat.atom_density(jn, dmx) * probe.micro_elastic(smp.i_nuclide) * im2.density / (2.0 * PI);
+    q[9] = im2.E_in;
+    q[11] = sigma_el(mat, dmx);
+    Direction ur {ui.x - 2.0 * mu0 * uo.x, ui.y - 2.0 * mu0 * uo.y, ui.z - 2.0 * mu0 * uo.z};
+    double nr = std::sqrt(ur.dot(ur));
+    ur = Direction {ur.x / nr, ur.y / nr, ur.z / nr};
+    double Ar = 0.0;
+    for (int m = 0; m < M; ++m) {
+      double th = ph0 + 2.0 * PI * m / M;
+      Ar += near_A(x, rot(ur, uo, th), im2.E_in, mx, r0) / M;
+    }
+    q[12] = Ar;
   }
 }
 
