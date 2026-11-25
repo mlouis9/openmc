@@ -484,6 +484,7 @@ class LongRayResidual:
             pn = (1.0 - beta) * self.p_E0 / self.p_E0.sum() + beta * A / A.sum()
             self.e_cdf = np.cumsum(pn)
         try:
+            rmc.long_ray_set_pair(bool(getattr(self, 'pair', False)))
             pts, st = rmc.long_ray_residual(n_rays, self.K, self.n_sites, self.e_edges, self.e_cdf,
                                             phi_cv=phi / self.V[:, None], a=a, k=k, tau_dead=self.tau_dead,
                                             active=self.active, seed=seed, merge=self.merge)
@@ -541,6 +542,8 @@ class LongRayResidual:
             t1 = time.time()
             tl = pts['tallies']
             C0 = 4.0 * np.pi * self.vbox / (self.active * self.n_rays * self.K)
+            if getattr(self, 'pair', False):
+                C0 *= 0.5
             Phi = np.zeros_like(self.Phi_F)
             np.add.at(Phi, (tl['region'], tl['lane']), C0 * tl['value'] / tl['pE'])
             # the lanes carry a . Q^F; the control is per unit amplitude

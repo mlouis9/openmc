@@ -2478,7 +2478,7 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
   vector<std::pair<double, const TabSeg*>> tab_h;
   vector<int> seg_of;
   const double tot_len_active = o.active;
-  const double C0 = 4.0 * PI * vbox / (tot_len_active * static_cast<double>(o.n_rays) * o.K);
+  const double C0_all = 4.0 * PI * vbox / (tot_len_active * static_cast<double>(o.n_rays) * o.K);
   double dead_sum = 0.0;
   for (int64_t n = 0; n < o.n_rays; ++n) {
     uint64_t s = future_seed(static_cast<uint64_t>(n) * 7919ULL + 11, o.seed);
@@ -2531,11 +2531,11 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
     if (o.hyb_d > 0.0)
       dead = std::max(dead, o.hyb_d * (1.0 + 1e-9) + 1e-9);
     dead_sum += dead;
-    // trace dead + active
+    // trace dead + active (paired rays: dead + active + dead, swept both ways)
     segs.clear();
     tracer.begin(x, u);
     double done = 0.0;
-    const double total = dead + o.active;
+    const double total = o.pair ? 2.0 * dead + o.active : dead + o.active;
     while (done < total) {
       tracer.extend(64, chunk);
       if (chunk.size() == 0)
@@ -2549,6 +2549,34 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
       if (chunk.ends_in_vacuum)
         break;
     }
+    const vector<Seg> segs_all = segs;
+    const int n_ori = o.pair ? 2 : 1;
+    for (int ori = 0; ori < n_ori; ++ori) {
+    if (o.pair) {
+      // forward: [0, dead + active]; reverse: [dead, 2 dead + active] swept
+      // from its far end, so both score the same active section
+      const double c_lo = ori == 0 ? 0.0 : dead, c_hi = ori == 0 ? dead + o.active : 2.0 * dead + o.active;
+      segs.clear();
+      double cpos = 0.0;
+      for (const Seg& sg : segs_all) {
+        double a0 = std::max(cpos, c_lo), a1 = std::min(cpos + sg.l, c_hi);
+        if (a1 > a0) {
+          Seg t = sg;
+          t.start = sg.start + (a0 - cpos) * sg.dir;
+          t.l = a1 - a0;
+          segs.push_back(t);
+        }
+        cpos += sg.l;
+      }
+      if (ori == 1) {
+        std::reverse(segs.begin(), segs.end());
+        for (Seg& t : segs) {
+          t.start = t.start + t.l * t.dir;
+          t.dir = -t.dir;
+        }
+      }
+    }
+    const double C0 = o.pair ? 0.5 * C0_all : C0_all;
     const size_t NS = segs.size();
     vector<double> seg_start(NS + 1, 0.0);
     for (size_t j = 0; j < NS; ++j)
@@ -2791,6 +2819,7 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
           out.tl_fce.push_back(kv.second[1] * C0 / pE[kk]);
           out.tl_fb.push_back(kv.second[2] * C0 / pE[kk]);
           out.tl_fr.push_back(kv.second[3] * C0 / pE[kk]);
+          out.tl_ck.push_back(C0 * o.k / pE[kk]);
         }
       }
       // lanes as records: the scored part of every segment, in chunks
@@ -2867,7 +2896,7 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
       out.lane_M.push_back(M);
       if (!(M > 0.0))
         continue;
-      uint64_t s_site = future_seed(static_cast<uint64_t>(n) * 7919ULL + 31ULL * kk + 17, o.site_seed);
+      uint64_t s_site = future_seed(static_cast<uint64_t>(n) * 7919ULL + 31ULL * kk + 17 + 1000003ULL * ori, o.site_seed);
       uint64_t* sp = o.site_seed ? &s_site : &s;
       double shift = prn(sp);
       for (int t = 0; t < o.n_sites; ++t) {
@@ -3096,6 +3125,7 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
         }
       }
     }
+    } // orientations
   }
   out.dead_mean = o.n_rays > 0 ? dead_sum / o.n_rays : 0.0;
 }

@@ -1282,6 +1282,8 @@ def long_ray_residual(n_rays, K, n_sites, e_edges, e_cdf, phi_cv=None, a=(1.0, 1
                                              _dp(tl['value']), _dp(tl['pE']))
         tl['fce'], tl['fb'], tl['fr'] = np.empty(nt), np.empty(nt), np.empty(nt)
         _dll.openmc_rmc_long_ray_get_tallies2(_dp(tl['fce']), _dp(tl['fb']), _dp(tl['fr']))
+        tl['ck'] = np.empty(nt)
+        _dll.openmc_rmc_long_ray_get_tallies3(_dp(tl['ck']))
     out['tallies'] = tl
     return out, stats
 
@@ -1713,3 +1715,9 @@ def long_ray_set_mg_stride(stride=1):
     track integrals are normalized by the scored length, so any stride is
     consistent)."""
     _dll.openmc_rmc_long_ray_set_mg_stride(c_int(max(1, int(stride))))
+
+
+def long_ray_set_pair(on=True):
+    """Paired long rays: trace dead + active + dead once and sweep the shared
+    active section in both directions (each direction at half weight)."""
+    _dll.openmc_rmc_long_ray_set_pair(c_int(int(bool(on))))

@@ -96,6 +96,9 @@ def main():
     ap.add_argument('--R', type=int, default=24)
     ap.add_argument('--configs', nargs='+', default=None)
     ap.add_argument('--mg-lifts', default='/home/claude/vwork/e2e/noinel/pincell_exact_volumes/mg_relift/rmc_lifts.h5')
+    ap.add_argument('--pair', action='store_true')
+    ap.add_argument('--n-sites', type=int, default=8)
+    ap.add_argument('--n-rays', type=int, default=500)
     args = ap.parse_args()
     import h5py
     import openmc.lib.rmc as rmc
@@ -119,11 +122,22 @@ def main():
         ebins = np.logspace(-5, np.log10(2.0e7), 61)
         for c in configs:
             hy = None
-            if c.endswith('+h'):
-                hy = dict(d=4.0, t1=True, Nz=1000, M=64, skip=(0, 1.0, 1.0e4), table=(32, 32, 64))
+            if '+h' in c:
+                # '+h' (d = 4), '+h8' (d = 8), '+h8t48' (d = 8, 48 x 48 x 96 table), '+h8tr' (traced)
+                spec = c.split('+h', 1)[1]
+                dd = float(spec.split('t')[0]) if spec and spec[0].isdigit() else 4.0
+                tab = (32, 32, 64)
+                if 't48' in spec:
+                    tab = (48, 48, 96)
+                if 'tr' in spec:
+                    tab = None
+                hy = dict(d=dd, t1=True, Nz=1000, M=64, skip=(0, 1.0, 1.0e4), table=tab)
             mg = dict(mgxs=files['mgxs'], prior_rays=500, match=True) if args.field == 'mg' else None
             lr = lrm.LongRayResidual(rmc, be.rep, files, base, ctx, 128, 16, mg=mg, hybrid=hy)
             lr.control_amp = 'b'
+            lr.pair = args.pair
+            lr.n_rays = args.n_rays
+            lr.n_sites = args.n_sites
             kind = c.split('+')[0]
             extra = {}
             if args.field == 'mg' and (kind in ('oracle', 'nr', 'matavg') or kind.startswith('sweep')):

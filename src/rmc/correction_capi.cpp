@@ -751,6 +751,18 @@ extern "C" int openmc_rmc_set_carve(int on)
   return 0;
 }
 
+static int& long_ray_pair()
+{
+  static int v = 0;
+  return v;
+}
+
+extern "C" int openmc_rmc_long_ray_set_pair(int on)
+{
+  long_ray_pair() = on != 0;
+  return 0;
+}
+
 static int& long_ray_mg_stride()
 {
   static int v = 1;
@@ -1066,6 +1078,7 @@ extern "C" int openmc_rmc_long_ray_residual(int64_t n_rays, int K, int n_sites, 
     o.mg_n_mat = long_ray_mg_dims()[0];
     o.mg_G = long_ray_mg_dims()[1];
     o.mg_stride = long_ray_mg_stride();
+    o.pair = long_ray_pair();
   }
   auto& sh = long_ray_shape();
   if (!sh[0].empty()) {
@@ -1228,5 +1241,13 @@ extern "C" int openmc_rmc_long_ray_get_tallies2(double* fce, double* fb, double*
     fb[i] = p.tl_fb[i];
     fr[i] = p.tl_fr[i];
   }
+  return 0;
+}
+
+extern "C" int openmc_rmc_long_ray_get_tallies3(double* ck)
+{
+  auto& p = long_ray_store();
+  for (size_t i = 0; i < p.tl_ck.size(); ++i)
+    ck[i] = p.tl_ck[i];
   return 0;
 }
