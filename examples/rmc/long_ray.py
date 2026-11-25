@@ -157,39 +157,7 @@ class LongRayResidual:
                 lane = (A.T @ np.where(gof == g, hb, 0.0))
                 split[r, g, self.off[g]:self.off[g] + lane.size] = lane[:self.off[g + 1] - self.off[g]]
         if self.mg.get('match', False):
-            # collision-matched control: scale each (material, group) band
-            # split so that the band collision of the field's own MG flux has
-            # the MGXS scattering rate out of that group (the band tables'
-            # flat-in-band collision overestimates the fuel's resonance
-            # scattering); a fixed rescaling of the control keeps the
-            # iteration exact
-            ss = np.zeros((n_mat, G))
-            for i, mid in mats.items():
-                for name, x in by_name.items():
-                    if name.endswith(f'_{mid}') or name == f'mat_{mid}':
-                        sm = np.asarray(x.scatter_matrix[0], float)
-                        sm = sm[..., 0] if sm.ndim == 3 else sm
-                        mult = np.asarray(x.multiplicity_matrix[0], float) if getattr(x, 'multiplicity_matrix', None) else None
-                        ss[i] = (sm * (mult if mult is not None else 1.0)).sum(axis=1)[::-1]
-            phi_f = np.array([rmc.field_flux(r) for r in range(R)]) if hasattr(rmc, 'field_flux') else None
-            if phi_f is None:
-                with h5py.File(files['field']) as ff:
-                    phi_f = ff['regions/phi'][()].reshape(R, G)
-            Phi_f = phi_f * self.V[:, None]
-            self.mg_match = np.ones((n_mat, G))
-            for g in range(G):
-                Pb = np.zeros((R, NL))
-                Pb[:, self.off[g]:self.off[g + 1]] = Phi_f[:, g:g + 1] * split[:, g, self.off[g]:self.off[g + 1]]
-                c = self.tables.collide(Pb, self.off, self.region_mat)
-                sc = (c['el'] + c['ne']).sum(axis=1)
-                for i in mats:
-                    rs = self.region_mat == i
-                    want = (ss[i, g] * Phi_f[rs, g]).sum()
-                    have = sc[rs].sum()
-                    if have > 0 and want > 0:
-                        self.mg_match[i, g] = want / have
-                        split[rs, g, :] *= want / have
-            print('  collision-matched control factors (material x group):', np.round(self.mg_match, 4), flush=True)
+            split = self._match_split(split, files)
         self.mg_split = split
         self.mg_I = np.zeros((2, R, G))
         self.mg_len = np.zeros(R)
@@ -205,6 +173,63 @@ class LongRayResidual:
             self.mg_I += m['I']
             self.mg_len += m['len']
         self._mg_ver = 1
+
+    def _match_split(self, split, files):
+        """Collision-matched control: rescale each (material, group) band
+        split so that the band collision of the field's MG flux has the MGXS
+        scattering rate (see _mg_setup)."""
+        import openmc
+        rmc = self.rmc
+        lib = openmc.MGXSLibrary.from_hdf5(str(self.mg['mgxs']))
+        by_name = {x.name: x for x in lib.xsdatas}
+        mats = self.ctx['mats']
+        n_mat = len(mats)
+        G = len(rmc.field_groups()) - 1
+        R = len(self.V)
+        NL = int(self.off[-1])
+        # collision-matched control: scale each (material, group) band
+        # split so that the band collision of the field's own MG flux has
+        # the MGXS scattering rate out of that group (the band tables'
+        # flat-in-band collision overestimates the fuel's resonance
+        # scattering); a fixed rescaling of the control keeps the
+        # iteration exact
+        ss = np.zeros((n_mat, G))
+        for i, mid in mats.items():
+            for name, x in by_name.items():
+                if name.endswith(f'_{mid}') or name == f'mat_{mid}':
+                    sm = np.asarray(x.scatter_matrix[0], float)
+                    sm = sm[..., 0] if sm.ndim == 3 else sm
+                    mult = np.asarray(x.multiplicity_matrix[0], float) if getattr(x, 'multiplicity_matrix', None) else None
+                    ss[i] = (sm * (mult if mult is not None else 1.0)).sum(axis=1)[::-1]
+        phi_f = np.array([rmc.field_flux(r) for r in range(R)]) if hasattr(rmc, 'field_flux') else None
+        if phi_f is None:
+            with h5py.File(files['field']) as ff:
+                phi_f = ff['regions/phi'][()].reshape(R, G)
+        Phi_f = phi_f * self.V[:, None]
+        self.mg_match = np.ones((n_mat, G))
+        for g in range(G):
+            Pb = np.zeros((R, NL))
+            Pb[:, self.off[g]:self.off[g + 1]] = Phi_f[:, g:g + 1] * split[:, g, self.off[g]:self.off[g + 1]]
+            c = self.tables.collide(Pb, self.off, self.region_mat)
+            sc = (c['el'] + c['ne']).sum(axis=1)
+            for i in mats:
+                rs = self.region_mat == i
+                want = (ss[i, g] * Phi_f[rs, g]).sum()
+                have = sc[rs].sum()
+                if have > 0 and want > 0:
+                    self.mg_match[i, g] = want / have
+                    split[rs, g, :] *= want / have
+        print('  collision-matched control factors (material x group):', np.round(self.mg_match, 4), flush=True)
+        return split
+
+    def set_mg_split(self, split, files, match=True):
+        """Replace the band split of the MG control [R, G, NL] (e.g. per
+        region); with match, collision-matched as in _mg_setup."""
+        split = np.array(split, float)
+        if match:
+            split = self._match_split(split, files)
+        self.mg_split = split
+        self._phi_n = -10**9
 
     def mg_flux(self):
         """Region-integrated multigroup flux per tag at unit amplitude [2, R, G]

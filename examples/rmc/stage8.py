@@ -1305,6 +1305,8 @@ def main():
                     help='regional tallies: running field part (load balanced) and on-the-fly active '
                          'averages with batch-means uncertainty')
     ap.add_argument('--mg-lifts', default=None, help='MG field: lift file to use instead of the CE-tallied one')
+    ap.add_argument('--mg-split', nargs=2, default=None, metavar=('NPZ', 'KEY'),
+                    help='MG field: band split of the control [R, G, NL] from NPZ[KEY]')
     ap.add_argument('--mg-stride', type=int, default=1,
                     help='MG field: the multigroup lanes ride on every this-many-th residual ray')
     ap.add_argument('--mg-match', action='store_true',
@@ -1602,6 +1604,11 @@ def main():
                             if args.hybrid else None),
                     lane_boost=(tuple(args.lane_boost) if args.lane_boost else None))
                 backend.lr_running_constants = args.lr_running_constants
+                if args.mg_split:
+                    # per-material band split of the MG control from band sweeps
+                    # of the field's own emission (relift_region.py)
+                    backend.lr.set_mg_split(np.load(args.mg_split[0])[args.mg_split[1]].astype(float), files,
+                                            match=args.mg_match)
                 backend.lr.control_amp = args.lr_control_amp
                 backend.lr.combine_t34 = args.lr_combine_t34
                 backend.x1_placed = args.x1_placed
