@@ -1280,6 +1280,8 @@ def long_ray_residual(n_rays, K, n_sites, e_edges, e_cdf, phi_cv=None, a=(1.0, 1
         _dll.openmc_rmc_long_ray_get_tallies(tl['lane'].ctypes.data_as(POINTER(c_int32)),
                                              tl['region'].ctypes.data_as(POINTER(c_int64)),
                                              _dp(tl['value']), _dp(tl['pE']))
+        tl['fce'], tl['fb'], tl['fr'] = np.empty(nt), np.empty(nt), np.empty(nt)
+        _dll.openmc_rmc_long_ray_get_tallies2(_dp(tl['fce']), _dp(tl['fb']), _dp(tl['fr']))
     out['tallies'] = tl
     return out, stats
 

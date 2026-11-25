@@ -286,6 +286,9 @@ struct LongRayPoints {
   vector<int32_t> tl_lane;
   vector<int64_t> tl_region;
   vector<double> tl_value, tl_pE;
+  //! per (lane, region): CE production nu-Sigma_f psi_CE and the same CE
+  //! production density times the lane's band flux, over the scored length
+  vector<double> tl_fce, tl_fb, tl_fr;   // tl_fr: the flat control's production
   vector<int64_t> ray, region;
   //! per source tag at unit amplitude: CE production and net loss of the
   //! field's uncollided flux on the scored parts (X = a_s Xt[0] + a_f Xt[1])
@@ -305,7 +308,7 @@ struct LongRayPoints {
     r.clear(); u.clear(); E.clear(); w.clear(); w1.clear(); w2.clear();
     tag.clear(); term.clear(); ray.clear(); region.clear();
     nuc.clear(); kind.clear(); chunk.clear(); pb.clear(); rf.clear(); lane.clear(); ui.clear();
-    X = L = 0.0; Xt[0] = Xt[1] = Lt[0] = Lt[1] = 0.0; t1lin[0] = t1lin[1] = t1lin[2] = t1lin[3] = 0.0; mg_I.clear(); mg_len.clear(); lane_E.clear(); lane_M.clear(); tl_lane.clear(); tl_region.clear(); tl_value.clear(); tl_pE.clear();
+    X = L = 0.0; Xt[0] = Xt[1] = Lt[0] = Lt[1] = 0.0; t1lin[0] = t1lin[1] = t1lin[2] = t1lin[3] = 0.0; mg_I.clear(); mg_len.clear(); lane_E.clear(); lane_M.clear(); tl_lane.clear(); tl_region.clear(); tl_value.clear(); tl_pE.clear(); tl_fce.clear(); tl_fb.clear(); tl_fr.clear();
     std::fill(std::begin(stats), std::end(stats), 0.0);
     dead_mean = 0.0;
   }

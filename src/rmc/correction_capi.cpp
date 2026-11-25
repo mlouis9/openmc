@@ -1219,3 +1219,14 @@ extern "C" int openmc_rmc_flight_expect(int32_t in, double k, const double* h, i
   }
   return 0;
 }
+
+extern "C" int openmc_rmc_long_ray_get_tallies2(double* fce, double* fb, double* fr)
+{
+  auto& p = long_ray_store();
+  for (size_t i = 0; i < p.tl_fce.size(); ++i) {
+    fce[i] = p.tl_fce[i];
+    fb[i] = p.tl_fb[i];
+    fr[i] = p.tl_fr[i];
+  }
+  return 0;
+}

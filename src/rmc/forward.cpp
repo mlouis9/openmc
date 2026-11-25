@@ -1,3 +1,4 @@
+#include <array>
 #include <chrono>
 #include "openmc/math_functions.h"
 #include "openmc/rmc/forward.h"
@@ -2674,7 +2675,7 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
         return x;
       };
       vector<int64_t> tl_reg;
-      vector<double> tl_val;
+      vector<double> tl_val, tl_f1, tl_f2, tl_f3;
       cum.assign(NS + 1, 0.0);
       double pc = 0.0, pb = 0.0, at = 0.0;
       double pct[2] = {0.0, 0.0};   // per-tag CE fluxes at unit amplitude
@@ -2718,11 +2719,19 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
               out.Xt[y] += cl * c.pf * o.k * Iy;
               out.Lt[y] += cl * (c.st - c.ps) * Iy;
             }
+            const double refv = o.phi_cv ? o.phi_cv[static_cast<size_t>(q.r) * NL + lane] * gk / (4.0 * PI) : 0.0;
+            const double Fr = c.pf * o.k * refv * (q.l - t0s);
             if (!tl_reg.empty() && tl_reg.back() == q.r) {
               tl_val.back() += Ib;
+              tl_f1.back() += c.pf * o.k * Ice;
+              tl_f2.back() += c.pf * o.k * gk * Ib;
+              tl_f3.back() += Fr;
             } else {
               tl_reg.push_back(q.r);
               tl_val.push_back(Ib);
+              tl_f1.push_back(c.pf * o.k * Ice);
+              tl_f2.push_back(c.pf * o.k * gk * Ib);
+              tl_f3.push_back(Fr);
             }
           }
           for (int y = 0; y < 2; ++y) {
@@ -2765,15 +2774,23 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
       }
       {
         // band-flux track integrals of this lane per region (merged)
-        std::unordered_map<int64_t, double> acc;
+        std::unordered_map<int64_t, std::array<double, 4>> acc;
         for (size_t t = 0; t < tl_reg.size(); ++t)
-          if (tl_reg[t] >= 0)
-            acc[tl_reg[t]] += tl_val[t];
+          if (tl_reg[t] >= 0) {
+            auto& a3 = acc[tl_reg[t]];
+            a3[0] += tl_val[t];
+            a3[1] += tl_f1[t];
+            a3[2] += tl_f2[t];
+            a3[3] += tl_f3[t];
+          }
         for (const auto& kv : acc) {
           out.tl_lane.push_back(lane);
           out.tl_region.push_back(kv.first);
-          out.tl_value.push_back(kv.second * gk);
+          out.tl_value.push_back(kv.second[0] * gk);
           out.tl_pE.push_back(pE[kk]);
+          out.tl_fce.push_back(kv.second[1] * C0 / pE[kk]);
+          out.tl_fb.push_back(kv.second[2] * C0 / pE[kk]);
+          out.tl_fr.push_back(kv.second[3] * C0 / pE[kk]);
         }
       }
       // lanes as records: the scored part of every segment, in chunks

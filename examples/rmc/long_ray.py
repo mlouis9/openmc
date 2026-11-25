@@ -536,6 +536,7 @@ class LongRayResidual:
         # the lanes' own estimates of the field's CE production and net loss
         # at these amplitudes (for running constants)
         self.XL = (st['X'], st['L'], tuple(a))
+        self._last_tallies = pts.get('tallies')
         if self.lane_control:
             t1 = time.time()
             tl = pts['tallies']
