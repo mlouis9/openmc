@@ -479,7 +479,11 @@ class LongRayResidual:
         skip = hy.get('skip')
         P = self._inc_lane_table(phi, float(inc.get('alpha', 0.1)), skip)
         x, u, E, reg = self._inc_sample(P, N, rng)
-        out = self.rmc.incident_nearpart(x, u, E, phi / self.V[:, None], M=M, reflect=reflect, a=a, seed=seed)
+        ca = float(inc.get('chord', -1.0))
+        out = self.rmc.incident_nearpart(x, u, E, phi / self.V[:, None], M=M, reflect=reflect, a=a, seed=seed,
+                                         chord_alpha=ca)
+        if ca >= 0.0:
+            x = out[:, 14:17].copy()
         p1 = self._inc_density(P, reg, E)
         import os as _os
         if _os.environ.get('RMC_INC_DUMP'):
@@ -487,6 +491,13 @@ class LongRayResidual:
         valid = out[:, 13] > 0
         S, A0, Ab = out[:, 4], out[:, 5], out[:, 6]
         w = np.zeros(N)
+        if ca >= 0.0:
+            # chord positions: the (x, Omega) density of a member is L p_t / (4 pi V),
+            # so the uniform-position density p1 / (4 pi) becomes p1 L p_t / (4 pi);
+            # over the M rotations the denominator sums L p_t
+            lp1 = out[:, 17] / M
+            valid = valid & (lp1 > 0)
+            p1 = p1 * np.where(valid, lp1, 0.0)
         good = valid & (p1 > 0)
         w[good] = 4.0 * np.pi * S[good] * (A0[good] if inc.get('plain') else Ab[good]) / p1[good] / N
         if reflect:
@@ -494,6 +505,8 @@ class LongRayResidual:
             rs = good & (k1 > 0) & (k2 > 0) & (s1 > 0) & (s2 > 0)
             p2 = np.zeros(N)
             p2[rs] = self._inc_density(P, reg[rs], E2[rs])
+            if ca >= 0.0:
+                p2 = p2 * out[:, 18] / M
             num = k1[rs] * Ab[rs] + k2[rs] * Ar[rs]
             den = k1[rs] * p1[rs] / (4.0 * np.pi * s1[rs]) + k2[rs] * p2[rs] / (4.0 * np.pi * s2[rs])
             w[rs] = num / den / N
@@ -741,6 +754,9 @@ class LongRayResidual:
         T3 = dict(s=lam * C['T3s'], f=lam * C['T3f'] / k)
         T4 = dict(s=lam * C['Ks'] - b[0] * self.F['s'], f=lam * C['Kf'] / k - b[1] * self.F['f'])
         terms = {t: (('T3', T3[t], self.sub), ('T4', T4[t], self.fine)) for t in 'sf'}
+        if hy is not None and hy.get('t34'):
+            T34n = np.abs(T3['s'] + np.repeat(T4['s'] / self.n_sub, self.n_sub, axis=1))
+            self._t34_prop = T34n / max(T34n.sum(), 1e-300)
         if getattr(self, 'combine_t34', False):
             # both flat in their cells: T4 spread flat into the sub-bins and
             # netted with T3 cell by cell before placement (exact)
@@ -809,12 +825,19 @@ class LongRayResidual:
             t0 = time.time()
             Fs = np.repeat(np.abs(self.F['s']) / self.n_sub, self.n_sub, axis=1)
             Nz = int(hy.get('Nz', 1000))
-            if hy.get('adapt'):
-                Fs = self._adaptive('hyb', Fs)
+            t34_on = bool(hy.get('t34')) and getattr(self, '_t34_prop', None) is not None
+            if t34_on:
+                # proposal mixed with |T3 + T4| (of the previous generation's
+                # control: fixed before this generation's draws)
+                bt = float(hy.get('t34'))
+                Fs = (1.0 - bt) * Fs / Fs.sum() + bt * self._t34_prop
             pedges, cidx = self.sub, self._cell_index
             if hy.get('lifted'):
                 Fs = self._lifted_prop(Fs, float(hy.get('lifted')))
                 pedges, cidx = self.lfine, self._fine_index
+            if hy.get('adapt'):
+                # after lifting, so the lagged statistics live on the same cells
+                Fs = self._adaptive('hyb', Fs)
             if hy.get('inc'):
                 rmc.set_hybrid(float(hy['d']), bool(hy.get('t1', False)))
                 rmc.path_table_set(bool(hy.get('table')))
@@ -854,6 +877,10 @@ class LongRayResidual:
                     self._shape.update(cells_sh, rr[:, 0] * cm_ / (n_exp * Fs.ravel()[ci_]))
                     cm_ = cm_ / f_sh
                 pz['w'] = rr[:, 0] * cm_ / (n_exp * Fs.ravel()[ci_])
+                if t34_on:
+                    # T3 + T4 of tag s are absorbed into the add-back's states
+                    # after they are computed below: keep what that needs
+                    self._hy_t34 = dict(ci=ci_, n_exp=n_exp, prop=Fs.ravel()[ci_])
                 if hy.get('adapt'):
                     self._adapt_update('hyb', Fs.size, ci_, np.abs(rr[:, 0]) * cm_)
                 info['s_hyb_ess'] = float(np.abs(pz['w']).sum() ** 2 / max((pz['w'] ** 2).sum(), 1e-300) / len(pz['w']))
@@ -865,6 +892,20 @@ class LongRayResidual:
                 info['s_hyb_abs'] = float(np.abs(pz['w']).sum())
                 info['s_hyb_net'] = float(pz['w'].sum())
                 self.cost['hybrid'] = self.cost.get('hybrid', 0.0) + time.time() - t0
+        if hy is not None and hy.get('t34') and getattr(self, '_hy_t34', None) is not None and self._hy_parts is not None:
+            # (after this generation's add-back states are drawn)
+            # absorb tag-s T3 + T4 into the add-back: each state gains
+            # (T3 + T4)(cell) / (n_exp prop(cell)), exact because the proposal
+            # covers every cell where T3 + T4 is not zero; no placed T3, T4 of tag s
+            T34s = T3['s'] + np.repeat(T4['s'] / self.n_sub, self.n_sub, axis=1)
+            h = self._hy_t34
+            add = T34s.ravel()[h['ci']] / (h['n_exp'] * h['prop'])
+            info['s_hyb_abs_pre_t34'] = float(np.abs(self._hy_parts['w']).sum())
+            self._hy_parts['w'] = self._hy_parts['w'] + add
+            info['s_hyb_abs'] = float(np.abs(self._hy_parts['w']).sum())
+            info['s_T3_abs'], info['s_T4_abs'] = float(np.abs(T3['s']).sum()), float(np.abs(T4['s']).sum())
+            terms['s'] = ()
+            self._hy_t34 = None
         # particles: the same weight per particle as the rays' points
         t0 = time.time()
         out = {}

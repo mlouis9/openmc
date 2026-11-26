@@ -864,6 +864,13 @@ class Stage8Backend(driver.OpenMCBackend):
             info['sign_balance'] = True
         elif getattr(self, 'x2_order', 'zone') == 'fsr':
             order = np.lexsort((rng.random(n), reg, ekey))     # energy, then FSR
+        elif self.x2_order == 'fsrdir':
+            # energy, then FSR, then direction: azimuthal sector and polar
+            # cosine, so that a group's records fly in similar directions and
+            # their grandchildren's densities overlap more
+            nb = int(getattr(self, 'x2_dir_bins', 8))
+            az = np.floor((np.arctan2(bank['u'][:, 1], bank['u'][:, 0]) + np.pi) / (2 * np.pi) * nb)
+            order = np.lexsort((bank['u'][:, 2], np.minimum(az, nb - 1), reg, ekey))
         else:
             order = np.lexsort((rng.random(n), np.round(bank['r'][:, 1], 2), np.round(bank['r'][:, 0], 2),
                                 self.rep.zone[reg], ekey))
@@ -1342,6 +1349,8 @@ def main():
                          '[E_LO, E_HI) eV (those keep the flat control on the rays)')
     ap.add_argument('--hybrid-inc', type=int, nargs=2, default=None, metavar=('N', 'M'),
                     help='hybrid near part by incident-first sampling: N states, M rotations about Omega\'')
+    ap.add_argument('--hybrid-t34', type=float, default=0.0,
+                    help='absorb tag-s T3 + T4 into the hybrid add-back states (proposal share of |T3 + T4|)')
     ap.add_argument('--hybrid-reflect', action='store_true',
                     help='with --hybrid-inc: also the reflected incident direction at its image energy')
     ap.add_argument('--site-alloc', type=float, default=0.0,
@@ -1386,7 +1395,7 @@ def main():
                          'elastic grandchildren (needs --exact-scatter --exact-general)')
     ap.add_argument('--x2-label', action='store_true',
                     help='two-collision kernel: candidates carry their second flight\'s image')
-    ap.add_argument('--x2-order', choices=['zone', 'fsr'], default='zone',
+    ap.add_argument('--x2-order', choices=['zone', 'fsr', 'fsrdir'], default='zone',
                     help='record order within an energy bin: zone/position or FSR')
     ap.add_argument('--x2-per-decade', type=int, default=2,
                     help='energy bins per decade in the two-collision record order')
@@ -1616,6 +1625,7 @@ def main():
                                  Nz=int(args.hybrid[2]), M=int(args.hybrid[3]), adapt=args.adapt_proposal,
                                  skip=(tuple(args.hybrid_skip) if args.hybrid_skip else None),
                                  lifted=args.lifted_proposal, mu_is=args.mu_is,
+                                 **({'t34': args.hybrid_t34} if args.hybrid_t34 > 0 else {}),
                                  **({'inc': dict(N=int(args.hybrid_inc[0]), M=int(args.hybrid_inc[1]),
                                                  reflect=args.hybrid_reflect, alpha=0.1)}
                                     if args.hybrid_inc else {}))

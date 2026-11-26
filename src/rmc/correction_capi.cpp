@@ -1232,12 +1232,13 @@ extern "C" int openmc_rmc_backward_residual_s(int64_t n, const double* x, const 
 
 extern "C" int openmc_rmc_incident_nearpart(int64_t n, const double* x, const double* u,
   const double* E, int M, int reflect, double a_s, double a_f, const double* phi_cv, uint64_t seed,
-  int slot, double* out)
+  int slot, double chord_alpha, double* out)
 {
   if (int err = prepare())
     return err;
   rmc::BackResOptions o;
   o.M = M; o.a_s = a_s; o.a_f = a_f; o.phi_cv = phi_cv; o.seed = seed; o.slot = slot;
+  o.chord_alpha = chord_alpha;
   o.hyb_d = hybrid_opts()[2];
   o.hyb_t1 = hybrid_opts()[3] != 0.0;
   o.hyb_skip_m = static_cast<int32_t>(hybrid_opts()[4]);

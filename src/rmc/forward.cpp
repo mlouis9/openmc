@@ -3885,7 +3885,7 @@ void incident_nearpart(const FrozenField& field, const BackResOptions& o, int64_
     offset[g + 1] = offset[g] + L;
   }
   const int NL = offset[G];
-  constexpr int NO = 14;
+  constexpr int NO = 19;
   out.assign(static_cast<size_t>(NO * n), 0.0);
   static ChannelRegistry reg_all(true);
   static thread_local XsProbe probe;
@@ -4017,12 +4017,111 @@ void incident_nearpart(const FrozenField& field, const BackResOptions& o, int64_
     return se;
   };
   const int M = std::max(1, o.M);
+  const bool chord = o.chord_alpha >= 0.0;
+  // distance from x to the boundary of region r along d (reflections
+  // followed), at most chord_max
+  auto run_len = [&](const Position& p, const Direction& d, int64_t r) {
+    tracer.begin(p, d);
+    double t = 0.0;
+    while (t < o.chord_max) {
+      tracer.extend(64, chunk);
+      if (chunk.size() == 0)
+        break;
+      for (int j = 0; j < chunk.size(); ++j) {
+        if (chunk.region[j] != r)
+          return t;
+        t += chunk.length[j];
+        if (t >= o.chord_max)
+          return o.chord_max;
+      }
+      if (chunk.ends_in_vacuum)
+        break;
+    }
+    return std::min(t, o.chord_max);
+  };
+  // band cross section of the lane of E in material m
+  auto sig_lane = [&](double E, int32_t m) {
+    int g, fi, kb, lane;
+    double gk;
+    if (!lane_of(E, g, fi, kb, gk, lane))
+      return 0.0;
+    const ResolveBlock* b = lib.get(m, g);
+    return b ? b->D[kb] : 0.0;
+  };
+  // chord length times the position density along the chord at x for the
+  // incident direction d: L p_t, p_t = (1 - a) sig e^{-sig t}/(1 - e^{-sig L}) + a / L
+  auto chord_lp = [&](const Position& p, const Direction& d, int64_t r, double sig) {
+    double tu = run_len(p, Direction {-d.x, -d.y, -d.z}, r);
+    double td = run_len(p, d, r);
+    double L = tu + td;
+    if (!(L > 0.0))
+      return 0.0;
+    const double a = o.chord_alpha;
+    double pe = 1.0 / L;
+    if (sig * L > 1e-8)
+      pe = sig * std::exp(-sig * tu) / (-std::expm1(-sig * L));
+    return L * ((1.0 - a) * pe + a / L);
+  };
   for (int64_t i = 0; i < n; ++i) {
     uint64_t s = future_seed(static_cast<uint64_t>(i) * 7919ULL + 13, o.seed);
     Position x {xs[3 * i], xs[3 * i + 1], xs[3 * i + 2]};
     Direction ui {us[3 * i], us[3 * i + 1], us[3 * i + 2]};
     const double E = Es[i];
     double* q = out.data() + NO * i;
+    if (chord) {
+      // the chord through the uniform point x along ui within its region,
+      // and the incident position on it with density p_t from the upstream end
+      tracer.begin(x, ui);
+      tracer.extend(1, chunk);
+      if (chunk.size() == 0 || chunk.material[0] == MATERIAL_VOID || chunk.region[0] < 0)
+        continue;
+      const int64_t ry = chunk.region[0];
+      const double sig = sig_lane(E, chunk.material[0]);
+      double tu = run_len(x, Direction {-ui.x, -ui.y, -ui.z}, ry);
+      double td = run_len(x, ui, ry);
+      double L = tu + td;
+      if (!(L > 0.0))
+        continue;
+      double t;
+      if (prn(&s) < o.chord_alpha || !(sig * L > 1e-8)) {
+        t = L * prn(&s);
+      } else {
+        double xi = prn(&s);
+        t = -std::log1p(xi * std::expm1(-sig * L)) / sig;
+      }
+      // walk from x by |t - tu| along the chord (forward or backward; the
+      // tracer follows reflections and returns each segment's direction)
+      double dt = t - tu;
+      Direction dd = dt >= 0.0 ? ui : Direction {-ui.x, -ui.y, -ui.z};
+      double rem = std::abs(dt);
+      Position pcur = x;
+      Direction dcur = dd;
+      bool okm = rem <= 0.0;
+      if (!okm) {
+        tracer.begin(x, dd);
+        while (!okm) {
+          tracer.extend(64, chunk);
+          if (chunk.size() == 0)
+            break;
+          for (int j = 0; j < chunk.size(); ++j) {
+            dcur = chunk.direction[j];
+            if (chunk.length[j] >= rem) {
+              pcur = chunk.start[j] + rem * dcur;
+              okm = true;
+              break;
+            }
+            rem -= chunk.length[j];
+          }
+          if (chunk.ends_in_vacuum)
+            break;
+        }
+      }
+      if (!okm)
+        continue;
+      x = pcur;
+      ui = dt >= 0.0 ? dcur : Direction {-dcur.x, -dcur.y, -dcur.z};
+      q[14] = x.x; q[15] = x.y; q[16] = x.z;
+    }
     tracer.begin(x, ui);
     tracer.extend(1, chunk);
     if (chunk.size() == 0 || chunk.material[0] == MATERIAL_VOID || chunk.region[0] < 0)
@@ -4046,11 +4145,17 @@ void incident_nearpart(const FrozenField& field, const BackResOptions& o, int64_
     // rotations about Omega' (random offset): same mu0, same E
     const double ph0 = 2.0 * PI * prn(&s);
     double Abar = 0.0;
+    double lp1 = 0.0;
+    const double sig1 = chord ? sig_lane(E, mx) : 0.0;
     for (int m = 0; m < M; ++m) {
       double th = ph0 + 2.0 * PI * m / M;
-      double A = near_A(x, rot(ui, uo, th), E, mx, r0);
+      Direction om = rot(ui, uo, th);
+      double A = near_A(x, om, E, mx, r0);
       Abar += A / M;
+      if (chord)
+        lp1 += chord_lp(x, om, r0, sig1);
     }
+    q[17] = lp1;
     q[5] = near_A(x, ui, E, mx, r0);
     q[6] = Abar;
     q[13] = 1.0;
@@ -4081,11 +4186,17 @@ void incident_nearpart(const FrozenField& field, const BackResOptions& o, int64_
     double nr = std::sqrt(ur.dot(ur));
     ur = Direction {ur.x / nr, ur.y / nr, ur.z / nr};
     double Ar = 0.0;
+    double lp2 = 0.0;
+    const double sig2 = chord ? sig_lane(im2.E_in, mx) : 0.0;
     for (int m = 0; m < M; ++m) {
       double th = ph0 + 2.0 * PI * m / M;
-      Ar += near_A(x, rot(ur, uo, th), im2.E_in, mx, r0) / M;
+      Direction om = rot(ur, uo, th);
+      Ar += near_A(x, om, im2.E_in, mx, r0) / M;
+      if (chord)
+        lp2 += chord_lp(x, om, r0, sig2);
     }
     q[12] = Ar;
+    q[18] = lp2;
   }
 }
 

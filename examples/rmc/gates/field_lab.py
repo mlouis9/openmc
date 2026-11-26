@@ -110,6 +110,11 @@ def main():
     ap.add_argument('--reflect', action='store_true')
     ap.add_argument('--noskip', action='store_true')
     ap.add_argument('--alpha', type=float, default=0.1)
+    ap.add_argument('--chord', type=float, default=-1.0)
+    ap.add_argument('--hy-adapt', action='store_true')
+    ap.add_argument('--hy-lifted', type=float, default=0.0)
+    ap.add_argument('--hy-shape', action='store_true')
+    ap.add_argument('--hy-t34', type=float, default=0.0)
     ap.add_argument('--site-alloc', type=float, default=0.0)
     ap.add_argument('--site-nmax', type=int, default=16)
     ap.add_argument('--not1', action='store_true')
@@ -146,8 +151,16 @@ def main():
                 if 'tr' in spec:
                     tab = None
                 hy = dict(d=dd, t1=not args.not1, Nz=args.nz, M=args.m, skip=None if args.noskip else (0, 1.0, 1.0e4), table=tab)
+                if args.hy_adapt:
+                    hy['adapt'] = True
+                if args.hy_lifted > 0:
+                    hy['lifted'] = args.hy_lifted
+                if args.hy_shape:
+                    hy['shape'] = True
+                if args.hy_t34 > 0:
+                    hy['t34'] = args.hy_t34
                 if args.inc:
-                    hy['inc'] = dict(N=args.inc[0], M=args.inc[1], reflect=args.reflect, alpha=args.alpha)
+                    hy['inc'] = dict(N=args.inc[0], M=args.inc[1], reflect=args.reflect, alpha=args.alpha, chord=args.chord)
             mg = dict(mgxs=files['mgxs'], prior_rays=500, match=True) if args.field == 'mg' else None
             lr = lrm.LongRayResidual(rmc, be.rep, files, base, ctx, 128, 16, mg=mg, hybrid=hy)
             lr.control_amp = 'b'

@@ -1651,7 +1651,7 @@ def set_hybrid_skip(material=-1, E_lo=0.0, E_hi=0.0):
     _dll.openmc_rmc_set_hybrid_skip(c_int(int(material)), c_double(E_lo), c_double(E_hi))
 
 
-def incident_nearpart(x, u, E, phi_cv, M=8, reflect=False, a=(1.0, 1.0), seed=1, slot=1):
+def incident_nearpart(x, u, E, phi_cv, M=8, reflect=False, a=(1.0, 1.0), seed=1, slot=1, chord_alpha=-1.0):
     """Incident-first near part of the hybrid control (see forward.h):
     per state 14 values (E', Omega', S, A, mean A over M rotations, kappa,
     kappa_R, E2, Sigma_el(E), Sigma_el(E2), mean A over the reflected
@@ -1662,14 +1662,14 @@ def incident_nearpart(x, u, E, phi_cv, M=8, reflect=False, a=(1.0, 1.0), seed=1,
     E = np.ascontiguousarray(E, dtype=np.float64)
     n = len(E)
     phi = np.ascontiguousarray(phi_cv, dtype=np.float64)
-    out = np.zeros(14 * max(n, 1))
+    out = np.zeros(19 * max(n, 1))
     h = _hybrid_state
     _dll.openmc_rmc_set_hybrid(c_double(h[0]), c_int(int(h[1])), c_double(h[2]), c_int(int(h[3])))
     _dll.openmc_rmc_incident_nearpart(c_int64(n), _dp(x), _dp(u), _dp(E), c_int(int(M)), c_int(int(bool(reflect))),
                                       c_double(a[0]), c_double(a[1]), _dp(phi), c_uint64(int(seed)), c_int(slot),
-                                      _dp(out))
+                                      c_double(float(chord_alpha)), _dp(out))
     _dll.openmc_rmc_set_hybrid(c_double(h[0]), c_int(int(h[1])), c_double(0.0), c_int(0))
-    return out[:14 * n].reshape(n, 14)
+    return out[:19 * n].reshape(n, 19)
 
 
 def backward_residual_s(x, u, E, phi_cv, M=16, J=64, a=(1.0, 1.0), b_s=1.0, rr_tau=2.0, rr_p=0.5,

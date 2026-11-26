@@ -22,6 +22,7 @@ def main():
     ap.add_argument('out')
     ap.add_argument('--R', type=int, default=16)
     ap.add_argument('--noskip', action='store_true')
+    ap.add_argument('--t34', action='store_true', help='compare T3+T4 placed separately with T3+T4 absorbed into the add-back (orgs 2, 3, 5)')
     args = ap.parse_args()
     import h5py
     import openmc.lib.rmc as rmc
@@ -32,18 +33,25 @@ def main():
     with h5py.File(files['field']) as f:
         k_field = float(f.attrs['k_mg'])
     eb = np.logspace(-5, np.log10(2e7), 13)
+    variants_t34 = {'old': None, 't34abs': 't34'}
     variants = {'old': None, 'inc': dict(N=8000, M=8, reflect=False, alpha=0.1),
-                'inc_refl': dict(N=8000, M=8, reflect=True, alpha=0.1)}
+                'inc_refl': dict(N=8000, M=8, reflect=True, alpha=0.1),
+                'chord': dict(N=8000, M=8, reflect=False, alpha=0.1, chord=0.2),
+                'chord_refl': dict(N=8000, M=8, reflect=True, alpha=0.1, chord=0.2)}
     res = {}
     with pipeline.ce_session(w.model, w.mesh, files['work'] / 'nearpart_gate'):
         rmc.field_load(files['field'], files['lifts'], files['volumes'])
         be = stage8.Stage8Backend(files, w.mesh, stage8.VARIANTS['band_lr'], 20000, 0, 0, 1, (3, 3))
         ctx = bfm.setup(rmc, files, 128, 16)
         split = np.load('/home/claude/vwork/lab/relift/splits.npz')['sweep10'].astype(float)
+        if args.t34:
+            variants = variants_t34
         for name, inc in variants.items():
             hy = dict(d=4.0, t1=True, Nz=4000, M=64, skip=None if args.noskip else (0, 1.0, 1.0e4),
                       table=(32, 32, 64))
-            if inc:
+            if inc == 't34':
+                hy['t34'] = 0.5
+            elif inc:
                 hy['inc'] = inc
             mg = dict(mgxs=files['mgxs'], prior_rays=500, match=True)
             lr = lrm.LongRayResidual(rmc, be.rep, files, base, ctx, 128, 16, mg=mg, hybrid=hy)
@@ -52,8 +60,12 @@ def main():
             lr.set_mg_split(split, files, match=True)
             rows, W, w2, T = [], [], [], []
             for rep in range(args.R):
-                lr.generation((1.0, 1.0), (1.0, 1.0), k_field, seed=91000 + 101 * rep)
+                outg = lr.generation((1.0, 1.0), (1.0, 1.0), k_field, seed=91000 + 101 * rep)
                 p = lr._hy_parts
+                if args.t34:
+                    ps = outg['s']
+                    sel = np.isin(ps['org'], (2, 3, 5))
+                    p = {kk: ps[kk][sel] for kk in ('r', 'E', 'w')}
                 reg = rmc.field_locate(p['r'])
                 m = np.where(reg >= 0, lr.region_mat[np.maximum(reg, 0)], -1)
                 e = np.clip(np.searchsorted(eb, p['E']) - 1, 0, eb.size - 2)
@@ -67,7 +79,7 @@ def main():
             res[name] = dict(mean=rows.mean(0).tolist(), se=(rows.std(0, ddof=1) / np.sqrt(args.R)).tolist(),
                              W=float(np.mean(W)), w2=float(np.mean(w2)), n=len(p['w']),
                              t=float(np.diff(T).mean()) if len(T) > 1 else 0.0)
-        for name in ('inc', 'inc_refl'):
+        for name in ([v for v in variants if v != 'old']):
             a, b = np.array(res['old']['mean']), np.array(res[name]['mean'])
             sa, sb = np.array(res['old']['se']), np.array(res[name]['se'])
             z = (b - a) / np.sqrt(sa ** 2 + sb ** 2 + 1e-300)

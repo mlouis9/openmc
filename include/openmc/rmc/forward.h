@@ -382,6 +382,10 @@ void backward_quadrature_diag(const FrozenField& field, const BackQuadOptions& o
 //! - b_s Q_s.
 struct BackResOptions {
   int M {16}, J {64};
+  //! incident_nearpart: chord-exponential positions (fraction of the
+  //! exponential part, < 0: off) and maximum chord length traced
+  double chord_alpha {-1.0};
+  double chord_max {50.0};
   double a_s {1.0}, a_f {1.0}, b_s {1.0};
   const double* phi_cv {nullptr}; //!< [R x NL] control band flux per unit volume
   double rr_tau {2.0}, rr_p {0.5}, dead_max {500.0};
@@ -417,7 +421,11 @@ void backward_residual_s(const FrozenField& field, const BackResOptions& o, int6
 //! -mu0 (same nuclide). Per state, out[14 i + ...]: 0 E', 1-3 Omega', 4
 //! scattering production S(E), 5 A(Omega) alone, 6 mean A over the rotations,
 //! 7 kappa(E, mu0), 8 kappa(E2, -mu0), 9 E2, 10 Sigma_el(E), 11 Sigma_el(E2),
-//! 12 mean A over the reflected rotations, 13 1 if valid.
+//! 12 mean A over the reflected rotations, 13 1 if valid; with chord
+//! positions (chord_alpha >= 0, x given as a uniform point of the region):
+//! 14-16 the drawn incident position, 17 sum over the rotations of L p_t
+//! (chord length times position density along it), 18 the same over the
+//! reflected rotations at the lane of E2.
 void incident_nearpart(const FrozenField& field, const BackResOptions& o, int64_t n,
   const double* x, const double* u, const double* E, int reflect, vector<double>& out);
 
