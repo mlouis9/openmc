@@ -329,6 +329,12 @@ class RayQoi:
             self.D.append(D[self.regions])
             self.B.append(np.asarray(B, float)[self.regions])
             self.f.append(float(f))
+            ex = getattr(self, 'extra', None)
+            if ex:
+                if not hasattr(self, 'Bx'):
+                    self.Bx = {}
+                for key, v in ex.items():
+                    self.Bx.setdefault(key, []).append(np.asarray(v, float)[self.regions])
 
     def low(self, a):
         Phi = self.lr.mg_flux()          # [2, R, G] region-integrated, unit amplitude
@@ -354,4 +360,7 @@ class RayQoi:
         rel = lambda s: float(np.sqrt(np.mean((s[pos] / R[pos]) ** 2)))
         return dict(R=R.tolist(), sd=sd.tolist(), rel_rms=rel(sd), rel_bank_rms=rel(sd_bank), rel_diff_rms=rel(sd_diff),
                     low_share=float((Ln.sum(0) / (Ln + Dn + Bn).sum(0)).mean()),
-                    diff_share=float((Dn.sum(0) / (Ln + Dn + Bn).sum(0)).mean()), n_active=len(F))
+                    diff_share=float((Dn.sum(0) / (Ln + Dn + Bn).sum(0)).mean()), n_active=len(F),
+                    B_gen=(Bn / F[:, None]).tolist(), D_gen=(Dn / F[:, None]).tolist(),
+                    L_gen=(Ln / F[:, None]).tolist(), F_gen=F.tolist(),
+                    Bx_gen={key: (np.array(v) / F[:, None]).tolist() for key, v in getattr(self, 'Bx', {}).items()})

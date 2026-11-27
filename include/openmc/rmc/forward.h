@@ -188,6 +188,16 @@ void band_sweep(const FrozenField& field, int slot, int64_t n_rays, double dead,
   int tags = 3);
 vector<double>& band_external_source();
 
+//! RESOLVE lane sweep (see forward.cpp): as band_sweep with the external
+//! source, for a library whose lanes are the eigenvectors of a common
+//! orthonormal basis per group in each material (block (m, g): U, D), with
+//! the crossing matrices (from, to, g) applied to the angular flux whenever
+//! the ray changes material. The source q [regions][offset[G]] is per unit
+//! volume in the region's own material lanes; Phi is returned in the same
+//! lanes, region-integrated.
+void resolve_sweep(const FrozenField& field, int slot, int64_t n_rays, double dead,
+  double active, uint64_t seed, vector<double>& Phi, vector<int>& offset);
+
 //! Long-ray forward residual (terms T1 and T2 of the four-term split of
 //! B Q^F - Q^F; see forward.cpp, long_ray_residual).
 vector<double>& band_moment_centroids();

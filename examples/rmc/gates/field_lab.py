@@ -118,6 +118,8 @@ def main():
     ap.add_argument('--site-alloc', type=float, default=0.0)
     ap.add_argument('--site-nmax', type=int, default=16)
     ap.add_argument('--not1', action='store_true')
+    ap.add_argument('--resolve-field', default=None, help='RESOLVE low order directory (field, lifts, volumes, lo.pkl)')
+    ap.add_argument('--resolve-rays', type=int, default=400)
     args = ap.parse_args()
     import h5py
     import openmc.lib.rmc as rmc
@@ -125,6 +127,10 @@ def main():
     w, files, _ = fl.fine_lift_files(args.work, [200, 200, 200, 200, 200, 4000, 800, 200])
     if args.field == 'mg':
         files['lifts'] = args.mg_lifts
+    if args.resolve_field:
+        rd = Path(args.resolve_field)
+        args.mg_lifts = str(rd / 'rmc_lifts.h5')
+        files = dict(files, field=rd / 'rmc_field.h5', volumes=rd / 'rmc_volumes.h5', lifts=rd / 'rmc_lifts.h5')
     base = dict(files)
     if args.field == 'band':
         files = bfm.band_files(files, 128, 16)
@@ -200,6 +206,19 @@ def main():
                     orc = np.load('/home/claude/vwork/lab/relift/splits.npz')[kind].astype(float)
                 lr.set_mg_split(orc, files, match=True)
                 extra['match'] = np.round(lr.mg_match, 4).tolist()
+            if kind == 'resolve':
+                import pickle
+                import resolve_lo as rlo
+                with open(Path(args.resolve_field) / 'lo.pkl', 'rb') as fh_:
+                    lo_ = pickle.load(fh_)
+                lo_.load(rmc, slot=2)
+                t0 = time.time()
+                ctl, _ = rlo.control(rmc, lo_, files, None, lr.off, n_rays=args.resolve_rays)
+                lr.fixed_control = ctl
+                extra['resolve_control_time'] = time.time() - t0
+                if lr.mg is not None:
+                    mgc = lr.mg_control()
+                    extra['control_vs_mg_L1'] = float(np.abs(ctl - mgc).sum() / np.abs(mgc).sum())
             W, comp, w2, T, NB = [], [], [], [], []
             w2o, Wo, No = {}, {}, {}
             w2me = np.zeros((3, 7, 7))   # org(1 ray, 5 near part, other) x material(+void) x energy decade bins

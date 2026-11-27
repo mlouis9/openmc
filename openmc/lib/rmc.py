@@ -1115,6 +1115,26 @@ def band_sweep(n_rays, dead=20.0, active=60.0, seed=1, slot=1, n_sample=0, tags=
     return phi[:R * m.value].reshape(R, m.value), off
 
 
+def resolve_sweep(n_rays, source, dead=40.0, active=200.0, seed=1, slot=2):
+    """RESOLVE lane sweep of an external source [regions, lanes] (per unit
+    volume, in each region's material lanes, integrated over angle) with the
+    library in slot: (Phi [regions, lanes] region-integrated, offset [G+1])."""
+    m = c_int64()
+    q = np.ascontiguousarray(source, dtype=np.float64).ravel()
+    _dll.openmc_rmc_band_set_source(c_int64(q.size), _dp(q))
+    err = _dll.openmc_rmc_resolve_sweep(c_int(slot), c_int64(int(n_rays)), c_double(dead),
+                                        c_double(active), c_uint64(int(seed)), byref(m), None, None)
+    if err:
+        raise RuntimeError('resolve_sweep failed')
+    R = field_n_regions()
+    G = len(field_groups()) - 1
+    phi = np.empty(max(R * m.value, 1))
+    off = np.empty(G + 1, dtype=np.int32)
+    _dll.openmc_rmc_resolve_sweep(c_int(slot), c_int64(0), c_double(0), c_double(0), c_uint64(0),
+                                  byref(m), _dp(phi), off.ctypes.data_as(POINTER(c_int32)))
+    return phi[:R * m.value].reshape(R, m.value), off
+
+
 def forward_channels():
     """Channel sums of the last forward_points call, as a dict
     {(nuclide, MT, material index, outgoing group): sum of weights}. CE
@@ -1163,6 +1183,18 @@ def grouped_fission_weights(x, nuclide, E_f, offset, member, records, d_max, k):
     return W, ok.astype(bool)
 
 
+_path_tally_on = [False]
+
+
+def set_flight_path_tally(on, rr_tau=4.0, rr_p=0.25):
+    """Regional nu-fission of the flights also by track length (to the
+    collision) and by expected value along the whole straight path (roulette
+    every rr_tau optical depths with survival rr_p): aux['region_nf_tl'],
+    aux['region_nf_ev'] of propagate_aux()."""
+    _path_tally_on[0] = bool(on)
+    _dll.openmc_rmc_set_flight_path_tally(c_int(int(bool(on))), c_double(rr_tau), c_double(rr_p))
+
+
 def propagate_aux(bank, n, k, seed=1, out=None, children=True, region_tally=True,
                   history=False):
     """Flights as propagate(), also returning a dict with the children's
@@ -1194,6 +1226,11 @@ def propagate_aux(bank, n, k, seed=1, out=None, children=True, region_tally=True
             _dp(aux['E_in']), _dp(aux['u_in']), aux['mt'].ctypes.data_as(POINTER(c_int)))
     aux['region_fission'] = rf[:R]
     aux['region_nu_fission'] = rnf[:R]
+    if _path_tally_on[0] and region_tally:
+        tl, ev = np.zeros(max(R, 1)), np.zeros(max(R, 1))
+        _dll.openmc_rmc_flight_path_tally(_dp(tl), _dp(ev))
+        aux['region_nf_tl'] = tl[:R]
+        aux['region_nf_ev'] = ev[:R]
     names = ('flights', 'leaked', 'captured', 'scattered', 'fissions', 'W_abs',
              'collisions', 'absorption', 'multiplied', 'nu_fission')
     return out, dict(zip(names, stats)), aux

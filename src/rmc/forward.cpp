@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <stdexcept>
 #include <memory>
 #include <unordered_map>
@@ -436,7 +437,7 @@ int resolve_slot = 0;
 }
 ResolveLibrary& resolve_library(int slot)
 {
-  static ResolveLibrary lib[2];
+  static ResolveLibrary lib[4];
   return lib[slot < 0 ? resolve_slot : slot];
 }
 void resolve_select(int slot)
@@ -1632,6 +1633,143 @@ void band_sweep(const FrozenField& field, int slot, int64_t n_rays, double dead,
       if (sgi > 0.0)
         Phi[static_cast<size_t>(r) * NL + i] +=
           (n_sample > 0 ? 1.0 : 1.0) * 4.0 * PI * field.volume(r) * q[static_cast<size_t>(r) * NL + i] / sgi;
+    }
+  }
+}
+
+
+void resolve_sweep(const FrozenField& field, int slot, int64_t n_rays, double dead,
+  double active, uint64_t seed, vector<double>& Phi, vector<int>& offset)
+{
+  // Long random rays (uniform start in the field's box, isotropic, reflected)
+  // carry the uncollided angular flux of the external source in the lanes of
+  // a RESOLVE library. Within a region of material m the lanes of group g
+  // are the eigenvectors of the projected total cross section of m, so each
+  // attenuates on its own: psi_k <- q_k/D_k + (psi_k - q_k/D_k) exp(-D_k l).
+  // Where the ray enters another material, each group's coefficients are
+  // mapped by the crossing matrix (to the new material's eigenvectors of the
+  // same basis). The local part of each segment integral, (q/D) l, is
+  // replaced by its expectation 4 pi V_r q / D, as in band_sweep.
+  const auto& lib = resolve_library(slot);
+  const int G = lib.n_groups;
+  const int64_t R = field.n_regions();
+  offset.assign(G + 1, 0);
+  for (int g = 0; g < G; ++g) {
+    int L = 0;
+    for (int m = 0; m < lib.n_mat; ++m)
+      if (const ResolveBlock* b = lib.get(m, g))
+        L = std::max(L, b->L);
+    offset[g + 1] = offset[g] + L;
+  }
+  const int NL = offset[G];
+  const auto& ext = band_external_source();
+  if (static_cast<int64_t>(ext.size()) != R * NL)
+    throw std::runtime_error("resolve_sweep: the external source has the wrong size.");
+  vector<double> q(ext.size());
+  for (size_t i = 0; i < q.size(); ++i)
+    q[i] = ext[i] / (4.0 * PI);
+  vector<double> sig(static_cast<size_t>(lib.n_mat) * NL, 0.0);
+  for (int m = 0; m < lib.n_mat; ++m)
+    for (int g = 0; g < G; ++g)
+      if (const ResolveBlock* b = lib.get(m, g))
+        for (int k = 0; k < b->L; ++k)
+          sig[static_cast<size_t>(m) * NL + offset[g] + k] = b->D[k];
+  // crossing matrices by (from, to, g), dense L_to x L_from
+  std::map<int64_t, const vector<double>*> cross;
+  for (const auto& kv : lib.cross)
+    cross[kv.first] = &kv.second;
+  Phi.assign(static_cast<size_t>(R) * NL, 0.0);
+  CharacteristicTracer tracer(field);
+  SegmentList seg;
+  vector<double> psi(NL), tmp(NL);
+  const Position lo = field.box_lower_left(), hi = field.box_upper_right();
+  auto advance = [&](int64_t r, int32_t m, double l, bool tally) {
+    const double* sg = &sig[static_cast<size_t>(m) * NL];
+    const double* qq = &q[static_cast<size_t>(r) * NL];
+    double* ph = &Phi[static_cast<size_t>(r) * NL];
+    for (int i = 0; i < NL; ++i) {
+      if (!(sg[i] > 0.0))
+        continue;
+      double sl = sg[i] * l;
+      double e = std::exp(-sl), qs = qq[i] / sg[i];
+      double tr0 = psi[i] - qs;
+      if (tally)
+        ph[i] += tr0 * (-std::expm1(-sl)) / sg[i];
+      psi[i] = qs + tr0 * e;
+    }
+  };
+  auto change = [&](int32_t from, int32_t to) {
+    for (int g = 0; g < G; ++g) {
+      const int L = offset[g + 1] - offset[g];
+      if (L == 0)
+        continue;
+      auto it = cross.find(ResolveLibrary::cross_key(from, to, g));
+      if (it == cross.end())
+        throw std::runtime_error("resolve_sweep: a crossing matrix is missing.");
+      const double* C = it->second->data();
+      const double* p = &psi[offset[g]];
+      double* t = &tmp[offset[g]];
+      for (int a = 0; a < L; ++a) {
+        double s = 0.0;
+        for (int b = 0; b < L; ++b)
+          s += C[a * L + b] * p[b];
+        t[a] = s;
+      }
+      std::copy(t, t + L, &psi[offset[g]]);
+    }
+  };
+  for (int64_t n = 0; n < n_rays; ++n) {
+    uint64_t s = future_seed(static_cast<uint64_t>(n) * 7919ULL + 3, seed);
+    Position x;
+    for (int j = 0; j < 3; ++j)
+      x[j] = lo[j] + (hi[j] - lo[j]) * prn(&s);
+    tracer.begin(x, isotropic(&s));
+    std::fill(psi.begin(), psi.end(), 0.0);
+    int32_t cur = -1;
+    double done = 0.0;
+    const double total = dead + active;
+    while (done < total) {
+      tracer.extend(64, seg);
+      if (seg.size() == 0)
+        break;
+      for (int j = 0; j < seg.size() && done < total; ++j) {
+        double l = std::min(seg.length[j], total - done);
+        int32_t m = seg.material[j];
+        int64_t r = seg.region[j];
+        if (m == MATERIAL_VOID || r < 0) {
+          done += l;
+          continue;
+        }
+        if (cur >= 0 && m != cur)
+          change(cur, m);
+        cur = m;
+        if (done + l <= dead) {
+          advance(r, m, l, false);
+        } else if (done >= dead) {
+          advance(r, m, l, true);
+        } else {
+          advance(r, m, dead - done, false);
+          advance(r, m, done + l - dead, true);
+        }
+        done += l;
+      }
+      if (seg.ends_in_vacuum)
+        break;
+    }
+  }
+  const double vbox = (hi.x - lo.x) * (hi.y - lo.y) * (hi.z - lo.z);
+  const double scale = 4.0 * PI * vbox / (static_cast<double>(n_rays) * active);
+  for (auto& v : Phi)
+    v *= scale;
+  for (int64_t r = 0; r < R; ++r) {
+    int32_t m = field.region_material(r);
+    if (m < 0)
+      continue;
+    for (int i = 0; i < NL; ++i) {
+      double sgi = sig[static_cast<size_t>(m) * NL + i];
+      if (sgi > 0.0)
+        Phi[static_cast<size_t>(r) * NL + i] +=
+          4.0 * PI * field.volume(r) * q[static_cast<size_t>(r) * NL + i] / sgi;
     }
   }
 }

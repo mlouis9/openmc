@@ -311,6 +311,10 @@ class LongRayResidual:
         self.cost['sweeps'] += time.time() - t0
 
     def phi_bar(self):
+        if getattr(self, 'fixed_control', None) is not None:
+            # a fixed control (e.g. the RESOLVE lane flux of the field,
+            # decoded onto the bands), region-integrated per unit amplitude
+            return self.fixed_control
         if self.mg is not None:
             return self.mg_control()
         return (self.n_prior * self.Phi_F + self.S) / (self.n_prior + self.n)

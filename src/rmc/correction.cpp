@@ -1742,7 +1742,7 @@ double two_collision_on_path(const EmissionRecord& rec, const vector<PathSeg>& s
   const double reach = d_max + s_max;
   // images of y per axis within reach of the record, sorted by coordinate
   static thread_local vector<std::pair<double, int>> imgp[3];
-  for (int ax = 0; ax < 3; ++ax) {
+  for (int ax = 0; ax < 3 && !tc_label; ++ax) {
     imgp[ax].clear();
     int n_max = static_cast<int>(std::ceil(reach / (2.0 * L[ax]))) + 1;
     for (int n = -n_max; n <= n_max; ++n)
@@ -1780,15 +1780,17 @@ double two_collision_on_path(const EmissionRecord& rec, const vector<PathSeg>& s
   constexpr int NG = 32;
   tc_stats[1] += segs.size();
   tc_stats[2] += imgp[0].size() * imgp[1].size() * imgp[2].size();
+  int32_t sel_memo_m[4];
+  double sel_memo_v[4];
+  int n_sel_memo = 0;
   for (size_t si = 0; si < segs.size(); ++si) {
     const auto& sg = segs[si];
     if (sg.mat < 0 || !(sg.len > 0.0))
       continue;
-    const double sel1s = elastic_of(sg.mat, nuc1, rec.E, probe);
-    if (!(sel1s > 0.0))
-      continue;
-    // only the images inside the segment's box grown by d_max
+    // only the images inside the segment's box grown by d_max (checked
+    // before any cross-section lookup: most segments have none)
     size_t rng0[3], rng1[3];
+    bool any_img = true;
     {
       const double p0[3] = {sg.p.x, sg.p.y, sg.p.z};
       const double du[3] = {sg.u.x, sg.u.y, sg.u.z};
@@ -1798,8 +1800,29 @@ double two_collision_on_path(const EmissionRecord& rec, const vector<PathSeg>& s
         auto& v = imgp[ax];
         rng0[ax] = std::lower_bound(v.begin(), v.end(), std::make_pair(bl, -1)) - v.begin();
         rng1[ax] = std::upper_bound(v.begin(), v.end(), std::make_pair(bh, 2)) - v.begin();
+        if (rng1[ax] <= rng0[ax])
+          any_img = false;
       }
     }
+    if (!any_img)
+      continue;
+    // Sigma_el of nuc1 at the record's energy in the segment's material,
+    // memoized per material within this call (the record's energy is fixed)
+    double sel1s = -1.0;
+    for (int q = 0; q < n_sel_memo; ++q)
+      if (sel_memo_m[q] == sg.mat) {
+        sel1s = sel_memo_v[q];
+        break;
+      }
+    if (sel1s < 0.0) {
+      sel1s = elastic_of(sg.mat, nuc1, rec.E, probe);
+      if (n_sel_memo < 4) {
+        sel_memo_m[n_sel_memo] = sg.mat;
+        sel_memo_v[n_sel_memo++] = sel1s;
+      }
+    }
+    if (!(sel1s > 0.0))
+      continue;
     const Position pend = sg.p + sg.len * sg.u;
     // segment's own extent per axis: the distance from an image to this
     // box bounds its distance to the segment from below (exact pruning)

@@ -21,6 +21,7 @@ time, so that figures of merit compare like with like.
 """
 import argparse
 import json
+import os
 import math
 import time
 from pathlib import Path
@@ -580,6 +581,15 @@ class Stage8Backend(driver.OpenMCBackend):
         if len(bank['w']) == 0:
             self._bank_tally = np.zeros(rmc.field_n_regions())
             return self.empty()
+        if getattr(self, 'bank_sort', 'none') == 'region':
+            # deterministic reordering before the systematic selection: every
+            # array aligned with the bank is permuted together, and the
+            # records the children keep refer to this order
+            reg = rmc.field_locate(bank['r'])
+            perm = np.lexsort((bank['E'], np.sign(bank['w']), reg))
+            nb_ = len(bank['w'])
+            bank = {key: (v[perm] if isinstance(v, np.ndarray) and v.ndim >= 1 and v.shape[0] == nb_ else v)
+                    for key, v in bank.items()}
         core = {key: bank[key] for key in ('r', 'u', 'E', 'w', 'tag')}
         b = rmc.Bank(**core)
         ip = getattr(self, '_imp', None)
@@ -645,6 +655,13 @@ class Stage8Backend(driver.OpenMCBackend):
             # this generation's lane groups become the next flight's records
             self._lane_groups_prev = self.lr.lane_groups
         self._bank_tally = aux['region_nu_fission'] if self.nu else aux['region_fission']
+        self._bank_tally_all = dict(coll=np.asarray(aux['region_nu_fission'], float))
+        if 'region_nf_ev' in aux:
+            self._bank_tally_all.update(tl=np.asarray(aux['region_nf_tl'], float),
+                                        ev=np.asarray(aux['region_nf_ev'], float))
+            kind = getattr(self, 'bank_tally_kind', 'coll')
+            if kind != 'coll' and self.nu:
+                self._bank_tally = self._bank_tally_all[kind]
         if self.diag is not None:
             self.diag.children(arr, aux, time.perf_counter() - t_fl)
         if self.v.get('band') and self.v.get('history') and self.netting is not None:
@@ -823,6 +840,15 @@ class Stage8Backend(driver.OpenMCBackend):
                 # are evaluated jointly in (state, image), one image per pair
                 yl = bank['r'][par[cand]] + aux['path'][cand][:, None] * bank['u'][par[cand]]
                 rmc.two_collision_set_labels(yl)
+            dump = os.environ.get('RMC_X2_DUMP')
+            self._x2_gen = getattr(self, '_x2_gen', 0) + 1
+            if dump and self._x2_gen == int(os.environ.get('RMC_X2_DUMP_GEN', '45')):
+                np.savez(dump, y=arr['r'][cand], E2=arr['E'][cand], u2=arr['u'][cand], nuc1=xn[par[cand]],
+                         nuc2=aux['nuclide'][cand], regc=regc, coff=coff, cmem=cmem,
+                         rr=prev['rec']['r'], ru=prev['rec']['u'], rE=prev['rec']['E'], rw=prev['rec']['w'],
+                         s_max=s_max, d_max=d_max, E_min=E_min,
+                         yl=(yl if getattr(self, 'x2_label', False) else np.zeros((0, 3))),
+                         w=arr['w'][cand])
             num, den = rmc.two_collision_sums_g(arr['r'][cand], arr['E'][cand], arr['u'][cand],
                                                 xn[par[cand]], aux['nuclide'][cand], regc, coff, cmem,
                                                 prev['rec'], s_max, d_max, E_min)
@@ -1159,6 +1185,7 @@ class Stage8Backend(driver.OpenMCBackend):
         rq = getattr(self, 'ray_qoi', None)
         if rq is not None:
             a_, b_, k_ = self._abk
+            rq.extra = getattr(self, '_bank_tally_all', None)
             rq.step(a, f, self._bank_tally, self.k_mg_field, k_, int(self.lr.mg.get('stride', 1) or 1))
         if self.no_tally:
             return None
@@ -1338,6 +1365,20 @@ def main():
     ap.add_argument('--site-expo', action='store_true',
                     help='long rays: site position within a segment from the exponential mixture '
                          'of the site-density integrand instead of uniform')
+    ap.add_argument('--resolve-field', default=None,
+                    help='directory of a RESOLVE low order (resolve_build.py): its field, lifts and '
+                         'volumes replace the MG field\'s')
+    ap.add_argument('--resolve-control', type=int, default=0, metavar='RAYS',
+                    help='with --resolve-field: the rays\' control is the RESOLVE lane flux of the loaded '
+                         'field (a lane sweep of RAYS rays), decoded onto the bands, fixed for the run')
+    ap.add_argument('--bank-path-tally', type=float, nargs=2, default=None, metavar=('RR_TAU', 'RR_P'),
+                    help='also tally the flights\' regional nu-fission by track length and by expected '
+                         'value along each straight path (roulette every RR_TAU optical depths, survival RR_P)')
+    ap.add_argument('--bank-tally', choices=['coll', 'tl', 'ev'], default='coll',
+                    help='estimator of the bank part of the regional rates (tl, ev need --bank-path-tally)')
+    ap.add_argument('--bank-sort', choices=['none', 'region'], default='none',
+                    help='order of the bank before the systematic flight selection: region sorts by '
+                         '(field region, sign, energy), which stratifies the comb by region')
     ap.add_argument('--flight-systematic', action='store_true',
                     help='systematic parent selection of the bank flights (every equal-weight '
                          'parent flown once when N_delta = N_B) instead of multinomial')
@@ -1555,6 +1596,12 @@ def main():
         Path(args.out or 'stage8_reference.json').write_text(json.dumps(res, indent=1))
         return
 
+    if getattr(args, 'resolve_field', None):
+        rd = Path(args.resolve_field)
+        args.mg_lifts = str(rd / 'rmc_lifts.h5')
+        files = dict(files, field=rd / 'rmc_field.h5', volumes=rd / 'rmc_volumes.h5')
+        with h5py.File(files['field']) as f_:
+            k_mg = float(f_.attrs['k_mg'])
     if getattr(args, 'mg_lifts', None):
         files = dict(files, lifts=Path(args.mg_lifts))
     import openmc.lib.rmc as rmc
@@ -1657,6 +1704,21 @@ def main():
                     backend.fd.const = []
                     backend.fd.region_rows = []
                 rmc.set_flight_systematic(args.flight_systematic)
+                if args.bank_path_tally:
+                    rmc.set_flight_path_tally(True, *args.bank_path_tally)
+                backend.bank_tally_kind = args.bank_tally
+                if args.resolve_field and args.resolve_control > 0:
+                    import pickle
+                    import resolve_lo as rlo
+                    with open(Path(args.resolve_field) / 'lo.pkl', 'rb') as fh_:
+                        lo_ = pickle.load(fh_)
+                    lo_.load(rmc, slot=2)
+                    t_c = time.perf_counter()
+                    ctl, _ = rlo.control(rmc, lo_, files, None, backend.lr.off, n_rays=args.resolve_control)
+                    backend.lr.fixed_control = ctl
+                    print(f'  RESOLVE control: {args.resolve_control} lane-sweep rays, '
+                          f'{time.perf_counter() - t_c:.1f} s', flush=True)
+                backend.bank_sort = args.bank_sort
             else:
                 br = np.load(bfm.band_work(files, *band) / 'bracket.npz')
                 backend.band_bracket = {key: br[key] for key in ('E', 'P', 'F_s', 'F_f')}

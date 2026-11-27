@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 
 #include <fmt/format.h>
 
@@ -132,6 +133,62 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
     u_sys = prn(&s0);
   }
   const bool rec = aux != nullptr;
+  // Track-length and expected-value estimates of the regional nu-fission,
+  // computed after the flight along its straight path (no random numbers
+  // of the flight's own stream are used)
+  const bool path_tally = region_tally && !aux->region_nf_ev.empty();
+  CharacteristicTracer* ptr = nullptr;
+  std::unique_ptr<CharacteristicTracer> ptr_own;
+  SegmentList pchunk;
+  if (path_tally) {
+    ptr_own = std::make_unique<CharacteristicTracer>(*loaded_field);
+    ptr = ptr_own.get();
+  }
+  auto path_scores = [&](Position r0, Direction u0, double E, double wgt,
+                       double path, uint64_t sseed) {
+    uint64_t sr = sseed;
+    double tau = 0.0, wrr = 1.0, s_done = 0.0;
+    double next_cp = aux->ev_rr_tau;
+    ptr->begin(r0, u0);
+    bool alive = true;
+    while (alive) {
+      ptr->extend(64, pchunk);
+      if (pchunk.size() == 0)
+        break;
+      for (int j = 0; j < pchunk.size() && alive; ++j) {
+        const double l = pchunk.length[j];
+        const int64_t reg = pchunk.region[j];
+        const int32_t mt_ = pchunk.material[j];
+        double sig = 0.0, nsf = 0.0;
+        if (mt_ != MATERIAL_VOID) {
+          sig = probe_.total(mt_, E, pchunk.sqrtkT[j], pchunk.density_mult[j]);
+          nsf = probe_.particle().macro_xs().nu_fission;
+        }
+        if (reg >= 0 && nsf > 0.0) {
+          // track length up to the realized collision
+          const double ltl = std::min(l, std::max(0.0, path - s_done));
+          if (ltl > 0.0)
+            aux->region_nf_tl[reg] += wgt * nsf * ltl;
+          // expected value: int exp(-tau) ds over the segment
+          const double ex = sig > 0.0 ? -std::expm1(-sig * l) / sig : l;
+          aux->region_nf_ev[reg] += wgt * wrr * nsf * std::exp(-tau) * ex;
+        }
+        s_done += l;
+        tau += sig * l;
+        while (tau >= next_cp) {
+          if (s_done >= path && prn(&sr) >= aux->ev_rr_p) {
+            alive = false;
+            break;
+          }
+          if (s_done >= path)
+            wrr /= aux->ev_rr_p;
+          next_cp += aux->ev_rr_tau;
+        }
+      }
+      if (pchunk.ends_in_vacuum)
+        break;
+    }
+  };
   if (rec) {
     aux->f_parent.clear();
     aux->f_p.clear();
@@ -218,6 +275,9 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
       }
       if (!collided) {
         ++st.leaked;
+        if (path_tally && n_col == 0)
+          path_scores(par.r, par.u, E, wgt, path,
+            future_seed(static_cast<uint64_t>(j) * 7919ULL + 3, seed ^ 0x5bd1e995ULL));
         if (rec && n_col == 0) {
           aux->f_parent.push_back(i);
           aux->f_p.push_back(0.0);
@@ -256,6 +316,9 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
 
       // The collision, at the probe's state (material of the collision cell)
       Collision col = collide(g_.u(), k, &s);
+      if (path_tally && n_col == 0)
+        path_scores(par.r, par.u, E, wgt, path,
+          future_seed(static_cast<uint64_t>(j) * 7919ULL + 3, seed ^ 0x5bd1e995ULL));
       if (col.kind == 0) {
         ++st.captured;
         break;

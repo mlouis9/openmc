@@ -196,6 +196,28 @@ extern "C" int openmc_rmc_forward_set_energy_importance(double beta, int tags)
   return 0;
 }
 
+extern "C" int openmc_rmc_resolve_sweep(int slot, int64_t n_rays, double dead,
+  double active, uint64_t seed, int64_t* n_out, double* phi, int32_t* offset)
+{
+  if (int err = prepare())
+    return err;
+  static vector<double> Phi;
+  static vector<int> off;
+  if (!phi) {
+    try {
+      rmc::resolve_sweep(*rmc::loaded_field, slot, n_rays, dead, active, seed, Phi, off);
+    } catch (const std::exception& e) {
+      set_errmsg(e.what());
+      return OPENMC_E_UNASSIGNED;
+    }
+    *n_out = static_cast<int64_t>(off.empty() ? 0 : off.back());
+    return 0;
+  }
+  std::copy(Phi.begin(), Phi.end(), phi);
+  std::copy(off.begin(), off.end(), offset);
+  return 0;
+}
+
 extern "C" int openmc_rmc_band_set_source(int64_t n, const double* q)
 {
   rmc::band_external_source().assign(q, q + n);
@@ -227,7 +249,7 @@ extern "C" int openmc_rmc_band_sweep(int slot, int64_t n_rays, double dead,
 
 extern "C" int openmc_rmc_resolve_select(int slot)
 {
-  if (slot < 0 || slot > 1)
+  if (slot < 0 || slot > 3)
     return OPENMC_E_INVALID_ARGUMENT;
   rmc::resolve_select(slot);
   return 0;
@@ -368,6 +390,38 @@ extern "C" int openmc_rmc_near_kernel(int64_t n, const double* x,
   return 0;
 }
 
+namespace {
+struct PathTallyCfg {
+  bool on {false};
+  double rr_tau {4.0}, rr_p {0.25};
+};
+PathTallyCfg& path_tally_cfg()
+{
+  static PathTallyCfg c;
+  return c;
+}
+} // namespace
+
+extern "C" int openmc_rmc_set_flight_path_tally(int on, double rr_tau, double rr_p)
+{
+  path_tally_cfg().on = on != 0;
+  path_tally_cfg().rr_tau = rr_tau;
+  path_tally_cfg().rr_p = rr_p;
+  return 0;
+}
+
+//! The last propagate_aux() call's track-length and expected-value regional
+//! nu-fission estimates [R each] (zeros if the path tally was off)
+extern "C" int openmc_rmc_flight_path_tally(double* tl, double* ev)
+{
+  const int64_t R = rmc::loaded_field ? rmc::loaded_field->n_regions() : 0;
+  for (int64_t r = 0; r < R; ++r) {
+    tl[r] = r < static_cast<int64_t>(last_aux.region_nf_tl.size()) ? last_aux.region_nf_tl[r] : 0.0;
+    ev[r] = r < static_cast<int64_t>(last_aux.region_nf_ev.size()) ? last_aux.region_nf_ev[r] : 0.0;
+  }
+  return 0;
+}
+
 extern "C" int openmc_rmc_propagate_aux(int32_t in, int64_t n, double k,
   uint64_t seed, int32_t out, int children, int region_tally, int history,
   int64_t* n_children, double* region_fission, double* region_nu_fission,
@@ -452,6 +506,12 @@ extern "C" int openmc_rmc_propagate_aux(int32_t in, int64_t n, double k,
   if (region_tally) {
     last_aux.region_fission.assign(R, 0.0);
     last_aux.region_nu_fission.assign(R, 0.0);
+    if (path_tally_cfg().on) {
+      last_aux.region_nf_tl.assign(R, 0.0);
+      last_aux.region_nf_ev.assign(R, 0.0);
+      last_aux.ev_rr_tau = path_tally_cfg().rr_tau;
+      last_aux.ev_rr_p = path_tally_cfg().rr_p;
+    }
   }
   rmc::FlightPropagator prop;
   auto st =
