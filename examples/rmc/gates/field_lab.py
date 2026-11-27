@@ -115,11 +115,13 @@ def main():
     ap.add_argument('--hy-lifted', type=float, default=0.0)
     ap.add_argument('--hy-shape', action='store_true')
     ap.add_argument('--hy-t34', type=float, default=0.0)
+    ap.add_argument('--hy-ce', action='store_true')
     ap.add_argument('--site-alloc', type=float, default=0.0)
     ap.add_argument('--site-nmax', type=int, default=16)
     ap.add_argument('--not1', action='store_true')
     ap.add_argument('--resolve-field', default=None, help='RESOLVE low order directory (field, lifts, volumes, lo.pkl)')
     ap.add_argument('--resolve-rays', type=int, default=400)
+    ap.add_argument('--fixed-control', default=None)
     args = ap.parse_args()
     import h5py
     import openmc.lib.rmc as rmc
@@ -163,6 +165,9 @@ def main():
                     hy['lifted'] = args.hy_lifted
                 if args.hy_shape:
                     hy['shape'] = True
+                if args.hy_ce:
+                    hy['ce'] = True
+                    hy['t1'] = True
                 if args.hy_t34 > 0:
                     hy['t34'] = args.hy_t34
                 if args.inc:
@@ -219,6 +224,8 @@ def main():
                 if lr.mg is not None:
                     mgc = lr.mg_control()
                     extra['control_vs_mg_L1'] = float(np.abs(ctl - mgc).sum() / np.abs(mgc).sum())
+            if kind == 'fixed':
+                lr.fixed_control = np.load(args.fixed_control)
             W, comp, w2, T, NB = [], [], [], [], []
             w2o, Wo, No = {}, {}, {}
             w2me = np.zeros((3, 7, 7))   # org(1 ray, 5 near part, other) x material(+void) x energy decade bins

@@ -1135,6 +1135,13 @@ def resolve_sweep(n_rays, source, dead=40.0, active=200.0, seed=1, slot=2):
     return phi[:R * m.value].reshape(R, m.value), off
 
 
+def set_hybrid_ce(on):
+    """Hybrid near sweep with the CE cross section and source at the lane
+    energy (exact CE propagation of the depth-d control) instead of the band
+    sweep plus its tangent-linear correction (needs the hybrid t1 option)."""
+    _dll.openmc_rmc_set_hybrid_ce(c_int(int(bool(on))))
+
+
 def forward_channels():
     """Channel sums of the last forward_points call, as a dict
     {(nuclide, MT, material index, outgoing group): sum of weights}. CE

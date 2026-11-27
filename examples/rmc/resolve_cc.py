@@ -1,0 +1,145 @@
+"""A control-consistent field from the RESOLVE low order.
+
+The residual's deterministic terms are T3 + T4 = lam K phi~ / 4 pi - b Q^F
+for a fixed control phi~ (band-integrated region fluxes, flat in each band
+in energy) and the frozen field Q^F, both tabulated on the data term's
+sub-bins (the fine lift bins split n_sub = 4 ways). With a fixed control,
+the field can be chosen as the control's own CE collision on the sub-bins,
+
+    Q^F_s = (K_low + Delta K)_{el+ne} phi~,  Q^F_f = (K_low + Delta K)_fp phi~ / k,
+
+so that T3 + T4 = (lam - b) K phi~ vanishes at matched amplitudes, and its
+within-fine-bin shape (most of |T3|) with it. The control is the RESOLVE
+lane flux of the RESOLVE field (a lane sweep of its emission at unit
+amplitudes), decoded onto the bands; it is stored and used unchanged in the
+run (stage8 --fixed-control). The field's lifts are written on the sub-bin
+grid (one row per region).
+
+    python resolve_cc.py --work W --resolve DIR --out OUT [--rays 4000]
+"""
+import argparse
+import json
+import pickle
+import shutil
+import time
+from pathlib import Path
+
+import h5py
+import numpy as np
+
+import band_field as bfm
+import data_term as dtm
+import resolve_lo as rlo
+
+FINE = [200, 200, 200, 200, 200, 4000, 800, 200]
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--work', required=True)
+    ap.add_argument('--resolve', required=True, help='RESOLVE build directory (resolve_build.py)')
+    ap.add_argument('--out', required=True)
+    ap.add_argument('--rays', type=int, default=4000)
+    ap.add_argument('--data-term', default='4_2_8')
+    args = ap.parse_args()
+    import openmc.lib.rmc as rmc
+    import fine_lifts as fl
+    import pipeline
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    rd = Path(args.resolve)
+    w, base, _ = fl.fine_lift_files(args.work, FINE)
+    files = dict(base, field=rd / 'rmc_field.h5', lifts=rd / 'rmc_lifts.h5', volumes=rd / 'rmc_volumes.h5')
+    bwork = bfm.band_work(base, 128, 16)
+    D = pickle.load(open(bwork / f'data_term_{args.data_term}.pkl', 'rb'))
+    dk, n_sub, sub = D['dk'], D['res']['n_sub'], np.asarray(D['sub'])
+    res = {}
+    with pipeline.ce_session(w.model, w.mesh, out / 'session'):
+        rmc.field_load(files['field'], files['lifts'], files['volumes'])
+        ctx = bfm.setup(rmc, base, 128, 16)
+        T = bfm.load_tables(rmc, base, ctx, 128, 16, cache=bwork / 'tables.pkl', verbose=False)
+        off = bfm.offsets(T)
+        with h5py.File(files['volumes']) as f:
+            V = f['V_A'][()]
+        with open(rd / 'lo.pkl', 'rb') as fh:
+            lo = pickle.load(fh)
+        lo.load(rmc, slot=2)
+        t0 = time.time()
+        ctl, _ = rlo.control(rmc, lo, files, V, off, n_rays=args.rays)
+        res['t_control'] = time.time() - t0
+        rm = ctx['region_mat']
+        nF = T.nF
+        c = T.collide(ctl, off, rm, which=('el', 'ne', 'fp'))
+        em = dtm.emission(dk, ctl, off, rm, n_sub, nF)
+        rep = lambda x: np.repeat(x / n_sub, n_sub, axis=1)
+        s_sub = rep(c['el'] + c['ne']) + em['el']           # region-integrated, per sub-bin
+        fp_sub = rep(c['fp']) + em['fp']
+        P, Ln = bfm.band_balance(T, ctl, off, rm)
+        k = P / Ln
+        res.update(k=k, P=P, L=Ln, s_neg=float(np.minimum(s_sub, 0).sum() / np.abs(s_sub).sum()),
+                   f_neg=float(np.minimum(fp_sub, 0).sum() / np.abs(fp_sub).sum()))
+        # flux on the sub-bins: flat per lethargy within each band (B maps
+        # bands to fine bins by lethargy share), spread flat into sub-bins
+        phi_fine = np.zeros((len(V), nF))
+        for g in range(T.G):
+            L = T.B[g].shape[0]
+            phi_fine += (T.B[g].T @ ctl[:, off[g]:off[g] + L].T).T
+        phi_sub = rep(phi_fine)
+        edges = np.array(rmc.field_groups())
+        rmc.field_free()
+    # write: field (Q per group), lifts on the sub grid, volumes
+    gof = bfm.group_of_fine(sub, edges)
+    G = edges.size - 1
+    dE = np.diff(sub)
+    s = s_sub / V[:, None]
+    qf = fp_sub / k / V[:, None]
+    ph = phi_sub / V[:, None]
+    Qs = np.stack([np.bincount(gof, weights=row, minlength=G) for row in s])
+    Qf = np.stack([np.bincount(gof, weights=row, minlength=G) for row in qf])
+    Ph = np.stack([np.bincount(gof, weights=row, minlength=G) for row in ph])
+
+    def lift(x, X):
+        x = np.maximum(x, 0.0)
+        h = x / np.maximum(X[:, gof], 1e-300) / dE[None, :]
+        for g in range(G):
+            sel = gof == g
+            mean = np.where(X[:, g] > 0, 1.0 / (edges[g + 1] - max(edges[g], sub[0])), 0.0)
+            h[:, sel] = np.maximum(h[:, sel], 1e-9 * mean[:, None])
+            mass = (h[:, sel] * dE[sel]).sum(axis=1)
+            h[:, sel] /= np.where(mass > 0, mass, 1.0)[:, None]
+        return h
+
+    hs, hf, hp = lift(s, Qs), lift(qf, Qf), lift(ph, Ph)
+    shutil.copy(files['field'], out / 'rmc_field.h5')
+    with h5py.File(out / 'rmc_field.h5', 'r+') as ff:
+        for key, arr in (('Q_s', Qs), ('Q_f', Qf), ('phi', Ph)):
+            ds = ff['regions'][key]
+            ds[...] = arr.reshape(ds.shape)
+        ff.attrs['k_mg'] = float(k)
+    with h5py.File(files['lifts']) as lf:
+        base_ids = lf['material_ids'][()]
+        rows_old = lf['region_rows'][()]
+        mids = base_ids[rows_old]
+    R = s.shape[0]
+    with h5py.File(out / 'rmc_lifts.h5', 'w') as lf:
+        lf.attrs['version'] = 1
+        lf['fine_edges'] = sub
+        lf['group_edges'] = edges
+        lf['material_ids'] = mids.astype(np.int32)
+        for key, h in (('h_s', hs), ('h_f', hf), ('h_phi', hp)):
+            lf[key] = h.ravel()
+        lf['region_rows'] = np.arange(R, dtype=np.int32)
+    shutil.copy(files['volumes'], out / 'rmc_volumes.h5')
+    with h5py.File(out / 'rmc_volumes.h5', 'r+') as vf:
+        vf.attrs['scale'] = (1.0 / k) / float(np.sum(V[:, None] * Qf))
+    # the control at the loaded field's scale (1/P), so that the field is
+    # exactly the control's collision: T3 + T4 = (lam - b) K phi~
+    np.save(out / 'control.npy', ctl / P)
+    # the field's emission per sub-bin at unit amplitude, region-integrated
+    np.savez(out / 'F_sub.npz', s=s_sub, f=fp_sub / k)
+    (out / 'cc.json').write_text(json.dumps(res, indent=1))
+    print(json.dumps(res), flush=True)
+
+
+if __name__ == '__main__':
+    main()

@@ -126,16 +126,33 @@ struct LaneChunk {
   int64_t region;  //!< region of its first segment
   int64_t ray {-1};  //!< ray of the long-ray call
   int k {-1};        //!< energy index on the ray
+  int lane {-1}, kb {-1}, g {-1}, fi {-1};  //!< band lane, band, group, fine bin of E
 };
 struct LaneStore {
   vector<LaneSeg> segs;
   vector<LaneChunk> chunks;
+  //! the long-ray call's context, to evaluate the hybrid far-part amplitude
+  //! anywhere on a chunk (lane_far_terms): amplitudes, band library slot,
+  //! control (copied), hybrid depth and skip range, path table in use
+  double a_s {1.0}, a_f {1.0};
+  int slot {1}, NL {0};
+  vector<double> phi;
+  double hyb_d {0.0};
+  bool hyb_t1 {false}, table {false};
+  int32_t skip_m {-1};
+  double skip_lo {0.0}, skip_hi {0.0};
   void clear()
   {
     segs.clear();
     chunks.clear();
   }
 };
+//! The far-part integrands of a lane record at distance t along segment L of
+//! chunk ch: a1 (T1 part, psi_CE - psi_b - delta psi_d with the hybrid) and
+//! a2 (T2 part, psi_b - g psi~_d with the hybrid, psi_b - control without),
+//! exactly as long_ray_residual forms them at a site there (forward.cpp)
+void lane_far_terms(const LaneStore& st, const LaneChunk& ch, const LaneSeg& L, double t,
+  double& a1, double& a2);
 //! Per-candidate image labels of the exact kernels (unfolded end point of
 //! the candidate's own last flight; set for one grouped-sums call)
 extern thread_local const double* tc_label;

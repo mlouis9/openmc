@@ -74,6 +74,30 @@ class LongRayResidual:
             self.dk = self.n_sub = self.sub = None
         self.fine = self.tables.fine
         self.nF = self.fine.size - 1
+        # a field whose lifts are on the data term's sub-bins (resolve_cc.py):
+        # its emission by sub-bin, so that T4 is formed at that resolution
+        self.F_sub = None
+        if self.sub is not None:
+            with h5py.File(band_files['lifts']) as lf:
+                fe = lf['fine_edges'][()]
+                if fe.size == len(self.sub) and np.allclose(fe, self.sub):
+                    hs = {t: lf[f'h_{t}'][()].reshape(-1, fe.size - 1) for t in 'sf'}
+                    rows = lf['region_rows'][()]
+            if fe.size == len(self.sub) and np.allclose(fe, self.sub):
+                edges = np.array(rmc.field_groups())
+                gof = bfm.group_of_fine(fe, edges)
+                dEs = np.diff(fe)
+                R = len(self.V)
+                self.F_sub = {}
+                for t in 'sf':
+                    X = np.zeros((R, fe.size - 1))
+                    for r in range(R):
+                        if self.region_mat[r] < 0:
+                            continue
+                        Q = np.asarray(rmc.field_emission(r, t), float)
+                        X[r] = self.V[r] * Q[gof] * hs[t][rows[r]] * dEs
+                    self.F_sub[t] = X
+                    self.F[t] = X.reshape(R, -1, self.n_sub).sum(axis=2)
         self.n_rays, self.K, self.n_sites = n_rays, K, n_sites
         self.tau_dead, self.active, self.merge = tau_dead, active, merge
         self.band_rays, self.n_prior = band_rays, n_prior
@@ -143,6 +167,12 @@ class LongRayResidual:
             rows = np.array([id2row.get(int(mats.get(int(mi), -1)), 0) if mi >= 0 else 0
                              for mi in self.region_mat])
         dE = np.diff(fine)
+        hmass = hphi * dE[None, :]
+        if fine.size - 1 != self.tables.nF:
+            # lifts on the data term's sub-bins: masses summed to the fine bins
+            fsub = (fine.size - 1) // self.tables.nF
+            hmass = hmass.reshape(hmass.shape[0], self.tables.nF, fsub).sum(axis=2)
+            fine = self.tables.fine
         edges = np.array(rmc.field_groups())
         gof = bfm.group_of_fine(fine, edges)
         R = len(self.V)
@@ -151,7 +181,7 @@ class LongRayResidual:
         for r in range(R):
             if self.region_mat[r] < 0:
                 continue
-            hb = hphi[rows[r]] * dE                   # group-normalized bin masses
+            hb = hmass[rows[r]]                       # group-normalized bin masses
             for g in range(G):
                 A = self.tables.A[g]
                 lane = (A.T @ np.where(gof == g, hb, 0.0))
@@ -608,6 +638,7 @@ class LongRayResidual:
         carve = (self.backward or {}).get('carve')
         if hy is not None:
             rmc.set_hybrid(float(hy['d']), bool(hy.get('t1', False)))
+            rmc.set_hybrid_ce(bool(hy.get('ce', False)))
             rmc.set_hybrid_skip(*(hy.get('skip') or (-1, 0.0, 0.0)))
             if hy.get('table'):
                 # tabulated ordered paths (path_table.h), built once per
@@ -735,12 +766,13 @@ class LongRayResidual:
             ch = rmc.lane_chunks(0)
             nC = len(ch['E'])
             rg = np.random.default_rng(seed + 9)
-            order = np.lexsort((rg.random(nC), np.maximum(ch['region'], 0), np.floor(np.log10(ch['E']) * 10)))
+            order = np.lexsort((rg.random(nC), np.maximum(ch['region'], 0), np.floor(np.log10(ch['E']) * getattr(self, 'lane_ekey', 10))))
             G = self.lane_group
             n_g = (nC + G - 1) // G
             gid = np.empty(nC, np.int64)
             gid[order] = np.arange(nC) // G
-            self.lane_groups = dict(gid=gid, members=order.astype(np.int64),
+            self.lane_groups = dict(gid=gid, members=order.astype(np.int64), E=np.asarray(ch['E']),
+                                    region=np.asarray(ch['region']),
                                     offset=np.minimum(np.arange(n_g + 1) * G, nC).astype(np.int64))
             info['chunks'] = int(nC)
         info['n_points'] = int(len(pts['w']))
@@ -756,10 +788,20 @@ class LongRayResidual:
             self._cache_n = self._phi_n
         C = self._cache
         T3 = dict(s=lam * C['T3s'], f=lam * C['T3f'] / k)
-        T4 = dict(s=lam * C['Ks'] - b[0] * self.F['s'], f=lam * C['Kf'] / k - b[1] * self.F['f'])
-        terms = {t: (('T3', T3[t], self.sub), ('T4', T4[t], self.fine)) for t in 'sf'}
+        if self.F_sub is not None:
+            # the field is resolved on the sub-bins: T4 there (K_low flat in
+            # each fine bin), so that T3 + T4 = lam K phi - b F cell by cell
+            rep = lambda x: np.repeat(x / self.n_sub, self.n_sub, axis=1)
+            T4 = dict(s=lam * rep(C['Ks']) - b[0] * self.F_sub['s'],
+                      f=lam * rep(C['Kf']) / k - b[1] * self.F_sub['f'])
+            terms = {t: (('T3', T3[t], self.sub), ('T4', T4[t], self.sub)) for t in 'sf'}
+        else:
+            T4 = dict(s=lam * C['Ks'] - b[0] * self.F['s'], f=lam * C['Kf'] / k - b[1] * self.F['f'])
+            terms = {t: (('T3', T3[t], self.sub), ('T4', T4[t], self.fine)) for t in 'sf'}
+        t4sub = (lambda x: x) if self.F_sub is not None else \
+            (lambda x: np.repeat(x / self.n_sub, self.n_sub, axis=1))
         if hy is not None and hy.get('t34'):
-            T34n = np.abs(T3['s'] + np.repeat(T4['s'] / self.n_sub, self.n_sub, axis=1))
+            T34n = np.abs(T3['s'] + t4sub(T4['s']))
             self._t34_prop = T34n / max(T34n.sum(), 1e-300)
         if getattr(self, 'combine_t34', False):
             # both flat in their cells: T4 spread flat into the sub-bins and
@@ -767,7 +809,7 @@ class LongRayResidual:
             for t in 'sf':
                 info[f'{t}_T3_abs'] = float(np.abs(T3[t]).sum())
                 info[f'{t}_T4_abs'] = float(np.abs(T4[t]).sum())
-            terms = {t: (('T34', T3[t] + np.repeat(T4[t] / self.n_sub, self.n_sub, axis=1), self.sub),)
+            terms = {t: (('T34', T3[t] + t4sub(T4[t]), self.sub),)
                      for t in 'sf'}
         self.cost['data'] += time.time() - t0
         if self.backward is not None:
@@ -775,7 +817,7 @@ class LongRayResidual:
             # the rays' tag-s points and the placed T3, T4 of tag s
             t0 = time.time()
             bw = self.backward
-            T34s = T3['s'] + np.repeat(T4['s'] / self.n_sub, self.n_sub, axis=1)
+            T34s = T3['s'] + t4sub(T4['s'])
             Fs = np.repeat(np.abs(self.F['s']) / self.n_sub, self.n_sub, axis=1)
             al = float(bw.get('alpha', 0.5))
             prop = al * np.abs(T34s) / max(np.abs(T34s).sum(), 1e-300) + (1 - al) * Fs / Fs.sum()
@@ -844,6 +886,7 @@ class LongRayResidual:
                 Fs = self._adaptive('hyb', Fs)
             if hy.get('inc'):
                 rmc.set_hybrid(float(hy['d']), bool(hy.get('t1', False)))
+                rmc.set_hybrid_ce(bool(hy.get('ce', False)))
                 rmc.path_table_set(bool(hy.get('table')))
                 try:
                     pz = self._inc_nearpart(phi, a, hy, seed + 79, rng)
@@ -864,6 +907,7 @@ class LongRayResidual:
                 reg = self.rmc.field_locate(pz['r'])
                 dE = pz['pEhi'] - pz['pElo']
                 rmc.set_hybrid(float(hy['d']), bool(hy.get('t1', False)))
+                rmc.set_hybrid_ce(bool(hy.get('ce', False)))
                 rmc.set_mu_is(int(hy.get('mu_is', 0) or 0))
                 rmc.path_table_set(bool(hy.get('table')))
                 try:
@@ -901,7 +945,7 @@ class LongRayResidual:
             # absorb tag-s T3 + T4 into the add-back: each state gains
             # (T3 + T4)(cell) / (n_exp prop(cell)), exact because the proposal
             # covers every cell where T3 + T4 is not zero; no placed T3, T4 of tag s
-            T34s = T3['s'] + np.repeat(T4['s'] / self.n_sub, self.n_sub, axis=1)
+            T34s = T3['s'] + t4sub(T4['s'])
             h = self._hy_t34
             add = T34s.ravel()[h['ci']] / (h['n_exp'] * h['prop'])
             info['s_hyb_abs_pre_t34'] = float(np.abs(self._hy_parts['w']).sum())

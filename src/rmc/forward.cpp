@@ -432,6 +432,12 @@ double elastic_macro(XsProbe& probe, const Material& mat, double dm)
 
 } // namespace
 
+bool& hyb_ce_mode()
+{
+  static bool v = false;
+  return v;
+}
+
 namespace {
 int resolve_slot = 0;
 }
@@ -1638,6 +1644,89 @@ void band_sweep(const FrozenField& field, int slot, int64_t n_rays, double dead,
 }
 
 
+void lane_far_terms(const LaneStore& st, const LaneChunk& ch, const LaneSeg& L, double t,
+  double& a1, double& a2)
+{
+  // psi_CE and the band flux at t from the segment's exponential forms
+  const double pce = L.qce + (L.pce - L.qce) * std::exp(-L.sce * t);
+  const double pbk = L.qb + (L.pb - L.qb) * std::exp(-L.sb * t);
+  const double psi_b = ch.gk * pbk;
+  const double E = ch.E;
+  const bool hyb_on = st.hyb_d > 0.0 && L.mat >= 0 &&
+                      !(L.mat == st.skip_m && E >= st.skip_lo && E < st.skip_hi);
+  if (!hyb_on) {
+    a1 = pce - psi_b;
+    a2 = psi_b - L.ref;
+    return;
+  }
+  if (!st.table)
+    throw std::runtime_error("lane_far_terms: the hybrid lanes need the path table.");
+  // the hybrid control at (x, u): as long_ray_residual's tabulated branch
+  static thread_local vector<std::pair<double, const TabSeg*>> tab;
+  static thread_local XsProbe probe;
+  const FrozenField& field = *loaded_field;
+  const auto& lib = resolve_library(st.slot);
+  const int g = ch.g, kb = ch.kb, fi = ch.fi, lane = ch.lane;
+  const double gk = ch.gk;
+  auto qb_of = [&](int64_t r) {
+    double q = 0.0;
+    int32_t m = field.region_material(r);
+    const ResolveBlock* b = m >= 0 ? lib.get(m, g) : nullptr;
+    if (b) {
+      for (int y = 0; y < 2; ++y) {
+        auto it = lib.source.find(ResolveLibrary::source_key(r, y, g));
+        if (it == lib.source.end())
+          continue;
+        double amp = y == 0 ? st.a_s : st.a_f;
+        q += amp * field.emission(r, static_cast<Tag>(y), g) *
+             std::max(0.0, it->second[kb] * std::sqrt(b->band_mass[kb])) / (4.0 * PI);
+      }
+    }
+    return q;
+  };
+  auto lin = [](double sg, double qv, double pin, double tt, double ds, double dq, double dpin) {
+    double e = std::exp(-sg * tt);
+    if (!(sg > 0.0))
+      return dpin + dq * tt - ds * (pin * tt + 0.5 * qv * tt * tt);
+    double om = -std::expm1(-sg * tt);
+    double dfs = -(qv / (sg * sg)) * om - tt * (pin - qv / sg) * e;
+    return e * dpin + om / sg * dq + dfs * ds;
+  };
+  const Position x = L.p + t * L.u;
+  double hyb_psi = 0.0, hyb_dp = 0.0;
+  path_table().gather(x, L.u, st.hyb_d, tab);
+  if (!tab.empty()) {
+    const TabSeg& hf = *tab.back().second;
+    double ph = (hf.m != MATERIAL_VOID && hf.r >= 0 && !st.phi.empty())
+                  ? st.phi[static_cast<size_t>(hf.r) * st.NL + lane] / (4.0 * PI) : 0.0;
+    double dph = 0.0, pcx = -1e300;
+    for (size_t kk2 = tab.size(); kk2-- > 0;) {
+      const double tt = tab[kk2].first;
+      const TabSeg& qq = *tab[kk2].second;
+      if (!(tt > 0.0) || qq.m == MATERIAL_VOID || qq.r < 0)
+        continue;
+      double sb2 = 0.0;
+      if (const ResolveBlock* b = lib.get(qq.m, g))
+        sb2 = b->D[kb];
+      const double qb2 = qb_of(qq.r);
+      if (st.hyb_t1) {
+        const auto& pi_ = path_table().inst[qq.inst];
+        const double cst = probe.total(qq.m, E, pi_.first, pi_.second);
+        const double qce2 = st.a_s * field.evaluate_bins(qq.r, Tag::s, g, fi) +
+                            st.a_f * field.evaluate_bins(qq.r, Tag::f, g, fi);
+        { if (hyb_ce_mode()) { if (pcx < -1e299) pcx = gk * ph; pcx = cst > 0.0 ? (qce2) / cst + (pcx - (qce2) / cst) * std::exp(-cst * tt) : pcx + (qce2) * tt; } else dph = lin(sb2, gk * qb2, gk * ph, tt, cst - sb2, qce2 - gk * qb2, dph); }
+      }
+      ph = sb2 > 0.0 ? qb2 / sb2 + (ph - qb2 / sb2) * std::exp(-sb2 * tt) : ph + qb2 * tt;
+    }
+    if (hyb_ce_mode()) dph = (pcx > -1e299 ? pcx : gk * ph) - gk * ph;
+    hyb_psi = gk * ph;
+    hyb_dp = st.hyb_t1 ? dph : 0.0;
+  }
+  a1 = pce - psi_b - hyb_dp;
+  a2 = psi_b - hyb_psi;
+}
+
+
 void resolve_sweep(const FrozenField& field, int slot, int64_t n_rays, double dead,
   double active, uint64_t seed, vector<double>& Phi, vector<int>& offset)
 {
@@ -2563,6 +2652,8 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
   if (keep) {
     if (o.phi_grad)
       throw std::runtime_error("long_ray_residual: lanes are kept with the flat control only.");
+    if (o.hyb_d > 0.0 && !path_table().on)
+      throw std::runtime_error("long_ray_residual: lanes with the hybrid need the path table.");
     std::swap(lane_store(0), lane_store(1));
     lane_store(0).clear();
   }
@@ -2580,6 +2671,22 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
     offset[g + 1] = offset[g] + L;
   }
   const int NL = offset[G];
+  if (keep) {
+    lanes.a_s = o.a_s;
+    lanes.a_f = o.a_f;
+    lanes.slot = o.slot;
+    lanes.NL = NL;
+    if (o.phi_cv)
+      lanes.phi.assign(o.phi_cv, o.phi_cv + static_cast<size_t>(R) * NL);
+    else
+      lanes.phi.clear();
+    lanes.hyb_d = o.hyb_d;
+    lanes.hyb_t1 = o.hyb_t1;
+    lanes.table = path_table().on;
+    lanes.skip_m = o.hyb_skip_m;
+    lanes.skip_lo = o.hyb_skip_lo;
+    lanes.skip_hi = o.hyb_skip_hi;
+  }
   const Position lo = field.box_lower_left(), hi = field.box_upper_right();
   const double vbox = (hi.x - lo.x) * (hi.y - lo.y) * (hi.z - lo.z);
   const double sqrtkT0 = std::sqrt(K_BOLTZMANN * 293.6);
@@ -2989,6 +3096,10 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
         const double cl = C0 / pE[kk];
         int64_t ch0 = static_cast<int64_t>(lanes.chunks.size());
         LaneChunk cur {static_cast<int64_t>(lanes.segs.size()), 0, E, cl, gk, 0.0, o.merge, -1, n, kk};
+        cur.lane = lane;
+        cur.kb = kb;
+        cur.g = g;
+        cur.fi = fi;
         bool bad = false;
         vector<size_t> members;
         auto close = [&]() {
@@ -3159,7 +3270,7 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
             const TabSeg& hf = *tab_h.back().second;
             double ph = (hf.m != MATERIAL_VOID && hf.r >= 0 && o.phi_cv)
                           ? o.phi_cv[static_cast<size_t>(hf.r) * NL + lane] / (4.0 * PI) : 0.0;
-            double dph = 0.0;
+            double dph = 0.0, pcx = -1e300;
             for (size_t kk2 = tab_h.size(); kk2-- > 0;) {
               const double tt = tab_h[kk2].first;
               const TabSeg& qq = *tab_h[kk2].second;
@@ -3174,10 +3285,11 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
                 const double cst = xs_of(qq.m, pi_.first, pi_.second, E).st;
                 const double qce2 = o.a_s * field.evaluate_bins(qq.r, Tag::s, g, fi) +
                                     o.a_f * field.evaluate_bins(qq.r, Tag::f, g, fi);
-                dph = lin(sb2, gk * qb2, gk * ph, tt, cst - sb2, qce2 - gk * qb2, dph);
+                { if (hyb_ce_mode()) { if (pcx < -1e299) pcx = gk * ph; pcx = cst > 0.0 ? (qce2) / cst + (pcx - (qce2) / cst) * std::exp(-cst * tt) : pcx + (qce2) * tt; } else dph = lin(sb2, gk * qb2, gk * ph, tt, cst - sb2, qce2 - gk * qb2, dph); }
               }
               ph = sb2 > 0.0 ? qb2 / sb2 + (ph - qb2 / sb2) * std::exp(-sb2 * tt) : ph + qb2 * tt;
             }
+            if (hyb_ce_mode()) dph = (pcx > -1e299 ? pcx : gk * ph) - gk * ph;
             hyb_psi = gk * ph;
             hyb_dp = o.hyb_t1 ? dph : 0.0;
           }
@@ -3190,7 +3302,7 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
           const Seg& q0 = segs[j0];
           double ph = (q0.m != MATERIAL_VOID && q0.r >= 0 && o.phi_cv)
                         ? o.phi_cv[static_cast<size_t>(q0.r) * NL + lane] / (4.0 * PI) : 0.0;
-          double dph = 0.0;
+          double dph = 0.0, pcx = -1e300;
           for (size_t jj = j0; jj <= j; ++jj) {
             const Seg& qq = segs[jj];
             const double lo = jj == j0 ? s0 - seg_start[j0] : 0.0;
@@ -3205,9 +3317,10 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
             if (const ResolveBlock* b = lib.get(qq.m, g))
               sb2 = b->D[kb];
             const double qb2 = qb_of(qq.r);
-            dph = lin(sb2, gk * qb2, gk * ph, tt, cst - sb2, qce2 - gk * qb2, dph);
+            { if (hyb_ce_mode()) { if (pcx < -1e299) pcx = gk * ph; pcx = cst > 0.0 ? (qce2) / cst + (pcx - (qce2) / cst) * std::exp(-cst * tt) : pcx + (qce2) * tt; } else dph = lin(sb2, gk * qb2, gk * ph, tt, cst - sb2, qce2 - gk * qb2, dph); }
             ph = sb2 > 0.0 ? qb2 / sb2 + (ph - qb2 / sb2) * std::exp(-sb2 * tt) : ph + qb2 * tt;
           }
+          if (hyb_ce_mode()) dph = (pcx > -1e299 ? pcx : gk * ph) - gk * ph;
           hyb_psi = gk * ph;
           hyb_dp = o.hyb_t1 ? dph : 0.0;
         }
@@ -3875,7 +3988,7 @@ void backward_residual_s(const FrozenField& field, const BackResOptions& o, int6
         const HSeg& hf = hseg.back();
         double ph = (hf.m != MATERIAL_VOID && hf.r >= 0 && o.phi_cv)
                       ? o.phi_cv[static_cast<size_t>(hf.r) * NL + lane] / (4.0 * PI) : 0.0;
-        double dph = 0.0;
+        double dph = 0.0, pcx = -1e300;
         // per-direction caches (the energy is fixed along the line): CE
         // totals by cell instance, CE emission by region; band emission by
         // (region, lane) for the whole call
@@ -3920,10 +4033,11 @@ void backward_residual_s(const FrozenField& field, const BackResOptions& o, int6
               qce_dir[hq.r] = o.a_s * field.evaluate_bins(hq.r, Tag::s, g, fi) +
                               o.a_f * field.evaluate_bins(hq.r, Tag::f, g, fi);
             }
-            dph = hyb_lin(sb2, gk * qb2, gk * ph, hq.l, cst - sb2, qce_dir[hq.r] - gk * qb2, dph);
+            { if (hyb_ce_mode()) { if (pcx < -1e299) pcx = gk * ph; pcx = cst > 0.0 ? (qce_dir[hq.r]) / cst + (pcx - (qce_dir[hq.r]) / cst) * std::exp(-cst * hq.l) : pcx + (qce_dir[hq.r]) * hq.l; } else dph = hyb_lin(sb2, gk * qb2, gk * ph, hq.l, cst - sb2, qce_dir[hq.r] - gk * qb2, dph); }
           }
           ph = sb2 > 0.0 ? qb2 / sb2 + (ph - qb2 / sb2) * std::exp(-sb2 * hq.l) : ph + qb2 * hq.l;
         }
+        if (hyb_ce_mode()) dph = (pcx > -1e299 ? pcx : gk * ph) - gk * ph;
         const double ref = o.phi_cv ? gk * o.phi_cv[static_cast<size_t>(r0) * NL + lane] / (4.0 * PI) : 0.0;
         sampled += ktot * (gk * ph + (o.hyb_t1 ? dph : 0.0) - ref) * dw / o.M;
         continue;
@@ -4104,7 +4218,7 @@ void incident_nearpart(const FrozenField& field, const BackResOptions& o, int64_
     const HSeg& hf = hseg.back();
     double ph = (hf.m != MATERIAL_VOID && hf.r >= 0 && o.phi_cv)
                   ? o.phi_cv[static_cast<size_t>(hf.r) * NL + lane] / (4.0 * PI) : 0.0;
-    double dph = 0.0;
+    double dph = 0.0, pcx = -1e300;
     for (size_t k = hseg.size(); k-- > 0;) {
       const HSeg& hq = hseg[k];
       if (!(hq.l > 0.0) || hq.m == MATERIAL_VOID || hq.r < 0)
@@ -4132,10 +4246,11 @@ void incident_nearpart(const FrozenField& field, const BackResOptions& o, int64_
         double cst = probe.total(hq.m, E, hq.sqk, hq.dm);
         double qce = o.a_s * field.evaluate_bins(hq.r, Tag::s, g, fi) +
                      o.a_f * field.evaluate_bins(hq.r, Tag::f, g, fi);
-        dph = hyb_lin(sb2, gk * qb2, gk * ph, hq.l, cst - sb2, qce - gk * qb2, dph);
+        { if (hyb_ce_mode()) { if (pcx < -1e299) pcx = gk * ph; pcx = cst > 0.0 ? (qce) / cst + (pcx - (qce) / cst) * std::exp(-cst * hq.l) : pcx + (qce) * hq.l; } else dph = hyb_lin(sb2, gk * qb2, gk * ph, hq.l, cst - sb2, qce - gk * qb2, dph); }
       }
       ph = sb2 > 0.0 ? qb2 / sb2 + (ph - qb2 / sb2) * std::exp(-sb2 * hq.l) : ph + qb2 * hq.l;
     }
+    if (hyb_ce_mode()) dph = (pcx > -1e299 ? pcx : gk * ph) - gk * ph;
     const double ref = o.phi_cv ? gk * o.phi_cv[static_cast<size_t>(r0) * NL + lane] / (4.0 * PI) : 0.0;
     return gk * ph + (o.hyb_t1 ? dph : 0.0) - ref;
   };

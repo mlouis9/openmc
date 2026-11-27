@@ -218,6 +218,12 @@ extern "C" int openmc_rmc_resolve_sweep(int slot, int64_t n_rays, double dead,
   return 0;
 }
 
+extern "C" int openmc_rmc_set_hybrid_ce(int on)
+{
+  rmc::hyb_ce_mode() = on != 0;
+  return 0;
+}
+
 extern "C" int openmc_rmc_band_set_source(int64_t n, const double* q)
 {
   rmc::band_external_source().assign(q, q + n);

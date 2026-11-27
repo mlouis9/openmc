@@ -1671,6 +1671,8 @@ double two_collision_density(const EmissionRecord& rec, Position y, double E2,
   return total;
 }
 
+extern thread_local const LaneStore* tc_lane_store;
+
 double two_collision_on_path(const EmissionRecord& rec, const vector<PathSeg>& segs,
   Position y, double E2, Direction u2, int nuc1, int nuc2, int32_t mat_y,
   double s_max, double d_max, double E_min, Position lo, Position hi,
@@ -2003,9 +2005,8 @@ double two_collision_on_path(const EmissionRecord& rec, const vector<PathSeg>& s
                   double f1 = 0.0, f1a = 0.0;
                   if (lane) {
                     const LaneSeg& L = lane[si];
-                    double pce = L.qce + (L.pce - L.qce) * std::exp(-L.sce * ts);
-                    double pbk = L.qb + (L.pb - L.qb) * std::exp(-L.sb * ts);
-                    double a1 = pce - chunk->gk * pbk, a2 = chunk->gk * pbk - L.ref;
+                    double a1, a2;
+                    lane_far_terms(*tc_lane_store, *chunk, L, ts, a1, a2);
                     bool share = chunk->merge == 2 || (chunk->merge == 1 && (a1 < 0.0) != (a2 < 0.0));
                     f1 = chunk->c * (a1 + a2);
                     f1a = chunk->c * (share ? std::abs(a1 + a2) : std::abs(a1) + std::abs(a2));
@@ -2177,6 +2178,8 @@ void two_collision_group_sums(int64_t n_cand, const double* y, const double* E2,
     *n_eval = evals;
 }
 
+thread_local const LaneStore* tc_lane_store = nullptr;
+
 LaneStore& lane_store(int slot)
 {
   static LaneStore st[2];
@@ -2189,6 +2192,7 @@ void lane_group_sums(int64_t n_cand, const double* y, const double* E2,
   Position lo, Position hi, double* num, double* den)
 {
   const LaneStore& st = lane_store(slot);
+  tc_lane_store = &st;
   KernelScratch tr;
   XsProbe probe;
   vector<PathSeg> path;

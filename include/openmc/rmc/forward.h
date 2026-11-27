@@ -187,6 +187,11 @@ void band_sweep(const FrozenField& field, int slot, int64_t n_rays, double dead,
   double active, uint64_t seed, vector<double>& Phi, vector<int>& offset, int n_sample = 0,
   int tags = 3);
 vector<double>& band_external_source();
+//! Hybrid near sweep in continuous energy: the depth-d control is swept with
+//! the CE total cross section and CE source at the lane energy (the band
+//! sweep then only serves the T1/T2 bookkeeping), instead of the band sweep
+//! plus its tangent-linear CE correction (needs hyb_t1)
+bool& hyb_ce_mode();
 
 //! RESOLVE lane sweep (see forward.cpp): as band_sweep with the external
 //! source, for a library whose lanes are the eigenvectors of a common

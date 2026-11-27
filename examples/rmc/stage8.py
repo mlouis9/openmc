@@ -654,6 +654,7 @@ class Stage8Backend(driver.OpenMCBackend):
         if self.exact2 is not None and getattr(self, 'lr', None) is not None and self.lr.chunk_len > 0:
             # this generation's lane groups become the next flight's records
             self._lane_groups_prev = self.lr.lane_groups
+            self._lane_union_prev = getattr(self, '_lane_union_next', None)
         self._bank_tally = aux['region_nu_fission'] if self.nu else aux['region_fission']
         self._bank_tally_all = dict(coll=np.asarray(aux['region_nu_fission'], float))
         if 'region_nf_ev' in aux:
@@ -681,7 +682,8 @@ class Stage8Backend(driver.OpenMCBackend):
         previous generation's lanes are in lane store slot 1), with image
         labels."""
         rmc = self.rmc
-        G = getattr(self, '_lane_groups_prev', None)
+        union = int(getattr(self, 'lane_union', 0) or 0)
+        G = getattr(self, '_lane_union_prev' if union else '_lane_groups_prev', None)
         info = dict()
         par = aux['parent']
         d_max, E_min = self.x2_d_max, 1e-5
@@ -702,9 +704,32 @@ class Stage8Backend(driver.OpenMCBackend):
         yl = bank['r'][par[cand]] + aux['path'][cand][:, None] * bank['u'][par[cand]]
         num, den = rmc.lane_sums(arr['r'][cand], arr['E'][cand], arr['u'][cand], bank['ln'][par[cand]],
                                  aux['nuclide'][cand], regc, coff, cmem, 1, d_max, E_min, y_image=yl)
+        P = getattr(self, '_x2prev_used', None) if union else None
+        if P is not None and 'offset' in P:
+            # union groups: the previous bank's flights in the same group are
+            # records of these candidates too (two-collision kernel)
+            s2 = P['offset'][g + 1] - P['offset'][g]
+            coff2 = np.r_[0, np.cumsum(s2)].astype(np.int64)
+            if coff2[-1] > 0:
+                cmem2 = np.concatenate([P['members'][P['offset'][x]:P['offset'][x + 1]] for x in g]).astype(np.int64)
+                rmc.two_collision_set_labels(yl)
+                n2, d2 = rmc.two_collision_sums_g(arr['r'][cand], arr['E'][cand], arr['u'][cand],
+                                                  bank['ln'][par[cand]], aux['nuclide'][cand], regc, coff2,
+                                                  cmem2, P['rec'], self.x2_s_max, d_max, E_min)
+                rmc.two_collision_set_labels(None)
+                info.update(union_bank_den=float(d2.sum()), union_lane_den=float(den.sum()),
+                            union_bank_pairs=int(coff2[-1]))
+                num = num + n2
+                den = den + d2
         ok = den > 0
         w = arr['w'].copy()
         w[cand[ok]] = np.abs(w[cand[ok]]) * num[ok] / den[ok]
+        if True:
+            # in-situ gate: the net change of the candidates' signed weight
+            dE = np.floor(np.log10(np.maximum(arr['E'][cand], 1e-6))).astype(int) + 6
+            info['u_diff'] = float((w[cand] - arr['w'][cand]).sum())
+            info['u_diff_E'] = np.bincount(np.clip(dE, 0, 14), weights=w[cand] - arr['w'][cand],
+                                           minlength=15).tolist()
         info.update(reweighted=int(ok.sum()), missed=int((~ok).sum()),
                     W_cand_after=float(np.abs(w[cand]).sum()), time=time.perf_counter() - t0)
         self.info['lane'] = info
@@ -793,6 +818,8 @@ class Stage8Backend(driver.OpenMCBackend):
         el = (aux['mt'] == 2) & (aux['E_in'] > E_min) & (arr['tag'] == 0)
         info = dict(children=int(len(arr['w'])), W_children=float(np.abs(arr['w']).sum()))
         prev = self._x2prev
+        self._x2prev_used = prev
+        union = int(getattr(self, 'lane_union', 0) or 0)
         w = arr['w'].copy()
         xel = bank['xel'] if 'xel' in bank else np.zeros(len(bank['w']), np.int8)
         xg = bank['xg'] if 'xg' in bank else np.full(len(bank['w']), -1)
@@ -834,7 +861,8 @@ class Stage8Backend(driver.OpenMCBackend):
             coff = np.r_[0, np.cumsum(sizes)].astype(np.int64)
             cmem = np.concatenate([prev['members'][prev['offset'][x]:prev['offset'][x + 1]] for x in q])
             regc = rmc.field_locate(arr['r'][cand])
-            if getattr(self, 'x2_label', False):
+            yl = None
+            if getattr(self, 'x2_label', False) or union:
                 # each candidate carries the image of its own second flight
                 # (the parent's start plus its flight, unfolded): densities
                 # are evaluated jointly in (state, image), one image per pair
@@ -853,8 +881,28 @@ class Stage8Backend(driver.OpenMCBackend):
                                                 xn[par[cand]], aux['nuclide'][cand], regc, coff, cmem,
                                                 prev['rec'], s_max, d_max, E_min)
             rmc.two_collision_set_labels(None)
+            U = getattr(self, '_lane_union_prev', None) if union else None
+            if U is not None:
+                # union groups: the lane chunks of the same group are records of
+                # these candidates too (lane store slot 1, the previous lanes)
+                s2 = U['offset'][q + 1] - U['offset'][q]
+                coff2 = np.r_[0, np.cumsum(s2)].astype(np.int64)
+                cmem2 = (np.concatenate([U['members'][U['offset'][x]:U['offset'][x + 1]] for x in q])
+                         if coff2[-1] > 0 else np.zeros(0, np.int64)).astype(np.int64)
+                n2, d2 = rmc.lane_sums(arr['r'][cand], arr['E'][cand], arr['u'][cand], xn[par[cand]],
+                                       aux['nuclide'][cand], regc, coff2, cmem2, 1, d_max, E_min, y_image=yl)
+                info.update(union_lane_den=float(d2.sum()), union_bank_den=float(den.sum()),
+                            union_lane_pairs=int(coff2[-1]))
+                num = num + n2
+                den = den + d2
             ok = den > 0
             w[cand[ok]] = np.abs(w[cand[ok]]) * num[ok] / den[ok]
+            if True:
+                # in-situ gate: the net change of the candidates' signed weight
+                dE = np.floor(np.log10(np.maximum(arr['E'][cand], 1e-6))).astype(int) + 6
+                info['u_diff'] = float((w[cand] - arr['w'][cand]).sum())
+                info['u_diff_E'] = np.bincount(np.clip(dE, 0, 14), weights=w[cand] - arr['w'][cand],
+                                               minlength=15).tolist()
             info.update(reweighted=int(ok.sum()), missed=int((~ok).sum()))
             if getattr(self, 'fd', None) is not None:
                 info['grp_stats'] = self.fd.groups(prev, q, arr['w'][cand], w[cand], arr['r'][cand],
@@ -905,12 +953,37 @@ class Stage8Backend(driver.OpenMCBackend):
         gid[order] = np.arange(n) // G
         n_g = (n + G - 1) // G
         off = np.minimum(np.arange(n_g + 1) * G, n).astype(np.int64)
+        LG = getattr(getattr(self, 'lr', None), 'lane_groups', None) if union else None
+        self._lane_union_next = None
+        if LG is not None and 'E' in LG:
+            # union groups of this bank's flights and this generation's lane
+            # chunks (both are the line records of the next flight's
+            # candidates), by energy key and FSR
+            nc = len(LG['E'])
+            ek_c = np.floor(np.log10(np.maximum(LG['E'], 1e-6)) * getattr(self, 'x2_per_decade', 2))
+            kE = np.r_[ekey, ek_c]
+            kR = np.r_[reg, np.maximum(LG['region'], 0)]
+            o = np.lexsort((rng.random(n + nc), kR, kE))
+            ug = np.empty(n + nc, dtype=np.int64)
+            ug[o] = np.arange(n + nc) // union
+            n_g = int(ug.max()) + 1
+            mb = o[o < n]
+            mc = o[o >= n] - n
+            off = np.searchsorted(ug[mb], np.arange(n_g + 1)).astype(np.int64)
+            offc = np.searchsorted(ug[mc + n], np.arange(n_g + 1)).astype(np.int64)
+            order = mb
+            gid = ug[:n]
+            self._lane_union_next = dict(gid=ug[n:], offset=offc, members=mc.astype(np.int64))
+            info['union_groups'] = n_g
+            info['union_bank_share'] = float(n / (n + nc))
         # sign structure of the groups: a group whose records all have one
         # sign removes no absolute weight in expectation (the mixture
         # reweighting preserves E sum |w| there), so its candidates can be
         # skipped exactly (the decision uses the records only)
         ws = bank['w'][order]
-        gpos = np.maximum.reduceat(ws, off[:-1]) > 0
+        if self._lane_union_next is not None:
+            ws = np.r_[ws, 0.0]
+        gpos = np.maximum.reduceat(ws, np.minimum(off[:-1], len(ws) - 1)) > 0
         gneg = np.minimum.reduceat(ws, off[:-1]) < 0
         same = ~(gpos & gneg)
         aw_g = np.add.reduceat(np.abs(ws), off[:-1])
@@ -1371,6 +1444,9 @@ def main():
     ap.add_argument('--resolve-control', type=int, default=0, metavar='RAYS',
                     help='with --resolve-field: the rays\' control is the RESOLVE lane flux of the loaded '
                          'field (a lane sweep of RAYS rays), decoded onto the bands, fixed for the run')
+    ap.add_argument('--fixed-control', default=None,
+                    help='a fixed control for the rays (.npy, region-integrated band fluxes per unit '
+                         'amplitude [R, lanes], e.g. resolve_cc.py control.npy)')
     ap.add_argument('--bank-path-tally', type=float, nargs=2, default=None, metavar=('RR_TAU', 'RR_P'),
                     help='also tally the flights\' regional nu-fission by track length and by expected '
                          'value along each straight path (roulette every RR_TAU optical depths, survival RR_P)')
@@ -1392,6 +1468,17 @@ def main():
                     help='hybrid near part by incident-first sampling: N states, M rotations about Omega\'')
     ap.add_argument('--hybrid-t34', type=float, default=0.0,
                     help='absorb tag-s T3 + T4 into the hybrid add-back states (proposal share of |T3 + T4|)')
+    ap.add_argument('--qoi-lifts', default=None,
+                    help='with --ray-qoi: a second lift set for the pin tally decomposition L + D (any '
+                         'fixed lifts are exact), reported as L2_gen, D2_gen')
+    ap.add_argument('--lane-union', type=int, default=0,
+                    help='union groups of this size over the bank flights and the lane chunks '
+                         '(both kernels evaluated for every candidate of a group); 0 off')
+    ap.add_argument('--lane-ekey', type=float, default=10.0,
+                    help='lane chunk groups: energy keys per decade')
+    ap.add_argument('--hybrid-ce', action='store_true',
+                    help='hybrid near sweep in continuous energy (exact CE propagation of the '
+                         'depth-D control, needs T1=1)')
     ap.add_argument('--hybrid-reflect', action='store_true',
                     help='with --hybrid-inc: also the reflected incident direction at its image energy')
     ap.add_argument('--site-alloc', type=float, default=0.0,
@@ -1639,6 +1726,7 @@ def main():
                 backend.x2_s_max, backend.x2_d_max, backend.x2_group = args.x2[0], args.x2[1], int(args.x2[2])
                 backend.x2_per_decade = args.x2_per_decade
                 backend.x2_label, backend.x2_order = args.x2_label, args.x2_order
+                backend.lane_union = args.lane_union
         if band is not None:
             if args.net_every != 1 and not VARIANTS[args.variant].get('bracket_particles'):
                 raise ValueError('the band variant adds its bracket at every netting')
@@ -1673,12 +1761,14 @@ def main():
                                  skip=(tuple(args.hybrid_skip) if args.hybrid_skip else None),
                                  lifted=args.lifted_proposal, mu_is=args.mu_is,
                                  **({'t34': args.hybrid_t34} if args.hybrid_t34 > 0 else {}),
+                                 ce=args.hybrid_ce,
                                  **({'inc': dict(N=int(args.hybrid_inc[0]), M=int(args.hybrid_inc[1]),
                                                  reflect=args.hybrid_reflect, alpha=0.1)}
                                     if args.hybrid_inc else {}))
                             if args.hybrid else None),
                     lane_boost=(tuple(args.lane_boost) if args.lane_boost else None))
                 backend.lr_running_constants = args.lr_running_constants
+                backend.lr.lane_ekey = args.lane_ekey
                 backend.lr.pair = args.lr_pair
                 if args.mg_split:
                     # per-material band split of the MG control from band sweeps
@@ -1707,6 +1797,8 @@ def main():
                 if args.bank_path_tally:
                     rmc.set_flight_path_tally(True, *args.bank_path_tally)
                 backend.bank_tally_kind = args.bank_tally
+                if args.fixed_control:
+                    backend.lr.fixed_control = np.load(args.fixed_control)
                 if args.resolve_field and args.resolve_control > 0:
                     import pickle
                     import resolve_lo as rlo
@@ -1839,7 +1931,7 @@ def main():
                 with h5py.File(files['field']) as f_:
                     backend.k_mg_field = float(f_.attrs['k_mg'])
                 backend.ray_qoi = bctl.RayQoi(rmc, backend.lr, args.mg_lifts, args.balance_reset,
-                                              fuel_regions(files)[0])
+                                              fuel_regions(files)[0], alt_lifts=args.qoi_lifts)
             if args.qoi_active and args.tally_points > 0:
                 import balance_ctl as bctl
                 backend.qoi = bctl.QoiAccumulator(args.balance_reset, fuel_regions(files)[0])

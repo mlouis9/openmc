@@ -273,24 +273,34 @@ class RayQoi:
     (lane records of the MG rays, scaled by the MG stride). B the bank's
     collision estimate of nu-fission."""
 
-    def __init__(self, rmc, lr, lifts, reset_gen, regions):
-        import h5py
+    def __init__(self, rmc, lr, lifts, reset_gen, regions, alt_lifts=None):
         self.lr, self.reset, self.regions = lr, reset_gen, np.asarray(regions)
         self.gen = -1
+        self.fine, self.hphi, self.rows, self.sig = self._tables(rmc, lr, lifts)
+        # a second lift set for the same decomposition: any fixed h makes
+        # L + D exact (L and D use the same h), so the field's lifts can be
+        # replaced by better-fitting ones for the tally alone
+        self.alt = self._tables(rmc, lr, alt_lifts) if alt_lifts else None
+        self.D2 = []
+        self.k_mg = None
+        self.a, self.D, self.B, self.f = [], [], [], []
+
+    @staticmethod
+    def _tables(rmc, lr, lifts):
+        import h5py
         edges = np.array(rmc.field_groups())
         with h5py.File(lifts) as lf:
-            self.fine = lf['fine_edges'][()]
-            self.hphi = lf['h_phi'][()].reshape(-1, self.fine.size - 1)
+            fine = lf['fine_edges'][()]
+            hphi = lf['h_phi'][()].reshape(-1, fine.size - 1)
             if 'region_rows' in lf:
-                self.rows = lf['region_rows'][()]
+                rows = lf['region_rows'][()]
             else:
                 mids = lf['material_ids'][()]
                 id2row = {int(m): j for j, m in enumerate(mids)}
-                self.rows = np.array([id2row.get(int(lr.ctx['mats'].get(int(mi), -1)), 0) if mi >= 0 else 0
-                                      for mi in lr.region_mat])
+                rows = np.array([id2row.get(int(lr.ctx['mats'].get(int(mi), -1)), 0) if mi >= 0 else 0
+                                 for mi in lr.region_mat])
         R, G = len(lr.V), edges.size - 1
-        self.sig = np.zeros((R, G))
-        fine = self.fine
+        sig = np.zeros((R, G))
         for mi, mid in lr.ctx['mats'].items():
             regs = np.flatnonzero(lr.region_mat == mi)
             if regs.size == 0:
@@ -305,9 +315,8 @@ class RayQoi:
                 jb = np.clip(np.searchsorted(fine, 0.5 * (pts[:-1] + pts[1:]), side='right') - 1, 0, fine.size - 2)
                 seg = 0.5 * (nf[:-1] + nf[1:]) * np.diff(pts)
                 for r in regs:
-                    self.sig[r, g] = float(np.sum(seg * self.hphi[self.rows[r], jb]))
-        self.k_mg = None
-        self.a, self.D, self.B, self.f = [], [], [], []
+                    sig[r, g] = float(np.sum(seg * hphi[rows[r], jb]))
+        return fine, hphi, rows, sig
 
     def step(self, a, f, B, k_mg, k_n, stride):
         """After a generation: the rays' difference term from its lane records."""
@@ -315,18 +324,24 @@ class RayQoi:
         lr = self.lr
         tl = lr._last_tallies
         R = len(lr.V)
-        D = np.zeros(R)
-        if tl is not None and len(tl.get('E', [])):
-            ok = np.isfinite(tl['m0']) & np.isfinite(tl['m1'])
-            reg = tl['region'][ok]
-            jf = np.clip(np.searchsorted(self.fine, tl['E'][ok], side='right') - 1, 0, self.fine.size - 2)
-            h = self.hphi[self.rows[reg], jf]
-            d = tl['fce'][ok] - tl['ck'][ok] * tl['pf'][ok] * h * (a[0] * tl['m0'][ok] + a[1] * tl['m1'][ok])
-            # fce carries nuSigma_f k_n / k_mg: back to nuSigma_f
-            D = np.bincount(reg, weights=d, minlength=R) * stride * k_mg / k_n
+        def diff(fine, hphi, rows):
+            D = np.zeros(R)
+            if tl is not None and len(tl.get('E', [])):
+                ok = np.isfinite(tl['m0']) & np.isfinite(tl['m1'])
+                reg = tl['region'][ok]
+                jf = np.clip(np.searchsorted(fine, tl['E'][ok], side='right') - 1, 0, fine.size - 2)
+                h = hphi[rows[reg], jf]
+                d = tl['fce'][ok] - tl['ck'][ok] * tl['pf'][ok] * h * (a[0] * tl['m0'][ok] + a[1] * tl['m1'][ok])
+                # fce carries nuSigma_f k_n / k_mg: back to nuSigma_f
+                D = np.bincount(reg, weights=d, minlength=R) * stride * k_mg / k_n
+            return D
+        D = diff(self.fine, self.hphi, self.rows)
+        D2 = diff(*self.alt[:3]) if self.alt is not None else None
         if self.gen > self.reset:
             self.a.append(np.asarray(a, float))
             self.D.append(D[self.regions])
+            if D2 is not None:
+                self.D2.append(D2[self.regions])
             self.B.append(np.asarray(B, float)[self.regions])
             self.f.append(float(f))
             ex = getattr(self, 'extra', None)
@@ -336,9 +351,9 @@ class RayQoi:
                 for key, v in ex.items():
                     self.Bx.setdefault(key, []).append(np.asarray(v, float)[self.regions])
 
-    def low(self, a):
+    def low(self, a, sig=None):
         Phi = self.lr.mg_flux()          # [2, R, G] region-integrated, unit amplitude
-        L = (self.sig * (a[0] * Phi[0] + a[1] * Phi[1])).sum(1)
+        L = ((self.sig if sig is None else sig) * (a[0] * Phi[0] + a[1] * Phi[1])).sum(1)
         return L[self.regions]
 
     def summary(self):
@@ -363,4 +378,7 @@ class RayQoi:
                     diff_share=float((Dn.sum(0) / (Ln + Dn + Bn).sum(0)).mean()), n_active=len(F),
                     B_gen=(Bn / F[:, None]).tolist(), D_gen=(Dn / F[:, None]).tolist(),
                     L_gen=(Ln / F[:, None]).tolist(), F_gen=F.tolist(),
-                    Bx_gen={key: (np.array(v) / F[:, None]).tolist() for key, v in getattr(self, 'Bx', {}).items()})
+                    Bx_gen={key: (np.array(v) / F[:, None]).tolist() for key, v in getattr(self, 'Bx', {}).items()},
+                    **(dict(D2_gen=(np.array(self.D2) / F[:, None]).tolist(),
+                            L2_gen=(np.array([self.low(a_, self.alt[3]) for a_ in A]) / F[:, None]).tolist())
+                       if self.D2 else {}))
