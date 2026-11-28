@@ -438,6 +438,12 @@ bool& hyb_ce_mode()
   return v;
 }
 
+bool& hyb_all_images()
+{
+  static bool v = false;
+  return v;
+}
+
 namespace {
 int resolve_slot = 0;
 }
@@ -4001,13 +4007,21 @@ void backward_residual_s(const FrozenField& field, const BackResOptions& o, int6
       int ip = pick(&s, ktot);
       if (ip < 0)
         continue;
-      const double E = imgs[ip].E;
-      int g, fi, kb, lane;
-      double gk;
-      if (!lane_of(E, g, fi, kb, gk, lane))
-        continue;
       if (o.hyb_d > 0.0) {
-        if (mx == o.hyb_skip_m && E >= o.hyb_skip_lo && E < o.hyb_skip_hi)
+        // the geometry of the backward line is traced once per direction;
+        // with hyb_all_images every elastic image of the material at x is
+        // swept along it with its own energy and kernel weight, which
+        // replaces the kernel-proportional label by its conditional mean
+        const bool all_img = hyb_all_images();
+        bool any = false;
+        for (size_t ii = 0; ii < imgs.size() && !any; ++ii) {
+          if (!all_img && static_cast<int>(ii) != ip)
+            continue;
+          const double Ei = imgs[ii].E;
+          if (!(mx == o.hyb_skip_m && Ei >= o.hyb_skip_lo && Ei < o.hyb_skip_hi))
+            any = true;
+        }
+        if (!any)
           continue;   // no hybrid control at these sites: nothing to add back
         // segments of the backward line to depth hyb_d, then the band lane
         // and its tangent-linear CE correction swept toward x from the flat
@@ -4042,63 +4056,80 @@ void backward_residual_s(const FrozenField& field, const BackResOptions& o, int6
         }
         if (hseg.empty())
           continue;
-        const HSeg& hf = hseg.back();
-        double ph = (hf.m != MATERIAL_VOID && hf.r >= 0 && o.phi_cv)
-                      ? o.phi_cv[static_cast<size_t>(hf.r) * NL + lane] / (4.0 * PI) : 0.0;
-        double dph = 0.0, pcx = -1e300;
-        // per-direction caches (the energy is fixed along the line): CE
-        // totals by cell instance, CE emission by region; band emission by
-        // (region, lane) for the whole call
-        ++dir_stamp;
-        st_cache.clear();
-        for (size_t k = hseg.size(); k-- > 0;) {
-          const HSeg& hq = hseg[k];
-          if (!(hq.l > 0.0) || hq.m == MATERIAL_VOID || hq.r < 0)
+        for (size_t ii = 0; ii < imgs.size(); ++ii) {
+          if (!all_img && static_cast<int>(ii) != ip)
             continue;
-          double sb2 = 0.0;
-          if (const ResolveBlock* b = lib.get(hq.m, g))
-            sb2 = b->D[kb];
-          const size_t qi = static_cast<size_t>(hq.r) * NL + lane;
-          double qb2 = qb_flat[qi];
-          if (!(qb2 >= 0.0)) {
-            qb2 = 0.0;
-            if (const ResolveBlock* b = lib.get(field.region_material(hq.r), g)) {
-              for (int y = 0; y < 2; ++y) {
-                auto it = lib.source.find(ResolveLibrary::source_key(hq.r, y, g));
-                if (it == lib.source.end())
-                  continue;
-                double amp = y == 0 ? o.a_s : o.a_f;
-                qb2 += amp * field.emission(hq.r, static_cast<Tag>(y), g) *
-                       std::max(0.0, it->second[kb] * std::sqrt(b->band_mass[kb])) / (4.0 * PI);
+          const double E = imgs[ii].E;
+          const double wk = all_img ? imgs[ii].kap : ktot;
+          if (mx == o.hyb_skip_m && E >= o.hyb_skip_lo && E < o.hyb_skip_hi)
+            continue;
+          int g, fi, kb, lane;
+          double gk;
+          if (!lane_of(E, g, fi, kb, gk, lane))
+            continue;
+          const HSeg& hf = hseg.back();
+          double ph = (hf.m != MATERIAL_VOID && hf.r >= 0 && o.phi_cv)
+                        ? o.phi_cv[static_cast<size_t>(hf.r) * NL + lane] / (4.0 * PI) : 0.0;
+          double dph = 0.0, pcx = -1e300;
+          // per-direction caches (the energy is fixed along the line): CE
+          // totals by cell instance, CE emission by region; band emission by
+          // (region, lane) for the whole call
+          ++dir_stamp;
+          st_cache.clear();
+          for (size_t k = hseg.size(); k-- > 0;) {
+            const HSeg& hq = hseg[k];
+            if (!(hq.l > 0.0) || hq.m == MATERIAL_VOID || hq.r < 0)
+              continue;
+            double sb2 = 0.0;
+            if (const ResolveBlock* b = lib.get(hq.m, g))
+              sb2 = b->D[kb];
+            const size_t qi = static_cast<size_t>(hq.r) * NL + lane;
+            double qb2 = qb_flat[qi];
+            if (!(qb2 >= 0.0)) {
+              qb2 = 0.0;
+              if (const ResolveBlock* b = lib.get(field.region_material(hq.r), g)) {
+                for (int y = 0; y < 2; ++y) {
+                  auto it = lib.source.find(ResolveLibrary::source_key(hq.r, y, g));
+                  if (it == lib.source.end())
+                    continue;
+                  double amp = y == 0 ? o.a_s : o.a_f;
+                  qb2 += amp * field.emission(hq.r, static_cast<Tag>(y), g) *
+                         std::max(0.0, it->second[kb] * std::sqrt(b->band_mass[kb])) / (4.0 * PI);
+                }
               }
+              qb_flat[qi] = qb2;
             }
-            qb_flat[qi] = qb2;
-          }
-          if (o.hyb_t1) {
-            double cst = -1.0;
-            for (const auto& c : st_cache)
-              if (c.m == hq.m && c.sqk == hq.sqk && c.dm == hq.dm) {
-                cst = c.st;
-                break;
+            if (o.hyb_t1) {
+              double cst = -1.0;
+              for (const auto& c : st_cache)
+                if (c.m == hq.m && c.sqk == hq.sqk && c.dm == hq.dm) {
+                  cst = c.st;
+                  break;
+                }
+              if (cst < 0.0) {
+                cst = probe.total(hq.m, E, hq.sqk, hq.dm);
+                st_cache.push_back({hq.m, hq.sqk, hq.dm, cst});
               }
-            if (cst < 0.0) {
-              cst = probe.total(hq.m, E, hq.sqk, hq.dm);
-              st_cache.push_back({hq.m, hq.sqk, hq.dm, cst});
+              if (qce_stamp[hq.r] != dir_stamp) {
+                qce_stamp[hq.r] = dir_stamp;
+                qce_dir[hq.r] = o.a_s * field.evaluate_bins(hq.r, Tag::s, g, fi) +
+                                o.a_f * field.evaluate_bins(hq.r, Tag::f, g, fi);
+              }
+              { if (hyb_ce_mode()) { if (pcx < -1e299) pcx = gk * ph; pcx = cst > 0.0 ? (qce_dir[hq.r]) / cst + (pcx - (qce_dir[hq.r]) / cst) * std::exp(-cst * hq.l) : pcx + (qce_dir[hq.r]) * hq.l; } else dph = hyb_lin(sb2, gk * qb2, gk * ph, hq.l, cst - sb2, qce_dir[hq.r] - gk * qb2, dph); }
             }
-            if (qce_stamp[hq.r] != dir_stamp) {
-              qce_stamp[hq.r] = dir_stamp;
-              qce_dir[hq.r] = o.a_s * field.evaluate_bins(hq.r, Tag::s, g, fi) +
-                              o.a_f * field.evaluate_bins(hq.r, Tag::f, g, fi);
-            }
-            { if (hyb_ce_mode()) { if (pcx < -1e299) pcx = gk * ph; pcx = cst > 0.0 ? (qce_dir[hq.r]) / cst + (pcx - (qce_dir[hq.r]) / cst) * std::exp(-cst * hq.l) : pcx + (qce_dir[hq.r]) * hq.l; } else dph = hyb_lin(sb2, gk * qb2, gk * ph, hq.l, cst - sb2, qce_dir[hq.r] - gk * qb2, dph); }
+            ph = sb2 > 0.0 ? qb2 / sb2 + (ph - qb2 / sb2) * std::exp(-sb2 * hq.l) : ph + qb2 * hq.l;
           }
-          ph = sb2 > 0.0 ? qb2 / sb2 + (ph - qb2 / sb2) * std::exp(-sb2 * hq.l) : ph + qb2 * hq.l;
+          if (hyb_ce_mode()) dph = (pcx > -1e299 ? pcx : gk * ph) - gk * ph;
+          const double ref = o.phi_cv ? gk * o.phi_cv[static_cast<size_t>(r0) * NL + lane] / (4.0 * PI) : 0.0;
+          sampled += wk * (gk * ph + (o.hyb_t1 ? dph : 0.0) - ref) * dw / o.M;
         }
-        if (hyb_ce_mode()) dph = (pcx > -1e299 ? pcx : gk * ph) - gk * ph;
-        const double ref = o.phi_cv ? gk * o.phi_cv[static_cast<size_t>(r0) * NL + lane] / (4.0 * PI) : 0.0;
-        sampled += ktot * (gk * ph + (o.hyb_t1 ? dph : 0.0) - ref) * dw / o.M;
         continue;
       }
+      const double E = imgs[ip].E;
+      int g, fi, kb, lane;
+      double gk;
+      if (!lane_of(E, g, fi, kb, gk, lane))
+        continue;
       if (mx == o.hyb_skip_m && E >= o.hyb_skip_lo && E < o.hyb_skip_hi)
         continue;   // carve-out: the forward rays emit CE - control for these
       double Tce = 1.0, wrr = 1.0, tau_b = 0.0, next_cp = o.rr_tau, pce = 0.0;

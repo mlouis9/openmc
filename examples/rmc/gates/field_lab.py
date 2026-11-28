@@ -116,6 +116,14 @@ def main():
     ap.add_argument('--hy-shape', action='store_true')
     ap.add_argument('--hy-t34', type=float, default=0.0)
     ap.add_argument('--hy-ce', action='store_true')
+    ap.add_argument('--hy-allimg', action='store_true')
+    ap.add_argument('--hy-mu-is', type=int, default=0)
+    ap.add_argument('--hy-shadow', nargs=2, default=None, metavar=('BETA', 'NPZ'))
+    ap.add_argument('--hy-skip', type=float, nargs=3, default=None, metavar=('MAT', 'ELO', 'EHI'))
+    ap.add_argument('--bq-nz', type=int, default=0)
+    ap.add_argument('--bq-Ms', type=int, nargs='+', default=[1, 2, 4, 8, 16, 32, 64, 128])
+    ap.add_argument('--bq-depths', type=float, nargs='+', default=[1, 2, 4, 8, 16, 32])
+    ap.add_argument('--bq-only', action='store_true')
     ap.add_argument('--site-alloc', type=float, default=0.0)
     ap.add_argument('--site-nmax', type=int, default=16)
     ap.add_argument('--not1', action='store_true')
@@ -165,6 +173,14 @@ def main():
                     hy['lifted'] = args.hy_lifted
                 if args.hy_shape:
                     hy['shape'] = True
+                if args.hy_allimg:
+                    hy['allimg'] = True
+                if args.hy_skip is not None:
+                    hy['skip'] = (int(args.hy_skip[0]), args.hy_skip[1], args.hy_skip[2])
+                if args.hy_shadow is not None:
+                    hy['shadow'] = (float(args.hy_shadow[0]), args.hy_shadow[1])
+                if args.hy_mu_is > 0:
+                    hy['mu_is'] = args.hy_mu_is
                 if args.hy_ce:
                     hy['ce'] = True
                     hy['t1'] = True
@@ -226,6 +242,27 @@ def main():
                     extra['control_vs_mg_L1'] = float(np.abs(ctl - mgc).sum() / np.abs(mgc).sum())
             if kind == 'fixed':
                 lr.fixed_control = np.load(args.fixed_control)
+            if args.bq_nz > 0:
+                # common-outgoing-state quadrature of the elastic T1, T2 with this
+                # config's control: weight against the number M of incident
+                # directions combined at a state (M = 1 is the forward ray)
+                phi_cv = lr.phi_bar() / lr.V[:, None]
+                outs = []
+                t0 = time.time()
+                for bi in range(4):
+                    outs.append(rmc.backward_quadrature_diag(args.bq_nz // 4, args.bq_Ms, args.bq_depths, phi_cv,
+                                                             lr.e_edges, lr.e_cdf, a=(1.0, 1.0), seed=700 + bi))
+                    print('  bq', c, bi, 'T1', np.round(outs[-1]['T1'], 3), 'T2', np.round(outs[-1]['T2'], 3), flush=True)
+                bq = dict(M=list(map(int, args.bq_Ms)), depths=list(args.bq_depths), t=time.time() - t0)
+                for key in ('T1', 'T2', 'T12', 'T12_net', 'rem', 'add'):
+                    A_ = np.array([o[key] for o in outs])
+                    bq[key] = A_.mean(0).tolist()
+                    bq[key + '_se'] = (A_.std(0, ddof=1) / 2.0).tolist()
+                extra['bq'] = bq
+                if args.bq_only:
+                    res['configs'][c] = dict(extra=extra)
+                    open(args.out, 'w').write(json.dumps(res, indent=1, default=float))
+                    continue
             W, comp, w2, T, NB = [], [], [], [], []
             w2o, Wo, No = {}, {}, {}
             w2me = np.zeros((3, 7, 7))   # org(1 ray, 5 near part, other) x material(+void) x energy decade bins
@@ -264,22 +301,25 @@ def main():
                 NB.append(np.bincount(key, weights=p['w'][ok], minlength=len(lr.V) * (ebins.size - 1)))
                 if 'inc' in lr.info:
                     print('   inc', json.dumps(lr.info['inc']), 'hyb W %.4f ess %.3f' % (lr.info['s_hyb_abs'], lr.info['s_hyb_ess']), flush=True)
-                print(c, rep, 'W_s %.3f  T1 %.3f T2 %.3f T3 %.3f T4 %.3f add %.3f  t %.1f' %
-                      ((W[-1],) + tuple(comp[-1]) + (T[-1],)), flush=True)
+                print(c, rep, 'W_s %.3f  T1 %.3f T2 %.3f T3 %.3f T4 %.3f add %.3f  t %.1f  pre_t34 %.3f' %
+                      ((W[-1],) + tuple(comp[-1]) + (T[-1], lr.info.get('s_hyb_abs_pre_t34', float('nan')))), flush=True)
             NB = np.array(NB)
             np.savez(args.out.replace('.json', f'_{c}_NB.npz'), NB=NB)
             # binned L1 of the mean, at subsets of n generations, extrapolated in 1/sqrt(n)
             rng = np.random.default_rng(3)
             ns, l1 = [], []
-            for n in (args.R // 4, args.R // 2, args.R):
+            for n in sorted(set(max(1, k) for k in (args.R // 4, args.R // 2, args.R))):
                 v = []
                 for _ in range(8 if n < args.R else 1):
                     idx = rng.choice(args.R, n, replace=False)
                     v.append(np.abs(NB[idx].mean(0)).sum())
                 ns.append(n)
                 l1.append(float(np.mean(v)))
-            A = np.c_[np.ones(3), 1.0 / np.sqrt(ns)]
-            coef = np.linalg.lstsq(A, np.array(l1), rcond=None)[0]
+            if len(ns) >= 2:
+                A = np.c_[np.ones(len(ns)), 1.0 / np.sqrt(ns)]
+                coef = np.linalg.lstsq(A, np.array(l1), rcond=None)[0]
+            else:
+                coef = [float('nan')]
             comp = np.array(comp)
             res['configs'][c] = dict(
                 W_s=float(np.mean(W)), W_sd=float(np.std(W)), w2_s=float(np.mean(w2)),

@@ -192,6 +192,8 @@ vector<double>& band_external_source();
 //! sweep then only serves the T1/T2 bookkeeping), instead of the band sweep
 //! plus its tangent-linear CE correction (needs hyb_t1)
 bool& hyb_ce_mode();
+//! Add-back sums every elastic image of the material at x (else one label)
+bool& hyb_all_images();
 
 //! RESOLVE lane sweep (see forward.cpp): as band_sweep with the external
 //! source, for a library whose lanes are the eigenvectors of a common

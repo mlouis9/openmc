@@ -1142,6 +1142,14 @@ def set_hybrid_ce(on):
     _dll.openmc_rmc_set_hybrid_ce(c_int(int(bool(on))))
 
 
+def set_hybrid_all_images(on):
+    """Hybrid add-back sums, per backward direction, the swept control of
+    every elastic image of the material at the state (kernel-weighted), in
+    place of one kernel-proportional image label (the conditional mean of
+    the one-label estimator, so unbiased for the same integral)."""
+    _dll.openmc_rmc_set_hybrid_all_images(c_int(int(bool(on))))
+
+
 def forward_channels():
     """Channel sums of the last forward_points call, as a dict
     {(nuclide, MT, material index, outgoing group): sum of weights}. CE

@@ -224,6 +224,12 @@ extern "C" int openmc_rmc_set_hybrid_ce(int on)
   return 0;
 }
 
+extern "C" int openmc_rmc_set_hybrid_all_images(int on)
+{
+  rmc::hyb_all_images() = on != 0;
+  return 0;
+}
+
 extern "C" int openmc_rmc_band_set_source(int64_t n, const double* q)
 {
   rmc::band_external_source().assign(q, q + n);

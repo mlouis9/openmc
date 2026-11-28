@@ -1491,6 +1491,11 @@ def main():
                          '(both kernels evaluated for every candidate of a group); 0 off')
     ap.add_argument('--lane-ekey', type=float, default=10.0,
                     help='lane chunk groups: energy keys per decade')
+    ap.add_argument('--hybrid-shadow', nargs=2, default=None, metavar=('BETA', 'NPZ'),
+                    help='add-back state proposal mixed (weight BETA) with the fuel elastic resonance '
+                         'shadow V_r int S(E) dE/E of NPZ (E, S); exact')
+    ap.add_argument('--hybrid-allimg', action='store_true',
+                    help='add-back sums every elastic image per backward direction')
     ap.add_argument('--hybrid-ce', action='store_true',
                     help='hybrid near sweep in continuous energy (exact CE propagation of the '
                          'depth-D control, needs T1=1)')
@@ -1777,7 +1782,9 @@ def main():
                                  skip=(tuple(args.hybrid_skip) if args.hybrid_skip else None),
                                  lifted=args.lifted_proposal, mu_is=args.mu_is,
                                  **({'t34': args.hybrid_t34} if args.hybrid_t34 > 0 else {}),
-                                 ce=args.hybrid_ce,
+                                 ce=args.hybrid_ce, allimg=args.hybrid_allimg,
+                                 **({'shadow': (float(args.hybrid_shadow[0]), args.hybrid_shadow[1])}
+                                    if args.hybrid_shadow else {}),
                                  **({'inc': dict(N=int(args.hybrid_inc[0]), M=int(args.hybrid_inc[1]),
                                                  reflect=args.hybrid_reflect, alpha=0.1)}
                                     if args.hybrid_inc else {}))

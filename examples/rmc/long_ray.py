@@ -578,6 +578,20 @@ class LongRayResidual:
         b = base_sub[:, sb] * frac[None, :]
         return beta * self.lift_s / self.lift_s.sum() + (1 - beta) * b / b.sum()
 
+    def _shadow_prop(self, path, mat=0):
+        """Proposal over (region, sub-bin): V_r int_bin S(E) dE / E in the
+        regions of material mat, zero elsewhere, normalized."""
+        if getattr(self, '_shadow_cache', None) is None:
+            d = np.load(path)
+            E, S = d['E'], d['S']
+            u = np.log(E)
+            c = np.concatenate([[0.0], np.cumsum(0.5 * (S[1:] + S[:-1]) * np.diff(u))])
+            us = np.log(np.clip(self.sub, E[0], E[-1]))
+            mass = np.diff(np.interp(us, u, c))
+            P = np.outer((np.asarray(self.region_mat) == mat) * self.V, mass)
+            self._shadow_cache = P / P.sum()
+        return self._shadow_cache
+
     def _fine_index(self, reg, E):
         nf = len(self.lfine) - 1
         j = np.clip(np.searchsorted(self.lfine, E, side='right') - 1, 0, nf - 1)
@@ -639,6 +653,7 @@ class LongRayResidual:
         if hy is not None:
             rmc.set_hybrid(float(hy['d']), bool(hy.get('t1', False)))
             rmc.set_hybrid_ce(bool(hy.get('ce', False)))
+            rmc.set_hybrid_all_images(bool(hy.get('allimg', False)))
             rmc.set_hybrid_skip(*(hy.get('skip') or (-1, 0.0, 0.0)))
             if hy.get('table'):
                 # tabulated ordered paths (path_table.h), built once per
@@ -878,6 +893,14 @@ class LongRayResidual:
                 bt = float(hy.get('t34'))
                 Fs = (1.0 - bt) * Fs / Fs.sum() + bt * self._t34_prop
             pedges, cidx = self.sub, self._cell_index
+            if hy.get('shadow'):
+                # mixture with the elastic resonance shadow of the fuel: cell
+                # mass V_r int S(E) dE / E over the sub-bin, S the in-scatter
+                # density of a flat flux (precomputed, shadow_fuel.npz), so
+                # that outgoing states sit below the resonances where the
+                # images' kernel peaks; fixed before the draws, so exact
+                bt = float(hy['shadow'][0])
+                Fs = (1.0 - bt) * Fs / Fs.sum() + bt * self._shadow_prop(hy['shadow'][1])
             if hy.get('lifted'):
                 Fs = self._lifted_prop(Fs, float(hy.get('lifted')))
                 pedges, cidx = self.lfine, self._fine_index
@@ -887,6 +910,7 @@ class LongRayResidual:
             if hy.get('inc'):
                 rmc.set_hybrid(float(hy['d']), bool(hy.get('t1', False)))
                 rmc.set_hybrid_ce(bool(hy.get('ce', False)))
+                rmc.set_hybrid_all_images(bool(hy.get('allimg', False)))
                 rmc.path_table_set(bool(hy.get('table')))
                 try:
                     pz = self._inc_nearpart(phi, a, hy, seed + 79, rng)
@@ -908,6 +932,7 @@ class LongRayResidual:
                 dE = pz['pEhi'] - pz['pElo']
                 rmc.set_hybrid(float(hy['d']), bool(hy.get('t1', False)))
                 rmc.set_hybrid_ce(bool(hy.get('ce', False)))
+                rmc.set_hybrid_all_images(bool(hy.get('allimg', False)))
                 rmc.set_mu_is(int(hy.get('mu_is', 0) or 0))
                 rmc.path_table_set(bool(hy.get('table')))
                 try:
