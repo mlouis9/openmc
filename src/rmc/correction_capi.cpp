@@ -647,7 +647,7 @@ extern "C" int openmc_rmc_two_collision_sums_g(int64_t n_cand, const double* y,
 }
 
 extern "C" int64_t openmc_rmc_two_collision_evals() { return rmc::last_two_collision_evals; }
-namespace openmc { namespace rmc { extern int64_t tc_stats[8]; extern double tc_time[4]; extern double tc_time_b, tc_time_s; } }
+namespace openmc { namespace rmc { extern int64_t tc_stats[8]; extern double tc_time[6]; extern double tc_time_b, tc_time_s; } }
 extern "C" int openmc_rmc_two_collision_set_labels(int64_t n3, const double* y)
 {
   if (n3 <= 0)
@@ -656,13 +656,19 @@ extern "C" int openmc_rmc_two_collision_set_labels(int64_t n3, const double* y)
     openmc::rmc::tc_labels().assign(y, y + n3);
   return 0;
 }
+extern "C" void openmc_rmc_two_collision_times_n(double* out, int n, int reset)
+{
+  // n <= 6: first trace, on_path, roots, second-leg OD, lane far terms,
+  // path-table gather (s)
+  for (int i = 0; i < std::min(n, 6); ++i)
+    out[i] = openmc::rmc::tc_time[i];
+  if (reset)
+    for (int i = 0; i < 6; ++i)
+      openmc::rmc::tc_time[i] = 0.0;
+}
 extern "C" void openmc_rmc_two_collision_times(double* out, int reset)
 {
-  for (int i = 0; i < 4; ++i) {
-    out[i] = openmc::rmc::tc_time[i];
-    if (reset)
-      openmc::rmc::tc_time[i] = 0.0;
-  }
+  openmc_rmc_two_collision_times_n(out, 4, reset);
 }
 extern "C" void openmc_rmc_two_collision_stats(int64_t* out, int reset)
 {

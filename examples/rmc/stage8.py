@@ -633,9 +633,16 @@ class Stage8Backend(driver.OpenMCBackend):
             lr_ = getattr(self, 'lr', None)
             fd.snapshot(bank, getattr(self, '_lr_out', None),
                         getattr(lr_, '_last_pts', None) if lr_ is not None else None)
+        # Reweightings whose records' children are themselves reweighted are
+        # not exact (the kernels assume the analog law of the intermediate
+        # particle): with x2_alternate every reweighting runs on every other
+        # generation only, so that each one's intermediates are analog
+        self._canc_gen = getattr(self, '_canc_gen', 0) + 1
+        self._canc_active = (not getattr(self, 'x2_alternate', False)) or (self._canc_gen % 2 == 1)
         if self.grouped is not None:
-            arr, ginfo = self.grouped(bank, arr, aux, gid, goff, gmem, n, k)
-            self.info['grouped'] = ginfo
+            if self._canc_active:
+                arr, ginfo = self.grouped(bank, arr, aux, gid, goff, gmem, n, k)
+                self.info['grouped'] = ginfo
             # The children's own records: elastic scattering keeps its
             # incident state, a fission birth is isotropic at its energy
             arr = canc.child_records(arr, aux)
@@ -647,7 +654,7 @@ class Stage8Backend(driver.OpenMCBackend):
         if self.exact2 is not None and getattr(self, 'lr', None) is not None:
             if 'lc' not in arr:
                 arr = canc.with_records(arr)
-            if self.lr.chunk_len > 0 and 'lc' in bank:
+            if self.lr.chunk_len > 0 and 'lc' in bank and self._canc_active:
                 arr = self._lane_children(bank, arr, aux)
             if getattr(self, 'x1_placed', 0) and 'pk' in bank:
                 arr = self._placed_children(bank, arr, aux, seed)
@@ -855,6 +862,11 @@ class Stage8Backend(driver.OpenMCBackend):
             out['xn'] = aux['nuclide'].astype(np.int32)
             self.info['exact2'] = info
             return out
+        if not getattr(self, '_canc_active', True):
+            # every other generation only: the intermediates of the next
+            # generation's candidates are then never reweighted themselves
+            cand = cand[:0]
+            info['alternate_skip'] = 1
         if prev is not None and len(cand):
             q = xg[par[cand]]
             sizes = prev['offset'][q + 1] - prev['offset'][q]
@@ -1471,6 +1483,9 @@ def main():
     ap.add_argument('--qoi-lifts', default=None,
                     help='with --ray-qoi: a second lift set for the pin tally decomposition L + D (any '
                          'fixed lifts are exact), reported as L2_gen, D2_gen')
+    ap.add_argument('--x2-alternate', action='store_true',
+                    help='two-collision reweighting on every other generation only (diagnostic: no '
+                         'reweighted intermediates)')
     ap.add_argument('--lane-union', type=int, default=0,
                     help='union groups of this size over the bank flights and the lane chunks '
                          '(both kernels evaluated for every candidate of a group); 0 off')
@@ -1727,6 +1742,7 @@ def main():
                 backend.x2_per_decade = args.x2_per_decade
                 backend.x2_label, backend.x2_order = args.x2_label, args.x2_order
                 backend.lane_union = args.lane_union
+                backend.x2_alternate = args.x2_alternate
         if band is not None:
             if args.net_every != 1 and not VARIANTS[args.variant].get('bracket_particles'):
                 raise ValueError('the band variant adds its bracket at every netting')
@@ -1831,6 +1847,20 @@ def main():
         backend.fwd_rays, backend.fwd_energies = args.forward_rays, args.forward_energies
         backend.fwd_mg_rays, backend.n_control = args.forward_mg_rays, args.n_control
         backend.fwd_n_out, backend.fwd_n_out_f = args.forward_n_out
+        if os.environ.get('RMC_XL_CHECK'):
+            # the field's first-flight constants by the backward points and by
+            # the forward rays, at large sample sizes (diagnostic, then exit)
+            nck = int(os.environ['RMC_XL_CHECK'])
+            for rep_ in range(4):
+                Xb, vXb = rmc.field_production(nck, backend.fp_energies, seed=11 + rep_, cutoff=math.exp(-3))
+                Lb, vLb = rmc.field_production(nck, backend.fp_energies, seed=101 + rep_, cutoff=math.exp(-3), score='loss')
+                Xf, Lf, vXf, vLf = rmc.field_first_flight_rates(nck, 1, seed=1001 + rep_)
+                Xf2, Lf2, _, _ = rmc.field_first_flight_rates(nck, 1, seed=1001 + rep_, du=1.00001e-4)
+                print('XLCHECK2', json.dumps(dict(Xf_fresh=np.asarray(Xf2).tolist(), Lf_fresh=np.asarray(Lf2).tolist())), flush=True)
+                print('XLCHECK', json.dumps(dict(Xb=Xb.tolist(), sXb=np.sqrt(vXb).tolist(), Lb=Lb.tolist(), sLb=np.sqrt(vLb).tolist(),
+                                                 Xf=np.asarray(Xf).tolist(), sXf=np.sqrt(vXf).tolist(),
+                                                 Lf=np.asarray(Lf).tolist(), sLf=np.sqrt(vLf).tolist())), flush=True)
+            raise SystemExit(0)
         if args.field_constants:
             c = json.loads(Path(args.field_constants).read_text())
             backend.constants = dict(X=np.array(c['X']), L=np.array(c['L']))

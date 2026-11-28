@@ -1460,7 +1460,7 @@ namespace openmc {
 namespace rmc {
 
 int64_t tc_stats[8] = {0, 0, 0, 0, 0, 0, 0, 0};
-double tc_time[4] = {0.0, 0.0, 0.0, 0.0};
+double tc_time[6] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0};
 double tc_time_b = 0.0, tc_time_s = 0.0;
 thread_local const double* tc_label = nullptr;  // per-candidate image label (unfolded y)
 vector<double>& tc_labels() { static vector<double> v; return v; }  // first trace, on_path, roots, second-leg OD (s)
@@ -1673,6 +1673,13 @@ double two_collision_density(const EmissionRecord& rec, Position y, double E2,
 
 extern thread_local const LaneStore* tc_lane_store;
 
+// gamma_A inline (kinematics.cpp): (A - 1)^2 / (s - mu)^2, s = sqrt(A^2 - 1 + mu^2)
+inline double gamma_in(double A, double mu)
+{
+  double r = (A - 1.0) / (std::sqrt(A * A - 1.0 + mu * mu) - mu);
+  return r * r;
+}
+
 double two_collision_on_path(const EmissionRecord& rec, const vector<PathSeg>& segs,
   Position y, double E2, Direction u2, int nuc1, int nuc2, int32_t mat_y,
   double s_max, double d_max, double E_min, Position lo, Position hi,
@@ -1743,7 +1750,8 @@ double two_collision_on_path(const EmissionRecord& rec, const vector<PathSeg>& s
   const double lw[3] = {lo.x, lo.y, lo.z};
   const double reach = d_max + s_max;
   // images of y per axis within reach of the record, sorted by coordinate
-  static thread_local vector<std::pair<double, int>> imgp[3];
+  static thread_local vector<std::pair<double, int>> imgp_tls[3];
+  vector<std::pair<double, int>>* const imgp = imgp_tls;  // one TLS lookup
   for (int ax = 0; ax < 3 && !tc_label; ++ax) {
     imgp[ax].clear();
     int n_max = static_cast<int>(std::ceil(reach / (2.0 * L[ax]))) + 1;
@@ -1785,7 +1793,115 @@ double two_collision_on_path(const EmissionRecord& rec, const vector<PathSeg>& s
   int32_t sel_memo_m[4];
   double sel_memo_v[4];
   int n_sel_memo = 0;
+  // Range of F(t) = E gamma1(mu1) gamma2(mu2) - E2 on a straight piece from
+  // p0 along u of length len, for the image yi with parities (px, py, pz):
+  // mu1 decreases monotonically along the piece and mu2 = A cos(th) +
+  // B sin(th) on the arc the departure direction sweeps. False only when no
+  // sign change is possible (the same bound as the per-segment test below,
+  // which is tighter on a sub-piece).
+  auto may_root = [&](const Position& yi, int px, int py, int pz, const Position& p0,
+                    const Direction& u, double len) {
+    const double ux = u.x, uy = u.y, uz = u.z;
+    const double r0x = yi.x - p0.x, r0y = yi.y - p0.y, r0z = yi.z - p0.z;
+    const double r1x = r0x - len * ux, r1y = r0y - len * uy, r1z = r0z - len * uz;
+    const double n0 = std::sqrt(r0x * r0x + r0y * r0y + r0z * r0z);
+    const double n1 = std::sqrt(r1x * r1x + r1y * r1y + r1z * r1z);
+    if (!(n0 > 0.0 && n1 > 0.0))
+      return true;
+    const double d0x = r0x / n0, d0y = r0y / n0, d0z = r0z / n0;
+    const double d1x = r1x / n1, d1y = r1y / n1, d1z = r1z / n1;
+    const double c0 = d0x * ux + d0y * uy + d0z * uz;
+    const double m1hi = std::clamp(c0, -1.0, 1.0);
+    const double m1lo = std::clamp(d1x * ux + d1y * uy + d1z * uz, -1.0, 1.0);
+    const double vx = px ? -u2.x : u2.x, vy = py ? -u2.y : u2.y, vz = pz ? -u2.z : u2.z;
+    // e2: the unit component of -u orthogonal to d0; the departure direction
+    // sweeps the arc theta in [0, th1] from d0 toward e2, with d1 = (fx, fy)
+    double wx = -ux + d0x * c0, wy = -uy + d0y * c0, wz = -uz + d0z * c0;
+    const double nw = std::sqrt(wx * wx + wy * wy + wz * wz);
+    if (!(nw > 1e-9))
+      return true;
+    wx /= nw;
+    wy /= nw;
+    wz /= nw;
+    const double A = d0x * vx + d0y * vy + d0z * vz, B = wx * vx + wy * vy + wz * vz;
+    const double fx = d1x * d0x + d1y * d0y + d1z * d0z, fy = d1x * wx + d1y * wy + d1z * wz;
+    const double nf = std::sqrt(fx * fx + fy * fy);
+    const double Rm = std::sqrt(A * A + B * B);
+    double m2lo, m2hi;
+    if (!(nf > 0.0) || fy < 0.0) {
+      m2lo = -Rm;  // degenerate arc: no narrowing (looser than any test)
+      m2hi = Rm;
+    } else {
+      const double fe = (A * fx + B * fy) / nf;
+      m2lo = std::min(A, fe);
+      m2hi = std::max(A, fe);
+      // extrema of A cos + B sin at the angle of (A, B) and its opposite,
+      // counted when inside the arc (the tolerance only loosens the test)
+      const double tol = 1e-12 * (Rm + 1.0);
+      const double cr = A * fy - B * fx;
+      if (B >= -tol && cr >= -tol)
+        m2hi = Rm;
+      if (-B >= -tol && -cr >= -tol)
+        m2lo = -Rm;
+    }
+    m2lo = std::clamp(m2lo, -1.0, 1.0);
+    m2hi = std::clamp(m2hi, -1.0, 1.0);
+    const double Fhi = rec.E * gamma_in(A1, m1hi) * gamma_in(A2, m2hi) - E2;
+    const double Flo = rec.E * gamma_in(A1, m1lo) * gamma_in(A2, m2lo) - E2;
+    return !(Fhi < -1e-9 * E2 || Flo > 1e-9 * E2);
+  };
+  // Runs of collinear contiguous segments (a straight piece of the path
+  // between reflections): a run with no image that may hold a root is
+  // skipped whole (exact, the per-segment test would reject every segment)
+  size_t run_hi = 0;
+  bool run_live = true;
+  static const bool no_runs = std::getenv("RMC_TC_NORUNS") != nullptr;
   for (size_t si = 0; si < segs.size(); ++si) {
+    if (!no_runs && si >= run_hi) {
+      size_t re = si + 1;
+      double rlen = segs[si].len;
+      while (re < segs.size()) {
+        const auto& a0 = segs[re - 1];
+        const auto& a1 = segs[re];
+        Position pe = a0.p + a0.len * a0.u;
+        if (std::abs(a1.u.x - a0.u.x) + std::abs(a1.u.y - a0.u.y) + std::abs(a1.u.z - a0.u.z) > 1e-12 ||
+            std::abs(a1.p.x - pe.x) + std::abs(a1.p.y - pe.y) + std::abs(a1.p.z - pe.z) > 1e-9)
+          break;
+        rlen += a1.len;
+        ++re;
+      }
+      run_hi = re;
+      const Position rp0 = segs[si].p;
+      const Direction ru = segs[si].u;
+      const Position rp1 = rp0 + rlen * ru;
+      run_live = false;
+      const double q0[3] = {rp0.x, rp0.y, rp0.z}, q1[3] = {rp1.x, rp1.y, rp1.z};
+      size_t r0i[3], r1i[3];
+      bool any = true;
+      for (int ax = 0; ax < 3; ++ax) {
+        double bl = std::min(q0[ax], q1[ax]) - d_max, bh = std::max(q0[ax], q1[ax]) + d_max;
+        auto& v = imgp[ax];
+        r0i[ax] = std::lower_bound(v.begin(), v.end(), std::make_pair(bl, -1)) - v.begin();
+        r1i[ax] = std::upper_bound(v.begin(), v.end(), std::make_pair(bh, 2)) - v.begin();
+        if (r1i[ax] <= r0i[ax])
+          any = false;
+      }
+      for (size_t ix = r0i[0]; any && !run_live && ix < r1i[0]; ++ix)
+        for (size_t iy = r0i[1]; !run_live && iy < r1i[1]; ++iy)
+          for (size_t iz = r0i[2]; !run_live && iz < r1i[2]; ++iz) {
+            Position yi {imgp[0][ix].first, imgp[1][iy].first, imgp[2][iz].first};
+            Position dv = yi - rp0;
+            double tt = std::max(0.0, std::min(rlen, dv.dot(ru)));
+            if ((yi - (rp0 + tt * ru)).norm() >= d_max)
+              continue;
+            if (may_root(yi, imgp[0][ix].second, imgp[1][iy].second, imgp[2][iz].second, rp0, ru, rlen))
+              run_live = true;
+          }
+    }
+    if (!no_runs && !run_live) {
+      si = run_hi - 1;
+      continue;
+    }
     const auto& sg = segs[si];
     if (sg.mat < 0 || !(sg.len > 0.0))
       continue;
@@ -1867,68 +1983,28 @@ double two_collision_on_path(const EmissionRecord& rec, const vector<PathSeg>& s
               continue;
           }
           const int px = imgp[0][ix].second, py = imgp[1][iy].second, pz = imgp[2][iz].second;
-          {
-            // Range of F(t) = E gamma1(mu1) gamma2(mu2) - E2 over the
-            // segment: mu1 decreases monotonically along it; mu2 is
-            // A cos(th) + B sin(th) on the arc the departure direction
-            // sweeps. No sign change possible -> no root (exact skip).
-            Position r0 = yi - sg.p, r1 = yi - pend;
-            double n0 = r0.norm(), n1 = r1.norm();
-            if (n0 > 0.0 && n1 > 0.0) {
-              Direction d0 = r0 / n0, d1 = r1 / n1;
-              double m1hi = std::clamp(d0.dot(sg.u), -1.0, 1.0);
-              double m1lo = std::clamp(d1.dot(sg.u), -1.0, 1.0);
-              Direction v {px ? -u2.x : u2.x, py ? -u2.y : u2.y, pz ? -u2.z : u2.z};
-              Position w2 = Position(-sg.u.x, -sg.u.y, -sg.u.z) - d0 * (-(d0.dot(sg.u)));
-              double nw = w2.norm();
-              bool ok = true;
-              double m2lo = 0, m2hi = 0;
-              if (nw > 1e-9) {
-                Direction e2 = w2 / nw;
-                double A = d0.dot(v), B = e2.dot(v);
-                double th1 = std::atan2(d1.dot(e2), d1.dot(d0));
-                if (th1 < 0.0)
-                  th1 += 2.0 * PI;
-                double fe = A * std::cos(th1) + B * std::sin(th1);
-                m2lo = std::min(A, fe);
-                m2hi = std::max(A, fe);
-                double Rm = std::sqrt(A * A + B * B);
-                double ts = std::atan2(B, A);
-                if (ts < 0.0)
-                  ts += 2.0 * PI;
-                if (ts <= th1)
-                  m2hi = Rm;
-                double tm = ts + PI;
-                if (tm >= 2.0 * PI)
-                  tm -= 2.0 * PI;
-                if (tm <= th1)
-                  m2lo = -Rm;
-                m2lo = std::clamp(m2lo, -1.0, 1.0);
-                m2hi = std::clamp(m2hi, -1.0, 1.0);
-              } else
-                ok = false;
-              if (ok) {
-                double Fhi = rec.E * gamma_A(A1, m1hi) * gamma_A(A2, m2hi) - E2;
-                double Flo = rec.E * gamma_A(A1, m1lo) * gamma_A(A2, m2lo) - E2;
-                if (Fhi < -1e-9 * E2 || Flo > 1e-9 * E2)
-                  continue;
-              }
-            }
-          }
+          if (!may_root(yi, px, py, pz, sg.p, sg.u, sg.len))
+            continue;
           ++tc_stats[3];
+          const double sgpx = sg.p.x, sgpy = sg.p.y, sgpz = sg.p.z;
+          const double sgux = sg.u.x, sguy = sg.u.y, sguz = sg.u.z;
+          const double yix = yi.x, yiy = yi.y, yiz = yi.z;
+          const double u2x = px ? -u2.x : u2.x, u2y = py ? -u2.y : u2.y, u2z = pz ? -u2.z : u2.z;
           auto F = [&](double t, double& d, Direction& dep, Direction& arr,
                      double& Ep, double& mu1, double& mu2, double& g1,
                      double& g2) {
-            Position x = sg.p + t * sg.u;
-            Position v = yi - x;
-            d = v.norm();
-            dep = v / d;
-            arr = {px ? -dep.x : dep.x, py ? -dep.y : dep.y, pz ? -dep.z : dep.z};
-            mu1 = std::max(-1.0, std::min(1.0, sg.u.dot(dep)));
-            g1 = gamma_A(A1, mu1);
+            const double vx = yix - (sgpx + t * sgux), vy = yiy - (sgpy + t * sguy),
+                         vz = yiz - (sgpz + t * sguz);
+            d = std::sqrt(vx * vx + vy * vy + vz * vz);
+            const double ex = vx / d, ey = vy / d, ez = vz / d;
+            dep = {ex, ey, ez};
+            arr = {px ? -ex : ex, py ? -ey : ey, pz ? -ez : ez};
+            mu1 = std::max(-1.0, std::min(1.0, sgux * ex + sguy * ey + sguz * ez));
+            g1 = gamma_in(A1, mu1);
             Ep = rec.E * g1;
-            mu2 = std::max(-1.0, std::min(1.0, arr.dot(u2)));
-            g2 = gamma_A(A2, mu2);
+            // arr . u2 = dep . (parity-flipped u2)
+            mu2 = std::max(-1.0, std::min(1.0, u2x * ex + u2y * ey + u2z * ez));
+            g2 = gamma_in(A2, mu2);
             return Ep * g2 - E2;
           };
           double d, Ep, mu1, mu2, g1, g2;
@@ -2006,7 +2082,9 @@ double two_collision_on_path(const EmissionRecord& rec, const vector<PathSeg>& s
                   if (lane) {
                     const LaneSeg& L = lane[si];
                     double a1, a2;
+                    double tc_l0 = tc_now();
                     lane_far_terms(*tc_lane_store, *chunk, L, ts, a1, a2);
+                    tc_time[4] += tc_now() - tc_l0;
                     bool share = chunk->merge == 2 || (chunk->merge == 1 && (a1 < 0.0) != (a2 < 0.0));
                     f1 = chunk->c * (a1 + a2);
                     f1a = chunk->c * (share ? std::abs(a1 + a2) : std::abs(a1) + std::abs(a2));
@@ -2195,8 +2273,23 @@ void lane_group_sums(int64_t n_cand, const double* y, const double* E2,
   tc_lane_store = &st;
   KernelScratch tr;
   XsProbe probe;
-  vector<PathSeg> path;
+  // the group's chunk paths, rebuilt only when the member list changes
+  // (candidates sorted by group reuse them; memory bounded by the group)
+  static thread_local vector<vector<PathSeg>> pcache;
+  static thread_local vector<int64_t> pid;
+  int64_t cur_first = -2, cur_n = -1;
   for (int64_t c = 0; c < n_cand; ++c) {
+    {
+      const int64_t nm = offset[c + 1] - offset[c];
+      const int64_t f0 = nm > 0 ? member[offset[c]] : -1;
+      if (f0 != cur_first || nm != cur_n) {
+        cur_first = f0;
+        cur_n = nm;
+        if (static_cast<int64_t>(pcache.size()) < nm)
+          pcache.resize(nm);
+        pid.assign(nm, -1);
+      }
+    }
     double sn = 0.0, sd = 0.0;
     num[c] = den[c] = 0.0;
     if (mat_c[c] < 0)
@@ -2208,12 +2301,17 @@ void lane_group_sums(int64_t n_cand, const double* y, const double* E2,
       const LaneChunk& ch = st.chunks[member[q]];
       if (!two_collision_feasible(ch.E, E2[c], nuc1[c], nuc2[c], E_min))
         continue;
-      path.clear();
-      double s0 = 0.0;
-      for (int64_t i = ch.a; i < ch.b; ++i) {
-        const LaneSeg& L = st.segs[i];
-        path.push_back({L.p, L.u, s0, L.len, L.mat, 0.0, 0.0});
-        s0 += L.len;
+      const int64_t kq = q - offset[c];
+      vector<PathSeg>& path = pcache[kq];
+      if (pid[kq] != member[q]) {
+        path.clear();
+        double s0 = 0.0;
+        for (int64_t i = ch.a; i < ch.b; ++i) {
+          const LaneSeg& L = st.segs[i];
+          path.push_back({L.p, L.u, s0, L.len, L.mat, 0.0, 0.0});
+          s0 += L.len;
+        }
+        pid[kq] = member[q];
       }
       EmissionRecord r;
       r.r = path.empty() ? Position {0, 0, 0} : path[0].p;

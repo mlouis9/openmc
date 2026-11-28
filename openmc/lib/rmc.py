@@ -1464,6 +1464,23 @@ def lane_sums(y, E2, u2, nuc1, nuc2, region, offset, member, slot, d_max, E_min=
     f = lambda a, t: np.ascontiguousarray(a, dtype=t)
     y = f(y, np.float64).reshape(-1, 3)
     n = len(y)
+    offset = f(offset, np.int64)
+    member = f(member, np.int64)
+    # candidates ordered by their member list (the kernel keeps one group's
+    # chunk paths), results returned in the caller's order
+    cnt = np.diff(offset)
+    first = np.where(cnt > 0, member[np.minimum(offset[:-1], max(len(member) - 1, 0))], -1) if n else np.zeros(0, np.int64)
+    perm = np.lexsort((cnt, first)) if n else np.zeros(0, np.int64)
+    if n and not np.all(perm == np.arange(n)):
+        cp = cnt[perm]
+        new_off = np.concatenate([[0], np.cumsum(cp)]).astype(np.int64)
+        idx = np.repeat(offset[:-1][perm], cp) + (np.arange(new_off[-1]) - np.repeat(new_off[:-1], cp))
+        member = member[idx]
+        offset = new_off
+        y, E2, u2 = y[perm], np.asarray(E2)[perm], np.asarray(u2).reshape(-1, 3)[perm]
+        nuc1, nuc2, region = np.asarray(nuc1)[perm], np.asarray(nuc2)[perm], np.asarray(region)[perm]
+        if y_image is not None:
+            y_image = np.asarray(y_image).reshape(-1, 3)[perm]
     num, den = np.zeros(n), np.zeros(n)
     two_collision_set_labels(y_image)
     try:
@@ -1477,6 +1494,10 @@ def lane_sums(y, E2, u2, nuc1, nuc2, region, offset, member, slot, d_max, E_min=
             c_int(slot), c_double(d_max), c_double(E_min), _dp(num), _dp(den))
     finally:
         two_collision_set_labels(None)
+    if n and not np.all(perm == np.arange(n)):
+        out_n, out_d = np.empty(n), np.empty(n)
+        out_n[perm], out_d[perm] = num, den
+        return out_n, out_d
     return num, den
 
 

@@ -135,6 +135,7 @@ struct LaneStore {
   //! anywhere on a chunk (lane_far_terms): amplitudes, band library slot,
   //! control (copied), hybrid depth and skip range, path table in use
   double a_s {1.0}, a_f {1.0};
+  int64_t epoch {0};  // distinct for every stored lane context
   int slot {1}, NL {0};
   vector<double> phi;
   double hyb_d {0.0};

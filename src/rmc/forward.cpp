@@ -1644,6 +1644,7 @@ void band_sweep(const FrozenField& field, int slot, int64_t n_rays, double dead,
 }
 
 
+extern double tc_time[6];
 void lane_far_terms(const LaneStore& st, const LaneChunk& ch, const LaneSeg& L, double t,
   double& a1, double& a2)
 {
@@ -1664,11 +1665,29 @@ void lane_far_terms(const LaneStore& st, const LaneChunk& ch, const LaneSeg& L, 
   // the hybrid control at (x, u): as long_ray_residual's tabulated branch
   static thread_local vector<std::pair<double, const TabSeg*>> tab;
   static thread_local XsProbe probe;
+  static thread_local int32_t cst_m[16];
+  static thread_local int64_t cst_i[16];
+  static thread_local double cst_E[16], cst_v[16];
+  static thread_local int n_cst = 0;
+  static thread_local unsigned cst_next = 0;
   const FrozenField& field = *loaded_field;
   const auto& lib = resolve_library(st.slot);
   const int g = ch.g, kb = ch.kb, fi = ch.fi, lane = ch.lane;
   const double gk = ch.gk;
-  auto qb_of = [&](int64_t r) {
+  // band source per region for this lane's (g, kb) and amplitudes, memoized
+  struct QV { double qb, qce; };
+  static thread_local std::unordered_map<uint64_t, QV> qb_memo;
+  static thread_local int64_t qb_epoch = -1;
+  if (qb_epoch != st.epoch || qb_memo.size() > 4000000) {
+    qb_memo.clear();
+    qb_epoch = st.epoch;
+  }
+  auto qv_of = [&](int64_t r) -> QV {
+    const uint64_t key = (static_cast<uint64_t>(r) << 40) ^ (static_cast<uint64_t>(g) << 32) ^
+                         (static_cast<uint64_t>(kb) << 20) ^ static_cast<uint64_t>(fi);
+    auto itm = qb_memo.find(key);
+    if (itm != qb_memo.end())
+      return itm->second;
     double q = 0.0;
     int32_t m = field.region_material(r);
     const ResolveBlock* b = m >= 0 ? lib.get(m, g) : nullptr;
@@ -1682,7 +1701,27 @@ void lane_far_terms(const LaneStore& st, const LaneChunk& ch, const LaneSeg& L, 
              std::max(0.0, it->second[kb] * std::sqrt(b->band_mass[kb])) / (4.0 * PI);
       }
     }
-    return q;
+    QV out {q, st.hyb_t1 ? st.a_s * field.evaluate_bins(r, Tag::s, g, fi) +
+                             st.a_f * field.evaluate_bins(r, Tag::f, g, fi) : 0.0};
+    qb_memo.emplace(key, out);
+    return out;
+  };
+  // band total of the window's materials for this lane, memoized
+  int32_t sb_m[8];
+  double sb_v[8];
+  int n_sb = 0;
+  auto sb_of = [&](int32_t m) {
+    for (int q = 0; q < n_sb; ++q)
+      if (sb_m[q] == m)
+        return sb_v[q];
+    double v = 0.0;
+    if (const ResolveBlock* b = lib.get(m, g))
+      v = b->D[kb];
+    if (n_sb < 8) {
+      sb_m[n_sb] = m;
+      sb_v[n_sb++] = v;
+    }
+    return v;
   };
   auto lin = [](double sg, double qv, double pin, double tt, double ds, double dq, double dpin) {
     double e = std::exp(-sg * tt);
@@ -1694,7 +1733,11 @@ void lane_far_terms(const LaneStore& st, const LaneChunk& ch, const LaneSeg& L, 
   };
   const Position x = L.p + t * L.u;
   double hyb_psi = 0.0, hyb_dp = 0.0;
-  path_table().gather(x, L.u, st.hyb_d, tab);
+  {
+    auto g0 = std::chrono::steady_clock::now();
+    path_table().gather(x, L.u, st.hyb_d, tab);
+    tc_time[5] += std::chrono::duration<double>(std::chrono::steady_clock::now() - g0).count();
+  }
   if (!tab.empty()) {
     const TabSeg& hf = *tab.back().second;
     double ph = (hf.m != MATERIAL_VOID && hf.r >= 0 && !st.phi.empty())
@@ -1705,15 +1748,28 @@ void lane_far_terms(const LaneStore& st, const LaneChunk& ch, const LaneSeg& L, 
       const TabSeg& qq = *tab[kk2].second;
       if (!(tt > 0.0) || qq.m == MATERIAL_VOID || qq.r < 0)
         continue;
-      double sb2 = 0.0;
-      if (const ResolveBlock* b = lib.get(qq.m, g))
-        sb2 = b->D[kb];
-      const double qb2 = qb_of(qq.r);
+      const double sb2 = sb_of(qq.m);
+      const QV qv = qv_of(qq.r);
+      const double qb2 = qv.qb;
       if (st.hyb_t1) {
-        const auto& pi_ = path_table().inst[qq.inst];
-        const double cst = probe.total(qq.m, E, pi_.first, pi_.second);
-        const double qce2 = st.a_s * field.evaluate_bins(qq.r, Tag::s, g, fi) +
-                            st.a_f * field.evaluate_bins(qq.r, Tag::f, g, fi);
+        // the CE total at the lane's energy, memoized per (material,
+        // instance) for this energy: the window crosses few of them
+        double cst = -1.0;
+        for (int q = 0; q < n_cst; ++q)
+          if (cst_m[q] == qq.m && cst_i[q] == static_cast<int64_t>(qq.inst) && cst_E[q] == E) {
+            cst = cst_v[q];
+            break;
+          }
+        if (cst < 0.0) {
+          const auto& pi_ = path_table().inst[qq.inst];
+          cst = probe.total(qq.m, E, pi_.first, pi_.second);
+          int q = n_cst < 16 ? n_cst++ : static_cast<int>(cst_next++ & 15u);
+          cst_m[q] = qq.m;
+          cst_i[q] = static_cast<int64_t>(qq.inst);
+          cst_E[q] = E;
+          cst_v[q] = cst;
+        }
+        const double qce2 = qv.qce;
         { if (hyb_ce_mode()) { if (pcx < -1e299) pcx = gk * ph; pcx = cst > 0.0 ? (qce2) / cst + (pcx - (qce2) / cst) * std::exp(-cst * tt) : pcx + (qce2) * tt; } else dph = lin(sb2, gk * qb2, gk * ph, tt, cst - sb2, qce2 - gk * qb2, dph); }
       }
       ph = sb2 > 0.0 ? qb2 / sb2 + (ph - qb2 / sb2) * std::exp(-sb2 * tt) : ph + qb2 * tt;
@@ -2672,6 +2728,7 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
   }
   const int NL = offset[G];
   if (keep) {
+    { static int64_t lane_epoch = 0; lanes.epoch = ++lane_epoch; }
     lanes.a_s = o.a_s;
     lanes.a_f = o.a_f;
     lanes.slot = o.slot;

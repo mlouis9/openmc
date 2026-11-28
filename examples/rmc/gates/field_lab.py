@@ -267,6 +267,7 @@ def main():
                 print(c, rep, 'W_s %.3f  T1 %.3f T2 %.3f T3 %.3f T4 %.3f add %.3f  t %.1f' %
                       ((W[-1],) + tuple(comp[-1]) + (T[-1],)), flush=True)
             NB = np.array(NB)
+            np.savez(args.out.replace('.json', f'_{c}_NB.npz'), NB=NB)
             # binned L1 of the mean, at subsets of n generations, extrapolated in 1/sqrt(n)
             rng = np.random.default_rng(3)
             ns, l1 = [], []
