@@ -976,6 +976,8 @@ class LongRayResidual:
             info['s_hyb_abs_pre_t34'] = float(np.abs(self._hy_parts['w']).sum())
             self._hy_parts['w'] = self._hy_parts['w'] + add
             info['s_hyb_abs'] = float(np.abs(self._hy_parts['w']).sum())
+            info['s_hyb_w2'] = float((self._hy_parts['w'] ** 2).sum())
+            info['s_hyb_max'] = float(np.abs(self._hy_parts['w']).max()) if len(self._hy_parts['w']) else 0.0
             info['s_T3_abs'], info['s_T4_abs'] = float(np.abs(T3['s']).sum()), float(np.abs(T4['s']).sum())
             terms['s'] = ()
             self._hy_t34 = None

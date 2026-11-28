@@ -1142,6 +1142,29 @@ def set_hybrid_ce(on):
     _dll.openmc_rmc_set_hybrid_ce(c_int(int(bool(on))))
 
 
+def fast_pin_setup(box, cyl, nxy):
+    """Exact fast tracer for an axially invariant single-pin cell: box =
+    (x0, x1, y0, y1, z0, z1) with reflective faces, cyl = (cx, cy, R), nxy =
+    (nx, ny) source-region mesh over the box. The piece table is read from
+    the CSG tracer; every CharacteristicTracer path then steps analytically."""
+    _dll.openmc_rmc_fast_pin_setup(*[c_double(v) for v in box], *[c_double(v) for v in cyl],
+                                   c_int(int(nxy[0])), c_int(int(nxy[1])))
+
+
+def fast_pin_set(on):
+    """Switch the fast tracer on or off (after fast_pin_setup)."""
+    _dll.openmc_rmc_fast_pin_set(c_int(int(bool(on))))
+
+
+def fast_pin_check(n=2000, L=30.0, seed=1):
+    """Both tracers on n random paths of length L: dict of segments
+    compared, mismatches, max length and start differences, and times."""
+    out = np.zeros(6)
+    _dll.openmc_rmc_fast_pin_check(c_int(int(n)), c_double(L), c_uint64(int(seed)), _dp(out))
+    return dict(segments=int(out[0]), mismatches=int(out[1]), dlen=out[2], dpos=out[3],
+                t_csg=out[4], t_fast=out[5])
+
+
 def set_hybrid_all_images(on):
     """Hybrid add-back sums, per backward direction, the swept control of
     every elastic image of the material at the state (kernel-weighted), in

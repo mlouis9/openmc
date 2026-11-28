@@ -1,5 +1,6 @@
 #include "openmc/rmc/tracer.h"
 
+#include <chrono>
 #include <cmath>
 
 #include <fmt/format.h>
@@ -9,6 +10,7 @@
 #include "openmc/error.h"
 #include "openmc/geometry.h"
 #include "openmc/mesh.h"
+#include "openmc/random_lcg.h"
 
 namespace openmc {
 namespace rmc {
@@ -17,8 +19,35 @@ CharacteristicTracer::CharacteristicTracer(const FrozenField& field)
   : field_(field)
 {}
 
+FastPin& fast_pin()
+{
+  static FastPin f;
+  return f;
+}
+
 void CharacteristicTracer::begin(Position r, Direction u)
 {
+  const FastPin& fp = fast_pin();
+  fast_ = fp.on;
+  if (fast_) {
+    fr_ = r;
+    fu_ = u;
+    // indices of the start, nudged along the direction off any plane
+    double xx = (r.x + 1e-12 * u.x - fp.x0) / fp.px;
+    double yy = (r.y + 1e-12 * u.y - fp.y0) / fp.py;
+    fix_ = std::min(std::max(static_cast<int>(std::floor(xx)), 0), fp.nx - 1);
+    fiy_ = std::min(std::max(static_cast<int>(std::floor(yy)), 0), fp.ny - 1);
+    double dx = r.x - fp.cx, dy = r.y - fp.cy;
+    double q = dx * dx + dy * dy - fp.R * fp.R;
+    if (std::abs(q) < 1e-12 * fp.R * fp.R)
+      fin_ = (dx * u.x + dy * u.y) < 0.0 ? 1 : 0;
+    else
+      fin_ = q < 0.0 ? 1 : 0;
+    pending_.clear();
+    next_ = 0;
+    ended_ = false;
+    return;
+  }
   // A scratch particle: only its geometry state and boundary handling are
   // used. Its coordinate levels are reset by the cell search.
   p_.r() = r;
@@ -178,9 +207,83 @@ void CharacteristicTracer::step()
     ended_ = true;
 }
 
+
+void CharacteristicTracer::fast_step(SegmentList& dst)
+{
+  const FastPin& fp = fast_pin();
+  const double INF = 1e300;
+  double tx = INF, ty = INF, tz = INF, tc = INF;
+  if (fu_.x > 0.0)
+    tx = (fp.x0 + (fix_ + 1) * fp.px - fr_.x) / fu_.x;
+  else if (fu_.x < 0.0)
+    tx = (fp.x0 + fix_ * fp.px - fr_.x) / fu_.x;
+  if (fu_.y > 0.0)
+    ty = (fp.y0 + (fiy_ + 1) * fp.py - fr_.y) / fu_.y;
+  else if (fu_.y < 0.0)
+    ty = (fp.y0 + fiy_ * fp.py - fr_.y) / fu_.y;
+  if (fu_.z > 0.0)
+    tz = (fp.z1 - fr_.z) / fu_.z;
+  else if (fu_.z < 0.0)
+    tz = (fp.z0 - fr_.z) / fu_.z;
+  double a = fu_.x * fu_.x + fu_.y * fu_.y;
+  if (a > 0.0) {
+    double dx = fr_.x - fp.cx, dy = fr_.y - fp.cy;
+    double b = dx * fu_.x + dy * fu_.y;
+    double c = dx * dx + dy * dy - fp.R * fp.R;
+    double disc = b * b - a * c;
+    if (fin_) {
+      // leaving: the larger root (always real inside)
+      tc = (-b + std::sqrt(std::max(disc, 0.0))) / a;
+    } else if (disc > 0.0 && b < 0.0) {
+      double t = (-b - std::sqrt(disc)) / a;
+      if (t > 0.0)
+        tc = t;
+    }
+  }
+  tx = std::max(tx, 0.0);
+  ty = std::max(ty, 0.0);
+  tz = std::max(tz, 0.0);
+  tc = std::max(tc, 0.0);
+  double d = std::min(std::min(tx, ty), std::min(tz, tc));
+  const size_t k = fp.at(fix_, fiy_, fin_);
+  dst.push_back(d, fp.material[k], fp.sqrtkT[k], fp.dm[k], fp.region[k], fr_, fu_);
+  fr_ += d * fu_;
+  const double eps = 1e-12 * (1.0 + d);
+  if (tx - d <= eps) {
+    int nxt = fix_ + (fu_.x > 0.0 ? 1 : -1);
+    if (nxt < 0 || nxt >= fp.nx) {
+      fu_.x = -fu_.x;  // reflective face
+      fr_.x = nxt < 0 ? fp.x0 : fp.x1;
+    } else {
+      fix_ = nxt;
+    }
+  }
+  if (ty - d <= eps) {
+    int nxt = fiy_ + (fu_.y > 0.0 ? 1 : -1);
+    if (nxt < 0 || nxt >= fp.ny) {
+      fu_.y = -fu_.y;
+      fr_.y = nxt < 0 ? fp.y0 : fp.y1;
+    } else {
+      fiy_ = nxt;
+    }
+  }
+  if (tz - d <= eps) {
+    fr_.z = fu_.z > 0.0 ? fp.z1 : fp.z0;
+    fu_.z = -fu_.z;
+  }
+  if (tc - d <= eps)
+    fin_ = 1 - fin_;
+}
+
 void CharacteristicTracer::extend(int max_segments, SegmentList& out)
 {
   out.clear();
+  if (fast_) {
+    // all faces reflective: the path never ends, segments go straight out
+    while (out.size() < max_segments)
+      fast_step(out);
+    return;
+  }
   while (out.size() < max_segments) {
     if (next_ < pending_.size()) {
       int k = next_++;
@@ -197,6 +300,120 @@ void CharacteristicTracer::extend(int max_segments, SegmentList& out)
   // A full chunk that happens to hold the last segment
   if (done())
     out.ends_in_vacuum = true;
+}
+
+
+void fast_pin_setup(const FrozenField& field, double x0, double x1, double y0,
+  double y1, double z0, double z1, double cx, double cy, double R, int nx, int ny)
+{
+  FastPin& fp = fast_pin();
+  fp.on = false;
+  fp.x0 = x0; fp.x1 = x1; fp.y0 = y0; fp.y1 = y1; fp.z0 = z0; fp.z1 = z1;
+  fp.cx = cx; fp.cy = cy; fp.R = R; fp.nx = nx; fp.ny = ny;
+  fp.px = (x1 - x0) / nx;
+  fp.py = (y1 - y0) / ny;
+  const size_t n = static_cast<size_t>(nx) * ny * 2;
+  fp.region.assign(n, -1);
+  fp.material.assign(n, MATERIAL_VOID);
+  fp.sqrtkT.assign(n, 0.0);
+  fp.dm.assign(n, 1.0);
+  CharacteristicTracer csg(field);
+  SegmentList seg;
+  const int G = 9;
+  for (int iy = 0; iy < ny; ++iy)
+    for (int ix = 0; ix < nx; ++ix)
+      for (int a = 0; a < G; ++a)
+        for (int b = 0; b < G; ++b) {
+          Position r {x0 + (ix + (a + 0.5) / G) * fp.px, y0 + (iy + (b + 0.5) / G) * fp.py,
+            0.5 * (z0 + z1)};
+          double q = (r.x - cx) * (r.x - cx) + (r.y - cy) * (r.y - cy) - R * R;
+          if (std::abs(q) < 1e-6)
+            continue;
+          int in = q < 0.0 ? 1 : 0;
+          size_t k = fp.at(ix, iy, in);
+          if (fp.material[k] != MATERIAL_VOID || fp.region[k] >= 0)
+            continue;
+          csg.trace(r, {0.0, 0.0, 1.0}, 1, seg);
+          if (seg.size() == 0)
+            continue;
+          fp.region[k] = seg.region[0];
+          fp.material[k] = seg.material[0];
+          fp.sqrtkT[k] = seg.sqrtkT[0];
+          fp.dm[k] = seg.density_mult[0];
+        }
+  fp.on = true;
+}
+
+void fast_pin_check(const FrozenField& field, int n, double L, uint64_t seed, double* out)
+{
+  FastPin& fp = fast_pin();
+  bool was = fp.on;
+  CharacteristicTracer t(field);
+  SegmentList a, b, chunk;
+  for (int j = 0; j < 6; ++j)
+    out[j] = 0.0;
+  auto run = [&](Position r, Direction u, SegmentList& res) {
+    res.clear();
+    t.begin(r, u);
+    double done = 0.0;
+    while (done < L) {
+      t.extend(64, chunk);
+      if (chunk.size() == 0)
+        break;
+      for (int i = 0; i < chunk.size(); ++i) {
+        res.push_back(chunk.length[i], chunk.material[i], chunk.sqrtkT[i],
+          chunk.density_mult[i], chunk.region[i], chunk.start[i], chunk.direction[i]);
+        done += chunk.length[i];
+      }
+      if (chunk.ends_in_vacuum)
+        break;
+    }
+  };
+  // drop zero-length segments, which either tracer may emit at corners
+  auto compact = [](const SegmentList& s, SegmentList& o) {
+    o.clear();
+    for (int i = 0; i < s.size(); ++i)
+      if (s.length[i] > 1e-9)
+        o.push_back(s.length[i], s.material[i], s.sqrtkT[i], s.density_mult[i], s.region[i],
+          s.start[i], s.direction[i]);
+  };
+  SegmentList ca, cb;
+  double t_csg = 0.0, t_fast = 0.0;
+  for (int i = 0; i < n; ++i) {
+    uint64_t s = future_seed(static_cast<uint64_t>(i) * 977ULL + 5, seed);
+    Position r {fp.x0 + (fp.x1 - fp.x0) * prn(&s), fp.y0 + (fp.y1 - fp.y0) * prn(&s),
+      fp.z0 + (fp.z1 - fp.z0) * prn(&s)};
+    double mu = 2.0 * prn(&s) - 1.0, ph = 2.0 * PI * prn(&s), st = std::sqrt(1.0 - mu * mu);
+    Direction u {st * std::cos(ph), st * std::sin(ph), mu};
+    fp.on = false;
+    auto t0 = std::chrono::steady_clock::now();
+    run(r, u, a);
+    auto t1 = std::chrono::steady_clock::now();
+    fp.on = true;
+    run(r, u, b);
+    auto t2 = std::chrono::steady_clock::now();
+    t_csg += std::chrono::duration<double>(t1 - t0).count();
+    t_fast += std::chrono::duration<double>(t2 - t1).count();
+    compact(a, ca);
+    compact(b, cb);
+    // compare the cumulative path up to the shorter total
+    int m = std::min(ca.size(), cb.size());
+    double ea = 0.0, eb = 0.0;
+    for (int j = 0; j < m; ++j) {
+      out[0] += 1.0;
+      if (ca.region[j] != cb.region[j] || ca.material[j] != cb.material[j]) {
+        out[1] += 1.0;
+        break;
+      }
+      ea += ca.length[j];
+      eb += cb.length[j];
+      out[2] = std::max(out[2], std::abs(ca.length[j] - cb.length[j]));
+      out[3] = std::max(out[3], (ca.start[j] - cb.start[j]).norm());
+    }
+  }
+  out[4] = t_csg;
+  out[5] = t_fast;
+  fp.on = was;
 }
 
 void CharacteristicTracer::trace(

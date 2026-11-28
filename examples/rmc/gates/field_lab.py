@@ -119,6 +119,8 @@ def main():
     ap.add_argument('--hy-allimg', action='store_true')
     ap.add_argument('--hy-mu-is', type=int, default=0)
     ap.add_argument('--hy-shadow', nargs=2, default=None, metavar=('BETA', 'NPZ'))
+    ap.add_argument('--fast-pin', action='store_true', help='exact fast tracer for the pincell (box, cylinder, 12x12 mesh)')
+    ap.add_argument('--fast-check', type=int, default=0, help='compare N random paths of both tracers, then exit')
     ap.add_argument('--hy-skip', type=float, nargs=3, default=None, metavar=('MAT', 'ELO', 'EHI'))
     ap.add_argument('--bq-nz', type=int, default=0)
     ap.add_argument('--bq-Ms', type=int, nargs='+', default=[1, 2, 4, 8, 16, 32, 64, 128])
@@ -150,6 +152,12 @@ def main():
     res = dict(field=args.field, R=args.R, configs={})
     with pipeline.ce_session(w.model, w.mesh, files['work'] / f'field_lab_{args.field}'):
         rmc.field_load(files['field'], files['lifts'], files['volumes'])
+        if args.fast_pin or args.fast_check:
+            rmc.fast_pin_setup((-0.63, 0.63, -0.63, 0.63, -1.0, 1.0), (0.0, 0.0, 0.4096), (12, 12))
+            if args.fast_check:
+                for L in (5.0, 30.0):
+                    print('fast_pin_check L=%g' % L, rmc.fast_pin_check(args.fast_check, L, seed=3), flush=True)
+                return
         be = stage8.Stage8Backend(files, w.mesh, stage8.VARIANTS['band_lr'], 20000, 0, 0, 1, (3, 3))
         ctx = bfm.setup(rmc, files, 128, 16)
         edges = np.array(rmc.field_groups())

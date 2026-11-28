@@ -1491,6 +1491,10 @@ def main():
                          '(both kernels evaluated for every candidate of a group); 0 off')
     ap.add_argument('--lane-ekey', type=float, default=10.0,
                     help='lane chunk groups: energy keys per decade')
+    ap.add_argument('--fast-pin', type=float, nargs=10, default=None,
+                    metavar=('X0', 'X1', 'Y0', 'Y1', 'Z0', 'Z1', 'CX', 'CY', 'R', 'NXY'),
+                    help='exact fast tracer for an axially invariant single-pin cell with reflective '
+                         'faces and an NXY x NXY source-region mesh (tracer.h, FastPin)')
     ap.add_argument('--hybrid-shadow', nargs=2, default=None, metavar=('BETA', 'NPZ'),
                     help='add-back state proposal mixed (weight BETA) with the fuel elastic resonance '
                          'shadow V_r int S(E) dE/E of NPZ (E, S); exact')
@@ -1720,6 +1724,9 @@ def main():
                if tandem_kind == 'mg' else pipeline.ce_session(w.model, w.mesh, workdir))
     with session:
         rmc.field_load(files['field'], files['lifts'], files['volumes'])
+        if args.fast_pin:
+            fp_ = args.fast_pin
+            rmc.fast_pin_setup(fp_[:6], fp_[6:9], (int(fp_[9]), int(fp_[9])))
         rmc.forward_energy_importance(args.f_energy_importance, 'f')
         n_sub = args.n_sub
         if args.fine_groups:
@@ -1983,6 +1990,9 @@ def main():
             rows, failure = [], None
 
             def cb(state, d, rep=rep, rows=rows):
+                li = getattr(getattr(backend, 'lr', None), 'info', None) or {}
+                d['inj'] = {k_: float(li[k_]) for k_ in ('s_hyb_abs', 's_hyb_w2', 's_hyb_max', 's_hyb_ess')
+                            if isinstance(li.get(k_), (int, float))}
                 rows.append(d)
                 print(f"  {args.variant} rep {rep} gen {d['n']:3d}  k {d['k_next']:.5f}  "
                       + (f"k_bal {d['k_balance']:.5f}  " if d['k_balance'] else '') +

@@ -17,6 +17,7 @@
 #include "openmc/rmc/mg_control.h"
 #include "openmc/rmc/flight.h"
 #include "openmc/rmc/residual.h"
+#include "openmc/rmc/tracer.h"
 
 using namespace openmc;
 
@@ -221,6 +222,33 @@ extern "C" int openmc_rmc_resolve_sweep(int slot, int64_t n_rays, double dead,
 extern "C" int openmc_rmc_set_hybrid_ce(int on)
 {
   rmc::hyb_ce_mode() = on != 0;
+  return 0;
+}
+
+extern "C" int openmc_rmc_fast_pin_setup(double x0, double x1, double y0, double y1,
+  double z0, double z1, double cx, double cy, double R, int nx, int ny)
+{
+  if (!rmc::loaded_field) {
+    set_errmsg("No field loaded.");
+    return OPENMC_E_ALLOCATE;
+  }
+  rmc::fast_pin_setup(*rmc::loaded_field, x0, x1, y0, y1, z0, z1, cx, cy, R, nx, ny);
+  return 0;
+}
+
+extern "C" int openmc_rmc_fast_pin_set(int on)
+{
+  rmc::fast_pin().on = on != 0 && !rmc::fast_pin().region.empty();
+  return 0;
+}
+
+extern "C" int openmc_rmc_fast_pin_check(int n, double L, uint64_t seed, double* out)
+{
+  if (!rmc::loaded_field || rmc::fast_pin().region.empty()) {
+    set_errmsg("Fast path not set up.");
+    return OPENMC_E_ALLOCATE;
+  }
+  rmc::fast_pin_check(*rmc::loaded_field, n, L, seed, out);
   return 0;
 }
 

@@ -72,6 +72,36 @@ struct SegmentList {
 //! Theory: docs/source/methods/rmc.rst, methods_rmc_tracer.
 //==============================================================================
 
+//==============================================================================
+//! Exact fast path of the tracer for an axially invariant single-pin cell: a
+//! box with reflective faces, one z-cylinder and a regular nx x ny mesh of
+//! source regions over the box. Paths are stepped analytically from one
+//! crossing to the next (mesh lines, the cylinder, the faces with
+//! reflection), which gives the same breakpoints, regions, materials and
+//! directions as the CSG tracer. The table of (mesh cell, inside) pieces is
+//! filled once from the CSG tracer (fast_pin_setup).
+//==============================================================================
+
+struct FastPin {
+  bool on {false};
+  double x0, x1, y0, y1, z0, z1, cx, cy, R, px, py;
+  int nx, ny;
+  vector<int64_t> region; //!< [(iy*nx + ix)*2 + inside]
+  vector<int32_t> material;
+  vector<double> sqrtkT, dm;
+  size_t at(int ix, int iy, int in) const { return (static_cast<size_t>(iy) * nx + ix) * 2 + in; }
+};
+FastPin& fast_pin();
+
+//! Fill the fast path's piece table from the CSG tracer and switch it on
+void fast_pin_setup(const FrozenField& field, double x0, double x1, double y0,
+  double y1, double z0, double z1, double cx, double cy, double R, int nx, int ny);
+
+//! Trace n random paths of length L with both tracers; out = {segments
+//! compared, mismatched regions or materials, max |length difference|, max
+//! end-position difference, CSG seconds, fast seconds}
+void fast_pin_check(const FrozenField& field, int n, double L, uint64_t seed, double* out);
+
 class CharacteristicTracer {
 public:
   explicit CharacteristicTracer(const FrozenField& field);
@@ -101,6 +131,13 @@ private:
   //! Trace one cell crossing: its segments (split by mesh bin) go into
   //! pending_, and the particle moves to the surface and crosses it.
   void step();
+  //! The fast path's step: one segment to the next crossing
+  void fast_step(SegmentList& dst);
+
+  bool fast_ {false};        //!< this path uses the fast path
+  Position fr_;              //!< fast path: position, direction, piece
+  Direction fu_;
+  int fix_ {0}, fiy_ {0}, fin_ {0};
 
   const FrozenField& field_;
   Particle p_;               //!< scratch particle, reused between paths
