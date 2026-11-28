@@ -119,6 +119,8 @@ def main():
     ap.add_argument('--hy-allimg', action='store_true')
     ap.add_argument('--hy-mu-is', type=int, default=0)
     ap.add_argument('--hy-shadow', nargs=2, default=None, metavar=('BETA', 'NPZ'))
+    ap.add_argument('--hy-rim', type=float, nargs=2, default=None, metavar=('GAMMA', 'DELTA'),
+                    help='share GAMMA of the add-back states uniform in the fuel surface shell of depth DELTA')
     ap.add_argument('--fast-pin', action='store_true', help='exact fast tracer for the pincell (box, cylinder, 12x12 mesh)')
     ap.add_argument('--fast-check', type=int, default=0, help='compare N random paths of both tracers, then exit')
     ap.add_argument('--hy-skip', type=float, nargs=3, default=None, metavar=('MAT', 'ELO', 'EHI'))
@@ -185,6 +187,8 @@ def main():
                     hy['allimg'] = True
                 if args.hy_skip is not None:
                     hy['skip'] = (int(args.hy_skip[0]), args.hy_skip[1], args.hy_skip[2])
+                if args.hy_rim is not None:
+                    hy['rim'] = (args.hy_rim[0], args.hy_rim[1], 0.4096, 0.0, 0.0, -1.0, 1.0)
                 if args.hy_shadow is not None:
                     hy['shadow'] = (float(args.hy_shadow[0]), args.hy_shadow[1])
                 if args.hy_mu_is > 0:

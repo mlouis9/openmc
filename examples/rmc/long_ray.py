@@ -15,6 +15,7 @@ rmc.long_ray_residual (forward.cpp); T3 from the tabulated data term
 an exact expectation of its own; their sum is the field's residual for any
 phi, so the sweeps' statistical error never enters as a bias.
 """
+import os
 import pickle
 import time
 
@@ -893,6 +894,7 @@ class LongRayResidual:
                 bt = float(hy.get('t34'))
                 Fs = (1.0 - bt) * Fs / Fs.sum() + bt * self._t34_prop
             pedges, cidx = self.sub, self._cell_index
+            self._fs_base = Fs / Fs.sum()
             if hy.get('shadow'):
                 # mixture with the elastic resonance shadow of the fuel: cell
                 # mass V_r int S(E) dE / E over the sub-bin, S the in-scatter
@@ -924,7 +926,34 @@ class LongRayResidual:
                 info['inc'] = self.info_inc
                 self.cost['hybrid'] = self.cost.get('hybrid', 0.0) + time.time() - t0
             else:
-                pz = self._place(Fs, Nz, pedges, 0, rng)
+                rim = hy.get('rim')
+                Ns = int(round(float(rim[0]) * Nz)) if rim else 0
+                pz = self._place(Fs, Nz - Ns, pedges, 0, rng)
+                nb1 = len(pz['w'])
+                if Ns > 0:
+                    # second batch: Ns states uniform in the fuel's surface
+                    # shell R - delta < r < R, energies from the fuel marginal
+                    # of Fs; every state is weighted by the summed expected
+                    # density of both batches (exact)
+                    _, dl, Rr, cx, cy, z0, z1 = rim
+                    nbin = Fs.shape[1]
+                    pE = Fs[np.asarray(self.region_mat) == 0].sum(0)
+                    pE = pE / pE.sum()
+                    jj = rng.choice(nbin, Ns, p=pE)
+                    rr2 = (Rr - dl) ** 2 + ((Rr ** 2) - (Rr - dl) ** 2) * rng.random(Ns)
+                    ph_ = 2 * np.pi * rng.random(Ns)
+                    rs = np.column_stack([cx + np.sqrt(rr2) * np.cos(ph_), cy + np.sqrt(rr2) * np.sin(ph_),
+                                          z0 + (z1 - z0) * rng.random(Ns)])
+                    mu_ = 2 * rng.random(Ns) - 1
+                    ph2 = 2 * np.pi * rng.random(Ns)
+                    st_ = np.sqrt(np.maximum(0.0, 1 - mu_ ** 2))
+                    us = np.column_stack([st_ * np.cos(ph2), st_ * np.sin(ph2), mu_])
+                    Es = pedges[jj] + rng.random(Ns) * (pedges[jj + 1] - pedges[jj])
+                    sh = dict(r=rs, u=us, E=Es, w=np.zeros(Ns), tag=np.zeros(Ns, np.int32),
+                              lc=np.full(Ns, -1, np.int64), ln=np.full(Ns, -1, np.int32),
+                              pk=np.ones(Ns, np.int8), pElo=pedges[jj].copy(), pEhi=pedges[jj + 1].copy())
+                    pz = {k_: np.concatenate([pz[k_], sh[k_]]) for k_ in pz}
+                    self._rim_dens = (Ns, pE, np.pi * (Rr ** 2 - (Rr - dl) ** 2) * (z1 - z0), Rr, dl, cx, cy)
                 f_sh, cells_sh = None, None
                 if hy.get('shape'):
                     pz, f_sh, cells_sh = self._state_shape().redraw(pz, rng)
@@ -943,13 +972,33 @@ class LongRayResidual:
                     rmc.set_hybrid(0.0, False)
                     rmc.set_mu_is(0)
                     rmc.path_table_set(False)
-                n_exp = Nz / Fs.sum()
+                if os.environ.get('RMC_ADDBACK_TEST'):
+                    # gate of the state proposals: a smooth known integrand in
+                    # place of the add-back
+                    # (1 + 4 r^2) times the base proposal's density, which every
+                    # proposal covers with a bounded weight
+                    rr = np.zeros_like(rr)
+                    ci_t = cidx(reg, pz['E'])
+                    rr[:, 0] = (1.0 + 4.0 * (pz['r'][:, 0] ** 2 + pz['r'][:, 1] ** 2)) * \
+                        self._fs_base.ravel()[ci_t] / (self.V[reg] * dE * 4.0 * np.pi)
+                n_exp = (Nz - Ns) / Fs.sum()
                 cm_ = self.V[reg] * dE * 4.0 * np.pi
                 ci_ = cidx(reg, pz['E'])
                 if f_sh is not None:
                     self._shape.update(cells_sh, rr[:, 0] * cm_ / (n_exp * Fs.ravel()[ci_]))
                     cm_ = cm_ / f_sh
                 pz['w'] = rr[:, 0] * cm_ / (n_exp * Fs.ravel()[ci_])
+                if Ns > 0:
+                    # expected state density (per unit volume, energy, steradian)
+                    # of both batches at every state
+                    Ns_, pE_, Vsh, Rr, dl, cx, cy = self._rim_dens
+                    d1 = n_exp * Fs.ravel()[ci_] / cm_
+                    jb = ci_ % Fs.shape[1]
+                    rad_ = np.hypot(pz['r'][:, 0] - cx, pz['r'][:, 1] - cy)
+                    insh = (rad_ > Rr - dl) & (rad_ < Rr)
+                    d2 = np.where(insh, Ns_ * pE_[jb] / dE / Vsh / (4.0 * np.pi), 0.0)
+                    pz['w'] = rr[:, 0] / (d1 + d2)
+                    pz['b1'] = np.arange(len(pz['w'])) < nb1
                 if t34_on:
                     # T3 + T4 of tag s are absorbed into the add-back's states
                     # after they are computed below: keep what that needs
@@ -973,11 +1022,19 @@ class LongRayResidual:
             T34s = T3['s'] + t4sub(T4['s'])
             h = self._hy_t34
             add = T34s.ravel()[h['ci']] / (h['n_exp'] * h['prop'])
+            if 'b1' in self._hy_parts:
+                # T3 + T4 are estimated by the first batch's cell counts only
+                add = np.where(self._hy_parts['b1'], add, 0.0)
             info['s_hyb_abs_pre_t34'] = float(np.abs(self._hy_parts['w']).sum())
             self._hy_parts['w'] = self._hy_parts['w'] + add
             info['s_hyb_abs'] = float(np.abs(self._hy_parts['w']).sum())
             info['s_hyb_w2'] = float((self._hy_parts['w'] ** 2).sum())
             info['s_hyb_max'] = float(np.abs(self._hy_parts['w']).max()) if len(self._hy_parts['w']) else 0.0
+            if len(self._hy_parts['w']):
+                im_ = int(np.argmax(np.abs(self._hy_parts['w'])))
+                info['s_hyb_max_E'] = float(self._hy_parts['E'][im_])
+                info['s_hyb_max_rad'] = float(np.hypot(self._hy_parts['r'][im_, 0], self._hy_parts['r'][im_, 1]))
+                info['s_hyb_max_b1'] = float(self._hy_parts['b1'][im_]) if 'b1' in self._hy_parts else 1.0
             info['s_T3_abs'], info['s_T4_abs'] = float(np.abs(T3['s']).sum()), float(np.abs(T4['s']).sum())
             terms['s'] = ()
             self._hy_t34 = None

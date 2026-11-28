@@ -1495,6 +1495,10 @@ def main():
                     metavar=('X0', 'X1', 'Y0', 'Y1', 'Z0', 'Z1', 'CX', 'CY', 'R', 'NXY'),
                     help='exact fast tracer for an axially invariant single-pin cell with reflective '
                          'faces and an NXY x NXY source-region mesh (tracer.h, FastPin)')
+    ap.add_argument('--hybrid-rim', type=float, nargs=7, default=None,
+                    metavar=('GAMMA', 'DELTA', 'R', 'CX', 'CY', 'Z0', 'Z1'),
+                    help='share GAMMA of the add-back states uniform in the surface shell R-DELTA<r<R of a '
+                         'z-cylinder (fuel), weighted by the summed density of both batches; exact')
     ap.add_argument('--hybrid-shadow', nargs=2, default=None, metavar=('BETA', 'NPZ'),
                     help='add-back state proposal mixed (weight BETA) with the fuel elastic resonance '
                          'shadow V_r int S(E) dE/E of NPZ (E, S); exact')
@@ -1790,6 +1794,7 @@ def main():
                                  lifted=args.lifted_proposal, mu_is=args.mu_is,
                                  **({'t34': args.hybrid_t34} if args.hybrid_t34 > 0 else {}),
                                  ce=args.hybrid_ce, allimg=args.hybrid_allimg,
+                                 **({'rim': tuple(args.hybrid_rim)} if args.hybrid_rim else {}),
                                  **({'shadow': (float(args.hybrid_shadow[0]), args.hybrid_shadow[1])}
                                     if args.hybrid_shadow else {}),
                                  **({'inc': dict(N=int(args.hybrid_inc[0]), M=int(args.hybrid_inc[1]),
@@ -1991,7 +1996,7 @@ def main():
 
             def cb(state, d, rep=rep, rows=rows):
                 li = getattr(getattr(backend, 'lr', None), 'info', None) or {}
-                d['inj'] = {k_: float(li[k_]) for k_ in ('s_hyb_abs', 's_hyb_w2', 's_hyb_max', 's_hyb_ess')
+                d['inj'] = {k_: float(li[k_]) for k_ in ('s_hyb_abs', 's_hyb_w2', 's_hyb_max', 's_hyb_ess', 's_hyb_max_E', 's_hyb_max_rad', 's_hyb_max_b1')
                             if isinstance(li.get(k_), (int, float))}
                 rows.append(d)
                 print(f"  {args.variant} rep {rep} gen {d['n']:3d}  k {d['k_next']:.5f}  "
