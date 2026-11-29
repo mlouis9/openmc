@@ -95,6 +95,29 @@ class MatchedAmplitudes:
         return (b_s, b_f)
 
 
+class BlendedAmplitudes:
+    """b = b_kratio + gamma (b_matched - b_kratio). The matched rule makes b
+    follow a, so the field amplitude performs a random walk whose only
+    restoring force is the bank's share of the production, and the split
+    between field and bank drifts over many generations. The kratio rule
+    (b fixed before the generation, independent of a) has no memory but
+    puts the normalization noise back as a field-shaped term (a - b) Q^F.
+    The blend is an AR(1) in a with coefficient about gamma, so gamma
+    trades the persistence of the split against that term. b is fixed
+    before the generation's samples for every gamma, so the iteration is
+    exact for any gamma in [0, 1]."""
+
+    def __init__(self, k_field, gamma):
+        self.m = MatchedAmplitudes(k_field)
+        self.k_field = float(k_field)
+        self.gamma = float(gamma)
+
+    def __call__(self, state, backend):
+        bk = (1.0, self.k_field / state.k)
+        bm = self.m(state, backend)
+        return tuple(x + self.gamma * (y - x) for x, y in zip(bk, bm))
+
+
 class FollowAmplitudes:
     """b = a: the field emits what its normalized flux produces, so its
     residual a K phi^MG - a Q^MG carries no part proportional to a - b. With

@@ -1567,7 +1567,9 @@ def main():
                     help='where netting places re-sampled particles within a bin')
     ap.add_argument('--b-fixed', type=float, nargs=2, default=[1.0, 1.0],
                     help='the fixed amplitudes b = (b_s, b_f) (diagnostics: the result must not depend on them)')
-    ap.add_argument('--amplitudes', choices=['fixed', 'follow', 'kratio', 'matched'], default='fixed',
+    ap.add_argument('--amp-gamma', type=float, default=None,
+                    help='with --amplitudes blend: b = b_kratio + gamma (b_matched - b_kratio)')
+    ap.add_argument('--amplitudes', choices=['fixed', 'follow', 'kratio', 'matched', 'blend'], default='fixed',
                     help='field amplitudes b: fixed (1, 1), follow a (b = a; drifts: a random '
                          'walk with no anchor), or kratio (1, k_field / k_n)')
     ap.add_argument('--field-production', type=int, default=0,
@@ -1969,6 +1971,8 @@ def main():
                                             if args.amplitudes == 'kratio'
                                             else driver.MatchedAmplitudes(k_mg)
                                             if args.amplitudes == 'matched'
+                                            else driver.BlendedAmplitudes(k_mg, args.amp_gamma)
+                                            if args.amplitudes == 'blend'
                                             else driver.FixedAmplitudes(tuple(args.b_fixed))))
             if args.const_balance:
                 import balance_ctl as bctl
@@ -1998,6 +2002,8 @@ def main():
                 li = getattr(getattr(backend, 'lr', None), 'info', None) or {}
                 d['inj'] = {k_: float(li[k_]) for k_ in ('s_hyb_abs', 's_hyb_w2', 's_hyb_max', 's_hyb_ess', 's_hyb_max_E', 's_hyb_max_rad', 's_hyb_max_b1')
                             if isinstance(li.get(k_), (int, float))}
+                if 'inj_comp' in li:
+                    d['inj']['comp'] = li['inj_comp']
                 rows.append(d)
                 print(f"  {args.variant} rep {rep} gen {d['n']:3d}  k {d['k_next']:.5f}  "
                       + (f"k_bal {d['k_balance']:.5f}  " if d['k_balance'] else '') +

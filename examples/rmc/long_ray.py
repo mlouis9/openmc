@@ -1088,6 +1088,22 @@ class LongRayResidual:
             out[t] = {key: np.concatenate([pp[key] for pp in parts]) for key in parts[0]}
             info[f'{t}_rays_abs'] = Wr
         self.cost['place'] += time.time() - t0
+        if os.environ.get('RMC_INJ_DIAG'):
+            # signed net and sum of squares of the injection by origin, energy
+            # band (<1 eV, 1 eV-1 keV, 1-100 keV, >100 keV) and fuel/moderator
+            comp = {}
+            for t_, d_ in out.items():
+                fu_ = np.hypot(d_['r'][:, 0], d_['r'][:, 1]) < 0.4096
+                bd_ = np.digitize(d_['E'], [1.0, 1e3, 1e5])
+                for o_ in np.unique(d_['org']):
+                    so_ = d_['org'] == o_
+                    for b_ in range(4):
+                        for m_ in (0, 1):
+                            sel_ = so_ & (bd_ == b_) & (fu_ == (m_ == 0))
+                            if sel_.any():
+                                ww_ = d_['w'][sel_]
+                                comp['%s%d:%d:%s' % (t_, o_, b_, 'fm'[m_])] = (float(ww_.sum()), float((ww_ ** 2).sum()))
+            info['inj_comp'] = comp
         info['cost'] = dict(self.cost)
         self._last_pts = pts
         self.info = info
