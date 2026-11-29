@@ -361,8 +361,10 @@ void field_first_flight_rates(const FrozenField& field, int64_t n_rays,
   ChannelRegistry registry;
   auto loss_xs = [&](int32_t m, double dm) {
     // Below 1 MeV no reaction multiplies neutrons: the loss is absorption
+    // and, with an energy cutoff, the scatterings that leave the neutron
+    // below it (OpenMC kills those)
     if (probe.E() < 1.0e6)
-      return probe.particle().macro_xs().absorption;
+      return probe.particle().macro_xs().absorption + cutoff_kill_xs(probe, m, dm);
     double loss = probe.particle().macro_xs().total;
     for (const auto& c : registry.channels(m))
       if (c.kind != ChannelKind::fission)

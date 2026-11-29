@@ -33,7 +33,9 @@ def graphite_info(rmc, files):
     nucs = list(openmc.lib.nuclides)
     with h5py.File(files['field']) as f:
         region_mat = f['regions/material_id'][()]
-    return dict(mat=mat_mod, nuc=nucs.index('C0'), region_is_mod=(region_mat == problems.MAT_MOD))
+    # the moderator's scattering nuclide: carbon in graphite, hydrogen in water
+    nuc = nucs.index('C0') if 'C0' in nucs else nucs.index('H1')
+    return dict(mat=mat_mod, nuc=nuc, region_is_mod=(region_mat == problems.MAT_MOD))
 
 
 def make_groups(rmc, rep, bank, eligible, size=8, rng=None):

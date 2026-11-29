@@ -30,6 +30,7 @@ Every geometry, material, and mesh ID is explicit, because files exchanged
 between the multigroup and continuous-energy runs identify objects by ID.
 """
 import math
+import os
 
 import openmc
 
@@ -62,6 +63,12 @@ def matched_physics(settings):
     """
     settings.free_gas_threshold = 1e-6
     settings.ptables = False
+    if os.environ.get('RMC_MODERATOR', 'graphite') == 'water':
+        # stationary hydrogen keeps slowing neutrons below the data floor
+        # (about 1% of the nu-fission falls below 1e-5 eV), where the field's
+        # energy domain ends: the water problem kills neutrons below 1e-5 eV,
+        # as OpenMC does after a collision, in the analog and the RMC alike
+        settings.cutoff = {'energy_neutron': 1.0e-5}
     settings.temperature = {'default': 294.0, 'method': 'nearest'}
 
 
@@ -72,6 +79,15 @@ def materials():
     fuel.add_element('O', 2.0)
     fuel.set_density('g/cm3', 10.4)
 
+    if os.environ.get('RMC_MODERATOR', 'graphite') == 'water':
+        # light water without S(alpha,beta) (stationary targets, as for
+        # graphite), hot-zero-power density; the water-moderated benchmark
+        # keeps the same pin, pitch and mesh, so only the moderator changes
+        mod = openmc.Material(material_id=MAT_MOD, name='water')
+        mod.add_nuclide('H1', 2.0)
+        mod.add_nuclide('O16', 1.0)
+        mod.set_density('g/cm3', 0.74)
+        return fuel, mod
     mod = openmc.Material(material_id=MAT_MOD, name='graphite')
     mod.add_nuclide('C0', 1.0)  # ENDF/B-VII.1 name; C12/C13 in later libraries
     mod.set_density('g/cm3', 1.7)

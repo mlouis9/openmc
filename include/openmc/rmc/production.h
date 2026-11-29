@@ -7,6 +7,8 @@
 #ifndef OPENMC_RMC_PRODUCTION_H
 #define OPENMC_RMC_PRODUCTION_H
 
+#include <cstdint>
+
 namespace openmc {
 
 class Reaction;
@@ -47,7 +49,22 @@ struct ElasticImage {
 //! density is 0 where OpenMC would not use a stationary target: E_in below
 //! free_gas_threshold * kT, a nuclide with A <= 1 or resonance scattering, or
 //! E_in outside the nuclide's data.
+class XsProbe;
 ElasticImage elastic_stationary(int i_nuclide, double kT, double E, double mu0);
+
+//! Neutron energy cutoff of the problem (settings::energy_cutoff, 0 if none):
+//! OpenMC kills a neutron whose collision leaves it below the cutoff.
+double neutron_cutoff();
+
+//! Probability that a stationary-target elastic scattering at E leaves the
+//! neutron below E_cut: the CM angular distribution integrated over the CM
+//! cosines whose outgoing energy E [(1 + alpha) + (1 - alpha) mu] / 2 falls
+//! below E_cut (composite 4-point Gauss on 32 panels of the tabulated pdf).
+double elastic_below(int i_nuclide, double E, double E_cut);
+
+//! Macroscopic cross section of the cutoff kill at the probe's energy,
+//! sum_j N_j sigma_el,j(E) elastic_below(j, E, cutoff) (0 without a cutoff).
+double cutoff_kill_xs(XsProbe& probe, int32_t i_material, double dm);
 
 } // namespace rmc
 } // namespace openmc

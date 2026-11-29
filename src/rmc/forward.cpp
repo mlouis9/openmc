@@ -2828,6 +2828,7 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
   struct XS {
     int32_t m;
     double sqrtkT, dm, st, ps, pf;
+    double pk {0.0};   //!< cutoff kill (part of the loss, not of ps's draws)
   };
   vector<XS> xs_cache;
   auto xs_of = [&](int32_t m, double sqrtkT, double dm, double E) -> const XS& {
@@ -2838,6 +2839,7 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
     c.st = probe.total(m, E, sqrtkT, dm);
     c.ps = reg_all.production(Tag::s, Route::sampler, probe);
     c.pf = reg_all.production(Tag::f, Route::sampler, probe) / o.k;
+    c.pk = cutoff_kill_xs(probe, m, dm);
     xs_cache.push_back(c);
     return xs_cache.back();
   };
@@ -3147,13 +3149,13 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
             double Ib = I_b - (t0s > 0.0 ? I0(qs_b, pb, sb, qbv, t0s) : 0.0);
             double cl = C0 / pE[kk];
             out.X += cl * c.pf * o.k * Ice;
-            out.L += cl * (c.st - c.ps) * Ice;
+            out.L += cl * (c.st - c.ps + c.pk) * Ice;
             for (int y = 0; y < 2; ++y) {
               double qy = field.evaluate_bins(q.r, static_cast<Tag>(y), g, fi);
               double qsy = c.st > 0.0 ? qy / c.st : 0.0;
               double Iy = I0(qsy, pct[y], c.st, qy, q.l) - (t0s > 0.0 ? I0(qsy, pct[y], c.st, qy, t0s) : 0.0);
               out.Xt[y] += cl * c.pf * o.k * Iy;
-              out.Lt[y] += cl * (c.st - c.ps) * Iy;
+              out.Lt[y] += cl * (c.st - c.ps + c.pk) * Iy;
             }
             const double refv = o.phi_cv ? o.phi_cv[static_cast<size_t>(q.r) * NL + lane] * gk / (4.0 * PI) : 0.0;
             const double Fr = c.pf * o.k * refv * (q.l - t0s);

@@ -95,6 +95,14 @@ def build(rmc, ctx, tables, n_sub=4, n_gauss=2, n_nodes=8, verbose=True):
                 d = data[nuc]
                 A = d.atomic_weight_ratio
                 sel_m = N * bfm._xs_on(d, 2, Em)
+                if A < 2.0:
+                    # light target (hydrogen): dense chunked accumulation
+                    D_sub = D_sub + sp.csr_matrix(bfm.elastic_dense(cdfs[nuc], A, Em, sub, sel_m * du,
+                                                                   np.asarray(band, np.int64), L))
+                    sel_q = N * bfm._xs_on(d, 2, Eq)
+                    D_inc = D_inc + sp.csr_matrix(bfm.elastic_dense(cdfs[nuc], A, Eq, fine, sel_q * wq,
+                                                                   np.asarray(band, np.int64)[iq], L))
+                    continue
                 # within-bin outgoing shape: midpoint incident, sub-bins out
                 for c0 in range(0, Em.size, CH):
                     sl = slice(c0, c0 + CH)
@@ -188,7 +196,8 @@ def main():
     import pipeline
     import openmc.lib.rmc as rmc
     work, b, m = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
-    n_sub = int(sys.argv[4]) if len(sys.argv) > 4 else 4
+    import os
+    n_sub = int(sys.argv[4]) if len(sys.argv) > 4 else int(os.environ.get('RMC_DT_NSUB', '4'))
     n_gauss = int(sys.argv[5]) if len(sys.argv) > 5 else 2
     n_nodes = int(sys.argv[6]) if len(sys.argv) > 6 else 8
     w, files0, _ = fl.fine_lift_files(work, bfm.FINE)

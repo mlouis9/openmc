@@ -1,6 +1,9 @@
 #include "openmc/rmc/production.h"
 
 #include <cmath>
+#include <algorithm>
+#include "openmc/rmc/xs_probe.h"
+#include "openmc/material.h"
 
 #include <fmt/format.h>
 
@@ -140,6 +143,70 @@ ElasticImage elastic_stationary(int i_nuclide, double kT, double E, double mu0)
     ua->angle().empty() ? 0.5 : ua->angle().evaluate(out.E_in, mu_cm);
   out.density = p_cm * dmu_cm_dmu_lab(A, mu0) / gamma;
   return out;
+}
+
+double neutron_cutoff()
+{
+  return settings::energy_cutoff[ParticleType::neutron().transport_index()];
+}
+
+double elastic_below(int i_nuclide, double E, double E_cut)
+{
+  const Nuclide& nuc = *data::nuclides[i_nuclide];
+  const double A = nuc.awr_;
+  const double alpha = std::pow((A - 1.0) / (A + 1.0), 2);
+  if (!(E_cut > 0.0) || alpha * E >= E_cut)
+    return 0.0;
+  if (E <= E_cut)
+    return 1.0;
+  double mu_c = (2.0 * E_cut / E - 1.0 - alpha) / (1.0 - alpha);
+  if (mu_c <= -1.0)
+    return 0.0;
+  if (mu_c >= 1.0)
+    return 1.0;
+  const auto& d = nuc.reactions_[0]->products_[0].distribution_[0];
+  auto* ua = dynamic_cast<const UncorrelatedAngleEnergy*>(d.get());
+  if (!ua || ua->angle().empty())
+    return 0.5 * (mu_c + 1.0);
+  static const double x4[4] = {-0.8611363115940526, -0.3399810435848563,
+    0.3399810435848563, 0.8611363115940526};
+  static const double w4[4] = {0.3478548451374538, 0.6521451548625461,
+    0.6521451548625461, 0.3478548451374538};
+  constexpr int NP = 32;
+  const double h = (mu_c + 1.0) / NP;
+  double s = 0.0, tot = 0.0;
+  for (int k = 0; k < NP; ++k) {
+    double c = -1.0 + (k + 0.5) * h;
+    for (int q = 0; q < 4; ++q)
+      s += w4[q] * ua->angle().evaluate(E, c + 0.5 * h * x4[q]);
+  }
+  s *= 0.5 * h;
+  // normalized by the pdf's own integral over [-1, 1] on the same rule
+  const double h2 = 2.0 / NP;
+  for (int k = 0; k < NP; ++k) {
+    double c = -1.0 + (k + 0.5) * h2;
+    for (int q = 0; q < 4; ++q)
+      tot += w4[q] * ua->angle().evaluate(E, c + 0.5 * h2 * x4[q]);
+  }
+  tot *= 0.5 * h2;
+  return tot > 0.0 ? std::clamp(s / tot, 0.0, 1.0) : 0.5 * (mu_c + 1.0);
+}
+
+double cutoff_kill_xs(XsProbe& probe, int32_t i_material, double dm)
+{
+  const double Ec = neutron_cutoff();
+  if (!(Ec > 0.0))
+    return 0.0;
+  const double E = probe.E();
+  const Material& mat = *model::materials[i_material];
+  double sum = 0.0;
+  for (size_t j = 0; j < mat.nuclide_.size(); ++j) {
+    int inuc = mat.nuclide_[j];
+    double f = elastic_below(inuc, E, Ec);
+    if (f > 0.0)
+      sum += mat.atom_density(j, dm) * probe.micro_elastic(inuc) * f;
+  }
+  return sum;
 }
 
 } // namespace rmc

@@ -2,6 +2,7 @@
 #include "openmc/rmc/tracer.h"
 #include "openmc/rmc/capi.h"
 #include "openmc/rmc/field.h"
+#include "openmc/rmc/production.h"
 
 #include <algorithm>
 #include <cmath>
@@ -83,6 +84,10 @@ FlightPropagator::Collision FlightPropagator::collide(
     c.factor = p.wgt() * (1.0 + static_cast<double>(copies));
     c.E = p.E();
     c.u = p.u();
+    // OpenMC kills a neutron that the collision leaves below the energy
+    // cutoff: the outcome is a loss of weight factor (kind 3)
+    if (c.E < neutron_cutoff())
+      c.kind = 3;
   } else if (nuc.fissionable_ &&
              prn(p.current_seed()) * micro.absorption < micro.fission) {
     // Fission: one neutron, weight nu / k with OpenMC's tabulated
@@ -226,6 +231,20 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
     // (history mode); position and direction live in g_
     double E = par.E;
     double wgt = sign * unit;
+    if (E < neutron_cutoff()) {
+      // born below the cutoff: emission of a collision whose kill is booked
+      // with that collision (the field's first-flight loss, or a flight's
+      // kind-3 outcome), so the entry carries nothing
+      ++st.captured;
+      if (rec) {
+        aux->f_parent.push_back(i);
+        aux->f_p.push_back(0.0);
+        aux->f_a.push_back(0.0);
+        aux->f_E.push_back(E);
+        aux->f_region.push_back(-1);
+      }
+      continue;
+    }
     for (int64_t n_col = 0;; ++n_col) {
       if (n_col >= 1'000'000) {
         fatal_error("RMC flight: more than 10^6 collisions in one history.");
@@ -323,6 +342,12 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
         ++st.captured;
         break;
       }
+      if (col.kind == 3) {
+        // killed below the energy cutoff: a realized loss
+        ++st.captured;
+        st.absorption += wgt * col.factor;
+        break;
+      }
       if (col.kind == 1) {
         ++st.scattered;
         st.multiplied += wgt * (col.factor - 1.0);
@@ -388,6 +413,11 @@ void FlightPropagator::expect(const SignedBank& in, double k, const double* h,
     uint64_t s = future_seed(static_cast<uint64_t>(i) * 1000003ULL + 7, seed);
     const double E = par.E;
     cache.clear();
+    if (E < neutron_cutoff()) {
+      for (int x = 0; x < 5; ++x)
+        out[5 * i + x] = 0.0;
+      continue;
+    }
     double P = 0.0, A = 0.0, Ks = 0.0, Kf = 0.0;
     double tau = 0.0, wrr = 1.0, next_cp = rr_tau;
     bool alive = true;
@@ -417,7 +447,7 @@ void FlightPropagator::expect(const SignedBank& in, double k, const double* h,
           c.st = probe_.total(m, E, sqk, dm);
           const auto& xs = probe_.particle().macro_xs();
           c.pnf = c.st > 0.0 ? xs.nu_fission / c.st : 0.0;
-          c.pa = c.st > 0.0 ? xs.absorption / c.st : 0.0;
+          c.pa = c.st > 0.0 ? (xs.absorption + cutoff_kill_xs(probe_, m, dm)) / c.st : 0.0;
           for (int jj = 0; jj < J; ++jj) {
             Collision col = collide(par.u, k, &s);
             if (col.kind == 1)

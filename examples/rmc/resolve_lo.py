@@ -180,7 +180,8 @@ class ResolveLO:
             win = np.minimum((n_windows * (u - u[0]) / max(u[-1] - u[0], 1e-30)).astype(int), n_windows - 1)
             for mi, mid in self.mats.items():
                 S, D = eig[mi]
-                U = (Q @ S) / sw[:, None]                       # [n, L] function values
+                # (zero-width union intervals carry no weight: their values are 0)
+                U = np.where(sw[:, None] > 0, (Q @ S) / np.where(sw > 0, sw, 1.0)[:, None], 0.0)
                 self.U[(mi, g)], self.D[(mi, g)] = U, D
                 wU = w[:, None] * U
                 # projections
@@ -203,9 +204,19 @@ class ResolveLO:
                         cdfs[nuc] = bfm._AngularCDF(data[nuc])
                     d = data[nuc]
                     s_el = N * bfm._xs_on(d, 2, Em)
-                    rows, cols_, prob = bfm.elastic_bins(cdfs[nuc], d.atomic_weight_ratio, Em, self.fine)
-                    T = sp.csr_matrix((s_el[rows] * prob, (rows, cols_)), shape=(Em.size, nF))
-                    Kel += (T.T @ wU).T
+                    if d.atomic_weight_ratio < 2.0:
+                        # light target: chunks of incident points, dense rows
+                        wUc = sp.csr_matrix(wU)
+                        for c0 in range(0, Em.size, 500):
+                            c1 = min(c0 + 500, Em.size)
+                            rows, cols_, prob = bfm.elastic_bins(cdfs[nuc], d.atomic_weight_ratio, Em[c0:c1],
+                                                                 self.fine, chunk=c1 - c0)
+                            T = sp.csr_matrix((s_el[c0:c1][rows] * prob, (rows, cols_)), shape=(c1 - c0, nF))
+                            Kel += np.asarray((T.T @ wUc[c0:c1]).T.todense())
+                    else:
+                        rows, cols_, prob = bfm.elastic_bins(cdfs[nuc], d.atomic_weight_ratio, Em, self.fine)
+                        T = sp.csr_matrix((s_el[rows] * prob, (rows, cols_)), shape=(Em.size, nF))
+                        Kel += (T.T @ wU).T
                     if 18 in d.reactions:
                         nsf = N * bfm._nu_fission_on(d, paths[nuc], Em)
                         a, bq = self.fine[:-1], self.fine[1:]

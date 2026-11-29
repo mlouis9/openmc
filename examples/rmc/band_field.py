@@ -59,7 +59,9 @@ import numpy as np
 import scipy.sparse as sp
 
 FINE = [200, 200, 200, 200, 200, 4000, 800, 200]
-NUCLIDES = ['U234', 'U235', 'U236', 'U238', 'O16', 'O17', 'C0']
+NUCLIDES = (['U234', 'U235', 'U236', 'U238', 'O16', 'O17', 'H1']
+            if os.environ.get('RMC_MODERATOR', 'graphite') == 'water'
+            else ['U234', 'U235', 'U236', 'U238', 'O16', 'O17', 'C0'])
 TEMPERATURE = '294K'
 KT = 294.0 * 8.617333262e-5
 
@@ -137,6 +139,27 @@ class _AngularCDF:
             out[sel] = ((1.0 - r[sel]) * self._cdf(l, mu[sel]) +
                         r[sel] * self._cdf(l + 1, mu[sel]))
         return out
+
+
+def elastic_dense(cdf, A, E, fine, v, band, L, max_pairs=4_000_000):
+    """Dense [L, nF] band-to-fine-bin elastic emission sum_i v_i prob_i(bin)
+    over incident points i of band band[i], accumulated chunk by chunk so that
+    a light target, whose kernel reaches every lower bin (hydrogen), never
+    holds all (point, bin) pairs at once."""
+    nF = fine.size - 1
+    out = np.zeros(L * nF)
+    alpha = ((A - 1.0) / (A + 1.0)) ** 2
+    span = np.maximum(np.searchsorted(fine, E, side='left') -
+                      np.searchsorted(fine, alpha * E, side='right'), 0) + 2
+    c0 = 0
+    while c0 < E.size:
+        cum = np.cumsum(span[c0:])
+        c1 = c0 + max(1, int(np.searchsorted(cum, max_pairs)))
+        rows, cols, prob = elastic_bins(cdf, A, E[c0:c1], fine, chunk=c1 - c0)
+        out += np.bincount(band[c0:c1][rows] * nF + cols, weights=v[c0:c1][rows] * prob,
+                           minlength=L * nF)
+        c0 = c1
+    return out.reshape(L, nF)
 
 
 def elastic_bins(cdf, A, E, fine, chunk=4000):
@@ -218,9 +241,17 @@ class BandTables:
                         cdfs[nuc] = _AngularCDF(data[nuc])
                     d = data[nuc]
                     sel = N * _xs_on(d, 2, Em)
-                    rows, cols, prob = elastic_bins(cdfs[nuc], d.atomic_weight_ratio, Em, self.fine)
-                    v = sel[rows] * du[rows] * prob
-                    K = K + sp.csr_matrix((v, (band[rows], cols)), shape=(L, nF))
+                    if d.atomic_weight_ratio < 2.0:
+                        # light target: dense accumulation (the kernel spans
+                        # every lower bin, so the pair list would not fit)
+                        Kd = elastic_dense(cdfs[nuc], d.atomic_weight_ratio, Em, self.fine,
+                                           sel * du, np.asarray(band, np.int64), L)
+                        K = K + sp.csr_matrix(Kd)
+                        del Kd
+                    else:
+                        rows, cols, prob = elastic_bins(cdfs[nuc], d.atomic_weight_ratio, Em, self.fine)
+                        v = sel[rows] * du[rows] * prob
+                        K = K + sp.csr_matrix((v, (band[rows], cols)), shape=(L, nF))
                     if 18 in d.reactions:
                         nf[nuc] = np.bincount(band, weights=du * N * _nu_fission_on(d, paths[nuc], Em),
                                               minlength=L) / mass
