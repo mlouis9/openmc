@@ -639,6 +639,10 @@ class Stage8Backend(driver.OpenMCBackend):
         # generation only, so that each one's intermediates are analog
         self._canc_gen = getattr(self, '_canc_gen', 0) + 1
         self._canc_active = (not getattr(self, 'x2_alternate', False)) or (self._canc_gen % 2 == 1)
+        if getattr(self, 'x2_bit', False):
+            # per-lineage phase: every generation reweights the candidates
+            # whose intermediates carry their analog weight (xin)
+            self._canc_active = True
         if self.grouped is not None:
             if self._canc_active:
                 arr, ginfo = self.grouped(bank, arr, aux, gid, goff, gmem, n, k)
@@ -831,7 +835,13 @@ class Stage8Backend(driver.OpenMCBackend):
         xel = bank['xel'] if 'xel' in bank else np.zeros(len(bank['w']), np.int8)
         xg = bank['xg'] if 'xg' in bank else np.full(len(bank['w']), -1)
         xn = bank['xn'] if 'xn' in bank else np.full(len(bank['w']), -1)
-        cand = np.flatnonzero(el & (aux['path'] < d_max) & (xel[par] == 1) & (xg[par] >= 0))
+        bit = bool(getattr(self, 'x2_bit', False))
+        xin = bank['xin'] if 'xin' in bank else np.ones(len(bank['w']), np.int8)
+        # bank entries whose children are reweighted this generation: born
+        # elastically within s_max of a record that was not itself a parent
+        # of reweighted children (so that they carry their analog weight)
+        ep = (xel == 1) & (xg >= 0) & ((xin == 1) if bit else True)
+        cand = np.flatnonzero(el & (aux['path'] < d_max) & ep[par])
         if getattr(self, 'x2_skip_same', False) and prev is not None and 'same' in prev and len(cand):
             keep = ~prev['same'][xg[par[cand]]]
             info['skipped_same_sign'] = int((~keep).sum())
@@ -866,7 +876,10 @@ class Stage8Backend(driver.OpenMCBackend):
             # every other generation only: the intermediates of the next
             # generation's candidates are then never reweighted themselves
             cand = cand[:0]
+            ep = np.zeros_like(ep)
             info['alternate_skip'] = 1
+        if bit:
+            info['ep_share'] = float(np.abs(bank['w'][ep]).sum() / max(np.abs(bank['w']).sum(), 1e-300))
         if prev is not None and len(cand):
             q = xg[par[cand]]
             sizes = prev['offset'][q + 1] - prev['offset'][q]
@@ -1003,10 +1016,19 @@ class Stage8Backend(driver.OpenMCBackend):
         info['minority_share'] = float(np.minimum(wp_g, aw_g - wp_g).sum() / max(aw_g.sum(), 1e-300))
         info.update(groups=int(n_g), groups_same_sign=int(same.sum()),
                     W_same_sign_share=float(aw_g[same].sum() / max(aw_g.sum(), 1e-300)))
-        self._x2prev = dict(rec=dict(r=bank['r'], u=bank['u'], E=bank['E'], w=bank['w']),
+        # records whose children were reweighted this generation carry no
+        # analog intermediates: they leave the next generation's sums
+        w_rec = np.where(ep, 0.0, bank['w']) if bit else bank['w']
+        self._x2prev = dict(rec=dict(r=bank['r'], u=bank['u'], E=bank['E'], w=w_rec),
                             offset=off, members=order.astype(np.int64), same=same)
         if 'xg' not in out:
             out = canc.with_records(out)
+        if bit:
+            xin_c = (~ep[par]).astype(np.int8)
+            g_ = getattr(self, 'grouped', None)
+            if g_ is not None and getattr(g_, 'last_rw', None) is not None:
+                xin_c[g_.last_rw] = 0          # births reweighted this generation
+            out['xin'] = xin_c
         out['xg'] = gid[par]
         out['xel'] = (el & (aux['path'] < s_max)).astype(np.int8)
         out['xn'] = aux['nuclide'].astype(np.int32)
@@ -1483,6 +1505,10 @@ def main():
     ap.add_argument('--qoi-lifts', default=None,
                     help='with --ray-qoi: a second lift set for the pin tally decomposition L + D (any '
                          'fixed lifts are exact), reported as L2_gen, D2_gen')
+    ap.add_argument('--x2-bit', action='store_true',
+                    help='per-lineage phase of the exact reweightings: every generation reweights the '
+                         'candidates whose intermediates carry their analog weight; records whose '
+                         'children were reweighted leave the next sums (exact, replaces --x2-alternate)')
     ap.add_argument('--x2-alternate', action='store_true',
                     help='two-collision reweighting on every other generation only (diagnostic: no '
                          'reweighted intermediates)')
@@ -1761,6 +1787,11 @@ def main():
                 backend.x2_label, backend.x2_order = args.x2_label, args.x2_order
                 backend.lane_union = args.lane_union
                 backend.x2_alternate = args.x2_alternate
+                backend.x2_bit = args.x2_bit
+                if args.x2_bit:
+                    backend.x2_alternate = False
+                    if getattr(backend, 'grouped', None) is not None:
+                        backend.grouped.phase_bit = True
         if band is not None:
             if args.net_every != 1 and not VARIANTS[args.variant].get('bracket_particles'):
                 raise ValueError('the band variant adds its bracket at every netting')

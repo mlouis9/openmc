@@ -428,6 +428,11 @@ def with_records(bank, kind=-1, E=None, u=None, nuclide=None):
         out['xel'] = np.zeros(n, dtype=np.int8)
     if 'xn' not in out:
         out['xn'] = np.full(n, -1, dtype=np.int32)
+    # per-lineage phase of the exact reweightings: xin = 1 when the entry's
+    # parent record did not have its children reweighted, so that the entry
+    # carries its analog weight and may serve as an intermediate or record
+    if 'xin' not in out:
+        out['xin'] = np.ones(n, dtype=np.int8)
     # records of injected particles: lane chunk and emission nuclide of a
     # long-ray point (lc >= 0), placed particle with its energy bin (pk 1)
     if 'lc' not in out:
@@ -479,7 +484,11 @@ class GroupedFissionCancellation:
         """Group index of every bank entry (-1 ungrouped) and the member
         lists (CSR)."""
         n = len(bank['w'])
-        el = np.flatnonzero(bank['rk'] >= 0)
+        ok_ = bank['rk'] >= 0
+        if getattr(self, 'phase_bit', False) and 'xin' in bank:
+            # only entries that carry their analog weight are records
+            ok_ = ok_ & (bank['xin'] == 1)
+        el = np.flatnonzero(ok_)
         gid = np.full(n, -1, dtype=np.int64)
         if len(el) == 0:
             return gid, np.zeros(1, dtype=np.int64), np.zeros(0, dtype=np.int64)
@@ -503,6 +512,7 @@ class GroupedFissionCancellation:
                     eligible=int(len(cand)))
         f_all = children['tag'] == 1
         info['W_fission_before'] = float(np.abs(children['w'][f_all]).sum())
+        self.last_rw = cand[:0]
         if len(cand) == 0:
             info['W_fission_after'] = info['W_fission_before']
             return children, info
@@ -523,6 +533,8 @@ class GroupedFissionCancellation:
         w = children['w'].copy()
         w[cand[ok]] = W[ok]
         out['w'] = w
+        # reweighted births no longer carry their analog weight
+        self.last_rw = cand[ok]
         info.update(reweighted=int(ok.sum()),
                     W_eligible_before=float(np.abs(children['w'][cand[ok]]).sum()),
                     W_eligible_after=float(np.abs(W[ok]).sum()),
