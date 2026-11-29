@@ -194,6 +194,16 @@ vector<double>& band_external_source();
 bool& hyb_ce_mode();
 //! Add-back sums every elastic image of the material at x (else one label)
 bool& hyb_all_images();
+int& lr_lhs();
+//! multigroup lanes carried by band_sweep alongside the bands (set with the
+//! long rays' MG totals): totals [n_mat][G] and the last sweep's
+//! region-integrated MG flux [R][G]
+struct BandMg {
+  vector<double> st;
+  int n_mat {0}, G {0};
+  vector<double> phi;
+};
+BandMg& band_mg();   //!< long rays: 1 energy LHS, 2 direction LHS (bit mask)
 
 //! RESOLVE lane sweep (see forward.cpp): as band_sweep with the external
 //! source, for a library whose lanes are the eigenvectors of a common

@@ -119,6 +119,7 @@ def main():
     ap.add_argument('--hy-allimg', action='store_true')
     ap.add_argument('--hy-mu-is', type=int, default=0)
     ap.add_argument('--hy-shadow', nargs=2, default=None, metavar=('BETA', 'NPZ'))
+    ap.add_argument('--hy-fan', type=float, nargs=2, default=None, metavar=('K', 'DELTA'))
     ap.add_argument('--hy-rim', type=float, nargs=2, default=None, metavar=('GAMMA', 'DELTA'),
                     help='share GAMMA of the add-back states uniform in the fuel surface shell of depth DELTA')
     ap.add_argument('--fast-pin', action='store_true', help='exact fast tracer for the pincell (box, cylinder, 12x12 mesh)')
@@ -191,6 +192,8 @@ def main():
                     hy['rim'] = (args.hy_rim[0], args.hy_rim[1], 0.4096, 0.0, 0.0, -1.0, 1.0)
                 if args.hy_shadow is not None:
                     hy['shadow'] = (float(args.hy_shadow[0]), args.hy_shadow[1])
+                if args.hy_fan is not None:
+                    hy['fan'] = (int(args.hy_fan[0]), float(args.hy_fan[1]))
                 if args.hy_mu_is > 0:
                     hy['mu_is'] = args.hy_mu_is
                 if args.hy_ce:
@@ -280,7 +283,7 @@ def main():
             w2me = np.zeros((3, 7, 7))   # org(1 ray, 5 near part, other) x material(+void) x energy decade bins
             for rep in range(args.R):
                 t0 = time.time()
-                parts = lr.generation((1.0, 1.0), (1.0, 1.0), k_field, seed=71000 + 101 * rep)
+                parts = lr.generation((1.0, 1.0), (1.0, 1.0), k_field, seed=int(os.environ.get("RMC_LAB_SEED", "71000")) + 101 * rep)
                 T.append(time.time() - t0)
                 p = parts['s']
                 pf_ = parts['f']

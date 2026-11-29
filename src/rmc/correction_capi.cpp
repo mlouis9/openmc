@@ -252,6 +252,12 @@ extern "C" int openmc_rmc_fast_pin_check(int n, double L, uint64_t seed, double*
   return 0;
 }
 
+extern "C" int openmc_rmc_long_ray_set_lhs(int mask)
+{
+  rmc::lr_lhs() = mask;
+  return 0;
+}
+
 extern "C" int openmc_rmc_set_hybrid_all_images(int on)
 {
   rmc::hyb_all_images() = on != 0;
@@ -893,9 +899,29 @@ extern "C" int openmc_rmc_long_ray_set_mg_stride(int stride)
   return 0;
 }
 
+extern "C" int openmc_rmc_band_sweep_mg(int64_t* n_out, double* out)
+{
+  const auto& b = rmc::band_mg();
+  *n_out = static_cast<int64_t>(b.G > 0 ? b.phi.size() : 0);
+  if (out && b.G > 0)
+    std::copy(b.phi.begin(), b.phi.end(), out);
+  return 0;
+}
+
 extern "C" int openmc_rmc_long_ray_set_mg(int n_mat, int G, const double* st)
 {
   auto& v = long_ray_mg_st();
+  {
+    auto& b = rmc::band_mg();
+    if (n_mat <= 0 || G <= 0 || !st) {
+      b.st.clear();
+      b.n_mat = b.G = 0;
+    } else {
+      b.st.assign(st, st + static_cast<size_t>(n_mat) * G);
+      b.n_mat = n_mat;
+      b.G = G;
+    }
+  }
   if (n_mat <= 0 || G <= 0 || !st) {
     v.clear();
     long_ray_mg_dims() = {0, 0};

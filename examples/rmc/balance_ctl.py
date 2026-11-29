@@ -273,10 +273,31 @@ class RayQoi:
     (lane records of the MG rays, scaled by the MG stride). B the bank's
     collision estimate of nu-fission."""
 
-    def __init__(self, rmc, lr, lifts, reset_gen, regions, alt_lifts=None):
+    def __init__(self, rmc, lr, lifts, reset_gen, regions, alt_lifts=None, nr_shapes=(), band_rays=0):
         self.lr, self.reset, self.regions = lr, reset_gen, np.asarray(regions)
         self.gen = -1
         self.fine, self.hphi, self.rows, self.sig = self._tables(rmc, lr, lifts)
+        # tally-only shaped lifts: h_s(E) = h(E) s(E) / <s>_bin with s the
+        # piecewise-linear interpolant (on the union grid) of the narrow-
+        # resonance shape 1 / (Sigma_t,m(E) + Sigma_e) of the region's
+        # material; any fixed h keeps L + D exact, so each shape is a
+        # paired alternative decomposition of the same rays
+        self.nr = [self._nr_tables(rmc, lr, float(se)) for se in nr_shapes]
+        # band-lane decomposition (band_rays > 0): D_b = CE minus the rays' own
+        # band-lane fission, L_b the band model's first-flight fission from
+        # band sweeps of the frozen field (both tags, accumulated), with exact
+        # lane constants int_lane nuSigma_f(E) dE / (E mass) for the decode
+        # gk = 1 / (E mass) of the lanes; L_b + D_b is exact for the same
+        # reason as L + D
+        self.band_rays = int(band_rays)
+        self.rmc = rmc
+        if self.band_rays > 0:
+            self.nfl = self._lane_nf(rmc, lr)
+            self.Phi_b = None
+            self.n_b = 0
+            self.Db, self.Fb = [], []
+        self.Dnr = [[] for _ in self.nr]
+        self.nr_se = [float(se) for se in nr_shapes]
         # a second lift set for the same decomposition: any fixed h makes
         # L + D exact (L and D use the same h), so the field's lifts can be
         # replaced by better-fitting ones for the tally alone
@@ -318,6 +339,74 @@ class RayQoi:
                     sig[r, g] = float(np.sum(seg * hphi[rows[r], jb]))
         return fine, hphi, rows, sig
 
+    @staticmethod
+    def _lane_nf(rmc, lr):
+        """Lane nu-fission constants [R, NL] of every region's material."""
+        ctx = lr.ctx
+        off = np.asarray(lr.off, np.int64)
+        G = off.size - 1
+        R = len(lr.V)
+        nfl = np.zeros((R, int(off[-1])))
+        for mi, mid in ctx['mats'].items():
+            regs = np.flatnonzero(lr.region_mat == mi)
+            if regs.size == 0:
+                continue
+            row = np.zeros(int(off[-1]))
+            for g in range(G):
+                inf = ctx['info'].get((mi, g))
+                if inf is None:
+                    continue
+                e = np.asarray(ctx['grids'][g], float)
+                band = np.asarray(inf['band'], np.int64)
+                mass = np.asarray(inf['mass'], float)
+                _, _, nf = rmc.xs(mid, e)
+                if not np.any(nf > 0):
+                    continue
+                # int (a + b E) / E dE over each interval, nuSigma_f linear in E
+                E1, E2 = e[:-1], e[1:]
+                b_ = (nf[1:] - nf[:-1]) / (E2 - E1)
+                a_ = nf[:-1] - b_ * E1
+                v = a_ * np.log(E2 / E1) + b_ * (E2 - E1)
+                lanes = np.bincount(band, weights=v, minlength=mass.size) / mass
+                n_ = min(lanes.size, int(off[g + 1] - off[g]))
+                row[off[g]:off[g] + n_] = lanes[:n_]
+            nfl[regs] = row
+        return nfl
+
+    def _nr_tables(self, rmc, lr, se):
+        """Shape tables of one escape cross section se: per material the
+        union grid with s at its points, the bin means <s> on the lift's
+        fine bins, and sigma_rg of the shaped lift (exact product integral
+        of the two piecewise-linear factors on every grid interval)."""
+        edges = np.array(rmc.field_groups())
+        fine, hphi, rows = self.fine, self.hphi, self.rows
+        R, G = len(lr.V), edges.size - 1
+        sig = np.zeros((R, G))
+        grid, sval, smean = {}, {}, {}
+        for mi, mid in lr.ctx['mats'].items():
+            regs = np.flatnonzero(lr.region_mat == mi)
+            pts = np.unique(np.concatenate([np.asarray(lr.ctx['grids'][g], float) for g in range(G)] + [fine]))
+            pts = pts[(pts >= max(fine[0], 1e-5)) & (pts <= fine[-1])]
+            tot, _, nf = rmc.xs(mid, pts)
+            sv = 1.0 / (tot + se)
+            # bin means of the piecewise-linear s over each fine bin
+            jb = np.clip(np.searchsorted(fine, 0.5 * (pts[:-1] + pts[1:]), side='right') - 1, 0, fine.size - 2)
+            dE = np.diff(pts)
+            sint = 0.5 * (sv[:-1] + sv[1:]) * dE
+            sm = np.bincount(jb, weights=sint, minlength=fine.size - 1) / np.maximum(np.diff(fine), 1e-300)
+            sm = np.where(sm > 0, sm, 1.0)
+            grid[mi], sval[mi], smean[mi] = pts, sv, sm
+            if regs.size == 0 or not np.any(nf > 0):
+                continue
+            # int over each interval of (linear nf)(linear s)
+            a0, a1, b0, b1 = nf[:-1], nf[1:], sv[:-1], sv[1:]
+            prod = dE * (a0 * b0 / 3.0 + (a0 * b1 + a1 * b0) / 6.0 + a1 * b1 / 3.0)
+            gidx = np.clip(np.searchsorted(edges, 0.5 * (pts[:-1] + pts[1:]), side='right') - 1, 0, G - 1)
+            for r in regs:
+                v = prod * hphi[rows[r], jb] / sm[jb]
+                sig[r] = np.bincount(gidx, weights=v, minlength=G)
+        return dict(grid=grid, sval=sval, smean=smean, sig=sig)
+
     def step(self, a, f, B, k_mg, k_n, stride):
         """After a generation: the rays' difference term from its lane records."""
         self.gen += 1
@@ -334,12 +423,106 @@ class RayQoi:
                 d = tl['fce'][ok] - tl['ck'][ok] * tl['pf'][ok] * h * (a[0] * tl['m0'][ok] + a[1] * tl['m1'][ok])
                 # fce carries nuSigma_f k_n / k_mg: back to nuSigma_f
                 D = np.bincount(reg, weights=d, minlength=R) * stride * k_mg / k_n
+                # diagnostic: the fuel regions' difference term by energy band
+                fu = np.isin(reg, self.regions)
+                bnd = np.searchsorted([1.0, 1e3, 1e5], tl['E'][ok][fu])
+                self._dband = np.bincount(bnd, weights=d[fu], minlength=4) * stride * k_mg / k_n
             return D
+        self._dband = np.zeros(4)
         D = diff(self.fine, self.hphi, self.rows)
+        if getattr(lr, 'd_beta', 0.0) and tl is not None and len(tl.get('E', [])):
+            # lagged D-importance of the ray energies: per fine bin of the
+            # proposal, the rms over ray-energies of sum_r (c_r / R_r)^2 with
+            # c the raw (unweighted) contribution d pE of the fuel regions
+            ok = np.isfinite(tl['m0']) & np.isfinite(tl['m1'])
+            reg = tl['region'][ok]
+            dd = tl['fce'][ok] - tl['ck'][ok] * tl['pf'][ok] * self.hphi[self.rows[reg], np.clip(
+                np.searchsorted(self.fine, tl['E'][ok], side='right') - 1, 0, self.fine.size - 2)] * \
+                (a[0] * tl['m0'][ok] + a[1] * tl['m1'][ok])
+            Pm = self.lr.mg_flux()
+            Rref = np.maximum((self.sig * (a[0] * Pm[0] + a[1] * Pm[1])).sum(1), 1e-300)
+            fu = np.isin(reg, self.regions)
+            c = dd[fu] * tl['pE'][ok][fu] / Rref[reg[fu]]
+            Eu, inv = np.unique(tl['E'][ok][fu], return_inverse=True)
+            c2 = np.bincount(inv, weights=c ** 2, minlength=Eu.size)
+            ee = lr.e_edges
+            jb = np.clip(np.searchsorted(ee, Eu, side='right') - 1, 0, ee.size - 2)
+            if not hasattr(self, '_dimp_s2'):
+                self._dimp_s2 = np.zeros(ee.size - 1)
+                self._dimp_n = np.zeros(ee.size - 1)
+            self._dimp_s2 += np.bincount(jb, weights=c2, minlength=ee.size - 1)
+            self._dimp_n += np.bincount(jb, minlength=ee.size - 1)
+            seen = self._dimp_n > 0
+            dE = np.diff(ee)
+            rms = np.sqrt(self._dimp_s2 / np.maximum(self._dimp_n, 1)) * dE
+            p0 = getattr(lr, 'p_E0', np.ones(ee.size - 1))
+            scale = rms[seen].sum() / max(p0[seen].sum(), 1e-300)
+            lr.d_prop = np.where(seen, rms, scale * p0)
+        dband = self._dband.copy()
+        Dalt = {}
+        if tl is not None and len(tl.get('E', [])) and 'fr' in tl:
+            # diagnostics: the rays' CE fission less the isotropic control's
+            # (fr) and less the band lane's (fb), per region
+            ok_ = np.isfinite(tl['fce'])
+            sc_ = stride * k_mg / k_n
+            for key_ in ('fr', 'fb'):
+                Dalt[key_] = np.bincount(tl['region'][ok_], weights=(tl['fce'] - tl[key_])[ok_], minlength=R) * sc_
+            Dalt['fce'] = np.bincount(tl['region'][ok_], weights=tl['fce'][ok_], minlength=R) * sc_
+        Db = None
+        if self.band_rays > 0:
+            # band sweeps of both tags at unit amplitude (accumulated)
+            sd_ = 7_000_003 + 101 * (self.gen + 1)
+            Ps, _ = self.rmc.band_sweep(self.band_rays, dead=40.0, active=200.0, seed=sd_, tags=1)
+            Ms = self.rmc.band_sweep_mg()
+            Pf, _ = self.rmc.band_sweep(self.band_rays, dead=40.0, active=200.0, seed=sd_ + 7, tags=2)
+            Mf = self.rmc.band_sweep_mg()
+            P2 = np.stack([Ps, Pf])
+            self.Phi_b = P2 if self.Phi_b is None else self.Phi_b + P2
+            self.n_b += 1
+            if Ms is not None and Mf is not None:
+                # paired difference on the same rays: band-model minus MG-model
+                # first-flight nu-fission per region and tag (unit amplitude)
+                dl = np.stack([(self.nfl * Ps).sum(1) - (self.sig * Ms).sum(1),
+                               (self.nfl * Pf).sum(1) - (self.sig * Mf).sum(1)])
+                self.dlt = getattr(self, 'dlt', []) + [dl]
+            if tl is not None and len(tl.get('E', [])):
+                ok_ = np.isfinite(tl['fce']) & np.isfinite(tl['fb'])
+                sc_ = stride * k_mg / k_n
+                Db = np.bincount(tl['region'][ok_], weights=(tl['fce'] - tl['fb'])[ok_], minlength=R) * sc_
+                Fb = np.bincount(tl['region'][ok_], weights=tl['fb'][ok_], minlength=R) * sc_
+            else:
+                Db, Fb = np.zeros(R), np.zeros(R)
+        Dnr = []
+        if self.nr and tl is not None and len(tl.get('E', [])):
+            ok = np.isfinite(tl['m0']) & np.isfinite(tl['m1'])
+            reg = tl['region'][ok]
+            E_ = tl['E'][ok]
+            jf = np.clip(np.searchsorted(self.fine, E_, side='right') - 1, 0, self.fine.size - 2)
+            h0 = self.hphi[self.rows[reg], jf]
+            mat = self.lr.region_mat[reg]
+            for t_ in self.nr:
+                fac = np.ones(len(E_))
+                for mi in t_['grid']:
+                    sel = mat == mi
+                    if np.any(sel):
+                        fac[sel] = np.interp(E_[sel], t_['grid'][mi], t_['sval'][mi]) / t_['smean'][mi][jf[sel]]
+                d = tl['fce'][ok] - tl['ck'][ok] * tl['pf'][ok] * h0 * fac * (a[0] * tl['m0'][ok] + a[1] * tl['m1'][ok])
+                Dnr.append(np.bincount(reg, weights=d, minlength=R) * stride * k_mg / k_n)
         D2 = diff(*self.alt[:3]) if self.alt is not None else None
         if self.gen > self.reset:
             self.a.append(np.asarray(a, float))
             self.D.append(D[self.regions])
+            self.Dband = getattr(self, 'Dband', []) + [dband]
+            for i_, d_ in enumerate(Dnr):
+                self.Dnr[i_].append(d_[self.regions])
+            if Db is not None:
+                self.Db.append(Db[self.regions])
+                self.Fb.append(Fb[self.regions])
+            if Dalt:
+                if not hasattr(self, 'Dalt'):
+                    self.Dalt = {key_: [] for key_ in Dalt}
+                for key_, v_ in Dalt.items():
+                    self.Dalt[key_].append(v_[self.regions])
             if D2 is not None:
                 self.D2.append(D2[self.regions])
             self.B.append(np.asarray(B, float)[self.regions])
@@ -350,6 +533,43 @@ class RayQoi:
                     self.Bx = {}
                 for key, v in ex.items():
                     self.Bx.setdefault(key, []).append(np.asarray(v, float)[self.regions])
+
+    def low_band(self, a):
+        """L_b per fuel region at amplitudes a: lane constants times the
+        accumulated band sweeps (region-integrated, unit amplitude)."""
+        P = self.Phi_b / max(self.n_b, 1)
+        return (self.nfl * (a[0] * P[0] + a[1] * P[1])).sum(1)[self.regions]
+
+    def _band_summary(self, A, Bn, F):
+        Db, Fb = np.array(self.Db), np.array(self.Fb)
+        Lb = np.array([self.low_band(a) for a in A])
+        extra = {}
+        if getattr(self, 'dlt', None):
+            # paired version: L_b = L (accumulated MG) + mean paired difference
+            dl = np.array(self.dlt)                      # [n, 2, R]
+            dm = dl.mean(0)
+            Lp = np.array([self.low(a) + (a[0] * dm[0] + a[1] * dm[1])[self.regions] for a in A])
+            Rp = (Lp + Db + Bn).sum(0) / F.sum()
+            pos_ = Rp > 0
+            # statistical error of the paired correction (common to all generations)
+            dsd = np.sqrt(dl[:, 0].var(0, ddof=1) + dl[:, 1].var(0, ddof=1)) / np.sqrt(len(dl))
+            extra = dict(Rp=Rp.tolist(), Lp_gen=(Lp / F[:, None]).tolist(),
+                         paired_noise_rms=float(np.sqrt(np.mean((dsd[self.regions][pos_] / (Rp[pos_] * F.mean())) ** 2))),
+                         paired_shift_rms=float(np.sqrt(np.mean((dm.sum(0)[self.regions][pos_] / (Rp[pos_] * F.mean())) ** 2))))
+        R = (Lb + Db + Bn).sum(0) / F.sum()
+        nb = 10 if len(F) >= 50 else max(2, len(F) // 5)
+        def bm(v):
+            m = v[: (len(v) // nb) * nb].reshape(nb, -1, v.shape[1]).mean(axis=1)
+            return m.std(axis=0, ddof=1) / np.sqrt(nb)
+        pos = R > 0
+        rel = lambda s_: float(np.sqrt(np.mean((s_[pos] / R[pos]) ** 2)))
+        # in-situ gate: the rays' band-lane fission against the swept L_b
+        gate = (Fb.mean(0) - Lb.mean(0)) / np.maximum(Lb.mean(0), 1e-300)
+        gate_sd = Fb.std(0, ddof=1) / np.sqrt(len(Fb)) / np.maximum(Lb.mean(0), 1e-300)
+        return dict(Rb=R.tolist(), rel_rms_b=rel(bm((Lb + Db + Bn) / F[:, None])),
+                    rel_diff_rms_b=rel(bm(Db / F[:, None])), Db_gen=(Db / F[:, None]).tolist(),
+                    Lb_gen=(Lb / F[:, None]).tolist(), band_gate=float(np.sum(gate[pos] / gate_sd[pos] ** 2) / np.sum(1 / gate_sd[pos] ** 2)),
+                    band_gate_sd=float(1 / np.sqrt(np.sum(1 / gate_sd[pos] ** 2))), band_sweeps=self.n_b, **extra)
 
     def low(self, a, sig=None):
         Phi = self.lr.mg_flux()          # [2, R, G] region-integrated, unit amplitude
@@ -377,6 +597,12 @@ class RayQoi:
                     low_share=float((Ln.sum(0) / (Ln + Dn + Bn).sum(0)).mean()),
                     diff_share=float((Dn.sum(0) / (Ln + Dn + Bn).sum(0)).mean()), n_active=len(F),
                     B_gen=(Bn / F[:, None]).tolist(), D_gen=(Dn / F[:, None]).tolist(),
+                    Dband_gen=(np.array(getattr(self, 'Dband', [])) / F[:len(getattr(self, 'Dband', [])), None]).tolist(),
+                    **(self._band_summary(A, Bn, F) if self.band_rays > 0 and self.Db else {}),
+                    nr_shapes=self.nr_se,
+                    Dalt_gen={key_: (np.array(v_) / F[:len(v_), None]).tolist() for key_, v_ in getattr(self, 'Dalt', {}).items()},
+                    Dnr_gen=[(np.array(v) / F[:len(v), None]).tolist() for v in self.Dnr],
+                    Lnr_gen=[(np.array([self.low(a_, t_['sig']) for a_ in A]) / F[:, None]).tolist() for t_ in self.nr],
                     L_gen=(Ln / F[:, None]).tolist(), F_gen=F.tolist(),
                     Bx_gen={key: (np.array(v) / F[:, None]).tolist() for key, v in getattr(self, 'Bx', {}).items()},
                     **(dict(D2_gen=(np.array(self.D2) / F[:, None]).tolist(),

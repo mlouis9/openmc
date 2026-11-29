@@ -444,6 +444,18 @@ bool& hyb_all_images()
   return v;
 }
 
+int& lr_lhs()
+{
+  static int v = 0;
+  return v;
+}
+
+BandMg& band_mg()
+{
+  static BandMg v;
+  return v;
+}
+
 namespace {
 int resolve_slot = 0;
 }
@@ -1522,6 +1534,26 @@ void band_sweep(const FrozenField& field, int slot, int64_t n_rays, double dead,
   }
   vector<int> active_bands;
   vector<double> band_w(NL, 1.0);
+  // paired multigroup lanes on the same rays (band_mg): the field's group
+  // emission per unit volume, the long rays' MG totals, the same transient
+  // tally and closed-form local part as the bands
+  auto& bmg = band_mg();
+  const int GM = (!bmg.st.empty() && bmg.G > 0) ? bmg.G : 0;
+  vector<double> q_mg(static_cast<size_t>(R) * std::max(GM, 1), 0.0), psi_mg(std::max(GM, 1), 0.0);
+  bmg.phi.assign(static_cast<size_t>(R) * std::max(GM, 1), 0.0);
+  if (GM > 0) {
+    for (int64_t r = 0; r < R; ++r) {
+      if (field.region_material(r) < 0)
+        continue;
+      for (int g = 0; g < GM; ++g)
+        for (int y = 0; y < 2; ++y)
+          if (tags & (1 << y))
+            q_mg[static_cast<size_t>(r) * GM + g] += field.emission(r, static_cast<Tag>(y), g) / (4.0 * PI);
+    }
+  }
+  auto mg_sig = [&](int32_t m, int g) {
+    return (m >= 0 && m < bmg.n_mat) ? bmg.st[static_cast<size_t>(m) * GM + g] : 0.0;
+  };
   CharacteristicTracer tracer(field);
   SegmentList seg;
   vector<double> psi(NL);
@@ -1542,6 +1574,19 @@ void band_sweep(const FrozenField& field, int slot, int64_t n_rays, double dead,
     const double dx[3] = {moments ? x0.x - cen[3 * r] : 0.0, moments ? x0.y - cen[3 * r + 1] : 0.0,
       moments ? x0.z - cen[3 * r + 2] : 0.0};
     const double uu[3] = {u0.x, u0.y, u0.z};
+    for (int g = 0; g < GM; ++g) {
+      const double sgm = mg_sig(m, g);
+      const double qv = q_mg[static_cast<size_t>(r) * GM + g];
+      if (!(sgm > 0.0)) {
+        psi_mg[g] += qv * l;
+        continue;
+      }
+      const double sl = sgm * l, e = std::exp(-sl), qs = qv / sgm;
+      const double integral = (psi_mg[g] - qs) * (-std::expm1(-sl)) / sgm;
+      psi_mg[g] = qs + (psi_mg[g] - qs) * e;
+      if (tally)
+        bmg.phi[static_cast<size_t>(r) * GM + g] += integral;
+    }
     for (int i : active_bands) {
       // tally only the transient part (psi - q/s)(1 - e)/s: the local part
       // (q/s) l has the known expectation added in closed form below
@@ -1574,6 +1619,7 @@ void band_sweep(const FrozenField& field, int slot, int64_t n_rays, double dead,
       x[j] = lo[j] + (hi[j] - lo[j]) * prn(&s);
     tracer.begin(x, isotropic(&s));
     std::fill(psi.begin(), psi.end(), 0.0);
+    std::fill(psi_mg.begin(), psi_mg.end(), 0.0);
     active_bands.clear();
     if (n_sample <= 0) {
       for (int i = 0; i < NL; ++i)
@@ -1628,6 +1674,19 @@ void band_sweep(const FrozenField& field, int slot, int64_t n_rays, double dead,
   const double scale = 4.0 * PI * vbox / (static_cast<double>(n_rays) * active);
   for (auto& v : Phi)
     v *= scale;
+  for (auto& v : bmg.phi)
+    v *= scale;
+  for (int64_t r = 0; r < R && GM > 0; ++r) {
+    int32_t m = field.region_material(r);
+    if (m < 0)
+      continue;
+    for (int g = 0; g < GM; ++g) {
+      const double sgm = mg_sig(m, g);
+      if (sgm > 0.0)
+        bmg.phi[static_cast<size_t>(r) * GM + g] +=
+          4.0 * PI * field.volume(r) * q_mg[static_cast<size_t>(r) * GM + g] / sgm;
+    }
+  }
   if (moments) {
     for (auto& v : mom.first)
       v *= scale;
@@ -2789,18 +2848,49 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
   const double C0_all = 4.0 * PI * vbox / (tot_len_active * static_cast<double>(o.n_rays) * o.K);
   double dead_sum = 0.0;
   vector<double> seg_mg;   // per scored segment: MG track integrals [seg][tag][group]
+  // Latin hypercube over the rays (lr_lhs): energy strata (kk, n) of the
+  // proposal's CDF, polar and azimuthal strata of the direction, each with an
+  // independent random permutation of the rays, so that every ray's
+  // (direction, energies) is marginally the iid law (unbiased) while the
+  // n_rays K energies and n_rays directions cover their strata once
+  vector<int64_t> perm_e, perm_mu, perm_ph;
+  const bool lhs = lr_lhs() != 0 && o.n_rays > 1;
+  if (lhs) {
+    uint64_t sp = future_seed(0x5eed1e55ULL, o.seed);
+    auto shuffle = [&](vector<int64_t>& v) {
+      v.resize(o.n_rays);
+      for (int64_t i = 0; i < o.n_rays; ++i)
+        v[i] = i;
+      for (int64_t i = o.n_rays - 1; i > 0; --i) {
+        int64_t j = std::min<int64_t>(i, static_cast<int64_t>(prn(&sp) * (i + 1)));
+        std::swap(v[i], v[j]);
+      }
+    };
+    shuffle(perm_e);
+    shuffle(perm_mu);
+    shuffle(perm_ph);
+  }
   for (int64_t n = 0; n < o.n_rays; ++n) {
     uint64_t s = future_seed(static_cast<uint64_t>(n) * 7919ULL + 11, o.seed);
     Position x;
     for (int j = 0; j < 3; ++j)
       x[j] = lo[j] + (hi[j] - lo[j]) * prn(&s);
     Direction u = isotropic(&s);
+    if (lhs && (lr_lhs() & 2)) {
+      double mu = -1.0 + 2.0 * (perm_mu[n] + prn(&s)) / o.n_rays;
+      double ph = 2.0 * PI * (perm_ph[n] + prn(&s)) / o.n_rays;
+      double st = std::sqrt(std::max(0.0, 1.0 - mu * mu));
+      u = {st * std::cos(ph), st * std::sin(ph), mu};
+    }
     // energies, stratified from the proposal
     vector<double> Ek(o.K), pE(o.K);
     {
       double shift = prn(&s);
       for (int kk = 0; kk < o.K; ++kk) {
-        double xq = (kk + shift) / o.K * o.e_cdf[o.n_e - 1];
+        double xq = (lhs && (lr_lhs() & 1))
+                      ? (kk * static_cast<double>(o.n_rays) + perm_e[n] + prn(&s)) /
+                          (static_cast<double>(o.n_rays) * o.K) * o.e_cdf[o.n_e - 1]
+                      : (kk + shift) / o.K * o.e_cdf[o.n_e - 1];
         int j = static_cast<int>(std::upper_bound(o.e_cdf, o.e_cdf + o.n_e, xq) - o.e_cdf);
         j = std::min(j, o.n_e - 1);
         double pj = o.e_cdf[j] - (j > 0 ? o.e_cdf[j - 1] : 0.0);

@@ -1115,6 +1115,19 @@ def band_sweep(n_rays, dead=20.0, active=60.0, seed=1, slot=1, n_sample=0, tags=
     return phi[:R * m.value].reshape(R, m.value), off
 
 
+def band_sweep_mg():
+    """Region-integrated multigroup flux [R, G] carried by the last
+    band_sweep on the same rays (needs long_ray_set_mg), or None."""
+    n = c_int64()
+    _dll.openmc_rmc_band_sweep_mg(byref(n), None)
+    if n.value == 0:
+        return None
+    out = np.empty(n.value)
+    _dll.openmc_rmc_band_sweep_mg(byref(n), _dp(out))
+    R = field_n_regions()
+    return out.reshape(R, -1)
+
+
 def resolve_sweep(n_rays, source, dead=40.0, active=200.0, seed=1, slot=2):
     """RESOLVE lane sweep of an external source [regions, lanes] (per unit
     volume, in each region's material lanes, integrated over angle) with the
@@ -1163,6 +1176,13 @@ def fast_pin_check(n=2000, L=30.0, seed=1):
     _dll.openmc_rmc_fast_pin_check(c_int(int(n)), c_double(L), c_uint64(int(seed)), _dp(out))
     return dict(segments=int(out[0]), mismatches=int(out[1]), dlen=out[2], dpos=out[3],
                 t_csg=out[4], t_fast=out[5])
+
+
+def long_ray_set_lhs(mask):
+    """Latin hypercube over the long rays: bit 1 the energies (n_rays K
+    strata of the proposal), bit 2 the directions (polar and azimuthal
+    strata); each ray stays marginally iid, so the residual is unbiased."""
+    _dll.openmc_rmc_long_ray_set_lhs(c_int(int(mask)))
 
 
 def set_hybrid_all_images(on):

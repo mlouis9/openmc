@@ -581,6 +581,36 @@ class Stage8Backend(driver.OpenMCBackend):
         if len(bank['w']) == 0:
             self._bank_tally = np.zeros(rmc.field_n_regions())
             return self.empty()
+        bdiag = os.environ.get('RMC_BANK_DIAG')
+        if bdiag:
+            # bank composition: signed and absolute weight per (tag, field
+            # region, energy bin), one row per generation (diagnostic only)
+            nE_ = 60
+            eb_ = np.clip(((np.log10(np.maximum(bank['E'], 1e-5)) + 5.0) / (np.log10(2e7) + 5.0) * nE_).astype(int), 0, nE_ - 1)
+            rg_ = rmc.field_locate(bank['r'])
+            R_ = rmc.field_n_regions()
+            key_ = (np.asarray(bank['tag'], int) * R_ + rg_) * nE_ + eb_
+            nb_ = 2 * R_ * nE_
+            net_ = np.bincount(key_, weights=bank['w'], minlength=nb_)
+            ab_ = np.bincount(key_, weights=np.abs(bank['w']), minlength=nb_)
+            st_ = getattr(self, '_bdiag', None)
+            if st_ is None:
+                st_ = self._bdiag = dict(net=[], abs=[])
+            st_['net'].append(net_.astype(np.float32))
+            st_['abs'].append(ab_.astype(np.float32))
+            ext_ = {}
+            if 'age' in bank and 'org' in bank:
+                # absolute weight by lineage age (generations since injection,
+                # clipped at 199), origin code (0-7) and energy band
+                bnd_ = np.searchsorted([1.0, 1e3, 1e5], bank['E'])
+                ka_ = (np.clip(np.asarray(bank['org'], int), 0, 7) * 200 +
+                       np.clip(np.asarray(bank['age'], int), 0, 199)) * 4 + bnd_
+                st_.setdefault('age', []).append(np.bincount(ka_, weights=np.abs(bank['w']),
+                                                             minlength=8 * 200 * 4).astype(np.float32))
+                st_.setdefault('agenet', []).append(np.bincount(ka_, weights=bank['w'],
+                                                                minlength=8 * 200 * 4).astype(np.float32))
+                ext_ = dict(age=np.array(st_['age']), agenet=np.array(st_['agenet']))
+            np.savez(bdiag, net=np.array(st_['net']), abs=np.array(st_['abs']), R=R_, nE=nE_, **ext_)
         if getattr(self, 'bank_sort', 'none') == 'region':
             # deterministic reordering before the systematic selection: every
             # array aligned with the bank is permuted together, and the
@@ -592,6 +622,18 @@ class Stage8Backend(driver.OpenMCBackend):
                     for key, v in bank.items()}
         core = {key: bank[key] for key in ('r', 'u', 'E', 'w', 'tag')}
         b = rmc.Bank(**core)
+        if bdiag and 'age' in bank and os.environ.get('RMC_BANK_DIAG_P'):
+            # expected one-flight production of every bank particle, summed by
+            # (lineage age, energy band): which particles carry the per-
+            # generation production noise (diagnostic only)
+            ex_ = rmc.flight_expect(b, k, np.zeros((rmc.field_n_regions(), 1)), np.array([1e-5, 2e7]),
+                                    seed=seed + 4242)
+            bnd_ = np.searchsorted([1.0, 1e3, 1e5], bank['E'])
+            ka_ = np.clip(np.asarray(bank['age'], int), 0, 63) * 4 + bnd_
+            st_ = self._bdiag
+            st_.setdefault('prod', []).append(np.bincount(ka_, weights=bank['w'] * ex_[:, 0], minlength=256))
+            np.savez(bdiag, net=np.array(st_['net']), abs=np.array(st_['abs']), R=rmc.field_n_regions(), nE=60,
+                     age=np.array(st_['age']), agenet=np.array(st_['agenet']), prod=np.array(st_['prod']))
         ip = getattr(self, '_imp', None)
         self._imp_exp = None
         if ip is not None and ip.get('expect'):
@@ -1502,6 +1544,12 @@ def main():
                     help='hybrid near part by incident-first sampling: N states, M rotations about Omega\'')
     ap.add_argument('--hybrid-t34', type=float, default=0.0,
                     help='absorb tag-s T3 + T4 into the hybrid add-back states (proposal share of |T3 + T4|)')
+    ap.add_argument('--qoi-band-rays', type=int, default=0,
+                    help='with --ray-qoi: band-lane decomposition L_b + D_b of the pin rates, L_b from '
+                         'this many band-sweep rays per tag and generation (accumulated)')
+    ap.add_argument('--qoi-nr', type=float, nargs='*', default=[],
+                    help='with --ray-qoi: paired tally-only lifts with the narrow-resonance shape '
+                         '1/(Sigma_t + Sigma_e) within each fine bin, one per escape cross section given')
     ap.add_argument('--qoi-lifts', default=None,
                     help='with --ray-qoi: a second lift set for the pin tally decomposition L + D (any '
                          'fixed lifts are exact), reported as L2_gen, D2_gen')
@@ -1517,10 +1565,25 @@ def main():
                          '(both kernels evaluated for every candidate of a group); 0 off')
     ap.add_argument('--lane-ekey', type=float, default=10.0,
                     help='lane chunk groups: energy keys per decade')
+    ap.add_argument('--d-beta', type=float, default=0.0,
+                    help='with --ray-qoi: share of the long rays\' energies drawn from the lagged rms of the '
+                         'pin difference term per fine bin (exact, the rays divide by the realized density)')
+    ap.add_argument('--lr-lhs', type=int, default=0,
+                    help='Latin hypercube over the long rays (bit 1 energies, bit 2 directions); each '
+                         'ray stays marginally iid, so the residual and the pin difference term are exact')
     ap.add_argument('--fast-pin', type=float, nargs=10, default=None,
                     metavar=('X0', 'X1', 'Y0', 'Y1', 'Z0', 'Z1', 'CX', 'CY', 'R', 'NXY'),
                     help='exact fast tracer for an axially invariant single-pin cell with reflective '
                          'faces and an NXY x NXY source-region mesh (tracer.h, FastPin)')
+    ap.add_argument('--hybrid-sys', action='store_true',
+                    help='systematic placement of the add-back states over the region-major cell order '
+                         '(exact: expected counts unchanged)')
+    ap.add_argument('--hybrid-anti', action='store_true',
+                    help='antithetic add-back directions: each primary state paired with the opposite '
+                         'direction at the same position and energy; exact')
+    ap.add_argument('--hybrid-fan', type=float, nargs=2, default=None, metavar=('K', 'DELTA'),
+                    help='energy fan of the add-back: K - 1 siblings of each primary state at its '
+                         'position and direction, lethargy offsets U(-DELTA, DELTA); exact (summed densities)')
     ap.add_argument('--hybrid-rim', type=float, nargs=7, default=None,
                     metavar=('GAMMA', 'DELTA', 'R', 'CX', 'CY', 'Z0', 'Z1'),
                     help='share GAMMA of the add-back states uniform in the surface shell R-DELTA<r<R of a '
@@ -1680,6 +1743,8 @@ def main():
                          "bins as the partner's points are, instead of evenly")
     ap.add_argument('--band-sample', type=int, default=0,
                     help='bands per group carried by each bracket ray (0: all)')
+    ap.add_argument('--fission-group', type=float, nargs=2, default=[8, 3.0], metavar=('G', 'DMAX'),
+                    help='grouped fission cancellation: group size and longest reweighted child flight (cm)')
     ap.add_argument('--exact-fission', action='store_true',
                     help='band_exact: grouped cancellation at fission births (G8.10)')
     ap.add_argument('--exact-scatter', action='store_true',
@@ -1760,6 +1825,8 @@ def main():
             fp_ = args.fast_pin
             rmc.fast_pin_setup(fp_[:6], fp_[6:9], (int(fp_[9]), int(fp_[9])))
         rmc.forward_energy_importance(args.f_energy_importance, 'f')
+        rmc.long_ray_set_lhs(args.lr_lhs)
+        _d_beta = float(args.d_beta)
         n_sub = args.n_sub
         if args.fine_groups:
             n_sub = np.full(len(rmc.field_groups()) - 1, args.n_sub)
@@ -1772,7 +1839,9 @@ def main():
         backend.net_every = args.net_every
         if args.variant in ('band_exact', 'band_bp', 'band_lr', 'band_lr_net'):
             if args.exact_fission:
-                backend.grouped = canc.GroupedFissionCancellation(rmc, backend.rep)
+                backend.grouped = canc.GroupedFissionCancellation(rmc, backend.rep,
+                                                                  d_max=float(args.fission_group[1]),
+                                                                  group_size=int(args.fission_group[0]))
             if args.exact_points:
                 backend.pck, backend.pck_dmax = args.exact_points, args.pck_dmax
             if args.exact_ock:
@@ -1828,6 +1897,10 @@ def main():
                                  **({'t34': args.hybrid_t34} if args.hybrid_t34 > 0 else {}),
                                  ce=args.hybrid_ce, allimg=args.hybrid_allimg,
                                  **({'rim': tuple(args.hybrid_rim)} if args.hybrid_rim else {}),
+                                 **({'fan': (int(args.hybrid_fan[0]), float(args.hybrid_fan[1]))}
+                                    if args.hybrid_fan else {}),
+                                 **({'anti': True} if args.hybrid_anti else {}),
+                                 **({'sys': True} if args.hybrid_sys else {}),
                                  **({'shadow': (float(args.hybrid_shadow[0]), args.hybrid_shadow[1])}
                                     if args.hybrid_shadow else {}),
                                  **({'inc': dict(N=int(args.hybrid_inc[0]), M=int(args.hybrid_inc[1]),
@@ -1850,6 +1923,7 @@ def main():
                 backend.x2_sign_balance = args.x2_sign_balance
                 backend.lr.site_expo = args.site_expo
                 backend.lr.lane_adapt = args.lane_adapt
+                backend.lr.d_beta = float(args.d_beta)
                 backend.lr.site_res = args.site_res
                 backend.lr.split_f = args.split_f
                 backend.lr.site_alloc = args.site_alloc
@@ -2015,7 +2089,8 @@ def main():
                 with h5py.File(files['field']) as f_:
                     backend.k_mg_field = float(f_.attrs['k_mg'])
                 backend.ray_qoi = bctl.RayQoi(rmc, backend.lr, args.mg_lifts, args.balance_reset,
-                                              fuel_regions(files)[0], alt_lifts=args.qoi_lifts)
+                                              fuel_regions(files)[0], alt_lifts=args.qoi_lifts,
+                                              nr_shapes=args.qoi_nr, band_rays=args.qoi_band_rays)
             if args.qoi_active and args.tally_points > 0:
                 import balance_ctl as bctl
                 backend.qoi = bctl.QoiAccumulator(args.balance_reset, fuel_regions(files)[0])

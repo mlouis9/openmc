@@ -359,17 +359,26 @@ class LongRayResidual:
         return self._phi_c
 
     # -- particles of known signed cell amplitudes ---------------------------
-    def _place(self, c, n, edges, tag, rng):
+    def _place(self, c, n, edges, tag, rng, systematic=False):
         """About n particles for amplitudes c [R, n_bins]: cells by |c| with
-        stochastic rounding, uniform in the region and in the energy bin
-        (edges), isotropic, weight c / E[n_cell]."""
+        stochastic rounding (or, with systematic, exactly n cells by one
+        systematic comb over the region-major cell order, so that every
+        region and energy range receives its expected count to within one),
+        uniform in the region and in the energy bin (edges), isotropic,
+        weight c / E[n_cell]. Both give E[n_cell] = n |c| / sum |c|."""
         rep = self.rep
         a = np.abs(c).ravel()
         W = a.sum()
         if not W > 0.0 or n <= 0:
             return None
         expect = n * a / W
-        nb = np.floor(expect + rng.random(a.size)).astype(np.int64)
+        if systematic:
+            cs = np.cumsum(expect)
+            pts = rng.random() + np.arange(n)
+            nb = np.bincount(np.minimum(np.searchsorted(cs, pts, side='right'), a.size - 1),
+                             minlength=a.size).astype(np.int64)
+        else:
+            nb = np.floor(expect + rng.random(a.size)).astype(np.int64)
         live = np.flatnonzero(nb > 0)
         cell = np.repeat(live, nb[live])
         w = np.repeat(c.ravel()[live] / expect[live], nb[live])
@@ -692,6 +701,12 @@ class LongRayResidual:
             scale = rms[seen].sum() / max(self.p_E0[seen].sum(), 1e-300)
             A = np.where(seen, rms, scale * self.p_E0)
             pn = (1.0 - beta) * self.p_E0 / self.p_E0.sum() + beta * A / A.sum()
+            dpb = float(getattr(self, 'd_beta', 0.0) or 0.0)
+            if dpb > 0.0 and getattr(self, 'd_prop', None) is not None:
+                # share d_beta of the ray energies from the pin difference
+                # term's lagged rms contribution per fine bin (RayQoi): the
+                # rays' estimators divide by the realized density, so exact
+                pn = (1.0 - dpb) * pn + dpb * self.d_prop / self.d_prop.sum()
             self.e_cdf = np.cumsum(pn)
         # mass-proportional site allocation: the reference site weight is
         # site_alloc times the previous generation's mean lane bound
@@ -927,8 +942,22 @@ class LongRayResidual:
                 self.cost['hybrid'] = self.cost.get('hybrid', 0.0) + time.time() - t0
             else:
                 rim = hy.get('rim')
+                fan = hy.get('fan')
+                Kf = int(fan[0]) if fan else 1
                 Ns = int(round(float(rim[0]) * Nz)) if rim else 0
-                pz = self._place(Fs, Nz - Ns, pedges, 0, rng)
+                # with a fan, Nz counts every state: (Nz - Ns) / K primaries
+                anti = bool(hy.get('anti')) and Kf == 1
+                pz = self._place(Fs, (Nz - Ns) // (2 if anti else Kf), pedges, 0, rng,
+                                 systematic=bool(hy.get('sys')))
+                if anti:
+                    # antithetic directions: every primary is paired with the
+                    # same position and energy and the opposite direction;
+                    # both members are marginally draws of the isotropic cell
+                    # proposal, so the expected density at every state is that
+                    # of (Nz - Ns) independent draws (exact), while the pair's
+                    # first flights see opposite sides of the state
+                    pz = {k_: (np.concatenate([pz[k_], -pz[k_]]) if k_ == 'u'
+                               else np.concatenate([pz[k_], pz[k_]])) for k_ in pz}
                 nb1 = len(pz['w'])
                 if Ns > 0:
                     # second batch: Ns states uniform in the fuel's surface
@@ -954,6 +983,27 @@ class LongRayResidual:
                               pk=np.ones(Ns, np.int8), pElo=pedges[jj].copy(), pEhi=pedges[jj + 1].copy())
                     pz = {k_: np.concatenate([pz[k_], sh[k_]]) for k_ in pz}
                     self._rim_dens = (Ns, pE, np.pi * (Rr ** 2 - (Rr - dl) ** 2) * (z1 - z0), Rr, dl, cx, cy)
+                nfan = 0
+                if Kf > 1:
+                    # energy fan: K - 1 siblings of every primary at its position
+                    # and direction, energies E exp(eps) with eps ~ U(-delta,
+                    # delta); every state is weighted by the summed expected
+                    # density of all batches (exact), and the siblings' common
+                    # line makes their grandchildren's two-collision laws
+                    # overlap, so that the fine-energy sign structure of the
+                    # add-back cancels in the reweighting groups
+                    dlf = float(fan[1])
+                    rp_ = np.repeat(np.arange(nb1), Kf - 1)
+                    Ek_ = pz['E'][rp_] * np.exp(rng.uniform(-dlf, dlf, size=rp_.size))
+                    okf = (Ek_ > pedges[0]) & (Ek_ < pedges[-1])
+                    rp_, Ek_ = rp_[okf], Ek_[okf]
+                    jk_ = np.clip(np.searchsorted(pedges, Ek_, side='right') - 1, 0, len(pedges) - 2)
+                    nfan = len(Ek_)
+                    sibs = dict(r=pz['r'][rp_].copy(), u=pz['u'][rp_].copy(), E=Ek_, w=np.zeros(nfan),
+                                tag=np.zeros(nfan, np.int32), lc=np.full(nfan, -1, np.int64),
+                                ln=np.full(nfan, -1, np.int32), pk=np.ones(nfan, np.int8),
+                                pElo=pedges[jk_].copy(), pEhi=pedges[jk_ + 1].copy())
+                    pz = {k_: np.concatenate([pz[k_], sibs[k_]]) for k_ in pz}
                 f_sh, cells_sh = None, None
                 if hy.get('shape'):
                     pz, f_sh, cells_sh = self._state_shape().redraw(pz, rng)
@@ -979,16 +1029,44 @@ class LongRayResidual:
                     # proposal covers with a bounded weight
                     rr = np.zeros_like(rr)
                     ci_t = cidx(reg, pz['E'])
-                    rr[:, 0] = (1.0 + 4.0 * (pz['r'][:, 0] ** 2 + pz['r'][:, 1] ** 2)) * \
-                        self._fs_base.ravel()[ci_t] / (self.V[reg] * dE * 4.0 * np.pi)
-                n_exp = (Nz - Ns) / Fs.sum()
+                    sp_ = (1.0 + 4.0 * (pz['r'][:, 0] ** 2 + pz['r'][:, 1] ** 2)) \
+                        if os.environ.get('RMC_ADDBACK_TEST') != '2' else 1.0
+                    # (test 2: energy-only, total exactly sum of the base proposal = 1)
+                    rr[:, 0] = sp_ * self._fs_base.ravel()[ci_t] / (self.V[reg] * dE * 4.0 * np.pi)
+                n_exp = ((2 * ((Nz - Ns) // 2)) if anti else ((Nz - Ns) // Kf)) / Fs.sum()
                 cm_ = self.V[reg] * dE * 4.0 * np.pi
                 ci_ = cidx(reg, pz['E'])
                 if f_sh is not None:
                     self._shape.update(cells_sh, rr[:, 0] * cm_ / (n_exp * Fs.ravel()[ci_]))
                     cm_ = cm_ / f_sh
                 pz['w'] = rr[:, 0] * cm_ / (n_exp * Fs.ravel()[ci_])
-                if Ns > 0:
+                if Kf > 1:
+                    if f_sh is not None:
+                        raise ValueError('hybrid fan: the state shape is not supported')
+                    # expected densities per unit volume, energy and steradian
+                    d1f = n_exp * Fs.ravel()[ci_] / cm_
+                    # siblings: (K-1)/(2 delta E) int over [E e^-d, E e^d] of d1
+                    nbin = Fs.shape[1]
+                    Cc = np.concatenate([np.zeros((Fs.shape[0], 1)), np.cumsum(Fs, axis=1)], axis=1)
+                    def cumF(rg, Ex):
+                        jx = np.clip(np.searchsorted(pedges, Ex, side='right') - 1, 0, nbin - 1)
+                        fr = np.clip((Ex - pedges[jx]) / (pedges[jx + 1] - pedges[jx]), 0.0, 1.0)
+                        val = Cc[rg, jx] + fr * Fs[rg, jx]
+                        return np.where(Ex <= pedges[0], 0.0, np.where(Ex >= pedges[-1], Cc[rg, -1], val))
+                    Ein = pz['E']
+                    win = cumF(reg, Ein * np.exp(dlf)) - cumF(reg, Ein * np.exp(-dlf))
+                    dsf = (Kf - 1) / (2.0 * dlf * Ein) * n_exp * win / (self.V[reg] * 4.0 * np.pi)
+                    dtot = d1f + dsf
+                    if Ns > 0:
+                        Ns_, pE_, Vsh, Rr, dl, cx, cy = self._rim_dens
+                        jb = ci_ % Fs.shape[1]
+                        rad_ = np.hypot(pz['r'][:, 0] - cx, pz['r'][:, 1] - cy)
+                        insh = (rad_ > Rr - dl) & (rad_ < Rr)
+                        dtot = dtot + np.where(insh, Ns_ * pE_[jb] / dE / Vsh / (4.0 * np.pi), 0.0)
+                    pz['w'] = rr[:, 0] / dtot
+                    pz['b1'] = np.arange(len(pz['w'])) < nb1
+                    info['s_hyb_fan'] = int(nfan)
+                elif Ns > 0:
                     # expected state density (per unit volume, energy, steradian)
                     # of both batches at every state
                     Ns_, pE_, Vsh, Rr, dl, cx, cy = self._rim_dens
