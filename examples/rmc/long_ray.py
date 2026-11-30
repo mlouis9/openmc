@@ -29,7 +29,7 @@ import data_term as dtm
 class LongRayResidual:
     def __init__(self, rmc, rep, band_files, base_files, ctx, b, m, n_rays=500, K=4, n_sites=8,
                  tau_dead=30.0, active=200.0, band_rays=0, n_prior=25, merge=1,
-                 data_term='4_2_8', particles_per_weight=None, chunk_len=0.0, lane_group=32,
+                 data_term=None, particles_per_weight=None, chunk_len=0.0, lane_group=32,
                  refresh_every=1, lane_control=False, t2_band=None, mg=None, backward=None,
                  hybrid=None, lane_boost=None):
         self.rmc, self.rep, self.ctx = rmc, rep, ctx
@@ -63,6 +63,8 @@ class LongRayResidual:
             self.k_field = float(f.attrs['k_mg'])
         self.Phi_F = np.load(d / 'Phi.npy')
         self.F = bfm.field_cells(rmc, self.tables, self.V)      # the field's own s, f by fine bin
+        if data_term is None:
+            data_term = os.environ.get('RMC_DATA_TERM', '4_2_8')
         dpath = d / f'data_term_{data_term}.pkl'
         if dpath.exists():
             with open(dpath, 'rb') as fh:
