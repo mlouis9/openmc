@@ -20,6 +20,10 @@
 #include "openmc/rmc/correction.h"
 #include "openmc/rmc/production.h"
 #include "openmc/rmc/prof.h"
+#include "openmc/rmc/cone.h"
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 #include "openmc/rmc/residual.h"
 #include "openmc/rmc/tracer.h"
 #include "openmc/rmc/path_table.h"
@@ -4040,10 +4044,29 @@ void backward_quadrature_diag(const FrozenField& field, const BackQuadOptions& o
 }
 
 
+static void backward_residual_s_range(const FrozenField& field, const BackResOptions& o, int64_t i_lo,
+  int64_t i_hi, const double* xs, const double* us, const double* Es, vector<double>& out);
+
 void backward_residual_s(const FrozenField& field, const BackResOptions& o, int64_t n,
   const double* xs, const double* us, const double* Es, vector<double>& out)
 {
   ProfScope prof_total(0);
+  out.assign(static_cast<size_t>(4 * n), 0.0);
+  // every state draws from its own streams (seeded by its index), so the
+  // chunking and the thread count leave the result unchanged
+  int nth = 1;
+#ifdef _OPENMP
+  nth = omp_get_max_threads();
+#endif
+  const int64_t nch = std::max<int64_t>(1, std::min<int64_t>(n, nth > 1 ? 8 * nth : 1));
+#pragma omp parallel for schedule(dynamic, 1)
+  for (int64_t c = 0; c < nch; ++c)
+    backward_residual_s_range(field, o, n * c / nch, n * (c + 1) / nch, xs, us, Es, out);
+}
+
+static void backward_residual_s_range(const FrozenField& field, const BackResOptions& o, int64_t i_lo,
+  int64_t i_hi, const double* xs, const double* us, const double* Es, vector<double>& out)
+{
   const auto& lib = resolve_library(o.slot);
   const int G = lib.n_groups;
   const int64_t R = field.n_regions();
@@ -4056,13 +4079,14 @@ void backward_residual_s(const FrozenField& field, const BackResOptions& o, int6
     offset[g + 1] = offset[g] + L;
   }
   const int NL = offset[G];
-  out.assign(static_cast<size_t>(4 * n), 0.0);
   static thread_local XsProbe probe;
   CharacteristicTracer tracer(field);
   SegmentList chunk;
   vector<Direction> dirs;
   struct Img {
     double E, kap;
+    int nuc;
+    double dens, N;
   };
   vector<Img> imgs;
   struct HSeg {
@@ -4070,8 +4094,132 @@ void backward_residual_s(const FrozenField& field, const BackResOptions& o, int6
     int32_t m;
     int64_t r;
     double sqk, dm;
+    Position p;
+    Direction d;
   };
   vector<HSeg> hseg;
+  const ConeTable& cone = cone_table();
+  struct CFW {
+    size_t k;
+    double a, st, cum;
+  };
+  vector<CFW> cfw;
+  if (cone.on && !(o.hyb_d > 0.0))
+    fatal_error("RMC cone: the correction is carried by the hybrid add-back only (hyb_d > 0).");
+  // line integral of the cone correction C along the backward line (CE
+  // transport at the incident energy E, one uniform point per fuel segment,
+  // continued beyond depth d by a roulette-weighted trace): unbiased for
+  // int_0^inf e^{-tau(s)} C(y(s), W(s), E) ds
+  auto cone_line = [&](double E, uint64_t* sd, const Position& x0, const Direction& om) -> double {
+    if (!cone.on || !(E >= cone.E_lo && E < cone.E_hi))
+      return 0.0;
+    double tau = 0.0, acc = 0.0, dn = 0.0;
+    // CE totals at E by (material, sqrtkT, density): a pincell has two
+    struct CS {
+      int32_t m;
+      double sk, dm, st;
+    };
+    CS cc[4];
+    int ncc = 0;
+    auto ctot = [&](int32_t m, double sk, double dm) {
+      for (int q = 0; q < ncc; ++q)
+        if (cc[q].m == m && cc[q].sk == sk && cc[q].dm == dm)
+          return cc[q].st;
+      const double v = probe.total(m, E, sk, dm);
+      if (ncc < 4)
+        cc[ncc++] = {m, sk, dm, v};
+      return v;
+    };
+    double cst = 0.0;
+    // fuel segments with weights l e^{-tau_start}; two points drawn in
+    // proportion to them estimate sum_k e^{-tau_k} int_0^{l_k} e^{-S t} C dt
+    // without bias (one cone evaluation each)
+    cfw.clear();
+    double Aw = 0.0;
+    for (size_t k = 0; k < hseg.size(); ++k) {
+      const HSeg& hq = hseg[k];
+      if (hq.m == MATERIAL_VOID) {
+        dn += hq.l;
+        continue;
+      }
+      cst = ctot(hq.m, hq.sqk, hq.dm);
+      if (hq.m == cone.fuel_mat && hq.r >= 0 && hq.l > 0.0) {
+        const double a = hq.l * std::exp(-tau);
+        Aw += a;
+        cfw.push_back({k, a, cst, Aw});
+      }
+      tau += cst * hq.l;
+      dn += hq.l;
+    }
+    if (Aw > 0.0) {
+      const int npick = 2;
+      for (int q = 0; q < npick; ++q) {
+        const double xq = prn(sd) * Aw;
+        size_t lo = 0, hi = cfw.size() - 1;
+        while (lo < hi) {
+          const size_t mid = (lo + hi) / 2;
+          if (cfw[mid].cum < xq)
+            lo = mid + 1;
+          else
+            hi = mid;
+        }
+        const HSeg& hq = hseg[cfw[lo].k];
+        const double t = prn(sd) * hq.l;
+        const Position y = hq.p + t * hq.d;
+        // hq.d is the backward direction; the emission travels along -hq.d
+        acc += Aw / npick * std::exp(-cfw[lo].st * t) * cone.eval(y, -hq.d, E, hq.r);
+      }
+    }
+    // beyond depth d: continue with probability 1/8, then roulette every 4
+    // optical depths with survival 1/4
+    if (prn(sd) < 0.125) {
+      double w = 8.0, next = tau + 4.0;
+      CharacteristicTracer tr2(*loaded_field);
+      SegmentList ch;
+      tr2.begin(x0, -om);
+      double done = 0.0;
+      bool alive = true;
+      while (alive) {
+        tr2.extend(64, ch);
+        if (ch.size() == 0)
+          break;
+        for (int j = 0; j < ch.size() && alive; ++j) {
+          double l = ch.length[j];
+          double l0 = 0.0;
+          if (done + l <= dn) {
+            done += l;
+            continue;
+          }
+          if (done < dn) {
+            l0 = dn - done;
+          }
+          done += l;
+          const int32_t m = ch.material[j];
+          if (m == MATERIAL_VOID)
+            continue;
+          const double ls = l - l0;
+          cst = ctot(m, ch.sqrtkT[j], ch.density_mult[j]);
+          if (m == cone.fuel_mat && ch.region[j] >= 0 && ls > 0.0) {
+            const double tt = prn(sd) * ls;
+            const Position y = ch.start[j] + (l0 + tt) * ch.direction[j];
+            acc += w * ls * std::exp(-(tau + cst * tt)) * cone.eval(y, -ch.direction[j], E, ch.region[j]);
+          }
+          tau += cst * ls;
+          while (tau >= next && alive) {
+            if (prn(sd) < 0.25) {
+              w *= 4.0;
+              next += 4.0;
+            } else {
+              alive = false;
+            }
+          }
+        }
+        if (ch.ends_in_vacuum)
+          break;
+      }
+    }
+    return acc;
+  };
   vector<std::pair<double, const TabSeg*>> tab_h;
   struct StC {
     int32_t m;
@@ -4122,7 +4270,7 @@ void backward_residual_s(const FrozenField& field, const BackResOptions& o, int6
       probe.total(mx, im.E_in, sqk, dm);
       double kap = mat.atom_density(j, dm) * probe.micro_elastic(inuc) * im.density / (2.0 * PI);
       if (kap > 0.0)
-        imgs.push_back({im.E_in, kap});
+        imgs.push_back({im.E_in, kap, inuc, im.density, mat.atom_density(j, dm)});
     }
   };
   auto pick = [&](uint64_t* s, double& ktot) -> int {
@@ -4139,11 +4287,22 @@ void backward_residual_s(const FrozenField& field, const BackResOptions& o, int6
     }
     return static_cast<int>(imgs.size()) - 1;
   };
-  for (int64_t i = 0; i < n; ++i) {
+  const LatticeModel& lm = lattice_model();
+  const bool use_cv = lm.on && o.hyb_d > 0.0;
+  struct NucK {
+    int inuc, slot;
+    double N, kT;
+  };
+  vector<NucK> nk;
+  vector<Direction> gdirs;
+  for (int64_t i = i_lo; i < i_hi; ++i) {
     uint64_t s = future_seed(static_cast<uint64_t>(i) * 7919ULL + 11, o.seed);
     Position x {xs[3 * i], xs[3 * i + 1], xs[3 * i + 2]};
     Direction uo {us[3 * i], us[3 * i + 1], us[3 * i + 2]};
     const double Eo = Es[i];
+    // the cone correction's own stream: the field part draws the same
+    // numbers with the correction on or off
+    uint64_t sc = future_seed(static_cast<uint64_t>(i) * 104729ULL + 17, o.seed ^ 0xC0FEC0FEULL);
     tracer.begin(x, uo);
     tracer.extend(1, chunk);
     if (chunk.size() == 0 || chunk.material[0] == MATERIAL_VOID || chunk.region[0] < 0)
@@ -4157,6 +4316,40 @@ void backward_residual_s(const FrozenField& field, const BackResOptions& o, int6
     field.energy_bins(Eo, go, fio);
     double Qs = (go >= 0 && fio >= 0) ? field.evaluate_bins(r0, Tag::s, go, fio) : 0.0;
     double sampled = 0.0, addback = 0.0;
+    // control variate of the line quadrature (lattice model), its lines'
+    // sum and its independent mean
+    double cv_lines = 0.0;
+    nk.clear();
+    if (use_cv) {
+      probe.total(mx, Eo, sqkx, dmx);
+      for (int j = 0; j < static_cast<int>(mat.nuclide_.size()); ++j) {
+        const int inuc = mat.nuclide_[j];
+        const int sl = lm.slot_of(inuc);
+        if (sl < 0)
+          continue;
+        nk.push_back({inuc, sl, mat.atom_density(j, dmx), ChannelRegistry::elastic_kT(inuc, probe)});
+      }
+    }
+    auto gfun = [&](const Direction& W) -> double {
+      const double mu0 = std::clamp(W.dot(uo), -1.0, 1.0);
+      double gv = 0.0;
+      for (const NucK& q : nk) {
+        ElasticImage im = elastic_stationary(q.inuc, q.kT, Eo, mu0);
+        if (!(im.density > 0.0))
+          continue;
+        size_t ix;
+        double fx;
+        lm.locate(im.E_in, ix, fx);
+        const double km = q.N * lm.at(lm.sel[q.slot], ix, fx) * im.density / (2.0 * PI);
+        int g, fi, kb, lane;
+        double gk;
+        double ref = 0.0;
+        if (lane_of(im.E_in, g, fi, kb, gk, lane) && o.phi_cv)
+          ref = gk * o.phi_cv[static_cast<size_t>(r0) * NL + lane] / (4.0 * PI);
+        gv += km * (o.a_s * lm.psi_at(x, W, im.E_in, ix, fx) - ref);
+      }
+      return gv;
+    };
     // traced directions
     dirs.clear();
     dws.clear();
@@ -4194,6 +4387,10 @@ void backward_residual_s(const FrozenField& field, const BackResOptions& o, int6
     for (size_t idir = 0; idir < dirs.size(); ++idir) {
       const Direction& om = dirs[idir];
       const double dw = dws[idir];
+      if (use_cv && !nk.empty()) {
+        ProfScope prof_cv(13);
+        cv_lines += gfun(om) * dw;
+      }
       images(mat, mx, sqkx, dmx, Eo, std::clamp(om.dot(uo), -1.0, 1.0));
       double ktot;
       int ip = pick(&s, ktot);
@@ -4225,7 +4422,9 @@ void backward_residual_s(const FrozenField& field, const BackResOptions& o, int6
           path_table().gather(x, om, o.hyb_d, tab_h);
           for (const auto& t : tab_h)
             hseg.push_back({t.first, t.second->m, t.second->r, path_table().inst[t.second->inst].first,
-                            path_table().inst[t.second->inst].second});
+                            path_table().inst[t.second->inst].second, Position {}, Direction {}});
+          if (cone.on)
+            fatal_error("RMC cone: the path table carries no positions; trace the lines.");
           stop = true;
         } else {
           tracer.begin(x, -om);
@@ -4237,7 +4436,8 @@ void backward_residual_s(const FrozenField& field, const BackResOptions& o, int6
             break;
           for (int j = 0; j < chunk.size(); ++j) {
             double l = std::min(chunk.length[j], o.hyb_d - dn);
-            hseg.push_back({l, chunk.material[j], chunk.region[j], chunk.sqrtkT[j], chunk.density_mult[j]});
+            hseg.push_back({l, chunk.material[j], chunk.region[j], chunk.sqrtkT[j], chunk.density_mult[j],
+                            chunk.start[j], chunk.direction[j]});
             dn += l;
             if (dn >= o.hyb_d) {
               stop = true;
@@ -4334,6 +4534,10 @@ void backward_residual_s(const FrozenField& field, const BackResOptions& o, int6
           if (hyb_ce_mode()) dph = (pcx > -1e299 ? pcx : gk * ph) - gk * ph;
           const double ref = o.phi_cv ? gk * o.phi_cv[static_cast<size_t>(r0) * NL + lane] / (4.0 * PI) : 0.0;
           sampled += wk * (gk * ph + (o.hyb_t1 ? dph : 0.0) - ref) * dw / o.M;
+          if (cone.on) {
+            ProfScope prof_cn(12);
+            sampled += wk * o.a_s * cone_line(E, &sc, x, om) * dw / o.M;
+          }
         }
         continue;
       }
@@ -4394,7 +4598,21 @@ void backward_residual_s(const FrozenField& field, const BackResOptions& o, int6
     // add-back K_el phi~ at z: the control is isotropic and flat in the
     // region, so the integrand depends on mu = Omega . Omega' only:
     // int dOmega = 2 pi int dmu, by J stratified cosines, all nuclides
+    if (use_cv && !nk.empty()) {
+      ProfScope prof_cv(13);
+      double gm = 0.0;
+      stratified_directions(lm.Mg, &sc, gdirs);
+      for (const Direction& W : gdirs)
+        gm += gfun(W);
+      sampled += -cv_lines / o.M + 4.0 * PI * gm / gdirs.size();
+      static FILE* gfp = std::getenv("RMC_CV_GOUT") ? std::fopen(std::getenv("RMC_CV_GOUT"), "w") : nullptr;
+      if (gfp)
+        std::fprintf(gfp, "%lld %.9e\n", static_cast<long long>(i), 4.0 * PI * gm / gdirs.size());
+    }
     if (o.hyb_d > 0.0) {
+      // the cone correction's own term at the state: - a_s C(z)
+      if (cone.on)
+        sampled -= o.a_s * cone.eval(x, uo, Eo, r0);
       out[4 * i + 1] = sampled;
       out[4 * i] = sampled;
       continue;
@@ -4448,8 +4666,12 @@ void incident_nearpart(const FrozenField& field, const BackResOptions& o, int64_
     int32_t m;
     int64_t r;
     double sqk, dm;
+    Position p;
+    Direction d;
   };
   vector<HSeg> hseg;
+  if (cone_table().on)
+    fatal_error("RMC cone: incident_nearpart does not carry the cone correction.");
   vector<std::pair<double, const TabSeg*>> tab_h;
   vector<double> qb_flat(static_cast<size_t>(R) * NL, -1.0);
   auto hyb_lin = [](double sg, double qv, double pin, double t, double ds, double dq, double dpin) {

@@ -394,6 +394,7 @@ list(APPEND libopenmc_SOURCES
   src/rmc/field.cpp
   src/rmc/flight.cpp
   src/rmc/bellman.cpp
+  src/rmc/cone.cpp
   src/rmc/forward.cpp
   src/rmc/correction.cpp
   src/rmc/correction_capi.cpp

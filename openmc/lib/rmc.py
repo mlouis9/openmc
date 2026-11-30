@@ -4,7 +4,7 @@ Experimental and opt-in: import as ``import openmc.lib.rmc``. Requires a
 continuous-energy model initialized with :func:`openmc.lib.init`.
 """
 import math
-from ctypes import (byref, c_char_p, c_double, c_int, c_int32, c_int64, c_uint64,
+from ctypes import (c_float, byref, c_char_p, c_double, c_int, c_int32, c_int64, c_uint64,
                     POINTER, Structure)
 
 import numpy as np
@@ -1933,3 +1933,87 @@ def bellman_dump(h_raw=None, h_ctl=None):
     """Per-history score arrays [n, Q] filled by the next bellman() calls
     (None to stop). The arrays must stay alive while set."""
     _dll.openmc_rmc_bellman_dump(None if h_raw is None else _dp(h_raw), None if h_ctl is None else _dp(h_ctl))
+
+
+# ---------------------------------------------------------------------------
+# cone correction of the control (cone.h)
+
+def cone_build(fuel_mat, R, lam, E_lo, E_hi, NE, nr, nz, nps, nphi, nwin_heavy, nwin_light,
+               fine_edges, qf, pb, reg_fuel, region_w, sqrtkT, density_mult=1.0):
+    fe = np.ascontiguousarray(fine_edges, float)
+    qf = np.ascontiguousarray(qf, float)
+    pb = np.ascontiguousarray(pb, float)
+    rf = np.ascontiguousarray(reg_fuel, np.int32)
+    rw = np.ascontiguousarray(region_w, float)
+    _dll.openmc_rmc_cone_build(c_int32(int(fuel_mat)), c_double(R), c_double(lam), c_double(E_lo), c_double(E_hi),
+                               c_int(NE), c_int(nr), c_int(nz), c_int(nps), c_int(nphi), c_int(nwin_heavy),
+                               c_int(nwin_light), _dp(fe), c_int(fe.size - 1), _dp(qf), _dp(pb),
+                               rf.ctypes.data_as(POINTER(c_int32)), c_int64(rf.size), _dp(rw),
+                               c_int(rw.shape[0]), c_double(sqrtkT), c_double(density_mult))
+
+
+def cone_set(on, lam=1.0):
+    _dll.openmc_rmc_cone_set(c_int(int(bool(on))), c_double(lam))
+
+
+def cone_eval(x, u, E):
+    x = np.ascontiguousarray(x, float); u = np.ascontiguousarray(u, float); E = np.ascontiguousarray(E, float)
+    out = np.zeros(E.size)
+    _dll.openmc_rmc_cone_eval(c_int64(E.size), _dp(x), _dp(u), _dp(E), _dp(out))
+    return out
+
+
+def cone_first_flight(n, seed=1, zh=1.0, tau_max=12.0):
+    """First-flight CE rates of the cone correction per unit a_s:
+    (X nu-fission, L absorption, R_r nu-fission by field region)."""
+    out = np.zeros(2 + field_n_regions())
+    _dll.openmc_rmc_cone_first_flight(c_int64(int(n)), c_uint64(int(seed)), c_double(zh), c_double(tau_max), _dp(out))
+    return out[0], out[1], out[2:]
+
+for _nm in ('openmc_rmc_cone_build', 'openmc_rmc_cone_set', 'openmc_rmc_cone_eval', 'openmc_rmc_cone_first_flight'):
+    getattr(_dll, _nm).restype = c_int
+    getattr(_dll, _nm).errcheck = _error_handler
+
+
+def cone_tables(T=None, S=None):
+    """Get (no arguments) or set the cone table arrays (float32)."""
+    dims = (c_int * 5)()
+    _dll.openmc_rmc_cone_shape(dims)
+    NE, nr, nz, nps, nf = list(dims)
+    if T is None:
+        T = np.zeros(NE * nr * nz * nps, np.float32)
+        S = np.zeros(NE * nf, np.float32)
+        _dll.openmc_rmc_cone_tables(c_int(1), T.ctypes.data_as(POINTER(c_float)), S.ctypes.data_as(POINTER(c_float)))
+        return T, S
+    T = np.ascontiguousarray(T, np.float32)
+    S = np.ascontiguousarray(S, np.float32)
+    assert T.size == NE * nr * nz * nps and S.size == NE * nf
+    _dll.openmc_rmc_cone_tables(c_int(0), T.ctypes.data_as(POINTER(c_float)), S.ctypes.data_as(POINTER(c_float)))
+
+
+def lmodel_build(P, R, tau_cut, Mg, fuel_mat, mod_mat, fine_edges, qf, qg, pb, Ex, stf, stg, nuc_idx, sel):
+    fe = np.ascontiguousarray(fine_edges, float)
+    Ex = np.ascontiguousarray(Ex, float)
+    nuc_idx = np.ascontiguousarray(nuc_idx, np.int32)
+    sel = np.ascontiguousarray(sel, float)
+    _dll.openmc_rmc_lmodel_build(c_double(P), c_double(R), c_double(tau_cut), c_int(Mg), c_int32(int(fuel_mat)),
+                                 c_int32(int(mod_mat)), _dp(fe), c_int(fe.size - 1),
+                                 _dp(np.ascontiguousarray(qf, float)), _dp(np.ascontiguousarray(qg, float)),
+                                 _dp(np.ascontiguousarray(pb, float)), _dp(Ex), c_int64(Ex.size),
+                                 _dp(np.ascontiguousarray(stf, float)), _dp(np.ascontiguousarray(stg, float)),
+                                 c_int(nuc_idx.size), nuc_idx.ctypes.data_as(POINTER(c_int32)), _dp(sel))
+
+
+def lmodel_set(on, Mg=0, tau_cut=0.0):
+    _dll.openmc_rmc_lmodel_set(c_int(int(bool(on))), c_int(int(Mg)), c_double(tau_cut))
+
+
+def lmodel_psi(x, u, E):
+    x = np.ascontiguousarray(x, float); u = np.ascontiguousarray(u, float); E = np.ascontiguousarray(E, float)
+    out = np.zeros(E.size)
+    _dll.openmc_rmc_lmodel_psi(c_int64(E.size), _dp(x), _dp(u), _dp(E), _dp(out))
+    return out
+
+for _nm in ('openmc_rmc_lmodel_build', 'openmc_rmc_lmodel_set', 'openmc_rmc_lmodel_psi'):
+    getattr(_dll, _nm).restype = c_int
+    getattr(_dll, _nm).errcheck = _error_handler

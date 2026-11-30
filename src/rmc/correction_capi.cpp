@@ -17,6 +17,8 @@
 #include "openmc/rmc/correction.h"
 #include "openmc/rmc/mg_control.h"
 #include "openmc/rmc/flight.h"
+#include "openmc/rmc/cone.h"
+#include "openmc/rmc/tracer.h"
 #include "openmc/rmc/residual.h"
 #include "openmc/rmc/tracer.h"
 
@@ -1546,5 +1548,137 @@ extern "C" int openmc_rmc_bellman(int32_t in, int64_t n, double k,
   stats[4] = st.fissions;
   stats[5] = st.W_abs;
   stats[6] = st.collisions;
+  return 0;
+}
+
+//==============================================================================
+// Cone correction of the control (cone.h)
+//==============================================================================
+
+extern "C" int openmc_rmc_cone_build(int32_t fuel_mat, double R, double lam, double E_lo, double E_hi,
+  int NE, int nr, int nz, int nps, int nphi, int nwin_heavy, int nwin_light, const double* fine_edges,
+  int nf, const double* qf, const double* pb, const int* reg_fuel, int64_t n_regions,
+  const double* region_w, int n_fuel, double sqrtkT, double density_mult)
+{
+  if (int err = prepare())
+    return err;
+  rmc::cone_build(fuel_mat, R, lam, E_lo, E_hi, NE, nr, nz, nps, nphi, nwin_heavy, nwin_light, fine_edges,
+    nf, qf, pb, reg_fuel, n_regions, region_w, n_fuel, sqrtkT, density_mult);
+  return 0;
+}
+
+extern "C" int openmc_rmc_cone_set(int on, double lam)
+{
+  auto& t = rmc::cone_table();
+  if (on && t.T.empty())
+    return OPENMC_E_INVALID_ARGUMENT;
+  t.on = on != 0;
+  t.lam = lam;
+  return 0;
+}
+
+//! C at points (region by a one-segment trace)
+extern "C" int openmc_rmc_cone_eval(int64_t n, const double* x, const double* u, const double* E, double* out)
+{
+  if (int err = prepare())
+    return err;
+  if (!rmc::loaded_field)
+    return OPENMC_E_INVALID_ARGUMENT;
+  rmc::CharacteristicTracer tr(*rmc::loaded_field);
+  rmc::SegmentList ch;
+  const auto& t = rmc::cone_table();
+  for (int64_t i = 0; i < n; ++i) {
+    Position p {x[3 * i], x[3 * i + 1], x[3 * i + 2]};
+    Direction d {u[3 * i], u[3 * i + 1], u[3 * i + 2]};
+    tr.begin(p, d);
+    tr.extend(1, ch);
+    out[i] = (ch.size() && ch.region[0] >= 0) ? t.eval(p, d, E[i], ch.region[0]) : 0.0;
+  }
+  return 0;
+}
+
+extern "C" int openmc_rmc_cone_first_flight(int64_t n, uint64_t seed, double zh, double tau_max, double* out)
+{
+  if (int err = prepare())
+    return err;
+  vector<double> v;
+  rmc::cone_first_flight(n, seed, zh, tau_max, v);
+  std::copy(v.begin(), v.end(), out);
+  return 0;
+}
+
+extern "C" int openmc_rmc_cone_shape(int* dims)
+{
+  const auto& t = rmc::cone_table();
+  dims[0] = t.NE;
+  dims[1] = t.nr;
+  dims[2] = t.nz;
+  dims[3] = t.nps;
+  dims[4] = t.n_fuel;
+  return 0;
+}
+
+//! copy the table out (get != 0) or in (get == 0; the table must have been
+//! built with the same shape, or shape the arrays: dims as cone_shape)
+extern "C" int openmc_rmc_cone_tables(int get, float* T, float* S)
+{
+  auto& t = rmc::cone_table();
+  if (get) {
+    std::copy(t.T.begin(), t.T.end(), T);
+    std::copy(t.S.begin(), t.S.end(), S);
+  } else {
+    std::copy(T, T + t.T.size(), t.T.begin());
+    std::copy(S, S + t.S.size(), t.S.begin());
+  }
+  return 0;
+}
+
+extern "C" int openmc_rmc_lmodel_build(double P, double R, double tau_cut, int Mg, int32_t fuel_mat,
+  int32_t mod_mat, const double* fe, int nf, const double* qf, const double* qg, const double* pb,
+  const double* Ex, int64_t nx, const double* stf, const double* stg, int n_nuc, const int* nuc,
+  const double* sel)
+{
+  auto& m = rmc::lattice_model();
+  m = rmc::LatticeModel();
+  m.P = P;
+  m.R = R;
+  m.tau_cut = tau_cut;
+  m.Mg = Mg;
+  m.fuel_mat = fuel_mat;
+  m.mod_mat = mod_mat;
+  m.fe.assign(fe, fe + nf + 1);
+  m.qf.assign(qf, qf + nf);
+  m.qg.assign(qg, qg + nf);
+  m.pb.assign(pb, pb + nf);
+  m.Ex.assign(Ex, Ex + nx);
+  m.stf.assign(stf, stf + nx);
+  m.stg.assign(stg, stg + nx);
+  m.nuc.assign(nuc, nuc + n_nuc);
+  m.sel.resize(n_nuc);
+  for (int k = 0; k < n_nuc; ++k)
+    m.sel[k].assign(sel + static_cast<size_t>(k) * nx, sel + static_cast<size_t>(k + 1) * nx);
+  m.index();
+  m.on = true;
+  return 0;
+}
+
+extern "C" int openmc_rmc_lmodel_set(int on, int Mg, double tau_cut)
+{
+  auto& m = rmc::lattice_model();
+  if (on && m.Ex.empty())
+    return OPENMC_E_INVALID_ARGUMENT;
+  m.on = on != 0;
+  if (Mg > 0)
+    m.Mg = Mg;
+  if (tau_cut > 0)
+    m.tau_cut = tau_cut;
+  return 0;
+}
+
+extern "C" int openmc_rmc_lmodel_psi(int64_t n, const double* x, const double* u, const double* E, double* out)
+{
+  const auto& m = rmc::lattice_model();
+  for (int64_t i = 0; i < n; ++i)
+    out[i] = m.psi({x[3 * i], x[3 * i + 1], x[3 * i + 2]}, {u[3 * i], u[3 * i + 1], u[3 * i + 2]}, E[i]);
   return 0;
 }

@@ -609,6 +609,11 @@ class RayQoi:
             return None
         A = np.array(self.a)
         Dn, Bn, F = np.array(self.D), np.array(self.B), np.array(self.f)
+        c_ = getattr(self, 'cone', None)
+        if c_ is not None and c_['n'] > 0:
+            # the cone correction's first flight (a constant per unit a_s,
+            # estimated independently of the iteration over the whole run)
+            Dn = Dn + A[:, :1] * (c_['R'] / c_['n'])[self.regions][None, :]
         Ln = np.array([self.low(a) for a in A])          # final accumulated low-order flux
         y = (Ln + Dn + Bn) / F[:, None]
         R = (Ln + Dn + Bn).sum(0) / F.sum()

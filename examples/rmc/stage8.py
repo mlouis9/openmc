@@ -172,8 +172,30 @@ class Stage8Backend(driver.OpenMCBackend):
         self.x2_s_max = self.x2_d_max = 2.0
         self.x2_group = 8
 
+    def cone_update(self, seed):
+        """One more independent estimate of the cone correction's first-flight
+        constants (per unit a_s): nu-fission X, absorption L and the regional
+        nu-fission R, accumulated over the run."""
+        c = getattr(self, 'cone', None)
+        if c is None:
+            return
+        X, L, Rr = self.rmc.cone_first_flight(c['nper'], seed=int(seed) * 7 + 12345)
+        c['X'] += X
+        c['L'] += L
+        c['R'] = c['R'] + Rr
+        c['X2'] += X * X
+        c['L2'] += L * L
+        c['n'] += 1
+
+    def cone_XL(self):
+        c = getattr(self, 'cone', None)
+        if c is None or c['n'] == 0:
+            return 0.0, 0.0
+        return c['X'] / c['n'], c['L'] / c['n']
+
     def residual(self, t, n, a, b, k, seed):
         self._k_cur = k
+        self.cone_update(seed)
         if self.v.get('tandem'):
             return self._tandem_points(t, n, a, b, k, seed)
         if self.v.get('band'):
@@ -1204,6 +1226,11 @@ class Stage8Backend(driver.OpenMCBackend):
         return self._forward_control()
 
     def field_production(self, a, seed):
+        """a_s X_s + a_f X_f, with the cone correction's first-flight
+        production (tag s) when it is on."""
+        return self._field_production(a, seed) + a[0] * self.cone_XL()[0]
+
+    def _field_production(self, a, seed):
         """a_s X_s + a_f X_f: the CE nu-fission production of the field's
         first-flight flux per source tag."""
         rmc = self.rmc
@@ -1253,6 +1280,17 @@ class Stage8Backend(driver.OpenMCBackend):
         return float(a[0] * X[0] + a[1] * X[1])
 
     def tag_transfer(self):
+        """tag_transfer with the cone correction's constants on tag s."""
+        v = self._tag_transfer()
+        if v is None or getattr(self, 'cone', None) is None:
+            return v
+        Xc, Lc = self.cone_XL()
+        X, L = np.array(v[0], float), np.array(v[1], float)
+        X[0] += Xc
+        L[0] += Lc
+        return X, L
+
+    def _tag_transfer(self):
         """Running means (X, L) per source tag of the field's first-flight
         flux, from earlier generations only, or None before they exist."""
         lr = getattr(self, 'lr', None)
@@ -1291,7 +1329,7 @@ class Stage8Backend(driver.OpenMCBackend):
             return self._tandem_L
         t_l = time.perf_counter()
         try:
-            return self._field_loss(a, seed)
+            return self._field_loss(a, seed) + a[0] * self.cone_XL()[1]
         finally:
             self._t_loss = time.perf_counter() - t_l
 
@@ -1415,7 +1453,8 @@ def main():
 
         def _pp():
             t, n = _r.prof_get()
-            names = ['addback', 'ab_trace', 'ab_images', 'ab_sweep', 'flights', 'fl_path', 'long_rays', 'x2_sums']
+            names = ['addback', 'ab_trace', 'ab_images', 'ab_sweep', 'flights', 'fl_path', 'long_rays', 'x2_sums',
+                     'b8', 'b9', 'b10', 'b11', 'cone_line', 'lattice_cv', 'cone_ff']
             print('PROF ' + ' '.join('%s %.1fs/%d' % (nm, t[i], n[i]) for i, nm in enumerate(names)), flush=True)
         atexit.register(_pp)
     ap = argparse.ArgumentParser(description=__doc__,
@@ -1459,6 +1498,15 @@ def main():
                     help='group size of the exact cancellation of the elastic points at injection')
     ap.add_argument('--pck-dmax', type=float, default=3.0)
     ap.add_argument('--lr-rays', type=int, default=500, help='long rays per generation (band_lr)')
+    ap.add_argument('--cone', type=float, default=0.0,
+                    help='scale lam of the analytic in-fuel correction of the control (cone.cpp); 0 = off')
+    ap.add_argument('--lattice-cv', type=int, default=0,
+                    help='directions Mg of the lattice-model control variate of the add-back lines; 0 = off')
+    ap.add_argument('--lattice-cv-tau', type=float, default=2.0,
+                    help='optical depth of the lattice model\'s walk before its moderator closure')
+    ap.add_argument('--cone-ne', type=int, default=4000, help='table energies of the cone correction')
+    ap.add_argument('--cone-ff', type=int, default=20000,
+                    help='samples per generation of the cone correction\'s first-flight constants')
     ap.add_argument('--lr-qoi-k', type=int, default=0,
                     help='tally-only energies per long ray for the pins difference term (0: the rays own K)')
     ap.add_argument('--mg-field', action='store_true',
@@ -1848,6 +1896,14 @@ def main():
         rmc.forward_energy_importance(args.f_energy_importance, 'f')
         rmc.long_ray_set_lhs(args.lr_lhs)
         rmc.long_ray_set_qoi_k(args.lr_qoi_k)
+        cone_on = args.cone > 0.0
+        if cone_on:
+            import cone_setup
+            cone_setup.build(rmc, str(args.resolve_field), lam=args.cone, NE=args.cone_ne)
+        if args.lattice_cv > 0:
+            import cone_setup
+            cone_setup.build_lattice_model(rmc, str(args.resolve_field), Mg=args.lattice_cv,
+                                          tau_cut=args.lattice_cv_tau)
         _d_beta = float(args.d_beta)
         n_sub = args.n_sub
         if args.fine_groups:
@@ -2101,6 +2157,9 @@ def main():
                                             else driver.BlendedAmplitudes(k_mg, args.amp_gamma)
                                             if args.amplitudes == 'blend'
                                             else driver.FixedAmplitudes(tuple(args.b_fixed))))
+            if cone_on:
+                backend.cone = dict(X=0.0, L=0.0, X2=0.0, L2=0.0, R=np.zeros(rmc.field_n_regions()), n=0,
+                                    nper=args.cone_ff)
             if args.const_balance:
                 import balance_ctl as bctl
                 backend.cbal = bctl.ConstantBalancer(args.balance_reset)
@@ -2113,6 +2172,7 @@ def main():
                 backend.ray_qoi = bctl.RayQoi(rmc, backend.lr, args.mg_lifts, args.balance_reset,
                                               fuel_regions(files)[0], alt_lifts=args.qoi_lifts,
                                               nr_shapes=args.qoi_nr, band_rays=args.qoi_band_rays)
+                backend.ray_qoi.cone = getattr(backend, 'cone', None)
             if args.qoi_active and args.tally_points > 0:
                 import balance_ctl as bctl
                 backend.qoi = bctl.QoiAccumulator(args.balance_reset, fuel_regions(files)[0])
@@ -2166,6 +2226,11 @@ def main():
                       f"k_final {kf:.5f}", flush=True)
             if getattr(backend, 'ray_qoi', None) is not None:
                 results[-1]['ray_qoi'] = backend.ray_qoi.summary()
+                if getattr(backend, 'cone', None) is not None and backend.cone['n'] > 0:
+                    c_ = backend.cone
+                    results[-1]['cone'] = dict(n=c_['n'], X=c_['X'] / c_['n'], L=c_['L'] / c_['n'],
+                                               X_sd=float(np.sqrt(max(c_['X2'] / c_['n'] - (c_['X'] / c_['n']) ** 2, 0) / c_['n'])),
+                                               L_sd=float(np.sqrt(max(c_['L2'] / c_['n'] - (c_['L'] / c_['n']) ** 2, 0) / c_['n'])))
                 rq_ = results[-1]['ray_qoi']
                 print('  ray QOI: rel %.4f%%  bank %.4f%%  diff %.4f%%' % (100 * rq_['rel_rms'], 100 * rq_['rel_bank_rms'],
                                                                         100 * rq_['rel_diff_rms']), flush=True)
