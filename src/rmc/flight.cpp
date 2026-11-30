@@ -3,6 +3,7 @@
 #include "openmc/rmc/capi.h"
 #include "openmc/rmc/field.h"
 #include "openmc/rmc/production.h"
+#include "openmc/rmc/prof.h"
 
 #include <algorithm>
 #include <cmath>
@@ -112,6 +113,7 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
   double k, uint64_t seed, SignedBank& out, FlightTally* tally,
   FlightAux* aux, bool history)
 {
+  ProfScope prof_fl(4);
   const bool region_tally =
     aux && !aux->region_fission.empty() && loaded_field;
   FlightStats st;
@@ -151,6 +153,7 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
   }
   auto path_scores = [&](Position r0, Direction u0, double E, double wgt,
                        double path, uint64_t sseed) {
+    ProfScope prof_ps(5);
     uint64_t sr = sseed;
     double tau = 0.0, wrr = 1.0, s_done = 0.0;
     double next_cp = aux->ev_rr_tau;

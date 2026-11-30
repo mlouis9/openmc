@@ -100,9 +100,52 @@ struct FlightStats {
 //! bank are touched.
 //==============================================================================
 
+//==============================================================================
+//! Tables and outputs of the martingale (Bellman) control of analog histories.
+//! For Q quantities of interest scored by the collision estimator
+//! s_q = nu Sigma_f / Sigma_t at collisions in the regions mapped to q, the
+//! control subtracts from each history's score the zero-mean sum of
+//! Delta = V(Y_{j+1}) - E[V(Y_{j+1}) | Y_j] over its transitions, with
+//!  - pre-flight value Vf[region, bin, q] (tabulated, isotropic),
+//!  - pre-collision value Vc(x, E) = s_q(x, E) + p_s(x, E) U[region, bin, q]
+//!    (scattering probability p_s pointwise, U tabulated),
+//! the flight expectation of Vc 1{tau < tau_max} computed exactly along the
+//! straight path, and the collision expectation of Vf after the outcome
+//! estimated by p_s times the mean of Vf over m_extra independent
+//! scattering outcomes drawn by OpenMC's scatter() (exchangeable with the
+//! realized one, so Delta has zero mean exactly for any tables).
+//==============================================================================
+struct BellmanTables {
+  int Q {0}, R {0}, NE {0};
+  vector<double> E_edges;  //!< [NE + 1] ascending [eV]
+  vector<int> region_q;    //!< [R] quantity scored in a region, or -1
+  vector<double> Vf, U;    //!< [(R * NE) * Q]
+  double tau_max {6.0};
+  int m_extra {4};
+  double gate_lo {0.0}, gate_hi {1e300}; //!< collisions controlled only in [lo, hi)
+  bool control {true};
+  bool learn {true};
+  bool dir_mode {false}; //!< Vf := exact flight expectation (direction-resolved), m traces per collision
+  // outputs (accumulated)
+  vector<double> raw, ctl;          //!< [Q] sums over histories
+  double raw_k {0}, raw_k2 {0}, ctl_k {0}, ctl_k2 {0}, src_k {0}, src_k2 {0}; //!< per-history totals
+  vector<double> sum_f, sum_u;      //!< [(R * NE) * Q] sums of returns
+  vector<double> cnt_f, cnt_u;      //!< [R * NE] counts
+  int64_t n_segments {0};
+  double* h_raw {nullptr}; //!< optional [n * Q] per-history raw scores
+  double* h_ctl {nullptr}; //!< optional [n * Q] per-history controlled scores
+  void reset_outputs();
+};
+
 class FlightPropagator {
 public:
   FlightPropagator();
+
+  //! Analog histories from the positive bank in (n of them, parents by w),
+  //! fission children appended to out with weight W / n times nu / k; the
+  //! raw and controlled collision estimates and the learning sums go into bt.
+  FlightStats bellman(const SignedBank& in, int64_t n, double k,
+    uint64_t seed, SignedBank& out, BellmanTables& bt);
 
   //! \param in       Parents (not modified)
   //! \param n        Number of flights
@@ -145,6 +188,9 @@ private:
     Direction u;
   };
   Collision collide(Direction u, double k, uint64_t* seed);
+  //! Outgoing energy of a scattering at the probe's state (nuclide by its
+  //! scattering cross section), or -1 if killed below the cutoff
+  double scatter_energy(Direction u, uint64_t* seed, Direction* u_out = nullptr);
 
   Particle g_; //!< geometry particle
   XsProbe probe_;

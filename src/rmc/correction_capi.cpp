@@ -11,6 +11,7 @@
 #include "openmc/error.h"
 #include "openmc/material.h"
 #include "openmc/nuclide.h"
+#include "openmc/rmc/prof.h"
 #include "openmc/rmc/capi.h"
 #include "openmc/rmc/forward.h"
 #include "openmc/rmc/correction.h"
@@ -667,6 +668,7 @@ extern "C" int openmc_rmc_two_collision_sums_g(int64_t n_cand, const double* y,
   const double* rec_w, double s_max, double d_max, double E_min, double* num,
   double* den)
 {
+  openmc::rmc::ProfScope prof_x2(7);
   if (int err = prepare())
     return err;
   const auto& field = *rmc::loaded_field;
@@ -1433,5 +1435,116 @@ extern "C" int openmc_rmc_long_ray_get_tallies4(double* E, double* m0, double* m
     m1[i] = p.tl_m1[i];
     pf[i] = p.tl_pf[i];
   }
+  return 0;
+}
+
+extern "C" int openmc_rmc_prof_get(double* out)
+{
+  for (int i = 0; i < 16; ++i) {
+    out[i] = openmc::rmc::prof().t[i];
+    out[16 + i] = static_cast<double>(openmc::rmc::prof().n[i]);
+  }
+  return 0;
+}
+
+extern "C" int openmc_rmc_prof_reset()
+{
+  openmc::rmc::prof() = openmc::rmc::Prof {};
+  return 0;
+}
+
+extern "C" int openmc_rmc_long_ray_set_qoi_k(int k)
+{
+  openmc::rmc::lr_qoi_K() = k;
+  return 0;
+}
+
+static double* bellman_gate()
+{
+  static double g[3] = {0.0, 1e300, 0.0};
+  return g;
+}
+
+static double** bellman_dump()
+{
+  static double* d[2] = {nullptr, nullptr};
+  return d;
+}
+
+extern "C" int openmc_rmc_bellman_dump(double* h_raw, double* h_ctl)
+{
+  bellman_dump()[0] = h_raw;
+  bellman_dump()[1] = h_ctl;
+  return 0;
+}
+
+extern "C" int openmc_rmc_bellman_gate(double lo, double hi, int dir_mode)
+{
+  bellman_gate()[0] = lo;
+  bellman_gate()[1] = hi;
+  bellman_gate()[2] = dir_mode;
+  return 0;
+}
+
+//! Analog histories with the martingale (Bellman) control, see
+//! BellmanTables in flight.h. kst = [sum raw_k, sum raw_k^2, sum ctl_k,
+//! sum ctl_k^2, segments]; stats as openmc_rmc_propagate_aux.
+extern "C" int openmc_rmc_bellman(int32_t in, int64_t n, double k,
+  uint64_t seed, int32_t out, int Q, int R, int NE, const double* E_edges,
+  const int* region_q, const double* Vf, const double* U, double tau_max,
+  int m_extra, int control, int learn, double* raw, double* ctl, double* kst,
+  double* sum_f, double* sum_u, double* cnt_f, double* cnt_u, double* stats)
+{
+  auto* bi = rmc::bank_of(in);
+  auto* bo = rmc::bank_of(out);
+  if (!bi || !bo)
+    return OPENMC_E_INVALID_ID;
+  if (int err = prepare())
+    return err;
+  static rmc::BellmanTables bt;
+  bt.Q = Q;
+  bt.R = R;
+  bt.NE = NE;
+  bt.E_edges.assign(E_edges, E_edges + NE + 1);
+  bt.region_q.assign(region_q, region_q + R);
+  const size_t C = static_cast<size_t>(R) * NE * Q;
+  bt.control = control != 0;
+  bt.learn = learn != 0;
+  if (bt.control) {
+    bt.Vf.assign(Vf, Vf + C);
+    bt.U.assign(U, U + C);
+  }
+  bt.tau_max = tau_max;
+  bt.m_extra = m_extra;
+  bt.h_raw = bellman_dump()[0];
+  bt.h_ctl = bellman_dump()[1];
+  bt.dir_mode = bellman_gate()[2] != 0.0;
+  bt.gate_lo = bellman_gate()[0];
+  bt.gate_hi = bellman_gate()[1];
+  bt.reset_outputs();
+  rmc::FlightPropagator prop;
+  auto st = prop.bellman(*bi, n, k, seed, *bo, bt);
+  std::copy(bt.raw.begin(), bt.raw.end(), raw);
+  std::copy(bt.ctl.begin(), bt.ctl.end(), ctl);
+  kst[0] = bt.raw_k;
+  kst[1] = bt.raw_k2;
+  kst[2] = bt.ctl_k;
+  kst[3] = bt.ctl_k2;
+  kst[4] = static_cast<double>(bt.n_segments);
+  kst[5] = bt.src_k;
+  kst[6] = bt.src_k2;
+  if (bt.learn) {
+    std::copy(bt.sum_f.begin(), bt.sum_f.end(), sum_f);
+    std::copy(bt.sum_u.begin(), bt.sum_u.end(), sum_u);
+    std::copy(bt.cnt_f.begin(), bt.cnt_f.end(), cnt_f);
+    std::copy(bt.cnt_u.begin(), bt.cnt_u.end(), cnt_u);
+  }
+  stats[0] = st.flights;
+  stats[1] = st.leaked;
+  stats[2] = st.captured;
+  stats[3] = st.scattered;
+  stats[4] = st.fissions;
+  stats[5] = st.W_abs;
+  stats[6] = st.collisions;
   return 0;
 }

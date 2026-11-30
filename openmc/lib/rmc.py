@@ -1868,3 +1868,68 @@ def long_ray_set_pair(on=True):
     """Paired long rays: trace dead + active + dead once and sweep the shared
     active section in both directions (each direction at half weight)."""
     _dll.openmc_rmc_long_ray_set_pair(c_int(int(bool(on))))
+
+
+def prof_get():
+    """Coarse kernel profile (RMC_PROF=1): seconds and call counts per slot."""
+    out = np.zeros(32)
+    _dll.openmc_rmc_prof_get(out.ctypes.data_as(POINTER(c_double)))
+    return out[:16], out[16:]
+
+
+def prof_reset():
+    _dll.openmc_rmc_prof_reset()
+
+
+def long_ray_set_qoi_k(k):
+    """Tally-only energies per long ray for the pins' difference term."""
+    _dll.openmc_rmc_long_ray_set_qoi_k(c_int(int(k)))
+
+
+_dll.openmc_rmc_bellman.restype = c_int
+_dll.openmc_rmc_bellman.errcheck = _error_handler
+
+
+def bellman(bank, n, k, seed, out, edges, region_q, Q, Vf=None, U=None, tau_max=6.0,
+            m_extra=4, control=True, learn=True):
+    """Analog histories with the martingale control (see flight.h). Returns
+    dict raw, ctl [Q], kst [5], stats [7], and with learn the return sums
+    sum_f, sum_u [R, NE, Q] and counts cnt_f, cnt_u [R, NE]."""
+    edges = np.ascontiguousarray(edges, float)
+    rq = np.ascontiguousarray(region_q, np.int32)
+    R, NE = rq.size, edges.size - 1
+    C = R * NE * Q
+    if control:
+        Vf = np.ascontiguousarray(Vf, float).ravel()
+        U = np.ascontiguousarray(U, float).ravel()
+        assert Vf.size == C and U.size == C
+    else:
+        Vf = U = np.zeros(1)
+    raw, ctl, kst, stats = np.zeros(Q), np.zeros(Q), np.zeros(7), np.zeros(7)
+    if learn:
+        sf, su, cf, cu = np.zeros(C), np.zeros(C), np.zeros(R * NE), np.zeros(R * NE)
+    else:
+        sf = su = cf = cu = np.zeros(1)
+    _dll.openmc_rmc_bellman(c_int32(bank.handle), c_int64(int(n)), c_double(k), c_uint64(int(seed)),
+                            c_int32(out.handle), c_int(Q), c_int(R), c_int(NE), _dp(edges),
+                            rq.ctypes.data_as(POINTER(c_int32)), _dp(Vf), _dp(U), c_double(tau_max),
+                            c_int(m_extra), c_int(int(control)), c_int(int(learn)), _dp(raw), _dp(ctl),
+                            _dp(kst), _dp(sf), _dp(su), _dp(cf), _dp(cu), _dp(stats))
+    res = dict(raw=raw, ctl=ctl, kst=kst, stats=stats)
+    if learn:
+        res.update(sum_f=sf.reshape(R, NE, Q), sum_u=su.reshape(R, NE, Q),
+                   cnt_f=cf.reshape(R, NE), cnt_u=cu.reshape(R, NE))
+    return res
+
+
+def bellman_gate(lo=0.0, hi=1e300, dir_mode=False):
+    """Collisions controlled by bellman() only for incident E in [lo, hi);
+    dir_mode: pre-flight values are the exact (direction-resolved) flight
+    expectations, by one trace per extra scattering outcome."""
+    _dll.openmc_rmc_bellman_gate(c_double(lo), c_double(hi), c_int(int(bool(dir_mode))))
+
+
+def bellman_dump(h_raw=None, h_ctl=None):
+    """Per-history score arrays [n, Q] filled by the next bellman() calls
+    (None to stop). The arrays must stay alive while set."""
+    _dll.openmc_rmc_bellman_dump(None if h_raw is None else _dp(h_raw), None if h_ctl is None else _dp(h_ctl))

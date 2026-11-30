@@ -195,6 +195,7 @@ bool& hyb_ce_mode();
 //! Add-back sums every elastic image of the material at x (else one label)
 bool& hyb_all_images();
 int& lr_lhs();
+int& lr_qoi_K();   //!< tally-only energies per long ray (pins' difference term)
 //! multigroup lanes carried by band_sweep alongside the bands (set with the
 //! long rays' MG totals): totals [n_mat][G] and the last sweep's
 //! region-integrated MG flux [R][G]

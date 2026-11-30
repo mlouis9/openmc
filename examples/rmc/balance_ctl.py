@@ -413,10 +413,16 @@ class RayQoi:
         lr = self.lr
         tl = lr._last_tallies
         R = len(lr.V)
+        qsel = None
+        if tl is not None and len(tl.get('E', [])) and 'lane' in tl and np.any(tl['lane'] == -2):
+            # tally-only energies (lr_qoi_K): the difference term from them alone
+            qsel = tl['lane'] == -2
         def diff(fine, hphi, rows):
             D = np.zeros(R)
             if tl is not None and len(tl.get('E', [])):
                 ok = np.isfinite(tl['m0']) & np.isfinite(tl['m1'])
+                if qsel is not None:
+                    ok &= qsel
                 reg = tl['region'][ok]
                 jf = np.clip(np.searchsorted(fine, tl['E'][ok], side='right') - 1, 0, fine.size - 2)
                 h = hphi[rows[reg], jf]
@@ -430,11 +436,25 @@ class RayQoi:
             return D
         self._dband = np.zeros(4)
         D = diff(self.fine, self.hphi, self.rows)
+        if qsel is not None and self.gen > self.reset:
+            # local parts of the tally-only records (diagnostic of a known-mean
+            # control): CE q/Sigma and the lifted MG q_g/Sigma_g over each
+            # scored length
+            okl = qsel & np.isfinite(tl['fb'])
+            regl = tl['region'][okl]
+            jfl = np.clip(np.searchsorted(self.fine, tl['E'][okl], side='right') - 1, 0, self.fine.size - 2)
+            hl = self.hphi[self.rows[regl], jfl]
+            dl_ = tl['fr'][okl] - tl['ck'][okl] * tl['pf'][okl] * hl * tl['fb'][okl]
+            k_mg_, k_n_ = k_mg, k_n
+            self.Dloc = getattr(self, 'Dloc', []) + [
+                (np.bincount(regl, weights=dl_, minlength=R) * stride * k_mg_ / k_n_)[self.regions]]
         if getattr(lr, 'd_beta', 0.0) and tl is not None and len(tl.get('E', [])):
             # lagged D-importance of the ray energies: per fine bin of the
             # proposal, the rms over ray-energies of sum_r (c_r / R_r)^2 with
             # c the raw (unweighted) contribution d pE of the fuel regions
             ok = np.isfinite(tl['m0']) & np.isfinite(tl['m1'])
+            if qsel is not None:
+                ok &= qsel
             reg = tl['region'][ok]
             dd = tl['fce'][ok] - tl['ck'][ok] * tl['pf'][ok] * self.hphi[self.rows[reg], np.clip(
                 np.searchsorted(self.fine, tl['E'][ok], side='right') - 1, 0, self.fine.size - 2)] * \
@@ -527,6 +547,14 @@ class RayQoi:
                 self.D2.append(D2[self.regions])
             self.B.append(np.asarray(B, float)[self.regions])
             self.f.append(float(f))
+            ml = getattr(self.lr, '_mg_last', None)
+            if ml is not None:
+                # this generation's own MG flux (its rays only): the low part
+                # with it shows the run-level noise of the accumulated Phi
+                Ln_ = np.where(ml[1] > 0, ml[1], np.inf)
+                Phi_n = 4.0 * np.pi * self.lr.V[None, :, None] * ml[0] / Ln_[None, :, None]
+                L_own = (self.sig * (a[0] * Phi_n[0] + a[1] * Phi_n[1])).sum(1)[self.regions]
+                self.L_own = getattr(self, 'L_own', []) + [L_own]
             ex = getattr(self, 'extra', None)
             if ex:
                 if not hasattr(self, 'Bx'):
@@ -604,6 +632,8 @@ class RayQoi:
                     Dnr_gen=[(np.array(v) / F[:len(v), None]).tolist() for v in self.Dnr],
                     Lnr_gen=[(np.array([self.low(a_, t_['sig']) for a_ in A]) / F[:, None]).tolist() for t_ in self.nr],
                     L_gen=(Ln / F[:, None]).tolist(), F_gen=F.tolist(),
+                    Dloc_gen=(np.array(getattr(self, 'Dloc', [])) / F[:len(getattr(self, 'Dloc', [])), None]).tolist(),
+                    L_own_gen=(np.array(getattr(self, 'L_own', [])) / F[:len(getattr(self, 'L_own', [])), None]).tolist(),
                     Bx_gen={key: (np.array(v) / F[:, None]).tolist() for key, v in getattr(self, 'Bx', {}).items()},
                     **(dict(D2_gen=(np.array(self.D2) / F[:, None]).tolist(),
                             L2_gen=(np.array([self.low(a_, self.alt[3]) for a_ in A]) / F[:, None]).tolist())

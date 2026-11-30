@@ -692,6 +692,16 @@ class Stage8Backend(driver.OpenMCBackend):
             # The children's own records: elastic scattering keeps its
             # incident state, a fission birth is isotropic at its energy
             arr = canc.child_records(arr, aux)
+        if os.environ.get('RMC_DIAG_KILL_ADDBACK_CHILDREN') and 'org' in arr:
+            # diagnostic only (biased): the add-back's particles fly their
+            # first flight and leave no children
+            arr = dict(arr)
+            arr['w'] = np.where((arr['org'] == 5) & (arr['age'] == 1), 0.0, arr['w'])
+            self.info['diag_kill'] = int(((arr['org'] == 5) & (arr['age'] == 1)).sum())
+        if os.environ.get('RMC_DIAG_ZERO_FISSION'):
+            # diagnostic only (biased): drop the bank's fission children
+            arr = dict(arr)
+            arr['w'] = np.where(arr['tag'] == 1, 0.0, arr['w'])
         if self.exact2 is not None:
             arr = (self._two_collision_g(bank, arr, aux, seed) if self.exact2.get('general')
                    else self._two_collision(bank, arr, aux, seed))
@@ -1399,6 +1409,15 @@ def reference(model, mesh, files, workdir, particles, batches, inactive, replica
 
 
 def main():
+    if os.environ.get('RMC_PROF'):
+        import atexit
+        import openmc.lib.rmc as _r
+
+        def _pp():
+            t, n = _r.prof_get()
+            names = ['addback', 'ab_trace', 'ab_images', 'ab_sweep', 'flights', 'fl_path', 'long_rays', 'x2_sums']
+            print('PROF ' + ' '.join('%s %.1fs/%d' % (nm, t[i], n[i]) for i, nm in enumerate(names)), flush=True)
+        atexit.register(_pp)
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--work', default='rmc_visual_work')
@@ -1440,6 +1459,8 @@ def main():
                     help='group size of the exact cancellation of the elastic points at injection')
     ap.add_argument('--pck-dmax', type=float, default=3.0)
     ap.add_argument('--lr-rays', type=int, default=500, help='long rays per generation (band_lr)')
+    ap.add_argument('--lr-qoi-k', type=int, default=0,
+                    help='tally-only energies per long ray for the pins difference term (0: the rays own K)')
     ap.add_argument('--mg-field', action='store_true',
                     help='band_lr: keep the multigroup field (band-resolved lifts) instead of the '
                          'band field; multigroup lanes on the long rays give a lagged running '
@@ -1826,6 +1847,7 @@ def main():
             rmc.fast_pin_setup(fp_[:6], fp_[6:9], (int(fp_[9]), int(fp_[9])))
         rmc.forward_energy_importance(args.f_energy_importance, 'f')
         rmc.long_ray_set_lhs(args.lr_lhs)
+        rmc.long_ray_set_qoi_k(args.lr_qoi_k)
         _d_beta = float(args.d_beta)
         n_sub = args.n_sub
         if args.fine_groups:
@@ -2110,6 +2132,9 @@ def main():
                             if isinstance(li.get(k_), (int, float))}
                 if 'inj_comp' in li:
                     d['inj']['comp'] = li['inj_comp']
+                for k_ in ('inj_net', 'inj_abs'):
+                    if k_ in li:
+                        d['inj'][k_] = li[k_]
                 rows.append(d)
                 print(f"  {args.variant} rep {rep} gen {d['n']:3d}  k {d['k_next']:.5f}  "
                       + (f"k_bal {d['k_balance']:.5f}  " if d['k_balance'] else '') +

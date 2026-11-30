@@ -19,6 +19,7 @@
 #include "openmc/rmc/channels.h"
 #include "openmc/rmc/correction.h"
 #include "openmc/rmc/production.h"
+#include "openmc/rmc/prof.h"
 #include "openmc/rmc/residual.h"
 #include "openmc/rmc/tracer.h"
 #include "openmc/rmc/path_table.h"
@@ -445,6 +446,12 @@ bool& hyb_all_images()
 }
 
 int& lr_lhs()
+{
+  static int v = 0;
+  return v;
+}
+
+int& lr_qoi_K()
 {
   static int v = 0;
   return v;
@@ -2746,6 +2753,7 @@ void band_ray_t2(const FrozenField& field, const BandT2Options& o, LongRayPoints
 
 void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRayPoints& out)
 {
+  ProfScope prof_lr(6);
   // B Q^F - Q^F = K(psi_CE - psi_b) + K(psi_b - phi/4pi) + (K - K_low) phi/4pi
   //             + K_low (phi - phi^F)/4pi,
   // with K the exact CE emission kernel, psi_CE and psi_b the CE and band
@@ -2901,6 +2909,24 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
         pE[kk] = pj / o.e_cdf[o.n_e - 1] / w;
       }
     }
+    // tally-only energies (lr_qoi_K): stratified from the same proposal on
+    // their own stream; they carry the CE first-flight fission and the MG
+    // track integrals of the ray for the pins' difference term, nothing else
+    const int Kq = lr_qoi_K();
+    vector<double> Eq(Kq), pEq(Kq);
+    if (Kq > 0) {
+      uint64_t sq = future_seed(static_cast<uint64_t>(n) * 7919ULL + 13, o.seed ^ 0x51515151ULL);
+      double shift = prn(&sq);
+      for (int kk = 0; kk < Kq; ++kk) {
+        double xq = (kk + shift) / Kq * o.e_cdf[o.n_e - 1];
+        int j = static_cast<int>(std::upper_bound(o.e_cdf, o.e_cdf + o.n_e, xq) - o.e_cdf);
+        j = std::min(j, o.n_e - 1);
+        double pj = o.e_cdf[j] - (j > 0 ? o.e_cdf[j - 1] : 0.0);
+        double w = o.e_edges[j + 1] - o.e_edges[j];
+        Eq[kk] = o.e_edges[j] + prn(&sq) * w;
+        pEq[kk] = pj / o.e_cdf[o.n_e - 1] / w;
+      }
+    }
     // dead length: optical depth >= tau_dead at every E_k in every material,
     // CE and band
     double dead = 0.0;
@@ -2917,6 +2943,15 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
             if (j >= 0 && j < b->n && b->D[b->band[j]] > 0.0)
               smin = std::min(smin, b->D[b->band[j]]);
           }
+      }
+      dead = std::max(dead, std::min(o.dead_max, o.tau_dead / smin));
+    }
+    for (int kk = 0; kk < Kq; ++kk) {
+      double smin = INFTY;
+      for (int m = 0; m < lib.n_mat; ++m) {
+        double st = probe.total(m, Eq[kk], sqrtkT0, 1.0);
+        if (st > 0.0)
+          smin = std::min(smin, st);
       }
       dead = std::max(dead, std::min(o.dead_max, o.tau_dead / smin));
     }
@@ -3021,6 +3056,69 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
             p = sg > 0.0 ? qs + (p - qs) * std::exp(-sg * q.l) : p + qv * q.l;
           }
         }
+    }
+    if (Kq > 0 && mg_ray && !seg_mg.empty()) {
+      const double C0q = C0 * static_cast<double>(o.K) / Kq;
+      const int MGq = o.mg_G;
+      std::unordered_map<int64_t, std::array<double, 6>> accq;
+      for (int kk = 0; kk < Kq; ++kk) {
+        const double E = Eq[kk];
+        int g, fi;
+        field.energy_bins(E, g, fi);
+        if (g < 0 || fi < 0)
+          continue;
+        xs_cache.clear();
+        accq.clear();
+        double pcq = 0.0;
+        for (size_t j = 0; j < NS; ++j) {
+          const Seg& q = segs[j];
+          if (q.m == MATERIAL_VOID || q.r < 0)
+            continue;
+          const XS& c = xs_of(q.m, q.sqrtkT, q.dm, E);
+          const double qce = o.a_s * field.evaluate_bins(q.r, Tag::s, g, fi) +
+                             o.a_f * field.evaluate_bins(q.r, Tag::f, g, fi);
+          const double qs = c.st > 0.0 ? qce / c.st : 0.0;
+          auto I0 = [&](double t) {
+            return c.st > 0.0 ? qs * t + (pcq - qs) * (-std::expm1(-c.st * t)) / c.st
+                              : pcq * t + 0.5 * qce * t * t;
+          };
+          const double lo_t = std::max(0.0, dead - seg_start[j]);
+          if (lo_t < q.l) {
+            const double Ice = I0(q.l) - (lo_t > 0.0 ? I0(lo_t) : 0.0);
+            auto& a4 = accq[q.r];
+            a4[0] += c.pf * o.k * Ice;
+            a4[1] += seg_mg[(j * 2 + 0) * MGq + g];
+            a4[2] += seg_mg[(j * 2 + 1) * MGq + g];
+            a4[3] = c.pf;
+            // local parts (flux q / Sigma over the scored length): CE, and
+            // the MG lanes of E's group at the amplitudes
+            const double ls = q.l - lo_t;
+            a4[4] += c.pf * o.k * qs * ls;
+            if (q.m < o.mg_n_mat) {
+              const double sgm = o.mg_st[q.m * MGq + g];
+              if (sgm > 0.0)
+                a4[5] += ls * (o.a_s * field.emission(q.r, Tag::s, g) + o.a_f * field.emission(q.r, Tag::f, g)) /
+                         (4.0 * PI) / sgm;
+            }
+          }
+          pcq = c.st > 0.0 ? qs + (pcq - qs) * std::exp(-c.st * q.l) : pcq + qce * q.l;
+        }
+        for (const auto& kv : accq) {
+          out.tl_lane.push_back(-2);
+          out.tl_region.push_back(kv.first);
+          out.tl_value.push_back(0.0);
+          out.tl_pE.push_back(pEq[kk]);
+          out.tl_fce.push_back(kv.second[0] * C0q / pEq[kk]);
+          out.tl_fb.push_back(kv.second[5]);
+          out.tl_fr.push_back(kv.second[4] * C0q / pEq[kk]);
+          out.tl_ck.push_back(C0q * o.k / pEq[kk]);
+          out.tl_E.push_back(E);
+          out.tl_m0.push_back(kv.second[1]);
+          out.tl_m1.push_back(kv.second[2]);
+          out.tl_pf.push_back(kv.second[3]);
+        }
+      }
+      xs_cache.clear();
     }
     for (int kk = 0; kk < o.K; ++kk) {
       const double E = Ek[kk];
@@ -3945,6 +4043,7 @@ void backward_quadrature_diag(const FrozenField& field, const BackQuadOptions& o
 void backward_residual_s(const FrozenField& field, const BackResOptions& o, int64_t n,
   const double* xs, const double* us, const double* Es, vector<double>& out)
 {
+  ProfScope prof_total(0);
   const auto& lib = resolve_library(o.slot);
   const int G = lib.n_groups;
   const int64_t R = field.n_regions();
@@ -4012,6 +4111,7 @@ void backward_residual_s(const FrozenField& field, const BackResOptions& o, int6
   };
   // elastic images of all nuclides of the material at x for (E', mu0)
   auto images = [&](const Material& mat, int32_t mx, double sqk, double dm, double Eo, double mu0) {
+    ProfScope prof_img(2);
     imgs.clear();
     for (int j = 0; j < mat.nuclide_.size(); ++j) {
       int inuc = mat.nuclide_[j];
@@ -4130,6 +4230,7 @@ void backward_residual_s(const FrozenField& field, const BackResOptions& o, int6
         } else {
           tracer.begin(x, -om);
         }
+        ProfScope* prof_tr = new ProfScope(1);
         while (!stop && dn < o.hyb_d) {
           tracer.extend(64, chunk);
           if (chunk.size() == 0)
@@ -4146,8 +4247,10 @@ void backward_residual_s(const FrozenField& field, const BackResOptions& o, int6
           if (chunk.ends_in_vacuum)
             break;
         }
+        delete prof_tr;
         if (hseg.empty())
           continue;
+        ProfScope prof_sw(3);
         for (size_t ii = 0; ii < imgs.size(); ++ii) {
           if (!all_img && static_cast<int>(ii) != ip)
             continue;
@@ -4207,7 +4310,24 @@ void backward_residual_s(const FrozenField& field, const BackResOptions& o, int6
                 qce_dir[hq.r] = o.a_s * field.evaluate_bins(hq.r, Tag::s, g, fi) +
                                 o.a_f * field.evaluate_bins(hq.r, Tag::f, g, fi);
               }
-              { if (hyb_ce_mode()) { if (pcx < -1e299) pcx = gk * ph; pcx = cst > 0.0 ? (qce_dir[hq.r]) / cst + (pcx - (qce_dir[hq.r]) / cst) * std::exp(-cst * hq.l) : pcx + (qce_dir[hq.r]) * hq.l; } else dph = hyb_lin(sb2, gk * qb2, gk * ph, hq.l, cst - sb2, qce_dir[hq.r] - gk * qb2, dph); }
+              if (hyb_ce_mode()) {
+                if (pcx < -1e299)
+                  pcx = gk * ph;
+                pcx = cst > 0.0 ? (qce_dir[hq.r]) / cst + (pcx - (qce_dir[hq.r]) / cst) * std::exp(-cst * hq.l)
+                                : pcx + (qce_dir[hq.r]) * hq.l;
+              } else if (sb2 > 0.0) {
+                // hyb_lin with its two exponentials from one expm1, shared
+                // with the band flux update below
+                const double em = std::expm1(-sb2 * hq.l);
+                const double e = 1.0 + em, om = -em;
+                const double qv = gk * qb2, pin = gk * ph, ds = cst - sb2, dq = qce_dir[hq.r] - gk * qb2;
+                const double dfs = -(qv / (sb2 * sb2)) * om - hq.l * (pin - qv / sb2) * e;
+                dph = e * dph + om / sb2 * dq + dfs * ds;
+                ph = qb2 / sb2 + (ph - qb2 / sb2) * e;
+                continue;
+              } else {
+                dph = hyb_lin(sb2, gk * qb2, gk * ph, hq.l, cst - sb2, qce_dir[hq.r] - gk * qb2, dph);
+              }
             }
             ph = sb2 > 0.0 ? qb2 / sb2 + (ph - qb2 / sb2) * std::exp(-sb2 * hq.l) : ph + qb2 * hq.l;
           }

@@ -762,6 +762,7 @@ class LongRayResidual:
             m = rmc.long_ray_get_mg()
             self.mg_I += m['I']
             self.mg_len += m['len']
+            self._mg_last = (np.array(m['I'], float), np.array(m['len'], float))
             self.XLt['X'] += m['X']
             self.XLt['L'] += m['L']
             self.XLt['n'] += 1
@@ -790,7 +791,8 @@ class LongRayResidual:
             if getattr(self, 'pair', False):
                 C0 *= 0.5
             Phi = np.zeros_like(self.Phi_F)
-            np.add.at(Phi, (tl['region'], tl['lane']), C0 * tl['value'] / tl['pE'])
+            lk = tl['lane'] >= 0
+            np.add.at(Phi, (tl['region'][lk], tl['lane'][lk]), C0 * tl['value'][lk] / tl['pE'][lk])
             # the lanes carry a . Q^F; the control is per unit amplitude
             self.S += Phi / abar
             self.n += 1
@@ -1107,8 +1109,23 @@ class LongRayResidual:
                 add = np.where(self._hy_parts['b1'], add, 0.0)
             info['s_hyb_abs_pre_t34'] = float(np.abs(self._hy_parts['w']).sum())
             self._hy_parts['w'] = self._hy_parts['w'] + add
+            _zr = os.environ.get('RMC_DIAG_ZERO_ADDBACK')
+            if _zr:
+                # diagnostic only (biased): drop the add-back's weight in an
+                # outgoing-energy range to measure its share of the noise
+                _lo, _hi = (float(v) for v in _zr.split(','))
+                _E = self._hy_parts['E']
+                self._hy_parts['w'] = np.where((_E >= _lo) & (_E < _hi), 0.0, self._hy_parts['w'])
             info['s_hyb_abs'] = float(np.abs(self._hy_parts['w']).sum())
             info['s_hyb_w2'] = float((self._hy_parts['w'] ** 2).sum())
+            # diagnostic: net and absolute injected weight by (fuel/moderator, field group)
+            _w = self._hy_parts['w']
+            _fu = np.hypot(self._hy_parts['r'][:, 0], self._hy_parts['r'][:, 1]) < 0.4096
+            _ge = np.array([0.0, 5.8e-2, 1.4e-1, 2.8e-1, 6.25e-1, 4.0, 5.53e3, 8.21e5, 2.1e7])
+            _g = np.clip(np.searchsorted(_ge, self._hy_parts['E'], side='right') - 1, 0, 7)
+            _c = _g + 8 * (~_fu)
+            info['inj_net'] = np.bincount(_c, weights=_w, minlength=16).tolist()
+            info['inj_abs'] = np.bincount(_c, weights=np.abs(_w), minlength=16).tolist()
             info['s_hyb_max'] = float(np.abs(self._hy_parts['w']).max()) if len(self._hy_parts['w']) else 0.0
             if len(self._hy_parts['w']):
                 im_ = int(np.argmax(np.abs(self._hy_parts['w'])))
