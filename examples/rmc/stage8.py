@@ -2219,7 +2219,11 @@ def main():
                 num = sum(float(a @ Xf) + P for a, P, _ in cbal.act)
                 den = sum(float(a @ Lf) + A for a, _, A in cbal.act)
                 kf = num / den
-                results[-1]['const_balance'] = dict(cbal.summary(kf), k_final=kf)
+                results[-1]['const_balance'] = dict(cbal.summary(kf), k_final=kf,
+                                                    act=[[np.asarray(a, float).tolist(), float(P), float(A)]
+                                                         for a, P, A in cbal.act],
+                                                    X=[np.asarray(v, float).tolist() for v in cbal.X],
+                                                    L=[np.asarray(v, float).tolist() for v in cbal.L])
                 print(f"  constants: {results[-1]['const_balance']['samples']} samples, "
                       f"on {results[-1]['const_balance']['on_share']:.2f} of generations, "
                       f"sigma_c {1e5 * (results[-1]['const_balance']['sigma_c'] or 0):.1f} pcm, "

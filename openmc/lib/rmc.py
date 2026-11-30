@@ -2017,3 +2017,13 @@ def lmodel_psi(x, u, E):
 for _nm in ('openmc_rmc_lmodel_build', 'openmc_rmc_lmodel_set', 'openmc_rmc_lmodel_psi'):
     getattr(_dll, _nm).restype = c_int
     getattr(_dll, _nm).errcheck = _error_handler
+
+
+def lmodel_kpsi(x, u, E, Mg=256, seed=1):
+    x = np.ascontiguousarray(x, float); u = np.ascontiguousarray(u, float); E = np.ascontiguousarray(E, float)
+    out = np.zeros(E.size)
+    _dll.openmc_rmc_lmodel_kpsi(c_int64(E.size), _dp(x), _dp(u), _dp(E), c_int(int(Mg)), c_uint64(int(seed)), _dp(out))
+    return out
+
+_dll.openmc_rmc_lmodel_kpsi.restype = c_int
+_dll.openmc_rmc_lmodel_kpsi.errcheck = _error_handler

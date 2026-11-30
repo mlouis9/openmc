@@ -89,6 +89,9 @@ struct LatticeModel {
   double psi(Position x, Direction W, double E) const;
   double psi_at(Position x, Direction W, double E, size_t i, double f) const;
   int slot_of(int i_nuclide) const;
+  //! the model's elastic collided emission at (x, u, E): int kappa psi dW
+  //! over Mg stratified directions (unit amplitude, stationary targets)
+  double kpsi(Position x, Direction u, double E, int Mg, uint64_t* seed) const;
 };
 
 LatticeModel& lattice_model();

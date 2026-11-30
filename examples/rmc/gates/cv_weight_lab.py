@@ -128,6 +128,55 @@ def _wrap(x, u, E, phi_cv, M=16, J=64, a=(1.0, 1.0), b_s=1.0, rr_tau=2.0, rr_p=0
                      NE=int(os.environ.get('CONE_NE', '4000')))
     cone_setup.build_lattice_model(rmc, os.environ.get('CONE_FIELD', '/home/claude/vwork/res/cc3'),
                                    Mg=int(os.environ.get('CV_MG', '64')), tau_cut=float(os.environ.get('CV_TAU', '4')))
+    if os.environ.get('CONE_OFF'):
+        rmc.cone_set(False)
+    if os.environ.get('DSCAN'):
+        # residual along a fine energy scan at fixed points, cone off and on
+        lo, hi, n_e = [float(v) for v in os.environ['DSCAN'].split(',')]
+        n_e = int(n_e)
+        Es = np.exp(np.linspace(np.log(lo), np.log(hi), n_e))
+        pts = [((0.05, 0.0, 0.0), (0.6, 0.0, 0.8)), ((0.25, 0.0, 0.0), (0.0, 1.0, 0.0)),
+               ((0.39, 0.0, 0.0), (-0.8, 0.0, 0.6)), ((0.39, 0.0, 0.0), (0.8, 0.0, 0.6))]
+        res = {}
+        Mx = int(os.environ.get('DSCAN_M', '256'))
+        for ip, (p0, u0) in enumerate(pts):
+            xs_ = np.tile(np.array(p0, float), (n_e, 1)); us_ = np.tile(np.array(u0, float), (n_e, 1))
+            us_ /= np.linalg.norm(us_, axis=1, keepdims=True)
+            for cone_on in (0, 1):
+                rmc.cone_set(bool(cone_on), 1.0)
+                vals = [_orig(xs_, us_, Es, phi_cv, Mx, J, a, b_s, rr_tau, rr_p, seed + 77 * k, slot, hybrid)[:, 0]
+                        for k in range(int(os.environ.get('DSCAN_K', '2')))]
+                res['p%d_c%d' % (ip, cone_on)] = np.array(vals)
+            res['p%d_C' % ip] = rmc.cone_eval(xs_, us_, Es)
+            res['p%d_x' % ip] = xs_[0]; res['p%d_u' % ip] = us_[0]
+        np.savez(own[0], E=Es, **res)
+        print('  dscan done', flush=True)
+        raise SystemExit(0)
+    if os.environ.get('LAT_TEST'):
+        # model collided emission at the states and its region mean at the
+        # same energy (32 points uniform in the state's region, isotropic)
+        rng = np.random.default_rng(5)
+        reg0 = rmc.field_locate(x)
+        rad0 = np.hypot(x[:, 0], x[:, 1])
+        sel_ = np.flatnonzero((rad0 < 0.4096) & (E >= 1) & (E < 1e5)) if os.environ.get('LAT_TEST') == 'fuel' \
+            else np.arange(len(E))
+        Mg_t = int(os.environ.get('LAT_MG', '256'))
+        G0 = rmc.lmodel_kpsi(x[sel_], u[sel_], E[sel_], Mg=Mg_t, seed=11)
+        S = np.zeros(len(sel_))
+        npt = 32
+        for j, i in enumerate(sel_):
+            pts = []
+            while len(pts) < npt:
+                c = x[i] + np.column_stack([rng.uniform(-0.17, 0.17, 400), rng.uniform(-0.17, 0.17, 400), np.zeros(400)])
+                c[:, 2] = rng.uniform(-0.9, 0.9, 400)
+                ok = rmc.field_locate(c) == reg0[i]
+                pts.extend(c[ok][:npt - len(pts)])
+            pts = np.array(pts)
+            mu = rng.uniform(-1, 1, npt); ph = 2 * np.pi * rng.random(npt)
+            uu = np.column_stack([np.sqrt(1 - mu * mu) * np.cos(ph), np.sqrt(1 - mu * mu) * np.sin(ph), mu])
+            S[j] = rmc.lmodel_kpsi(pts, uu, np.full(npt, E[i]), Mg=Mg_t, seed=100 + j).mean()
+        np.savez(own[0].replace('.npz', '_lat.npz'), sel=sel_, G0=G0, S=S)
+        print('  lattice test: %d states' % len(sel_), flush=True)
     ps = rmc.lmodel_psi(x, u, E)
     print('  model psi: median %.3e, min %.3e, max %.3e, nonfinite %d' % (np.median(ps), ps.min(), ps.max(),
           (~np.isfinite(ps)).sum()), flush=True)
@@ -156,7 +205,7 @@ def _wrap(x, u, E, phi_cv, M=16, J=64, a=(1.0, 1.0), b_s=1.0, rr_tau=2.0, rr_p=0
         dm = ((ons - offs)[:, z] * fac[z]).sum(1)
         print('  %-11s W off %.4f on %.4f | sum f2r2 off %.4e on %.4e | mean diff %+.3e sd %.3e' %
               (nm, w0, w1, v0, v1, dm.mean(), dm.std(ddof=1) / np.sqrt(len(dm))), flush=True)
-      np.savez(own[0], offs=offs, ons=ons, fac=fac, E=E, x=x)
+      np.savez(own[0], offs=offs, ons=ons, fac=fac, E=E, x=x, u=u)
     raise SystemExit(0)
 
 

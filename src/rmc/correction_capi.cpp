@@ -1682,3 +1682,14 @@ extern "C" int openmc_rmc_lmodel_psi(int64_t n, const double* x, const double* u
     out[i] = m.psi({x[3 * i], x[3 * i + 1], x[3 * i + 2]}, {u[3 * i], u[3 * i + 1], u[3 * i + 2]}, E[i]);
   return 0;
 }
+
+extern "C" int openmc_rmc_lmodel_kpsi(int64_t n, const double* x, const double* u, const double* E, int Mg,
+  uint64_t seed, double* out)
+{
+  const auto& m = rmc::lattice_model();
+  for (int64_t i = 0; i < n; ++i) {
+    uint64_t s = future_seed(static_cast<uint64_t>(i) * 7919ULL + 3, seed);
+    out[i] = m.kpsi({x[3 * i], x[3 * i + 1], x[3 * i + 2]}, {u[3 * i], u[3 * i + 1], u[3 * i + 2]}, E[i], Mg, &s);
+  }
+  return 0;
+}

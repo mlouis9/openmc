@@ -16,6 +16,9 @@
 #include "openmc/rmc/prof.h"
 #include "openmc/rmc/tracer.h"
 #include "openmc/rmc/xs_probe.h"
+#include "openmc/rmc/channels.h"
+#include "openmc/rmc/production.h"
+#include "openmc/rmc/residual.h"
 
 namespace openmc {
 namespace rmc {
@@ -472,6 +475,49 @@ void cone_first_flight(int64_t n, uint64_t seed, double zh, double tau_max, vect
   }
   for (auto& v : out)
     v /= static_cast<double>(n);
+}
+
+} // namespace rmc
+} // namespace openmc
+
+namespace openmc {
+namespace rmc {
+
+double LatticeModel::kpsi(Position x, Direction u, double E, int Mg, uint64_t* seed) const
+{
+  static thread_local XsProbe probe;
+  static thread_local vector<Direction> dirs;
+  const double cx = x.x - P * std::floor(x.x / P + 0.5), cy = x.y - P * std::floor(x.y / P + 0.5);
+  const int32_t mi = cx * cx + cy * cy < R * R ? fuel_mat : mod_mat;
+  const Material& mat = *model::materials[mi];
+  probe.total(mi, E, std::sqrt(8.617333262e-5 * 294.0), 1.0);
+  struct NK {
+    int inuc, slot;
+    double N, kT;
+  };
+  NK nk[16];
+  int nn = 0;
+  for (int j = 0; j < static_cast<int>(mat.nuclide_.size()) && nn < 16; ++j) {
+    const int sl = slot_of(mat.nuclide_[j]);
+    if (sl < 0)
+      continue;
+    nk[nn++] = {mat.nuclide_[j], sl, mat.atom_density(j, 1.0), ChannelRegistry::elastic_kT(mat.nuclide_[j], probe)};
+  }
+  stratified_directions(Mg, seed, dirs);
+  double acc = 0.0;
+  for (const Direction& W : dirs) {
+    const double mu0 = std::clamp(W.dot(u), -1.0, 1.0);
+    for (int q = 0; q < nn; ++q) {
+      ElasticImage im = elastic_stationary(nk[q].inuc, nk[q].kT, E, mu0);
+      if (!(im.density > 0.0))
+        continue;
+      size_t ix;
+      double fx;
+      locate(im.E_in, ix, fx);
+      acc += nk[q].N * at(sel[nk[q].slot], ix, fx) * im.density / (2.0 * PI) * psi_at(x, W, im.E_in, ix, fx);
+    }
+  }
+  return 4.0 * PI * acc / dirs.size();
 }
 
 } // namespace rmc
