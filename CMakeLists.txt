@@ -668,3 +668,8 @@ install(FILES man/man1/openmc.1 DESTINATION ${CMAKE_INSTALL_MANDIR}/man1)
 install(FILES LICENSE DESTINATION "${CMAKE_INSTALL_DOCDIR}" RENAME copyright)
 install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(FILES "${CMAKE_BINARY_DIR}/include/openmc/version.h" DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/openmc)
+
+# The RMC kernels take square roots in their innermost loops: without errno
+# the compiler emits the instruction inline (results are identical)
+set_source_files_properties(src/rmc/correction.cpp src/rmc/flight.cpp src/rmc/forward.cpp
+  src/rmc/field.cpp src/rmc/cone.cpp PROPERTIES COMPILE_OPTIONS "-fno-math-errno")

@@ -423,6 +423,12 @@ class OpenMCBackend:
             for z in (x, y):
                 if 'xrw' not in z:
                     z['xrw'] = np.ones(len(z['w']), dtype=np.int8)
+        if ('xr' in x) != ('xr' in y):
+            # grandparent record index (diagnostic dumps), -1 where absent
+            x, y = dict(x), dict(y)
+            for z in (x, y):
+                if 'xr' not in z:
+                    z['xr'] = np.full(len(z['w']), -1, dtype=np.int64)
         return {key: np.concatenate([x[key], y[key]]) for key in x}
 
     @staticmethod

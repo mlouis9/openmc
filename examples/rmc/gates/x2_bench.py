@@ -20,6 +20,8 @@ def main():
     ap.add_argument('out')
     ap.add_argument('--mg-lifts', default='/home/claude/vwork/lab/relift/lifts_sweep10.h5')
     ap.add_argument('--sub', type=int, default=0, help='use only the first SUB candidates')
+    ap.add_argument('--fast-pin', type=float, nargs=10, default=None,
+                    help='x0 x1 y0 y1 z0 z1 cx cy R n: the fast single-pin tracer (as stage8)')
     args = ap.parse_args()
     import ctypes
     import openmc.lib.rmc as rmc
@@ -32,6 +34,9 @@ def main():
     cmem = d['cmem'][:coff[-1]]
     with pipeline.ce_session(w.model, w.mesh, Path(files['work']) / 'x2_bench'):
         rmc.field_load(files['field'], files['lifts'], files['volumes'])
+        if args.fast_pin:
+            fp_ = args.fast_pin
+            rmc.fast_pin_setup(fp_[:6], fp_[6:9], (int(fp_[9]), int(fp_[9])))
         if len(d['yl']):
             rmc.two_collision_set_labels(d['yl'][:n])
         tt = np.zeros(4)

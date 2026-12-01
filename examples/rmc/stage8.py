@@ -1019,7 +1019,7 @@ class Stage8Backend(driver.OpenMCBackend):
             q = xg[par[cand]]
             sizes = prev['offset'][q + 1] - prev['offset'][q]
             coff = np.r_[0, np.cumsum(sizes)].astype(np.int64)
-            cmem = np.concatenate([prev['members'][prev['offset'][x]:prev['offset'][x + 1]] for x in q])
+            cmem = prev['members'][np.repeat(prev['offset'][q] - coff[:-1], sizes) + np.arange(coff[-1])]
             regc = rmc.field_locate(arr['r'][cand])
             yl = None
             if getattr(self, 'x2_label', False) or union:
@@ -1036,7 +1036,9 @@ class Stage8Backend(driver.OpenMCBackend):
                          rr=prev['rec']['r'], ru=prev['rec']['u'], rE=prev['rec']['E'], rw=prev['rec']['w'],
                          s_max=s_max, d_max=d_max, E_min=E_min,
                          yl=(yl if getattr(self, 'x2_label', False) else np.zeros((0, 3))),
-                         w=arr['w'][cand])
+                         w=arr['w'][cand], q=q, rreg=rmc.field_locate(prev['rec']['r']),
+                         gp=(bank['xr'][par[cand]] if 'xr' in bank else np.full(len(cand), -1)),
+                         offset=prev['offset'], members=prev['members'])
             getattr(self, '_xrw_idx', []).append(np.array(cand, copy=True))
             num, den = rmc.two_collision_sums_g(arr['r'][cand], arr['E'][cand], arr['u'][cand],
                                                 xn[par[cand]], aux['nuclide'][cand], regc, coff, cmem,
@@ -1166,6 +1168,8 @@ class Stage8Backend(driver.OpenMCBackend):
                 xin_c[g_.last_rw] = 0          # births reweighted this generation
             out['xin'] = xin_c
         out['xg'] = gid[par]
+        if os.environ.get('RMC_X2_DUMP'):
+            out['xr'] = par.astype(np.int64)    # the record index (dumps only)
         out['xel'] = (el & (aux['path'] < s_max)).astype(np.int8)
         out['xn'] = aux['nuclide'].astype(np.int32)
         self.info['exact2'] = info
