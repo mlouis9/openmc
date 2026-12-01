@@ -1,4 +1,5 @@
 #include <chrono>
+#include <immintrin.h>
 #include "openmc/rmc/correction.h"
 
 #include <algorithm>
@@ -1563,6 +1564,34 @@ void path_info(const vector<PathSeg>& segs, const vector<PathRun>& runs, PathInf
 }
 thread_local const PathInfo* tc_pinfo = nullptr;
 
+// The runs of a record path in structure-of-arrays form, padded to a
+// multiple of 8, for the vectorized run tests of one candidate
+struct RunSoA {
+  int n {0};
+  vector<double> x, y, z, ux, uy, uz, len;
+};
+void run_soa(const vector<PathRun>& runs, RunSoA& rs)
+{
+  rs.n = static_cast<int>(runs.size());
+  const int np = (rs.n + 7) / 8 * 8;
+  for (auto* v : {&rs.x, &rs.y, &rs.z, &rs.ux, &rs.uy, &rs.uz, &rs.len})
+    v->assign(np, 0.0);
+  for (int k = 0; k < rs.n; ++k) {
+    rs.x[k] = runs[k].p0.x;
+    rs.y[k] = runs[k].p0.y;
+    rs.z[k] = runs[k].p0.z;
+    rs.ux[k] = runs[k].u.x;
+    rs.uy[k] = runs[k].u.y;
+    rs.uz[k] = runs[k].u.z;
+    rs.len[k] = runs[k].len;
+  }
+  for (int k = rs.n; k < np; ++k)
+    rs.ux[k] = 1.0;  // inert padding
+}
+thread_local const RunSoA* tc_rsoa = nullptr;
+
+
+
 // The reflected straight path from p along u up to length L, with its
 // segments by cell (OpenMC geometry, reflective faces)
 void trace_path(Position p, Direction u, double E, double L, KernelScratch& tr,
@@ -1767,7 +1796,14 @@ double elastic_of(int32_t m, int nuc, double E, XsProbe& probe)
   for (size_t j = 0; j < mat.nuclide_.size(); ++j) {
     if (mat.nuclide_[j] != nuc)
       continue;
-    probe.total(m, E, std::sqrt(K_BOLTZMANN * 293.6), 1.0);
+    static const double skT0 = std::sqrt(K_BOLTZMANN * 293.6);
+    static const bool no_reuse = std::getenv("RMC_TC_NOXSREUSE") != nullptr;
+    // the nuclide's micro data at (E, 293.6 K) may already be on the probe
+    // (the second flight's optical depth starts in this material): reuse
+    // it, as OpenMC's own cache would
+    const auto& micro = probe.particle().neutron_xs(nuc);
+    if (no_reuse || !(micro.last_E == E && micro.last_sqrtkT == skT0 && micro.index_sab < 0))
+      probe.total(m, E, skT0, 1.0);
     return mat.atom_density(j, 1.0) * probe.micro_elastic(nuc);
   }
   return 0.0;
@@ -1910,6 +1946,187 @@ inline double gamma_in(double A, double mu)
 {
   double r = (A - 1.0) / (std::sqrt(A * A - 1.0 + mu * mu) - mu);
   return r * r;
+}
+
+// Parameters of one (candidate, record) pair for the run tests
+struct RunTestPar {
+  double yx, yy, yz, vx, vy, vz, E, E2, A1, A2, al2, d_max;
+};
+
+// The flat loop's run tests (axis box grown by d_max, distance to the run,
+// may_root) for every run at once, branch-free, with exactly the scalar
+// arithmetic: pass[k] = 1 where the run may hold a root
+#define RMC_RUN_TEST_BODY                                                       \
+  for (int k = 0; k < np; ++k) {                                                \
+    const double p0x = X[k], p0y = Y[k], p0z = Z[k];                            \
+    const double ux = UX[k], uy = UY[k], uz = UZ[k], len = LEN[k];              \
+    const double qex = p0x + len * ux, qey = p0y + len * uy, qez = p0z + len * uz; \
+    const bool inb =                                                            \
+      P.yx >= std::min(p0x, qex) - P.d_max && P.yx <= std::max(p0x, qex) + P.d_max && \
+      P.yy >= std::min(p0y, qey) - P.d_max && P.yy <= std::max(p0y, qey) + P.d_max && \
+      P.yz >= std::min(p0z, qez) - P.d_max && P.yz <= std::max(p0z, qez) + P.d_max; \
+    const double dx = P.yx - p0x, dy = P.yy - p0y, dz = P.yz - p0z;             \
+    const double tt = std::max(0.0, std::min(len, dx * ux + dy * uy + dz * uz)); \
+    const double cx = dx - tt * ux, cy = dy - tt * uy, cz = dz - tt * uz;       \
+    const bool near = std::sqrt(cx * cx + cy * cy + cz * cz) < P.d_max;         \
+    const double r0x = dx, r0y = dy, r0z = dz;                                  \
+    const double r1x = r0x - len * ux, r1y = r0y - len * uy, r1z = r0z - len * uz; \
+    const double n0 = std::sqrt(r0x * r0x + r0y * r0y + r0z * r0z);             \
+    const double n1 = std::sqrt(r1x * r1x + r1y * r1y + r1z * r1z);             \
+    const bool deg0 = !(n0 > 0.0 && n1 > 0.0);                                  \
+    const double d0x = r0x / n0, d0y = r0y / n0, d0z = r0z / n0;                \
+    const double d1x = r1x / n1, d1y = r1y / n1, d1z = r1z / n1;                \
+    const double c0 = d0x * ux + d0y * uy + d0z * uz;                           \
+    const double m1hi = std::clamp(c0, -1.0, 1.0);                              \
+    const double m1lo = std::clamp(d1x * ux + d1y * uy + d1z * uz, -1.0, 1.0);  \
+    const double g1hi = gamma_in(P.A1, m1hi), g1lo = gamma_in(P.A1, m1lo);      \
+    const bool rej1 = (P.E * g1hi - P.E2 < -1e-9 * P.E2) || (P.E * g1lo * P.al2 - P.E2 > 1e-9 * P.E2); \
+    double wx = -ux + d0x * c0, wy = -uy + d0y * c0, wz = -uz + d0z * c0;       \
+    const double nw = std::sqrt(wx * wx + wy * wy + wz * wz);                   \
+    const bool deg1 = !(nw > 1e-9);                                             \
+    wx /= nw;                                                                   \
+    wy /= nw;                                                                   \
+    wz /= nw;                                                                   \
+    const double A = d0x * P.vx + d0y * P.vy + d0z * P.vz, B = wx * P.vx + wy * P.vy + wz * P.vz; \
+    const double fx = d1x * d0x + d1y * d0y + d1z * d0z, fy = d1x * wx + d1y * wy + d1z * wz; \
+    const double nf = std::sqrt(fx * fx + fy * fy);                             \
+    const double Rm = std::sqrt(A * A + B * B);                                 \
+    const bool degarc = !(nf > 0.0) || fy < 0.0;                                \
+    const double fe = (A * fx + B * fy) / nf;                                   \
+    const double tol = 1e-12 * (Rm + 1.0);                                      \
+    const double cr = A * fy - B * fx;                                          \
+    double m2hi = (B >= -tol && cr >= -tol) ? Rm : std::max(A, fe);             \
+    double m2lo = (-B >= -tol && -cr >= -tol) ? -Rm : std::min(A, fe);          \
+    m2hi = degarc ? Rm : m2hi;                                                  \
+    m2lo = degarc ? -Rm : m2lo;                                                 \
+    m2lo = std::clamp(m2lo, -1.0, 1.0);                                         \
+    m2hi = std::clamp(m2hi, -1.0, 1.0);                                         \
+    const double Fhi = P.E * gamma_in(P.A1, m1hi) * gamma_in(P.A2, m2hi) - P.E2; \
+    const double Flo = P.E * gamma_in(P.A1, m1lo) * gamma_in(P.A2, m2lo) - P.E2; \
+    const bool fin = !(Fhi < -1e-9 * P.E2 || Flo > 1e-9 * P.E2);                \
+    const bool mr = deg0 || (!rej1 && (deg1 || fin));                           \
+    pass[k] = static_cast<int8_t>(inb && near && mr);                           \
+  }
+
+#define RMC_AVX2 __attribute__((target("avx2"), always_inline)) static inline
+// std::min(a, b) = b < a ? b : a, std::max(a, b) = a < b ? b : a
+RMC_AVX2 __m256d v_min(__m256d a, __m256d b) { return _mm256_blendv_pd(a, b, _mm256_cmp_pd(b, a, _CMP_LT_OQ)); }
+RMC_AVX2 __m256d v_max(__m256d a, __m256d b) { return _mm256_blendv_pd(a, b, _mm256_cmp_pd(a, b, _CMP_LT_OQ)); }
+// std::clamp(v, -1, 1) = v < -1 ? -1 : (1 < v ? 1 : v)
+RMC_AVX2 __m256d v_clamp1(__m256d v)
+{
+  const __m256d one = _mm256_set1_pd(1.0), mone = _mm256_set1_pd(-1.0);
+  __m256d t = _mm256_blendv_pd(v, one, _mm256_cmp_pd(one, v, _CMP_LT_OQ));
+  return _mm256_blendv_pd(t, mone, _mm256_cmp_pd(v, mone, _CMP_LT_OQ));
+}
+RMC_AVX2 __m256d v_gam(__m256d Am1, __m256d Aq, __m256d mu)
+{
+  __m256d r = _mm256_div_pd(Am1, _mm256_sub_pd(_mm256_sqrt_pd(_mm256_add_pd(Aq, _mm256_mul_pd(mu, mu))), mu));
+  return _mm256_mul_pd(r, r);
+}
+RMC_AVX2 __m256d v_dot3(__m256d ax, __m256d ay, __m256d az, __m256d bx, __m256d by, __m256d bz)
+{
+  return _mm256_add_pd(_mm256_add_pd(_mm256_mul_pd(ax, bx), _mm256_mul_pd(ay, by)), _mm256_mul_pd(az, bz));
+}
+RMC_AVX2 __m256d v_not(__m256d m) { return _mm256_xor_pd(m, _mm256_castsi256_pd(_mm256_set1_epi64x(-1))); }
+RMC_AVX2 __m256d v_axis_in(__m256d yv, __m256d a, __m256d b, __m256d dmax)
+{
+  __m256d lo = _mm256_sub_pd(v_min(a, b), dmax), hi = _mm256_add_pd(v_max(a, b), dmax);
+  return _mm256_and_pd(_mm256_cmp_pd(yv, lo, _CMP_GE_OQ), _mm256_cmp_pd(yv, hi, _CMP_LE_OQ));
+}
+
+__attribute__((target("avx2"))) void run_tests_avx2(const RunSoA& rs, const RunTestPar& P, int8_t* pass)
+{
+  // the scalar body's operations lane by lane (IEEE add, mul, div, sqrt and
+  // the same select order for min, max and clamp), four runs at a time
+  const int np = static_cast<int>(rs.x.size());
+  const __m256d zero = _mm256_set1_pd(0.0), one = _mm256_set1_pd(1.0), mone = _mm256_set1_pd(-1.0);
+  const __m256d yx = _mm256_set1_pd(P.yx), yy = _mm256_set1_pd(P.yy), yz = _mm256_set1_pd(P.yz);
+  const __m256d vx = _mm256_set1_pd(P.vx), vy = _mm256_set1_pd(P.vy), vz = _mm256_set1_pd(P.vz);
+  const __m256d E = _mm256_set1_pd(P.E), E2 = _mm256_set1_pd(P.E2), dmax = _mm256_set1_pd(P.d_max);
+  const __m256d tolE = _mm256_set1_pd(1e-9 * P.E2), mtolE = _mm256_set1_pd(-1e-9 * P.E2);
+  const __m256d al2 = _mm256_set1_pd(P.al2);
+  const __m256d A1m1 = _mm256_set1_pd(P.A1 - 1.0), A1q = _mm256_set1_pd(P.A1 * P.A1 - 1.0);
+  const __m256d A2m1 = _mm256_set1_pd(P.A2 - 1.0), A2q = _mm256_set1_pd(P.A2 * P.A2 - 1.0);
+  for (int k = 0; k < np; k += 4) {
+    const __m256d p0x = _mm256_loadu_pd(&rs.x[k]), p0y = _mm256_loadu_pd(&rs.y[k]), p0z = _mm256_loadu_pd(&rs.z[k]);
+    const __m256d ux = _mm256_loadu_pd(&rs.ux[k]), uy = _mm256_loadu_pd(&rs.uy[k]), uz = _mm256_loadu_pd(&rs.uz[k]);
+    const __m256d len = _mm256_loadu_pd(&rs.len[k]);
+    const __m256d qex = _mm256_add_pd(p0x, _mm256_mul_pd(len, ux));
+    const __m256d qey = _mm256_add_pd(p0y, _mm256_mul_pd(len, uy));
+    const __m256d qez = _mm256_add_pd(p0z, _mm256_mul_pd(len, uz));
+    __m256d ok = _mm256_and_pd(_mm256_and_pd(v_axis_in(yx, p0x, qex, dmax), v_axis_in(yy, p0y, qey, dmax)), v_axis_in(yz, p0z, qez, dmax));
+    const __m256d dx = _mm256_sub_pd(yx, p0x), dy = _mm256_sub_pd(yy, p0y), dz = _mm256_sub_pd(yz, p0z);
+    const __m256d tt = v_max(zero, v_min(len, v_dot3(dx, dy, dz, ux, uy, uz)));
+    const __m256d cx = _mm256_sub_pd(dx, _mm256_mul_pd(tt, ux)), cy = _mm256_sub_pd(dy, _mm256_mul_pd(tt, uy)),
+                  cz = _mm256_sub_pd(dz, _mm256_mul_pd(tt, uz));
+    ok = _mm256_and_pd(ok, _mm256_cmp_pd(_mm256_sqrt_pd(v_dot3(cx, cy, cz, cx, cy, cz)), dmax, _CMP_LT_OQ));
+    const __m256d r1x = _mm256_sub_pd(dx, _mm256_mul_pd(len, ux)), r1y = _mm256_sub_pd(dy, _mm256_mul_pd(len, uy)),
+                  r1z = _mm256_sub_pd(dz, _mm256_mul_pd(len, uz));
+    const __m256d n0 = _mm256_sqrt_pd(v_dot3(dx, dy, dz, dx, dy, dz));
+    const __m256d n1 = _mm256_sqrt_pd(v_dot3(r1x, r1y, r1z, r1x, r1y, r1z));
+    const __m256d deg0 = _mm256_xor_pd(_mm256_and_pd(_mm256_cmp_pd(n0, zero, _CMP_GT_OQ), _mm256_cmp_pd(n1, zero, _CMP_GT_OQ)),
+      _mm256_castsi256_pd(_mm256_set1_epi64x(-1)));
+    const __m256d d0x = _mm256_div_pd(dx, n0), d0y = _mm256_div_pd(dy, n0), d0z = _mm256_div_pd(dz, n0);
+    const __m256d d1x = _mm256_div_pd(r1x, n1), d1y = _mm256_div_pd(r1y, n1), d1z = _mm256_div_pd(r1z, n1);
+    const __m256d c0 = v_dot3(d0x, d0y, d0z, ux, uy, uz);
+    const __m256d m1hi = v_clamp1(c0), m1lo = v_clamp1(v_dot3(d1x, d1y, d1z, ux, uy, uz));
+    const __m256d g1hi = v_gam(A1m1, A1q, m1hi), g1lo = v_gam(A1m1, A1q, m1lo);
+    const __m256d rej1 = _mm256_or_pd(_mm256_cmp_pd(_mm256_sub_pd(_mm256_mul_pd(E, g1hi), E2), mtolE, _CMP_LT_OQ),
+      _mm256_cmp_pd(_mm256_sub_pd(_mm256_mul_pd(_mm256_mul_pd(E, g1lo), al2), E2), tolE, _CMP_GT_OQ));
+    __m256d wx = _mm256_add_pd(_mm256_sub_pd(zero, ux), _mm256_mul_pd(d0x, c0));
+    __m256d wy = _mm256_add_pd(_mm256_sub_pd(zero, uy), _mm256_mul_pd(d0y, c0));
+    __m256d wz = _mm256_add_pd(_mm256_sub_pd(zero, uz), _mm256_mul_pd(d0z, c0));
+    const __m256d nw = _mm256_sqrt_pd(v_dot3(wx, wy, wz, wx, wy, wz));
+    const __m256d deg1 = _mm256_xor_pd(_mm256_cmp_pd(nw, _mm256_set1_pd(1e-9), _CMP_GT_OQ),
+      _mm256_castsi256_pd(_mm256_set1_epi64x(-1)));
+    wx = _mm256_div_pd(wx, nw);
+    wy = _mm256_div_pd(wy, nw);
+    wz = _mm256_div_pd(wz, nw);
+    const __m256d A = v_dot3(d0x, d0y, d0z, vx, vy, vz), B = v_dot3(wx, wy, wz, vx, vy, vz);
+    const __m256d fx = v_dot3(d1x, d1y, d1z, d0x, d0y, d0z), fy = v_dot3(d1x, d1y, d1z, wx, wy, wz);
+    const __m256d nf = _mm256_sqrt_pd(_mm256_add_pd(_mm256_mul_pd(fx, fx), _mm256_mul_pd(fy, fy)));
+    const __m256d Rm = _mm256_sqrt_pd(_mm256_add_pd(_mm256_mul_pd(A, A), _mm256_mul_pd(B, B)));
+    const __m256d degarc = _mm256_or_pd(
+      _mm256_xor_pd(_mm256_cmp_pd(nf, zero, _CMP_GT_OQ), _mm256_castsi256_pd(_mm256_set1_epi64x(-1))),
+      _mm256_cmp_pd(fy, zero, _CMP_LT_OQ));
+    const __m256d fe = _mm256_div_pd(_mm256_add_pd(_mm256_mul_pd(A, fx), _mm256_mul_pd(B, fy)), nf);
+    const __m256d tol = _mm256_mul_pd(_mm256_set1_pd(1e-12), _mm256_add_pd(Rm, one));
+    const __m256d mtol = _mm256_sub_pd(zero, tol);
+    const __m256d cr = _mm256_sub_pd(_mm256_mul_pd(A, fy), _mm256_mul_pd(B, fx));
+    const __m256d nB = _mm256_sub_pd(zero, B), ncr = _mm256_sub_pd(zero, cr), nRm = _mm256_sub_pd(zero, Rm);
+    __m256d m2hi = _mm256_blendv_pd(v_max(A, fe), Rm,
+      _mm256_and_pd(_mm256_cmp_pd(B, mtol, _CMP_GE_OQ), _mm256_cmp_pd(cr, mtol, _CMP_GE_OQ)));
+    __m256d m2lo = _mm256_blendv_pd(v_min(A, fe), nRm,
+      _mm256_and_pd(_mm256_cmp_pd(nB, mtol, _CMP_GE_OQ), _mm256_cmp_pd(ncr, mtol, _CMP_GE_OQ)));
+    m2hi = v_clamp1(_mm256_blendv_pd(m2hi, Rm, degarc));
+    m2lo = v_clamp1(_mm256_blendv_pd(m2lo, nRm, degarc));
+    const __m256d Fhi = _mm256_sub_pd(_mm256_mul_pd(_mm256_mul_pd(E, v_gam(A1m1, A1q, m1hi)), v_gam(A2m1, A2q, m2hi)), E2);
+    const __m256d Flo = _mm256_sub_pd(_mm256_mul_pd(_mm256_mul_pd(E, v_gam(A1m1, A1q, m1lo)), v_gam(A2m1, A2q, m2lo)), E2);
+    const __m256d fin = _mm256_xor_pd(
+      _mm256_or_pd(_mm256_cmp_pd(Fhi, mtolE, _CMP_LT_OQ), _mm256_cmp_pd(Flo, tolE, _CMP_GT_OQ)),
+      _mm256_castsi256_pd(_mm256_set1_epi64x(-1)));
+    const __m256d notrej = _mm256_xor_pd(rej1, _mm256_castsi256_pd(_mm256_set1_epi64x(-1)));
+    const __m256d mr = _mm256_or_pd(deg0, _mm256_and_pd(notrej, _mm256_or_pd(deg1, fin)));
+    const int m = _mm256_movemask_pd(_mm256_and_pd(ok, mr));
+    for (int l = 0; l < 4; ++l)
+      pass[k + l] = static_cast<int8_t>((m >> l) & 1);
+  }
+}
+void run_tests_base(const RunSoA& rs, const RunTestPar& P, int8_t* pass)
+{
+  const int np = static_cast<int>(rs.x.size());
+  const double *X = rs.x.data(), *Y = rs.y.data(), *Z = rs.z.data();
+  const double *UX = rs.ux.data(), *UY = rs.uy.data(), *UZ = rs.uz.data(), *LEN = rs.len.data();
+  RMC_RUN_TEST_BODY
+}
+void run_tests(const RunSoA& rs, const RunTestPar& P, int8_t* pass)
+{
+  static const bool avx2 = __builtin_cpu_supports("avx2") && !std::getenv("RMC_TC_NOAVX");
+  if (avx2)
+    run_tests_avx2(rs, P, pass);
+  else
+    run_tests_base(rs, P, pass);
 }
 
 double two_collision_on_path(const EmissionRecord& rec, const vector<PathSeg>& segs,
@@ -2490,26 +2707,55 @@ double two_collision_on_path(const EmissionRecord& rec, const vector<PathSeg>& s
         }
       }
     }
-    for (const PathRun& R : *tc_runs) {
+    static const bool no_vec = std::getenv("RMC_TC_NOVEC") != nullptr;
+    int8_t vpass[64];
+    const bool use_vec = tc_rsoa && !no_vec && static_cast<int>(tc_rsoa->x.size()) <= 64;
+    if (use_vec) {
+      RunTestPar P;
+      P.yx = yi.x;
+      P.yy = yi.y;
+      P.yz = yi.z;
+      P.vx = px ? -u2.x : u2.x;
+      P.vy = py ? -u2.y : u2.y;
+      P.vz = pz ? -u2.z : u2.z;
+      P.E = rec.E;
+      P.E2 = E2;
+      P.A1 = A1;
+      P.A2 = A2;
+      P.al2 = al2_;
+      P.d_max = d_max;
+      run_tests(*tc_rsoa, P, vpass);
+    }
+    const double yv[3] = {yi.x, yi.y, yi.z};
+    auto run_pass = [&](const PathRun& R) {
       ++tc_cnt[0];
       const double qe[3] = {R.p0.x + R.len * R.u.x, R.p0.y + R.len * R.u.y, R.p0.z + R.len * R.u.z};
-      const double q0[3] = {R.p0.x, R.p0.y, R.p0.z}, yv[3] = {yi.x, yi.y, yi.z};
+      const double q0[3] = {R.p0.x, R.p0.y, R.p0.z};
       bool in = true;
       for (int ax = 0; ax < 3 && in; ++ax) {
         const double bl = std::min(q0[ax], qe[ax]) - d_max, bh = std::max(q0[ax], qe[ax]) + d_max;
         in = yv[ax] >= bl && yv[ax] <= bh;
       }
       if (!in)
-        continue;
+        return false;
       {
         const double dx = yi.x - R.p0.x, dy = yi.y - R.p0.y, dz = yi.z - R.p0.z;
         const double tt = std::max(0.0, std::min(R.len, dx * R.u.x + dy * R.u.y + dz * R.u.z));
         const double cx = dx - tt * R.u.x, cy = dy - tt * R.u.y, cz = dz - tt * R.u.z;
         if (std::sqrt(cx * cx + cy * cy + cz * cz) >= d_max)
-          continue;
+          return false;
       }
       ++tc_cnt[1];
-      if (!may_root(yi, px, py, pz, R.p0, R.u, R.len))
+      return may_root(yi, px, py, pz, R.p0, R.u, R.len);
+    };
+    static const bool chk_vec = std::getenv("RMC_TC_CHKVEC") != nullptr;
+    int run_k = -1;
+    for (const PathRun& R : *tc_runs) {
+      ++run_k;
+      const bool pass = use_vec ? (vpass[run_k] != 0) : run_pass(R);
+      if (chk_vec && use_vec && pass != run_pass(R))
+        ++tc_cnt[3];
+      if (!pass)
         continue;
       for (size_t si = R.a; si < R.b; ++si) {
         const auto& sg = segs[si];
@@ -2788,6 +3034,7 @@ void two_collision_group_sums(int64_t n_cand, const double* y, const double* E2,
   vector<vector<PathSeg>> cache(n_rec);
   vector<vector<PathRun>> rcache(n_rec);
   vector<PathInfo> pinfo(n_rec);
+  vector<RunSoA> rsoa(n_rec);
   vector<char> done(n_rec, 0);
   static const bool no_memo = std::getenv("RMC_TC_V1") != nullptr;
   vector<SelMemo> smemo(no_memo ? 0 : n_rec);
@@ -2818,6 +3065,7 @@ void two_collision_group_sums(int64_t n_cand, const double* y, const double* E2,
           trace_path(r.r, r.u, r.E, s_max, tr, probe, cache[j]);
         path_runs(cache[j], rcache[j]);
         path_info(cache[j], rcache[j], pinfo[j]);
+        run_soa(rcache[j], rsoa[j]);
         tc_time[0] += tc_now() - tc_f0;
         done[j] = 1;
       }
@@ -2826,11 +3074,13 @@ void two_collision_group_sums(int64_t n_cand, const double* y, const double* E2,
       tc_sel_memo = no_memo ? nullptr : &smemo[j];
       tc_runs = no_memo ? nullptr : &rcache[j];
       tc_pinfo = no_memo ? nullptr : &pinfo[j];
+      tc_rsoa = no_memo ? nullptr : &rsoa[j];
       double K = two_collision_on_path(r, cache[j], yc, E2[c], uc, nuc1[c], nuc2[c],
         mat_c[c], s_max, d_max, E_min, lo, hi, tr, probe);
       tc_sel_memo = nullptr;
       tc_runs = nullptr;
       tc_pinfo = nullptr;
+      tc_rsoa = nullptr;
       sn += rec_w[j] * K;
       sd += std::abs(rec_w[j]) * K;
     }
