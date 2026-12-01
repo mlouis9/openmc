@@ -609,7 +609,7 @@ class LongRayResidual:
         j = np.clip(np.searchsorted(self.lfine, E, side='right') - 1, 0, nf - 1)
         return reg * nf + j
 
-    def _adaptive(self, key, prop0):
+    def _adaptive(self, key, prop0, imp=None, beta=0.5):
         """Defensive adaptive proposal over (region, sub-bin) cells: half
         prop0, half a lagged per-cell RMS of the estimate's cell mass
         |r(z)| |cell| from earlier generations (cells not yet visited take
@@ -622,9 +622,11 @@ class LongRayResidual:
         seen = st['n'] > 0
         rms = np.sqrt(st['s2'] / np.maximum(st['n'], 1)).reshape(p0.shape)
         seen = seen.reshape(p0.shape)
+        if imp is not None:
+            rms = rms * imp
         scale = rms[seen].sum() / max(p0[seen].sum(), 1e-300)
         A = np.where(seen, rms, scale * p0)
-        return 0.5 * p0 + 0.5 * A / A.sum()
+        return (1.0 - beta) * p0 + beta * A / A.sum()
 
     def _adapt_update(self, key, size, cells, vals):
         if not hasattr(self, '_ad'):
@@ -925,9 +927,22 @@ class LongRayResidual:
             if hy.get('lifted'):
                 Fs = self._lifted_prop(Fs, float(hy.get('lifted')))
                 pedges, cidx = self.lfine, self._fine_index
+            imp = None
+            si = getattr(self, 'state_imp', None)
+            if si is not None:
+                # pin-shape importance of the cells (shape_importance.py):
+                # the proposal follows |r| times the importance, the optimal
+                # proposal of the injection's floor; exact for any table
+                key_ = (len(pedges), Fs.shape)
+                if getattr(self, '_imp_key', None) != key_:
+                    import shape_importance as shi
+                    self._imp_cells = shi.cell_importance(si, self.rep, self.region_mat, np.asarray(pedges))
+                    self._imp_key = key_
+                imp = self._imp_cells ** float(getattr(self, 'state_imp_gamma', 1.0))
+                Fs = Fs * imp
             if hy.get('adapt'):
                 # after lifting, so the lagged statistics live on the same cells
-                Fs = self._adaptive('hyb', Fs)
+                Fs = self._adaptive('hyb', Fs, imp=imp, beta=float(getattr(self, 'adapt_beta', 0.5)))
             if hy.get('inc'):
                 rmc.set_hybrid(float(hy['d']), bool(hy.get('t1', False)))
                 rmc.set_hybrid_ce(bool(hy.get('ce', False)))

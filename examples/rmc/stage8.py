@@ -1635,6 +1635,12 @@ def main():
     ap.add_argument('--flight-systematic', action='store_true',
                     help='systematic parent selection of the bank flights (every equal-weight '
                          'parent flown once when N_delta = N_B) instead of multinomial')
+    ap.add_argument('--state-importance', default=None,
+                    help='npz of the pin-shape importance table of add-back states (built if missing)')
+    ap.add_argument('--state-imp-gamma', type=float, default=1.0,
+                    help='exponent of the importance in the add-back proposal')
+    ap.add_argument('--adapt-beta', type=float, default=0.5,
+                    help='share of the lagged per-cell estimate in the adaptive proposal')
     ap.add_argument('--adapt-proposal', action='store_true',
                     help='backward and hybrid add-back states from a defensive mixture of the '
                          'base proposal and a lagged per-cell RMS of the estimate')
@@ -2027,6 +2033,25 @@ def main():
                     backend.lr.set_mg_split(np.load(args.mg_split[0])[args.mg_split[1]].astype(float), files,
                                             match=args.mg_match)
                 backend.lr.control_amp = args.lr_control_amp
+                backend.lr.adapt_beta = args.adapt_beta
+                backend.lr.state_imp_gamma = args.state_imp_gamma
+                if args.state_importance:
+                    import shape_importance as shi
+                    sip = Path(args.state_importance)
+                    if sip.exists():
+                        d_ = np.load(sip)
+                        backend.lr.state_imp = dict(table=d_['table'], e_edges=d_['e_edges'], r_edges=d_['r_edges'])
+                    else:
+                        with h5py.File(files['field']) as f_:
+                            G_ = f_['group_edges'][()].size - 1
+                            mat_ = f_['regions/material_id'][()]
+                            vol_ = f_['regions/volume_rr'][()]
+                            Qf_ = f_['regions/Q_f'][()].reshape(-1, G_).sum(1)
+                        fu_ = np.flatnonzero(mat_ == 1)
+                        info_ = shi.build(rmc, backend.lr.rep, Qf_[fu_] * vol_[fu_], fu_, backend.lr.region_mat)
+                        np.savez(sip, **{k_: v_ for k_, v_ in info_.items() if k_ != 'time'})
+                        backend.lr.state_imp = info_
+                        print(f'  shape importance table built in {info_["time"]:.0f} s', flush=True)
                 backend.lr.combine_t34 = args.lr_combine_t34
                 backend.x1_placed = args.x1_placed
                 backend.x2_skip_same = args.x2_skip_same_sign

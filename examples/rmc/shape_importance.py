@@ -1,0 +1,96 @@
+"""Pin-shape importance of add-back states, precomputed once per problem.
+
+For a state z = (x, Omega, E) the importance m(z) is the root mean square
+over the fuel regions of the sensitivity of the normalized regional fission
+shape to a unit-weight particle emitted at z, over one generation of its
+history (through its scatterings until capture, fission or leakage):
+
+    d_i(z) = (v_i(z) - S_i sum_j v_j(z)) / Y_i,   m(z)^2 = mean_i d_i(z)^2,
+
+with v_i the expected nu-fission in fuel region i, Y_i the regional rate and
+S_i = Y_i / sum Y. The table holds the mean of m^2 over states drawn
+uniformly in position and direction within cells of (radial class, energy
+bin). Each state's m^2 is estimated without bias from two independent
+half-batches of histories as the mean of d^(1)_i d^(2)_i, so that the
+histories' noise does not inflate it.
+
+The table enters only the add-back's proposal, which keeps the iteration
+exact for any table (every proposal fixed before a generation's draws is
+exact), so its own noise and resolution affect the efficiency only.
+"""
+import time
+
+import numpy as np
+
+R_EDGES = np.array([0.0, 0.2, 0.3, 0.37, 0.4096, 0.5, 0.6, 0.7, 10.0])
+
+
+def radial_class(rad):
+    return np.clip(np.searchsorted(R_EDGES, rad, side='right') - 1, 0, len(R_EDGES) - 2)
+
+
+def build(rmc, rep, Y_fuel, fuel_regions, region_mat, per_decade=4, n_states=48, n_hist=8, k=0.711,
+          seed=1, E_lo=1e-5, E_hi=2e7, verbose=True):
+    """Returns dict(table [n_rad, n_E], e_edges, r_edges)."""
+    t0 = time.perf_counter()
+    rng = np.random.default_rng(seed)
+    R = len(region_mat)
+    lo, hi = np.asarray(rep.lo), np.asarray(rep.hi)
+    ctr = 0.5 * (lo + hi)
+    rad_reg = np.hypot(ctr[:, 0], ctr[:, 1])
+    vol = np.prod(hi - lo, axis=1)
+    cls_reg = radial_class(rad_reg)
+    n_rad = len(R_EDGES) - 1
+    nE = int(round(np.log10(E_hi / E_lo) * per_decade))
+    e_edges = np.exp(np.linspace(np.log(E_lo), np.log(E_hi), nE + 1))
+    Y = np.asarray(Y_fuel, float)
+    S = Y / Y.sum()
+    fu = np.asarray(fuel_regions)
+    table = np.zeros((n_rad, nE))
+    for c in range(n_rad):
+        regs = np.flatnonzero(cls_reg == c)
+        if regs.size == 0:
+            continue
+        pr = vol[regs] / vol[regs].sum()
+        for e in range(nE):
+            acc = 0.0
+            for s in range(n_states):
+                r_ = regs[rng.choice(regs.size, p=pr)]
+                while True:
+                    x = lo[r_] + (hi[r_] - lo[r_]) * rng.random(3)
+                    if rmc.field_locate(x[None, :])[0] == r_:
+                        break
+                mu = 2 * rng.random() - 1
+                ph = 2 * np.pi * rng.random()
+                st = np.sqrt(1 - mu * mu)
+                u = np.array([st * np.cos(ph), st * np.sin(ph), mu])
+                E = np.exp(np.log(e_edges[e]) + (np.log(e_edges[e + 1]) - np.log(e_edges[e])) * rng.random())
+                d = []
+                for half in range(2):
+                    b = rmc.Bank(r=np.repeat(x[None, :], n_hist, 0), u=np.repeat(u[None, :], n_hist, 0),
+                                 E=np.full(n_hist, E), w=np.full(n_hist, 1.0 / n_hist),
+                                 tag=np.zeros(n_hist, np.int32))
+                    o, _, aux = rmc.propagate_aux(b, n_hist, k, seed=int(rng.integers(1 << 62)), children=False,
+                                                  history=True)
+                    o.free()
+                    b.free()
+                    v = np.asarray(aux['region_nu_fission'], float)[fu]
+                    d.append((v - S * v.sum()) / Y)
+                acc += float(np.mean(d[0] * d[1]))
+            table[c, e] = max(acc / n_states, 0.0)
+        if verbose:
+            print(f'  shape importance: radial class {c} done, {time.perf_counter() - t0:.0f} s', flush=True)
+    return dict(table=table, e_edges=e_edges, r_edges=R_EDGES, time=time.perf_counter() - t0)
+
+
+def cell_importance(info, rep, region_mat, edges):
+    """m (not m^2) on the cells (region, bin of edges), floored at a small
+    fraction of its mean so that every cell keeps a positive proposal."""
+    lo, hi = np.asarray(rep.lo), np.asarray(rep.hi)
+    ctr = 0.5 * (lo + hi)
+    cls_reg = radial_class(np.hypot(ctr[:, 0], ctr[:, 1]))
+    mid = np.sqrt(np.maximum(edges[:-1], 1e-6) * edges[1:])
+    eb = np.clip(np.searchsorted(info['e_edges'], mid, side='right') - 1, 0, info['table'].shape[1] - 1)
+    m = np.sqrt(info['table'][cls_reg][:, eb])
+    floor = 0.02 * m[m > 0].mean() if (m > 0).any() else 1.0
+    return np.maximum(m, floor)
