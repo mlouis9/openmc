@@ -112,6 +112,14 @@ FrozenField::FrozenField(const std::string& field_file,
   lift_.resize(2 * h_s.size());
   std::copy(h_s.begin(), h_s.end(), lift_.begin());
   std::copy(h_f.begin(), h_f.end(), lift_.begin() + h_s.size());
+  {
+    const int64_t M = static_cast<int64_t>(h_s.size()) / std::max<int64_t>(n_fine_, 1);
+    lift_t_.resize(lift_.size());
+    for (int64_t t = 0; t < 2; ++t)
+      for (int64_t row = 0; row < M; ++row)
+        for (int64_t i = 0; i < n_fine_; ++i)
+          lift_t_[(t * n_fine_ + i) * M + row] = lift_[(t * M + row) * n_fine_ + i];
+  }
 
   std::unordered_map<int32_t, int32_t> row_of_id;
   for (int32_t i = 0; i < n_lift_materials_; ++i)

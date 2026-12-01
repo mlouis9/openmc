@@ -471,6 +471,14 @@ extern "C" int openmc_rmc_flight_path_tally(double* tl, double* ev)
   return 0;
 }
 
+extern "C" int openmc_rmc_flight_path_tally_ev0(double* ev0)
+{
+  const int64_t R = rmc::loaded_field ? rmc::loaded_field->n_regions() : 0;
+  for (int64_t r = 0; r < R; ++r)
+    ev0[r] = r < static_cast<int64_t>(last_aux.region_nf_ev0.size()) ? last_aux.region_nf_ev0[r] : 0.0;
+  return 0;
+}
+
 extern "C" int openmc_rmc_propagate_aux(int32_t in, int64_t n, double k,
   uint64_t seed, int32_t out, int children, int region_tally, int history,
   int64_t* n_children, double* region_fission, double* region_nu_fission,
@@ -558,6 +566,7 @@ extern "C" int openmc_rmc_propagate_aux(int32_t in, int64_t n, double k,
     if (path_tally_cfg().on) {
       last_aux.region_nf_tl.assign(R, 0.0);
       last_aux.region_nf_ev.assign(R, 0.0);
+      last_aux.region_nf_ev0.assign(R, 0.0);
       last_aux.ev_rr_tau = path_tally_cfg().rr_tau;
       last_aux.ev_rr_p = path_tally_cfg().rr_p;
     }

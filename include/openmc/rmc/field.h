@@ -86,7 +86,10 @@ public:
       return 0.0;
     const int64_t ti = static_cast<int64_t>(t);
     double Q = emission_[(ti * n_regions() + region) * n_groups_ + g];
-    double h = lift_[(ti * n_lift_materials_ + lift_row_[region]) * n_fine_ + i];
+    // fine-bin-major copy: the lifts of all rows at one fine bin are
+    // contiguous, so that a line sweeping many regions at one energy reads
+    // them from a few cache lines
+    double h = lift_t_[(ti * n_fine_ + i) * n_lift_materials_ + lift_row_[region]];
     return Q * h / (4.0 * PI);
   }
   double mass(Tag t) const override { return mass_[static_cast<int>(t)]; }
@@ -241,6 +244,7 @@ private:
   int n_lift_materials_ {0};
   vector<double> fine_edges_; //!< [F+1] ascending energy [eV]
   vector<double> lift_;       //!< [2][M][F]: lift_[(t*M + row)*F + i] [1/eV]
+  vector<double> lift_t_;     //!< [2][F][M]: the same, fine-bin major
   vector<int32_t> lift_row_;  //!< [R] row of the region's material, or -1
   vector<double> lift_phi_;   //!< [M][F] flux shape h_phi, if the lift file
                               //!< has one

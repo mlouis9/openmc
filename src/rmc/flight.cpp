@@ -4,6 +4,7 @@
 #include "openmc/rmc/field.h"
 #include "openmc/rmc/production.h"
 #include "openmc/rmc/prof.h"
+#include "openmc/rmc/residual.h"
 
 #include <algorithm>
 #include <cmath>
@@ -23,6 +24,22 @@
 
 namespace openmc {
 namespace rmc {
+
+// Conditional expectation of the bank's expected-value path tally over the
+// part of each site's direction that its weight does not depend on: the
+// azimuth about the incident direction of a scattering child (mode 1), or
+// the whole sphere for an isotropic birth (mode 2); mode 0 keeps the site's
+// own direction. Set per bank entry before propagate().
+struct EvRb {
+  int M {1};
+  vector<double> ru;
+  vector<int8_t> mode;
+};
+EvRb& ev_rb()
+{
+  static EvRb r;
+  return r;
+}
 
 double SignedBank::abs_weight() const
 {
@@ -151,12 +168,16 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
     ptr_own = std::make_unique<CharacteristicTracer>(*loaded_field);
     ptr = ptr_own.get();
   }
+  const bool ev0_on = path_tally && !aux->region_nf_ev0.empty();
   auto path_scores = [&](Position r0, Direction u0, double E, double wgt,
-                       double path, uint64_t sseed) {
+                       double path, uint64_t sseed, double w0) {
     ProfScope prof_ps(5);
     uint64_t sr = sseed;
     double tau = 0.0, wrr = 1.0, s_done = 0.0;
     double next_cp = aux->ev_rr_tau;
+    int32_t xc_mat[8];
+    double xc_skT[8], xc_dm[8], xc_sig[8], xc_nsf[8];
+    int n_xc = 0;
     ptr->begin(r0, u0);
     bool alive = true;
     while (alive) {
@@ -169,8 +190,28 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
         const int32_t mt_ = pchunk.material[j];
         double sig = 0.0, nsf = 0.0;
         if (mt_ != MATERIAL_VOID) {
-          sig = probe_.total(mt_, E, pchunk.sqrtkT[j], pchunk.density_mult[j]);
-          nsf = probe_.particle().macro_xs().nu_fission;
+          // The energy is fixed along the path, so the cross sections depend
+          // only on the segment's material state: a few cached entries
+          const double skT = pchunk.sqrtkT[j], dmu = pchunk.density_mult[j];
+          int hit = -1;
+          for (int q = 0; q < n_xc; ++q)
+            if (xc_mat[q] == mt_ && xc_skT[q] == skT && xc_dm[q] == dmu) {
+              hit = q;
+              break;
+            }
+          if (hit < 0) {
+            sig = probe_.total(mt_, E, skT, dmu);
+            nsf = probe_.particle().macro_xs().nu_fission;
+            hit = n_xc < 8 ? n_xc++ : 7;
+            xc_mat[hit] = mt_;
+            xc_skT[hit] = skT;
+            xc_dm[hit] = dmu;
+            xc_sig[hit] = sig;
+            xc_nsf[hit] = nsf;
+          } else {
+            sig = xc_sig[hit];
+            nsf = xc_nsf[hit];
+          }
         }
         if (reg >= 0 && nsf > 0.0) {
           // track length up to the realized collision
@@ -179,7 +220,10 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
             aux->region_nf_tl[reg] += wgt * nsf * ltl;
           // expected value: int exp(-tau) ds over the segment
           const double ex = sig > 0.0 ? -std::expm1(-sig * l) / sig : l;
-          aux->region_nf_ev[reg] += wgt * wrr * nsf * std::exp(-tau) * ex;
+          const double evc = wrr * nsf * std::exp(-tau) * ex;
+          aux->region_nf_ev[reg] += wgt * evc;
+          if (ev0_on && w0 != 0.0)
+            aux->region_nf_ev0[reg] += w0 * evc;
         }
         s_done += l;
         tau += sig * l;
@@ -196,6 +240,49 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
       if (pchunk.ends_in_vacuum)
         break;
     }
+  };
+  // the expected-value tally of one bank site: its own direction, or M
+  // directions that share the conditional law of the site's direction
+  const EvRb& rb = ev_rb();
+  const bool rb_on = path_tally && rb.M > 1 && static_cast<int64_t>(rb.mode.size()) == m;
+  vector<Direction> rb_dirs;
+  auto ev_scores = [&](int64_t ip, Position r0, Direction u0, double E, double wgt,
+                     double path, uint64_t sseed) {
+    const int md = rb_on ? rb.mode[ip] : 0;
+    if (md == 0) {
+      path_scores(r0, u0, E, wgt, path, sseed, wgt);
+      return;
+    }
+    const int M = rb.M;
+    if (md == 1) {
+      Direction a {rb.ru[3 * ip], rb.ru[3 * ip + 1], rb.ru[3 * ip + 2]};
+      const double mu = std::clamp(u0.dot(a), -1.0, 1.0);
+      Direction e1 {u0.x - mu * a.x, u0.y - mu * a.y, u0.z - mu * a.z};
+      const double n1 = e1.norm();
+      if (!(n1 > 1e-10)) {
+        path_scores(r0, u0, E, wgt, path, sseed, wgt);
+        return;
+      }
+      e1 /= n1;
+      const Direction e2 = a.cross(e1);
+      const double st = std::sqrt(std::max(0.0, 1.0 - mu * mu));
+      for (int q = 0; q < M; ++q) {
+        // the site's own azimuth and M - 1 equally spaced ones: each is
+        // marginally uniform about the incident direction
+        const double ph = 2.0 * PI * q / M, c = std::cos(ph), sn = std::sin(ph);
+        Direction uq {mu * a.x + st * (c * e1.x + sn * e2.x), mu * a.y + st * (c * e1.y + sn * e2.y),
+          mu * a.z + st * (c * e1.z + sn * e2.z)};
+        path_scores(r0, q == 0 ? u0 : uq, E, wgt / M, q == 0 ? path : 0.0,
+          q == 0 ? sseed : future_seed(static_cast<uint64_t>(q) + 1, sseed), q == 0 ? wgt : 0.0);
+      }
+      return;
+    }
+    // isotropic birth: a randomly rotated spherical Fibonacci set
+    path_scores(r0, u0, E, 0.0, path, sseed, wgt);   // the own-direction diagnostic
+    uint64_t sd = future_seed(77ULL, sseed);
+    stratified_directions(M, &sd, rb_dirs);
+    for (int q = 0; q < M; ++q)
+      path_scores(r0, rb_dirs[q], E, wgt / M, 0.0, future_seed(static_cast<uint64_t>(q) + 1, sseed), 0.0);
   };
   if (rec) {
     aux->f_parent.clear();
@@ -298,7 +385,7 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
       if (!collided) {
         ++st.leaked;
         if (path_tally && n_col == 0)
-          path_scores(par.r, par.u, E, wgt, path,
+          ev_scores(i, par.r, par.u, E, wgt, path,
             future_seed(static_cast<uint64_t>(j) * 7919ULL + 3, seed ^ 0x5bd1e995ULL));
         if (rec && n_col == 0) {
           aux->f_parent.push_back(i);
@@ -339,7 +426,7 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
       // The collision, at the probe's state (material of the collision cell)
       Collision col = collide(g_.u(), k, &s);
       if (path_tally && n_col == 0)
-        path_scores(par.r, par.u, E, wgt, path,
+        ev_scores(i, par.r, par.u, E, wgt, path,
           future_seed(static_cast<uint64_t>(j) * 7919ULL + 3, seed ^ 0x5bd1e995ULL));
       if (col.kind == 0) {
         ++st.captured;
@@ -510,3 +597,17 @@ void FlightPropagator::expect(const SignedBank& in, double k, const double* h,
 
 } // namespace rmc
 } // namespace openmc
+
+extern "C" int openmc_rmc_set_ev_rb(int M, int64_t n, const double* ru, const int8_t* mode)
+{
+  auto& r = openmc::rmc::ev_rb();
+  r.M = std::max(1, M);
+  if (n <= 0 || M <= 1) {
+    r.ru.clear();
+    r.mode.clear();
+    return 0;
+  }
+  r.ru.assign(ru, ru + 3 * n);
+  r.mode.assign(mode, mode + n);
+  return 0;
+}

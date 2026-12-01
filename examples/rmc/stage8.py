@@ -706,6 +706,19 @@ class Stage8Backend(driver.OpenMCBackend):
             np.savez(bsplit, coll=np.array(st_['coll']), ev=np.array(st_['ev']), W=np.array(st_['W']))
         if self.grouped is not None:
             gid, goff, gmem = self.grouped.groups(bank, np.random.default_rng(seed + 2))
+        if getattr(self, 'ev_rb', 1) > 1:
+            nb_ = len(bank['w'])
+            mode_ = np.zeros(nb_, np.int8)
+            if all(c_ in bank for c_ in ('xrw', 'rk', 'ru')):
+                ana_ = np.asarray(bank['xrw']) == 0
+                ru_ = np.ascontiguousarray(bank['ru'], dtype=float).reshape(nb_, 3)
+                mode_[ana_ & (np.asarray(bank['rk']) == 0)] = 2
+                mode_[ana_ & (np.asarray(bank['rk']) != 0) & (np.einsum('ij,ij->i', ru_, ru_) > 0.25)] = 1
+            else:
+                ru_ = np.zeros((nb_, 3))
+            rmc.set_ev_rb(self.ev_rb, ru_, mode_)
+            self.info['ev_rb'] = [int((mode_ == q_).sum()) for q_ in range(3)] + \
+                [float(np.abs(bank['w'])[mode_ > 0].sum() / max(np.abs(bank['w']).sum(), 1e-300))]
         t_fl = time.perf_counter()
         out, st, aux = rmc.propagate_aux(b, n, k, seed=seed,
                                          children=(self.regional is not None or
@@ -716,6 +729,8 @@ class Stage8Backend(driver.OpenMCBackend):
                                          history=bool(self.v.get('history')))
         arr = out.arrays()
         out.free()
+        w_an_ = np.array(arr['w'], copy=True)
+        self._xrw_idx = []
         b.free()
         if 'org' in bank and 'parent' in aux and len(aux['parent']) == len(arr['w']):
             par0 = aux['parent']
@@ -734,7 +749,8 @@ class Stage8Backend(driver.OpenMCBackend):
         # particle): with x2_alternate every reweighting runs on every other
         # generation only, so that each one's intermediates are analog
         self._canc_gen = getattr(self, '_canc_gen', 0) + 1
-        self._canc_active = (not getattr(self, 'x2_alternate', False)) or (self._canc_gen % 2 == 1)
+        _per = int(getattr(self, 'x2_period', 2) or 2)
+        self._canc_active = (not getattr(self, 'x2_alternate', False)) or (self._canc_gen % _per == 1 % _per)
         if getattr(self, 'x2_bit', False):
             # per-lineage phase: every generation reweights the candidates
             # whose intermediates carry their analog weight (xin)
@@ -777,6 +793,8 @@ class Stage8Backend(driver.OpenMCBackend):
         if 'region_nf_ev' in aux:
             self._bank_tally_all.update(tl=np.asarray(aux['region_nf_tl'], float),
                                         ev=np.asarray(aux['region_nf_ev'], float))
+            if getattr(self, 'ev_rb', 1) > 1 and 'region_nf_ev0' in aux:
+                self._bank_tally_all['ev0'] = np.asarray(aux['region_nf_ev0'], float)
             kind = getattr(self, 'bank_tally_kind', 'coll')
             if kind != 'coll' and self.nu:
                 self._bank_tally = self._bank_tally_all[kind]
@@ -791,6 +809,16 @@ class Stage8Backend(driver.OpenMCBackend):
         if self.regional is not None:
             arr, info = self.regional(bank, arr, aux, np.random.default_rng(seed + 1))
             self.info['regional'] = info
+        if getattr(self, 'ev_rb', 1) > 1:
+            # analog flight children (weight independent of their direction)
+            arr = dict(arr)
+            if len(arr['w']) == len(w_an_):
+                f_ = arr['w'] != w_an_
+                for c_ in self._xrw_idx:
+                    f_[c_] = True
+            else:
+                f_ = np.ones(len(arr['w']), bool)
+            arr['xrw'] = f_.astype(np.int8)
         return arr
 
     def _lane_children(self, bank, arr, aux):
@@ -819,6 +847,7 @@ class Stage8Backend(driver.OpenMCBackend):
         cmem = np.concatenate([mem_g[off_g[x]:off_g[x + 1]] for x in g]).astype(np.int64)
         regc = rmc.field_locate(arr['r'][cand])
         yl = bank['r'][par[cand]] + aux['path'][cand][:, None] * bank['u'][par[cand]]
+        getattr(self, '_xrw_idx', []).append(np.array(cand, copy=True))
         num, den = rmc.lane_sums(arr['r'][cand], arr['E'][cand], arr['u'][cand], bank['ln'][par[cand]],
                                  aux['nuclide'][cand], regc, coff, cmem, 1, d_max, E_min, y_image=yl)
         P = getattr(self, '_x2prev_used', None) if union else None
@@ -1008,6 +1037,7 @@ class Stage8Backend(driver.OpenMCBackend):
                          s_max=s_max, d_max=d_max, E_min=E_min,
                          yl=(yl if getattr(self, 'x2_label', False) else np.zeros((0, 3))),
                          w=arr['w'][cand])
+            getattr(self, '_xrw_idx', []).append(np.array(cand, copy=True))
             num, den = rmc.two_collision_sums_g(arr['r'][cand], arr['E'][cand], arr['u'][cand],
                                                 xn[par[cand]], aux['nuclide'][cand], regc, coff, cmem,
                                                 prev['rec'], s_max, d_max, E_min)
@@ -1488,6 +1518,11 @@ def main():
             names = ['addback', 'ab_trace', 'ab_images', 'ab_sweep', 'flights', 'fl_path', 'long_rays', 'x2_sums',
                      'b8', 'b9', 'b10', 'b11', 'cone_line', 'lattice_cv', 'cone_ff']
             print('PROF ' + ' '.join('%s %.1fs/%d' % (nm, t[i], n[i]) for i, nm in enumerate(names)), flush=True)
+            import ctypes as _ct
+            import numpy as _np
+            _o = _np.zeros(6)
+            _r._dll.openmc_rmc_two_collision_times_n(_o.ctypes.data_as(_ct.POINTER(_ct.c_double)), _ct.c_int(6), _ct.c_int(0))
+            print('X2T first_trace %.1f on_path %.1f roots %.1f od2 %.1f lane_far %.1f gather %.1f' % tuple(_o), flush=True)
         atexit.register(_pp)
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -1530,6 +1565,9 @@ def main():
                     help='group size of the exact cancellation of the elastic points at injection')
     ap.add_argument('--pck-dmax', type=float, default=3.0)
     ap.add_argument('--lr-rays', type=int, default=500, help='long rays per generation (band_lr)')
+    ap.add_argument('--ev-rb', type=int, default=1,
+                    help='directions per analog bank child of the expected-value bank tally '
+                         '(azimuths about the incident direction; isotropic for fission births)')
     ap.add_argument('--cone', type=float, default=0.0,
                     help='scale lam of the analytic in-fuel correction of the control (cone.cpp); 0 = off')
     ap.add_argument('--lattice-cv', type=int, default=0,
@@ -1664,6 +1702,9 @@ def main():
                     help='per-lineage phase of the exact reweightings: every generation reweights the '
                          'candidates whose intermediates carry their analog weight; records whose '
                          'children were reweighted leave the next sums (exact, replaces --x2-alternate)')
+    ap.add_argument('--x2-period', type=int, default=2,
+                    help='with --x2-alternate, reweight on one generation in every x2_period (exact for any '
+                         'period of at least two: the intermediates of every reweighted generation are analog)')
     ap.add_argument('--x2-alternate', action='store_true',
                     help='two-collision reweighting on every other generation only (diagnostic: no '
                          'reweighted intermediates)')
@@ -1972,6 +2013,8 @@ def main():
                 backend.x2_label, backend.x2_order = args.x2_label, args.x2_order
                 backend.lane_union = args.lane_union
                 backend.x2_alternate = args.x2_alternate
+                backend.ev_rb = args.ev_rb
+                backend.x2_period = args.x2_period
                 backend.x2_bit = args.x2_bit
                 if args.x2_bit:
                     backend.x2_alternate = False

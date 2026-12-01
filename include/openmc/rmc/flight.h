@@ -49,6 +49,9 @@ struct FlightAux {
   //! estimate (int nu Sigma_f exp(-tau) ds along the whole straight path,
   //! with roulette every ev_rr_tau optical depths): both sized to R to enable
   vector<double> region_nf_tl, region_nf_ev;
+  //! [R] the expected-value estimate along each site's own direction only
+  //! (equal to region_nf_ev unless the conditional directions are on)
+  vector<double> region_nf_ev0;
   double ev_rr_tau {4.0}, ev_rr_p {0.25};
   //! per-flight records (diagnostics): parent index, collision estimates
   //! nu Sigma_f / Sigma_t and Sigma_a / Sigma_t at the collision (0 if the

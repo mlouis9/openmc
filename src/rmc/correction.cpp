@@ -2107,7 +2107,9 @@ double two_collision_on_path(const EmissionRecord& rec, const vector<PathSeg>& s
               }
               tc_time[2] += tc_now() - tc_r0;
           };
-          static const bool mono = std::getenv("RMC_TC_MONO") != nullptr;
+          // monotone-piece root search by default: the 32-cell grid misses a cell
+          // holding two roots (RMC_TC_GRID=1 restores it for comparison)
+          static const bool mono = std::getenv("RMC_TC_GRID") == nullptr;
           if (!mono) {
             double tprev = sg.len * k_a / NG;
             double fprev = F(tprev, d, dep, arr, Ep, mu1, mu2, g1, g2);

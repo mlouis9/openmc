@@ -4,7 +4,7 @@ Experimental and opt-in: import as ``import openmc.lib.rmc``. Requires a
 continuous-energy model initialized with :func:`openmc.lib.init`.
 """
 import math
-from ctypes import (c_float, byref, c_char_p, c_double, c_int, c_int32, c_int64, c_uint64,
+from ctypes import (c_float, byref, c_char_p, c_double, c_int, c_int32, c_int64, c_int8, c_uint64,
                     POINTER, Structure)
 
 import numpy as np
@@ -1289,9 +1289,24 @@ def propagate_aux(bank, n, k, seed=1, out=None, children=True, region_tally=True
         _dll.openmc_rmc_flight_path_tally(_dp(tl), _dp(ev))
         aux['region_nf_tl'] = tl[:R]
         aux['region_nf_ev'] = ev[:R]
+        ev0 = np.zeros(max(R, 1))
+        _dll.openmc_rmc_flight_path_tally_ev0(_dp(ev0))
+        aux['region_nf_ev0'] = ev0[:R]
     names = ('flights', 'leaked', 'captured', 'scattered', 'fissions', 'W_abs',
              'collisions', 'absorption', 'multiplied', 'nu_fission')
     return out, dict(zip(names, stats)), aux
+
+
+def set_ev_rb(M, ru=None, mode=None):
+    """Directions per bank entry of the expected-value path tally (mode 1:
+    M azimuths about ru, mode 2: M isotropic directions, 0: own direction)."""
+    if ru is None or int(M) <= 1:
+        _dll.openmc_rmc_set_ev_rb(c_int(1), c_int64(0), None, None)
+        return
+    ru = np.ascontiguousarray(ru, dtype=float)
+    mode = np.ascontiguousarray(mode, dtype=np.int8)
+    _dll.openmc_rmc_set_ev_rb(c_int(int(M)), c_int64(len(mode)), _dp(ru),
+                              mode.ctypes.data_as(POINTER(c_int8)))
 
 
 def set_flight_systematic(on):

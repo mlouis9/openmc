@@ -4044,6 +4044,16 @@ void backward_quadrature_diag(const FrozenField& field, const BackQuadOptions& o
 }
 
 
+static double g_hyb_split_d1 = std::getenv("RMC_HYB_D1") ? std::atof(std::getenv("RMC_HYB_D1")) : 0.0;
+static double g_hyb_split_p = std::getenv("RMC_HYB_P") ? std::atof(std::getenv("RMC_HYB_P")) : 1.0;
+double hyb_split_d1() { return g_hyb_split_d1; }
+double hyb_split_p() { return g_hyb_split_p; }
+void set_hyb_split(double d1, double p)
+{
+  g_hyb_split_d1 = d1;
+  g_hyb_split_p = p;
+}
+
 static void backward_residual_s_range(const FrozenField& field, const BackResOptions& o, int64_t i_lo,
   int64_t i_hi, const double* xs, const double* us, const double* Es, vector<double>& out);
 
@@ -4429,17 +4439,24 @@ static void backward_residual_s_range(const FrozenField& field, const BackResOpt
         } else {
           tracer.begin(x, -om);
         }
+        // split line: the part beyond the near depth d1 is swept only with
+        // probability p_far (weight 1/p_far on its difference), exact for
+        // any d1 and p_far
+        const double hd1 = hyb_split_d1(), hpf = hyb_split_p();
+        const bool split = hd1 > 0.0 && hd1 < o.hyb_d && hpf < 1.0 && !path_table().on;
+        const bool far = !split || prn(&sc) < hpf;
+        const double target = far ? o.hyb_d : hd1;
         ProfScope* prof_tr = new ProfScope(1);
-        while (!stop && dn < o.hyb_d) {
+        while (!stop && dn < target) {
           tracer.extend(64, chunk);
           if (chunk.size() == 0)
             break;
           for (int j = 0; j < chunk.size(); ++j) {
-            double l = std::min(chunk.length[j], o.hyb_d - dn);
+            double l = std::min(chunk.length[j], target - dn);
             hseg.push_back({l, chunk.material[j], chunk.region[j], chunk.sqrtkT[j], chunk.density_mult[j],
                             chunk.start[j], chunk.direction[j]});
             dn += l;
-            if (dn >= o.hyb_d) {
+            if (dn >= target) {
               stop = true;
               break;
             }
@@ -4448,6 +4465,20 @@ static void backward_residual_s_range(const FrozenField& field, const BackResOpt
             break;
         }
         delete prof_tr;
+        // the near part: segments within d1, the last one cut at d1
+        size_t k1 = hseg.size();
+        double l1 = hseg.empty() ? 0.0 : hseg.back().l;
+        if (split && far) {
+          double cum = 0.0;
+          for (size_t k = 0; k < hseg.size(); ++k) {
+            if (cum + hseg[k].l >= hd1) {
+              k1 = k + 1;
+              l1 = hd1 - cum;
+              break;
+            }
+            cum += hseg[k].l;
+          }
+        }
         if (hseg.empty())
           continue;
         ProfScope prof_sw(3);
@@ -4462,78 +4493,94 @@ static void backward_residual_s_range(const FrozenField& field, const BackResOpt
           double gk;
           if (!lane_of(E, g, fi, kb, gk, lane))
             continue;
-          const HSeg& hf = hseg.back();
-          double ph = (hf.m != MATERIAL_VOID && hf.r >= 0 && o.phi_cv)
-                        ? o.phi_cv[static_cast<size_t>(hf.r) * NL + lane] / (4.0 * PI) : 0.0;
-          double dph = 0.0, pcx = -1e300;
-          // per-direction caches (the energy is fixed along the line): CE
-          // totals by cell instance, CE emission by region; band emission by
-          // (region, lane) for the whole call
-          ++dir_stamp;
-          st_cache.clear();
-          for (size_t k = hseg.size(); k-- > 0;) {
-            const HSeg& hq = hseg[k];
-            if (!(hq.l > 0.0) || hq.m == MATERIAL_VOID || hq.r < 0)
-              continue;
-            double sb2 = 0.0;
-            if (const ResolveBlock* b = lib.get(hq.m, g))
-              sb2 = b->D[kb];
-            const size_t qi = static_cast<size_t>(hq.r) * NL + lane;
-            double qb2 = qb_flat[qi];
-            if (!(qb2 >= 0.0)) {
-              qb2 = 0.0;
-              if (const ResolveBlock* b = lib.get(field.region_material(hq.r), g)) {
-                for (int y = 0; y < 2; ++y) {
-                  auto it = lib.source.find(ResolveLibrary::source_key(hq.r, y, g));
-                  if (it == lib.source.end())
-                    continue;
-                  double amp = y == 0 ? o.a_s : o.a_f;
-                  qb2 += amp * field.emission(hq.r, static_cast<Tag>(y), g) *
-                         std::max(0.0, it->second[kb] * std::sqrt(b->band_mass[kb])) / (4.0 * PI);
-                }
-              }
-              qb_flat[qi] = qb2;
+          auto line_value = [&](size_t nseg, double lastl) -> double {
+            const HSeg& hf = hseg[nseg - 1];
+            double ph = (hf.m != MATERIAL_VOID && hf.r >= 0 && o.phi_cv)
+                          ? o.phi_cv[static_cast<size_t>(hf.r) * NL + lane] / (4.0 * PI) : 0.0;
+            double dph = 0.0, pcx = -1e300;
+            // per-direction caches (the energy is fixed along the line): CE
+            // totals by cell instance, CE emission by region; band emission by
+            // (region, lane) for the whole call
+            ++dir_stamp;
+            st_cache.clear();
+            if (prof().on) {
+              prof().n[9] += static_cast<long>(nseg);
+              prof().t[9] += 1.0;
             }
-            if (o.hyb_t1) {
-              double cst = -1.0;
-              for (const auto& c : st_cache)
-                if (c.m == hq.m && c.sqk == hq.sqk && c.dm == hq.dm) {
-                  cst = c.st;
-                  break;
-                }
-              if (cst < 0.0) {
-                cst = probe.total(hq.m, E, hq.sqk, hq.dm);
-                st_cache.push_back({hq.m, hq.sqk, hq.dm, cst});
-              }
-              if (qce_stamp[hq.r] != dir_stamp) {
-                qce_stamp[hq.r] = dir_stamp;
-                qce_dir[hq.r] = o.a_s * field.evaluate_bins(hq.r, Tag::s, g, fi) +
-                                o.a_f * field.evaluate_bins(hq.r, Tag::f, g, fi);
-              }
-              if (hyb_ce_mode()) {
-                if (pcx < -1e299)
-                  pcx = gk * ph;
-                pcx = cst > 0.0 ? (qce_dir[hq.r]) / cst + (pcx - (qce_dir[hq.r]) / cst) * std::exp(-cst * hq.l)
-                                : pcx + (qce_dir[hq.r]) * hq.l;
-              } else if (sb2 > 0.0) {
-                // hyb_lin with its two exponentials from one expm1, shared
-                // with the band flux update below
-                const double em = std::expm1(-sb2 * hq.l);
-                const double e = 1.0 + em, om = -em;
-                const double qv = gk * qb2, pin = gk * ph, ds = cst - sb2, dq = qce_dir[hq.r] - gk * qb2;
-                const double dfs = -(qv / (sb2 * sb2)) * om - hq.l * (pin - qv / sb2) * e;
-                dph = e * dph + om / sb2 * dq + dfs * ds;
-                ph = qb2 / sb2 + (ph - qb2 / sb2) * e;
+            for (size_t k = nseg; k-- > 0;) {
+              HSeg hq = hseg[k];
+              if (k + 1 == nseg)
+                hq.l = lastl;
+              if (!(hq.l > 0.0) || hq.m == MATERIAL_VOID || hq.r < 0)
                 continue;
-              } else {
-                dph = hyb_lin(sb2, gk * qb2, gk * ph, hq.l, cst - sb2, qce_dir[hq.r] - gk * qb2, dph);
+              double sb2 = 0.0;
+              if (const ResolveBlock* b = lib.get(hq.m, g))
+                sb2 = b->D[kb];
+              const size_t qi = static_cast<size_t>(hq.r) * NL + lane;
+              double qb2 = qb_flat[qi];
+              if (!(qb2 >= 0.0)) {
+                qb2 = 0.0;
+                if (const ResolveBlock* b = lib.get(field.region_material(hq.r), g)) {
+                  for (int y = 0; y < 2; ++y) {
+                    auto it = lib.source.find(ResolveLibrary::source_key(hq.r, y, g));
+                    if (it == lib.source.end())
+                      continue;
+                    double amp = y == 0 ? o.a_s : o.a_f;
+                    qb2 += amp * field.emission(hq.r, static_cast<Tag>(y), g) *
+                           std::max(0.0, it->second[kb] * std::sqrt(b->band_mass[kb])) / (4.0 * PI);
+                  }
+                }
+                qb_flat[qi] = qb2;
               }
+              if (o.hyb_t1) {
+                double cst = -1.0;
+                for (const auto& c : st_cache)
+                  if (c.m == hq.m && c.sqk == hq.sqk && c.dm == hq.dm) {
+                    cst = c.st;
+                    break;
+                  }
+                if (cst < 0.0) {
+                  if (prof().on)
+                    ++prof().n[10];
+                  cst = probe.total(hq.m, E, hq.sqk, hq.dm);
+                  st_cache.push_back({hq.m, hq.sqk, hq.dm, cst});
+                }
+                if (qce_stamp[hq.r] != dir_stamp) {
+                  if (prof().on)
+                    ++prof().n[11];
+                  qce_stamp[hq.r] = dir_stamp;
+                  qce_dir[hq.r] = o.a_s * field.evaluate_bins(hq.r, Tag::s, g, fi) +
+                                  o.a_f * field.evaluate_bins(hq.r, Tag::f, g, fi);
+                }
+                if (hyb_ce_mode()) {
+                  if (pcx < -1e299)
+                    pcx = gk * ph;
+                  pcx = cst > 0.0 ? (qce_dir[hq.r]) / cst + (pcx - (qce_dir[hq.r]) / cst) * std::exp(-cst * hq.l)
+                                  : pcx + (qce_dir[hq.r]) * hq.l;
+                } else if (sb2 > 0.0) {
+                  // hyb_lin with its two exponentials from one expm1, shared
+                  // with the band flux update below
+                  const double em = std::expm1(-sb2 * hq.l);
+                  const double e = 1.0 + em, om = -em;
+                  const double qv = gk * qb2, pin = gk * ph, ds = cst - sb2, dq = qce_dir[hq.r] - gk * qb2;
+                  const double dfs = -(qv / (sb2 * sb2)) * om - hq.l * (pin - qv / sb2) * e;
+                  dph = e * dph + om / sb2 * dq + dfs * ds;
+                  ph = qb2 / sb2 + (ph - qb2 / sb2) * e;
+                  continue;
+                } else {
+                  dph = hyb_lin(sb2, gk * qb2, gk * ph, hq.l, cst - sb2, qce_dir[hq.r] - gk * qb2, dph);
+                }
+              }
+              ph = sb2 > 0.0 ? qb2 / sb2 + (ph - qb2 / sb2) * std::exp(-sb2 * hq.l) : ph + qb2 * hq.l;
             }
-            ph = sb2 > 0.0 ? qb2 / sb2 + (ph - qb2 / sb2) * std::exp(-sb2 * hq.l) : ph + qb2 * hq.l;
-          }
-          if (hyb_ce_mode()) dph = (pcx > -1e299 ? pcx : gk * ph) - gk * ph;
+            if (hyb_ce_mode()) dph = (pcx > -1e299 ? pcx : gk * ph) - gk * ph;
+            return gk * ph + (o.hyb_t1 ? dph : 0.0);
+          };
+          double lv = line_value(k1, l1);
+          if (split && far)
+            lv += (line_value(hseg.size(), hseg.back().l) - lv) / hpf;
           const double ref = o.phi_cv ? gk * o.phi_cv[static_cast<size_t>(r0) * NL + lane] / (4.0 * PI) : 0.0;
-          sampled += wk * (gk * ph + (o.hyb_t1 ? dph : 0.0) - ref) * dw / o.M;
+          sampled += wk * (lv - ref) * dw / o.M;
           if (cone.on) {
             ProfScope prof_cn(12);
             sampled += wk * o.a_s * cone_line(E, &sc, x, om) * dw / o.M;

@@ -212,6 +212,19 @@ def _wrap(x, u, E, phi_cv, M=16, J=64, a=(1.0, 1.0), b_s=1.0, rr_tau=2.0, rr_p=0
     rad = np.hypot(x[:, 0], x[:, 1])
     bands = (('all', np.ones(len(E), bool)), ('fuel 1-1e5', (rad < 0.4096) & (E >= 1) & (E < 1e5)),
              ('fuel other', (rad < 0.4096) & ~((E >= 1) & (E < 1e5))), ('mod', rad >= 0.4096))
+    if os.environ.get('PROF_AB'):
+        rmc.lmodel_set(True)
+        rmc.prof_reset()
+        t0 = time.perf_counter()
+        _orig(x, u, E, phi_cv, int(os.environ.get('CV_M', '16')), J, a, b_s, rr_tau, rr_p, seed, slot, hybrid)
+        tt = time.perf_counter() - t0
+        P = rmc.prof_get()
+        print('PROF_AB total %.2f s for %d states' % (tt, len(E)))
+        for i_, nm_ in enumerate(['addback', 'trace', 'images', 'sweep', '', '', '', '', '', 'segments', 'xs_miss',
+                                  'qce_eval', 'cone', 'cv', '']):
+            if nm_:
+                print('  %-10s t %.3f s  n %d' % (nm_, P[0][i_], P[1][i_]))
+        raise SystemExit(0)
     for Mx in [int(v) for v in os.environ.get('CV_M', '64').split(',')]:
       offs, ons = [], []
       t_off = t_on = 0.0
