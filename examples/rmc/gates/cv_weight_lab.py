@@ -130,6 +130,35 @@ def _wrap(x, u, E, phi_cv, M=16, J=64, a=(1.0, 1.0), b_s=1.0, rr_tau=2.0, rr_p=0
                                    Mg=int(os.environ.get('CV_MG', '64')), tau_cut=float(os.environ.get('CV_TAU', '4')))
     if os.environ.get('CONE_OFF'):
         rmc.cone_set(False)
+    if os.environ.get('SHAPE_IMP'):
+        # first-flight expected nu-fission of a unit-weight particle at every
+        # state, by field region (EV along the flight)
+        rmc.set_flight_path_tally(True, 2.0, 0.5)
+        R_ = rmc.field_n_regions()
+        V = np.zeros((len(E), R_))
+        for i in range(len(E)):
+            b_ = rmc.Bank(r=x[i:i + 1].copy(), u=u[i:i + 1].copy(), E=E[i:i + 1].copy(), w=np.ones(1),
+                          tag=np.zeros(1, np.int32))
+            acc = np.zeros(R_)
+            for rep_ in range(4):
+                o_, s_, a_ = rmc.propagate_aux(b_, 1, 0.711, seed=1000 * i + rep_, children=False)
+                o_.free()
+                acc += np.asarray(a_['region_nf_ev'], float)
+            b_.free()
+            V[i] = acc / 4
+        # full single-generation response: histories through their scatterings
+        # (collision estimator of nu-fission), nh per state
+        nh = int(os.environ.get('SHAPE_NH', '32'))
+        H = np.zeros((len(E), R_))
+        for i in range(len(E)):
+            b_ = rmc.Bank(r=np.repeat(x[i:i + 1], nh, 0), u=np.repeat(u[i:i + 1], nh, 0), E=np.full(nh, E[i]),
+                          w=np.full(nh, 1.0 / nh), tag=np.zeros(nh, np.int32))
+            o_, s_, a_ = rmc.propagate_aux(b_, nh, 0.711, seed=777 + i, children=False, history=True)
+            o_.free(); b_.free()
+            H[i] = np.asarray(a_['region_nu_fission'], float)
+        np.savez(own[0].replace('.npz', '_imp.npz'), V=V, H=H, E=E, x=x, u=u)
+        print('  shape importance done', flush=True)
+        raise SystemExit(0)
     if os.environ.get('DSCAN'):
         # residual along a fine energy scan at fixed points, cone off and on
         lo, hi, n_e = [float(v) for v in os.environ['DSCAN'].split(',')]

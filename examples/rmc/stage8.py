@@ -672,6 +672,38 @@ class Stage8Backend(driver.OpenMCBackend):
             self._imp_exp = [float(v) for v in (w_[:, None] * ex).sum(0)] + \
                 [float(v) for v in (np.abs(w_)[:, None] * np.abs(ex)).sum(0)] + \
                 [time.perf_counter() - t_e]
+        bsplit = os.environ.get('RMC_B_SPLIT')
+        if bsplit and 'age' in bank and 'org' in bank:
+            # diagnostic: the bank's regional fission tally by lineage class
+            # (origin of the fresh injection, then age), each class flown
+            # alone on its own stream; the classes partition the bank
+            org_ = np.asarray(bank['org'], int)
+            age_ = np.asarray(bank['age'], int)
+            cls_ = np.full(len(org_), 7)
+            cls_[(age_ == 0) & (org_ == 5)] = 0
+            cls_[(age_ == 0) & np.isin(org_, (1, 6))] = 1
+            cls_[(age_ == 0) & np.isin(org_, (2, 3, 7, 8))] = 2
+            cls_[age_ == 1] = 3
+            cls_[(age_ >= 2) & (age_ <= 3)] = 4
+            cls_[(age_ >= 4) & (age_ <= 7)] = 5
+            cls_[age_ >= 8] = 6
+            rows_c, rows_e = [], []
+            R_ = rmc.field_n_regions()
+            for c_ in range(8):
+                m_ = cls_ == c_
+                if not m_.any():
+                    rows_c.append(np.zeros(R_)); rows_e.append(np.zeros(R_)); continue
+                bc_ = rmc.Bank(**{key: np.ascontiguousarray(bank[key][m_]) for key in ('r', 'u', 'E', 'w', 'tag')})
+                o_, s_, a_ = rmc.propagate_aux(bc_, int(m_.sum()), k, seed=seed + 31337 + c_, children=False)
+                o_.free(); bc_.free()
+                rows_c.append(np.asarray(a_['region_nu_fission'], float))
+                rows_e.append(np.asarray(a_.get('region_nf_ev', a_['region_nu_fission']), float))
+            st_ = getattr(self, '_bsplit', None)
+            if st_ is None:
+                st_ = self._bsplit = dict(coll=[], ev=[], W=[])
+            st_['coll'].append(np.array(rows_c)); st_['ev'].append(np.array(rows_e))
+            st_['W'].append([float(np.abs(np.asarray(bank['w'])[cls_ == c_]).sum()) for c_ in range(8)])
+            np.savez(bsplit, coll=np.array(st_['coll']), ev=np.array(st_['ev']), W=np.array(st_['W']))
         if self.grouped is not None:
             gid, goff, gmem = self.grouped.groups(bank, np.random.default_rng(seed + 2))
         t_fl = time.perf_counter()
