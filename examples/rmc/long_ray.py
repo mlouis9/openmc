@@ -180,7 +180,10 @@ class LongRayResidual:
         gof = bfm.group_of_fine(fine, edges)
         R = len(self.V)
         NL = int(self.off[-1])
-        split = np.zeros((R, G, NL))
+        # compact storage [R, NL]: lane l belongs to group lane_g[l] only, so
+        # the [R, G, NL] split is block-diagonal and only its lane blocks are kept
+        self.lane_g = np.repeat(np.arange(G), np.diff(np.asarray(self.off, int)))
+        split = np.zeros((R, NL))
         for r in range(R):
             if self.region_mat[r] < 0:
                 continue
@@ -188,7 +191,7 @@ class LongRayResidual:
             for g in range(G):
                 A = self.tables.A[g]
                 lane = (A.T @ np.where(gof == g, hb, 0.0))
-                split[r, g, self.off[g]:self.off[g] + lane.size] = lane[:self.off[g + 1] - self.off[g]]
+                split[r, self.off[g]:self.off[g] + lane.size] = lane[:self.off[g + 1] - self.off[g]]
         if self.mg.get('match', False):
             split = self._match_split(split, files)
         self.mg_split = split
@@ -242,7 +245,7 @@ class LongRayResidual:
         self.mg_match = np.ones((n_mat, G))
         for g in range(G):
             Pb = np.zeros((R, NL))
-            Pb[:, self.off[g]:self.off[g + 1]] = Phi_f[:, g:g + 1] * split[:, g, self.off[g]:self.off[g + 1]]
+            Pb[:, self.off[g]:self.off[g + 1]] = Phi_f[:, g:g + 1] * split[:, self.off[g]:self.off[g + 1]]
             c = self.tables.collide(Pb, self.off, self.region_mat)
             sc = (c['el'] + c['ne']).sum(axis=1)
             for i in mats:
@@ -251,13 +254,17 @@ class LongRayResidual:
                 have = sc[rs].sum()
                 if have > 0 and want > 0:
                     self.mg_match[i, g] = want / have
-                    split[rs, g, :] *= want / have
+                    split[np.ix_(rs, np.arange(self.off[g], self.off[g + 1]))] *= want / have
         print('  collision-matched control factors (material x group):', np.round(self.mg_match, 4), flush=True)
         return split
 
     def set_mg_split(self, split, files, match=True):
         """Replace the band split of the MG control [R, G, NL] (e.g. per
         region); with match, collision-matched as in _mg_setup."""
+        split = np.asarray(split)
+        if split.ndim == 3:
+            # dense [R, G, NL] input: keep the lane blocks only
+            split = split[:, self.lane_g, np.arange(split.shape[2])]
         split = np.array(split, float)
         if match:
             split = self._match_split(split, files)
@@ -285,7 +292,7 @@ class LongRayResidual:
         of the field (both tags at unit amplitude) times the flux lift's band
         split."""
         phi = self.mg_flux().sum(0)                   # [R, G]
-        return np.einsum('rg,rgl->rl', phi, self.mg_split)
+        return phi[:, self.lane_g] * self.mg_split
 
     def _proposal(self, lifts, field):
         """Incident-energy proposal over the fine bins: half the field's
@@ -674,7 +681,9 @@ class LongRayResidual:
                 # geometry and depth; the build time is a precompute cost
                 if getattr(self, '_pt_key', None) != (tuple(hy['table']), float(hy['d'])):
                     nx, ny, nphi = hy['table']
-                    box = hy.get('box', (-0.63, 0.63, -0.63, 0.63))
+                    import problems as _pb
+                    _h = _pb.PITCH / 2
+                    box = hy.get('box', (-_h, _h, -_h, _h))
                     self.pt_info = rmc.path_table_build(int(nx), int(ny), int(nphi), float(hy['d']), box)
                     self._pt_key = (tuple(hy['table']), float(hy['d']))
                     self.cost['path_table'] = self.cost.get('path_table', 0.0) + self.pt_info['build_time']
@@ -1037,6 +1046,12 @@ class LongRayResidual:
                     rr = rmc.backward_residual_s(pz['r'], pz['u'], pz['E'], phi / self.V[:, None],
                                                  M=int(hy.get('M', 64)), J=0, a=a, b_s=b[0],
                                                  seed=seed + 79, hybrid=True)
+                    if os.environ.get('RMC_HYB_DUMP2'):
+                        # diagnostic: a second, independent evaluation of the
+                        # same states (line noise against structure)
+                        self._hyb_rr2 = rmc.backward_residual_s(pz['r'], pz['u'], pz['E'], phi / self.V[:, None],
+                                                                M=int(hy.get('M', 64)), J=0, a=a, b_s=b[0],
+                                                                seed=seed + 7979, hybrid=True)
                 finally:
                     rmc.set_hybrid(0.0, False)
                     rmc.set_mu_is(0)
@@ -1100,6 +1115,15 @@ class LongRayResidual:
                     # T3 + T4 of tag s are absorbed into the add-back's states
                     # after they are computed below: keep what that needs
                     self._hy_t34 = dict(ci=ci_, n_exp=n_exp, prop=Fs.ravel()[ci_])
+                _hd = os.environ.get('RMC_HYB_DUMP')
+                if _hd:
+                    # diagnostic: the add-back's states, defect values and
+                    # state densities (w = D / density), one file per generation
+                    self._hyb_dump_n = getattr(self, '_hyb_dump_n', 0) + 1
+                    _dn = np.where(pz['w'] != 0, rr[:, 0] / np.where(pz['w'] != 0, pz['w'], 1.0), np.nan)
+                    np.savez(f'{_hd}_{self._hyb_dump_n:03d}.npz', r=pz['r'], u=pz['u'], E=pz['E'], reg=reg,
+                             D=rr[:, 0], dens=_dn, b1=pz.get('b1', np.ones(len(pz['w']), bool)),
+                             **({'D2': self._hyb_rr2[:, 0]} if os.environ.get('RMC_HYB_DUMP2') else {}))
                 if hy.get('adapt'):
                     self._adapt_update('hyb', Fs.size, ci_, np.abs(rr[:, 0]) * cm_)
                 info['s_hyb_ess'] = float(np.abs(pz['w']).sum() ** 2 / max((pz['w'] ** 2).sum(), 1e-300) / len(pz['w']))

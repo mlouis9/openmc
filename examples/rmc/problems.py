@@ -46,7 +46,10 @@ SLAB_HALF_X = 2.0                # cm, vacuum faces at x = +/-2
 SLAB_PLANES = (-0.7, 0.3)        # interior slab planes
 SLAB_MESH_NX = 4                 # mesh planes at -1, 0, 1
 
-PITCH = 1.26     # cm
+# pitch and source-region mesh: RMC_PITCH and RMC_MESH_N select a lattice
+# other than the benchmark's (1.26 cm, 12 x 12); the pin is unchanged
+PITCH = float(os.environ.get('RMC_PITCH', '1.26'))     # cm
+MESH_N = int(os.environ.get('RMC_MESH_N', '12'))
 R_FUEL = 0.4096  # cm
 R_RING = 0.5     # cm, outer radius of the moderator ring (split-mesh problem)
 HEIGHT = 2.0     # cm, reflective in z
@@ -132,7 +135,7 @@ def _settings(particles, batches, inactive, fissionable_only):
     return s
 
 
-def graphite_pincell(n_per_side=12, particles=10_000, batches=110, inactive=10):
+def graphite_pincell(n_per_side=None, particles=10_000, batches=110, inactive=10):
     """UO2 pin in graphite, all faces reflective.
 
     Returns the CE model and the source-region mesh.
@@ -145,7 +148,7 @@ def graphite_pincell(n_per_side=12, particles=10_000, batches=110, inactive=10):
     geom = openmc.Geometry(openmc.Universe(universe_id=UNIV_ROOT, cells=[c_fuel, c_mod]))
     model = openmc.Model(geometry=geom, materials=openmc.Materials([fuel, mod]),
                          settings=_settings(particles, batches, inactive, True))
-    return model, source_region_mesh(n_per_side)
+    return model, source_region_mesh(MESH_N if n_per_side is None else n_per_side)
 
 
 def graphite_pincell_split_meshes(n_fuel=4, n_outer=3, particles=10_000,

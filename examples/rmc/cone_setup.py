@@ -79,8 +79,11 @@ def build(rmc, field_dir, lam=0.7, E_lo=1.0, E_hi=1.0e5, NE=4000, nr=12, nz=8, n
     return dict(qf=qf, pb=pb, reg_fuel=reg_fuel, region_w=region_w, fuel_mat=fm)
 
 
-def build_lattice_model(rmc, field_dir, Mg=64, tau_cut=4.0, P=1.26, verbose=True):
+def build_lattice_model(rmc, field_dir, Mg=64, tau_cut=4.0, P=None, verbose=True):
     """Lattice model of the low-order flux for the add-back's control variate."""
+    if P is None:
+        import problems
+        P = problems.PITCH
     import openmc.data
     import openmc.lib
     t0 = time.perf_counter()

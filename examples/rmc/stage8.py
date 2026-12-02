@@ -1513,6 +1513,9 @@ def reference(model, mesh, files, workdir, particles, batches, inactive, replica
 
 
 def main():
+    if os.environ.get('RMC_TRACEMALLOC'):
+        import tracemalloc
+        tracemalloc.start()
     if os.environ.get('RMC_PROF'):
         import atexit
         import openmc.lib.rmc as _r
@@ -1877,7 +1880,7 @@ def main():
                     help='fine lift bins per group (fine_lifts.py)')
     ap.add_argument('--zone-lifts', type=int, nargs=2, default=None,
                     help='lifts per zone (fuel rings, graphite rings) from zone_lifts.py')
-    ap.add_argument('--field-mesh', type=int, default=12,
+    ap.add_argument('--field-mesh', type=int, default=problems.MESH_N,
                     help='source-region mesh per side of the field variant')
     ap.add_argument('--band-field', default='32x16',
                     help='windows x levels of the band field (variant band; band_field.py '
@@ -2305,6 +2308,12 @@ def main():
                       f"a-b {d['a_s'] - d['b_s']:+.4f} {d['a_f'] - d['b_f']:+.4f}  "
                       f"W_abs {d['W_abs']:.4g}  bank {d['size']} -> "
                       f"{d['size_resampled']}  {d['time']:.1f} s", flush=True)
+                if os.environ.get('RMC_TRACEMALLOC') and d['n'] == int(os.environ['RMC_TRACEMALLOC']):
+                    # diagnostic: the largest live Python/numpy allocations
+                    import tracemalloc
+                    snap_ = tracemalloc.take_snapshot()
+                    for st_ in snap_.statistics('lineno')[:25]:
+                        print('  MEM', st_, flush=True)
             try:
                 driver.run(backend, cfg, k_mg, args.inactive + args.active, callback=cb)
             except driver.EstimatorFailure as e:

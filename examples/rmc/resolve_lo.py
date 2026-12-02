@@ -104,14 +104,37 @@ def common_lanes(cols, sigmas, w, b, m, tol=1e-9, n_keep=1):
 def start_columns(rmc, mats, region_mat, Em, sig, sel, Sb, ells, pair, n_spec=8):
     """Starting block of one group (flux per lethargy)."""
     R = len(region_mat)
-    spec = []
-    for r in np.flatnonzero(region_mat >= 0):
-        for which in ('s', 'f', 'phi'):
-            h = rmc.field_shape(np.full(Em.size, r), Em, which) * Em
-            if h.sum() > 0:
-                spec.append(h / h.max())
-    spec = np.unique(np.round(np.array(spec), 10), axis=0) if spec else np.zeros((0, Em.size))
-    if spec.shape[0] > n_spec:
+    regs = np.flatnonzero(region_mat >= 0)
+
+    def lift_rows():
+        for r in regs:
+            for which in ('s', 'f', 'phi'):
+                h = rmc.field_shape(np.full(Em.size, r), Em, which) * Em
+                if h.sum() > 0:
+                    yield h / h.max()
+
+    if 3 * regs.size * Em.size * 8 > 2 ** 30:
+        # many regions on a fine union grid (the rows would not fit in
+        # memory): the leading shapes by a two-pass randomized SVD of the
+        # rows, recomputed per pass, instead of the exact SVD below
+        kk = n_spec + 12
+        rng_ = np.random.default_rng(12345)
+        Om = rng_.standard_normal((3 * regs.size, kk))
+        Y = np.zeros((Em.size, kk))
+        n_rows = 0
+        for i, h in enumerate(lift_rows()):
+            Y += np.outer(h, Om[i])
+            n_rows += 1
+        Qy, _ = np.linalg.qr(Y)
+        Bm = np.array([h @ Qy for h in lift_rows()])
+        _, sv, Vt = np.linalg.svd(Bm, full_matrices=False)
+        n_sig = int(min(n_spec, (sv > 1e-7 * sv[0]).sum()))
+        spec = (Vt[:n_sig] @ Qy.T) * sv[:n_sig, None]
+        spec = spec * np.sign(spec.sum(axis=1, keepdims=True) + 1e-300)
+    else:
+        spec = list(lift_rows())
+        spec = np.unique(np.round(np.array(spec), 10), axis=0) if spec else np.zeros((0, Em.size))
+    if spec.shape[0] > n_spec and spec.shape[0] != n_spec:
         # many region lifts: keep their leading shapes (rows of V^T, scaled)
         _, sv, Vt = np.linalg.svd(spec, full_matrices=False)
         n_sig = int(min(n_spec, (sv > 1e-7 * sv[0]).sum()))
