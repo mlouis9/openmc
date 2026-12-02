@@ -19,8 +19,13 @@ OUT = os.path.abspath(sys.argv[8])
 WORK = sys.argv[9] if len(sys.argv) > 9 else '/home/claude/vwork/pincell'
 EMIN = 1e-5
 S = __import__('os').getcwd() + '/'
-w, files0, _ = fl.fine_lift_files(WORK, bfm.FINE)
-files = bfm.band_files(files0, 128, 16)
+if os.environ.get('PROD_FIELD'):
+    # the production problem's field files (as gates/x2_bench.py)
+    w, files, _ = fl.fine_lift_files(WORK, [200, 200, 200, 200, 200, 4000, 800, 200])
+    files['lifts'] = '/home/claude/vwork/lab/relift/lifts_sweep10.h5'
+else:
+    w, files0, _ = fl.fine_lift_files(WORK, bfm.FINE)
+    files = bfm.band_files(files0, 128, 16)
 z = np.load(snap)
 rng = np.random.default_rng(3)
 n0 = len(z['o_w'])
@@ -39,11 +44,14 @@ def fly(b, seed):
 
 with pipeline.ce_session(w.model, w.mesh, S + f'tc2_{GS}'):
     rmc.field_load(files['field'], files['lifts'], files['volumes'])
+    if os.environ.get('FAST_PIN'):
+        # the production pin-cell tracer (analytic record paths and optical depths)
+        rmc.fast_pin_setup([-0.63, 0.63, -0.63, 0.63, -1.0, 1.0], [0.0, 0.0, 0.4096], (12, 12))
     rep = canc.Representation(rmc, files, w.mesh)
     # groups of grandparents: energy decade, zone, position
     reg = np.maximum(rmc.field_locate(bank['r']), 0)
     ORD = os.environ.get('TC2_ORDER', 'default')
-    ekey = np.floor(np.log10(bank['E']) * (10 if ORD in ('fine', 'fine_inter') else 2))
+    ekey = np.floor(np.log10(bank['E']) * (int(os.environ.get('TC2_PER_DECADE', '0')) or (10 if ORD in ('fine', 'fine_inter') else 2)))
     order = np.lexsort((rng.random(len(sel)), np.round(bank['r'][:, 1], 2), np.round(bank['r'][:, 0], 2),
                         rep.zone[reg], ekey))
     if ORD in ('inter', 'fine_inter'):
