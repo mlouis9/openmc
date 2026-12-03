@@ -63,15 +63,21 @@ def matched_physics(settings):
     below ~4e-4 makes that true at every tabulated energy; the Python API
     requires a positive value. Unresolved-resonance probability tables are
     disabled so that cross sections are deterministic functions of energy.
+
+    Stationary targets keep slowing neutrons below the data floor, and below
+    free_gas_threshold * kT (2.5e-8 eV) OpenMC returns to the free-gas model,
+    which scatters them back to thermal energies. The RMC field and its
+    tabulated terms end at the floor, so every problem kills neutrons below
+    1e-5 eV, as OpenMC does after a collision, in the analog and the RMC
+    alike (water: about 1% of the nu-fission falls below the floor; graphite
+    at 3.0 cm pitch: the region below the floor is worth 2400 pcm in k). RMC_CUTOFF overrides
+    the cutoff energy (0 restores OpenMC's default of no cutoff).
     """
     settings.free_gas_threshold = 1e-6
     settings.ptables = False
-    if os.environ.get('RMC_MODERATOR', 'graphite') == 'water':
-        # stationary hydrogen keeps slowing neutrons below the data floor
-        # (about 1% of the nu-fission falls below 1e-5 eV), where the field's
-        # energy domain ends: the water problem kills neutrons below 1e-5 eV,
-        # as OpenMC does after a collision, in the analog and the RMC alike
-        settings.cutoff = {'energy_neutron': 1.0e-5}
+    E_cut = float(os.environ.get('RMC_CUTOFF', '1e-5'))
+    if E_cut > 0.0:
+        settings.cutoff = {'energy_neutron': E_cut}
     settings.temperature = {'default': 294.0, 'method': 'nearest'}
 
 
