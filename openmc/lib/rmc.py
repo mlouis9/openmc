@@ -953,14 +953,17 @@ def resolve_load(n_mat, n_groups, blocks, cross, sources, slot=0, bands=None):
 
 
 def ock_sums(y, E2, u2, nuc, region, offset, member, par, n_mu, n_phi, dens, d_max,
-             E_min=10.2):
+             E_min=10.2, grid=None):
     """Grouped one-collision sums for elastic children of parents with known
     smooth laws (rmc::one_collision_density): for every candidate c (site y,
     outgoing energy E2 and direction u2, nuclide nuc[c] of its collision,
     field region region[c]) and the parents member[offset[c]:offset[c+1]] of
     par (dict of r, w, E_lo, E_hi, table, region, imu, iph; imu < 0 is an
-    isotropic law), num = sum_j w_j g_j and den = sum_j |w_j| g_j. dens is the
-    [2, R, F] energy-density table of the parents' energy laws (per eV)."""
+    isotropic law; table -2 is a fission birth with the exact emission law of
+    nuclide nuc_f at incident energy E_f, both optional keys of par), num =
+    sum_j w_j g_j and den = sum_j |w_j| |g_j| (a table law may be signed). dens is the
+    [2, R, F] energy-density table of the parents' energy laws (per eV) on the
+    field's fine grid, or on grid (F + 1 edges) when given."""
     f = lambda a, t: np.ascontiguousarray(a, dtype=t)
     y = f(y, np.float64).reshape(-1, 3)
     n = len(y)
@@ -985,6 +988,10 @@ def ock_sums(y, E2, u2, nuc, region, offset, member, par, n_mu, n_phi, dens, d_m
         c_int32(n_mu), c_int32(n_phi),
         f(dens, np.float64).ctypes.data_as(POINTER(c_double)),
         c_double(d_max), c_double(E_min),
+        f(par.get('E_f', np.zeros(len(pr))), np.float64).ctypes.data_as(POINTER(c_double)),
+        f(par.get('nuc_f', np.full(len(pr), -1)), np.int32).ctypes.data_as(POINTER(c_int32)),
+        c_int64(0 if grid is None else len(grid)),
+        f(np.zeros(1) if grid is None else grid, np.float64).ctypes.data_as(POINTER(c_double)),
         num.ctypes.data_as(POINTER(c_double)), den.ctypes.data_as(POINTER(c_double)))
     return num, den
 

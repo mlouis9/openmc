@@ -413,6 +413,55 @@ class LongRayResidual:
                     lc=np.full(mm, -1, np.int64), ln=np.full(mm, -1, np.int32),
                     pk=np.ones(mm, np.int8), pElo=edges[j].copy(), pEhi=edges[j + 1].copy())
 
+    def _place_iid(self, c, n, edges, tag, rng):
+        """About n particles for amplitudes c [R, n_bins] with a smooth
+        energy law per region: N_r ~ stochastic rounding of n |c_r| / sum |c|
+        particles in region r, each with its bin drawn independently with
+        probability |c_rj| / |c_r| and its energy uniform in the bin, uniform
+        in the region, isotropic, weight sgn(c_rj) sum |c| / n. Given its
+        region, a particle's law is the table |c_rj| / (|c_r| dE_j) with the
+        sign of its bin (pk 2): the signed table is kept in self.iid_law for
+        the one-collision kernel (exact for any grouping that does not use the
+        particle's own energy)."""
+        rep = self.rep
+        a = np.abs(c)
+        ar = a.sum(1)
+        W = float(ar.sum())
+        if not W > 0.0 or n <= 0:
+            return None
+        expect = n * ar / W
+        Nr = np.floor(expect + rng.random(ar.size)).astype(np.int64)
+        live = np.flatnonzero(Nr > 0)
+        reg = np.repeat(live, Nr[live])
+        mm = len(reg)
+        nbin = c.shape[1]
+        j = np.empty(mm, np.int64)
+        st_ = np.r_[0, np.cumsum(Nr[live])]
+        for q, rr in enumerate(live):
+            cdf = np.cumsum(a[rr]) / ar[rr]
+            j[st_[q]:st_[q + 1]] = np.minimum(np.searchsorted(cdf, rng.random(Nr[rr]), side='right'), nbin - 1)
+        w = np.sign(c[reg, j]) * (W / n)
+        r = np.empty((mm, 3))
+        todo = np.arange(mm)
+        while todo.size:
+            lo, hi = rep.lo[reg[todo]], rep.hi[reg[todo]]
+            cand = lo + (hi - lo) * rng.random((todo.size, 3))
+            ok = self.rmc.field_locate(cand) == reg[todo]
+            r[todo[ok]] = cand[ok]
+            todo = todo[~ok]
+        E = edges[j] + rng.random(mm) * (edges[j + 1] - edges[j])
+        mu = 2 * rng.random(mm) - 1
+        ph = 2 * np.pi * rng.random(mm)
+        st = np.sqrt(np.maximum(0.0, 1 - mu ** 2))
+        uu = np.column_stack([st * np.cos(ph), st * np.sin(ph), mu])
+        dE = np.diff(edges)
+        law = np.where(ar[:, None] > 0, c / np.maximum(ar[:, None], 1e-300) / dE[None, :], 0.0)
+        self.iid_law = dict(dens=law, edges=np.asarray(edges, float))
+        return dict(r=r, u=uu, E=E, w=w, tag=np.full(mm, tag, dtype=np.int32),
+                    lc=np.full(mm, -1, np.int64), ln=np.full(mm, -1, np.int32),
+                    pk=np.full(mm, 2, np.int8), pElo=np.full(mm, float(edges[0])),
+                    pEhi=np.full(mm, float(edges[-1])))
+
     # -- incident-first near part (forward-backward hybrid) ------------------
     def _inc_tables(self):
         """Per (material, group): bin edges, lane of every bin, elastic cross
@@ -1210,7 +1259,26 @@ class LongRayResidual:
                 Wt = float(np.abs(arr).sum())
                 info[f'{t}_{name}_abs'], info[f'{t}_{name}_net'] = Wt, float(arr.sum())
                 nn = int(round(Wt / w0)) if w0 > 0 else 0
-                p = self._place(arr, max(nn, 1), edges, ti, rng)
+                cap_ = getattr(self, 'place_cap', 0)
+                if cap_ and nn > cap_:
+                    nn = int(cap_)          # any count is exact; fewer, heavier particles
+                cEc_, cN_ = getattr(self, 'comp_Ec', 0.0), int(getattr(self, 'comp_n', 0) or 0)
+                if ti == 1 and name == 'T4' and getattr(self, 'f_iid', False):
+                    p = self._place_iid(arr, max(nn, 1), edges, ti, rng)
+                elif ti == 0 and cEc_ > 0 and cN_ > 0 and np.any(np.asarray(edges)[1:] <= cEc_):
+                    # the part of the term below an analog completion region's
+                    # E_c is placed with its own count (the region's distinct
+                    # entries); the two parts are placed independently (exact)
+                    inA_ = (np.asarray(edges)[1:] <= cEc_)[None, :]
+                    arrA_, arrR_ = np.where(inA_, arr, 0.0), np.where(inA_, 0.0, arr)
+                    WR_ = float(np.abs(arrR_).sum())
+                    pA_ = self._place(arrA_, cN_, edges, ti, rng)
+                    pR_ = self._place(arrR_, max(int(round(nn * WR_ / max(Wt, 1e-300))), 1), edges, ti, rng)
+                    pp_ = [q_ for q_ in (pR_, pA_) if q_ is not None]
+                    p = {key: np.concatenate([q_[key] for q_ in pp_]) for key in pp_[0]} if pp_ else None
+                    info[f'{t}_{name}_nA'] = 0 if pA_ is None else int(len(pA_['w']))
+                else:
+                    p = self._place(arr, max(nn, 1), edges, ti, rng)
                 if p is not None:
                     code = {'T3': 2, 'T4': 3, 'T34': 2}[name] + (5 if ti == 1 else 0)
                     p['org'] = np.full(len(p['w']), code, np.int8)

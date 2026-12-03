@@ -3173,8 +3173,12 @@ void lane_group_sums(int64_t n_cand, const double* y, const double* E2,
 double one_collision_density(const SmoothParent& par, Position y, double E2,
   Direction u2, int nuc, int32_t mat_y, double d_max, double E_min,
   const double* dens, const vector<double>& fine, Position lo, Position hi,
-  KernelScratch& tr, XsProbe& probe)
+  KernelScratch& tr, XsProbe& probe, double* abs_total)
 {
+  // A table law may be signed (a placed particle whose sign follows its
+  // energy bin): the signed density is returned and its absolute value is
+  // accumulated in abs_total.
+  //
   // Density with which a parent of known smooth law (fixed site x, energy
   // and direction drawn from par's law independently of x) produces the
   // outgoing state (y, E2, u2) by a flight shorter than d_max and an elastic
@@ -3217,7 +3221,7 @@ double one_collision_density(const SmoothParent& par, Position y, double E2,
       }
     }
   }
-  double total = 0.0;
+  double total = 0.0, total_abs = 0.0;
   for (size_t ix = 0; ix < img[0].size(); ++ix)
     for (size_t iy = 0; iy < img[1].size(); ++iy)
       for (size_t iz = 0; iz < img[2].size(); ++iz) {
@@ -3248,7 +3252,13 @@ double one_collision_density(const SmoothParent& par, Position y, double E2,
         if (!(im.density > 0.0) || !(im.E_in > E_min) || im.E_in < par.E_lo || im.E_in >= par.E_hi)
           continue;
         double pE;
-        if (par.table < 0) {
+        if (par.table == -2) {
+          // fission birth: the exact emission density at the implied energy
+          static thread_local XsProbe chi_probe;
+          if (chi_probe.material() != par.mat_f || chi_probe.E() != par.E_f)
+            chi_probe.total(par.mat_f, par.E_f, std::sqrt(294.0 * K_BOLTZMANN), 1.0);
+          pE = fission_chi(par.nuc_f, chi_probe, im.E_in);
+        } else if (par.table < 0) {
           pE = 1.0 / (par.E_hi - par.E_lo);
         } else {
           int64_t j = static_cast<int64_t>(std::upper_bound(fine.begin(), fine.end(), im.E_in) - fine.begin()) - 1;
@@ -3256,14 +3266,18 @@ double one_collision_density(const SmoothParent& par, Position y, double E2,
             continue;
           pE = dens[(static_cast<int64_t>(par.table) * par.n_regions + par.region) * (fine.size() - 1) + j];
         }
-        if (!(pE > 0.0))
+        if (pE == 0.0 || !std::isfinite(pE))
           continue;
         double sel = elastic_of(mat_y, nuc, im.E_in, probe);
         if (!(sel > 0.0))
           continue;
         double tau = optical_depth(par.r, dep, im.E_in, d, tr, probe, tmp);
-        total += pd * pE * std::exp(-tau) * sel / (d * d) * im.density / (2.0 * PI);
+        double t = pd * pE * std::exp(-tau) * sel / (d * d) * im.density / (2.0 * PI);
+        total += t;
+        total_abs += std::abs(t);
       }
+  if (abs_total)
+    *abs_total = total_abs;
   return total;
 }
 

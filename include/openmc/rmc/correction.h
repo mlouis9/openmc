@@ -87,6 +87,11 @@ struct SmoothParent {
   int table;
   int64_t region, n_regions;
   int n_mu, n_phi, imu, iph;
+  // table == -2: a fission birth, energy law chi(E | E_f) of nuclide nuc_f
+  // in material mat_f (its emission law, smooth in E)
+  double E_f {0.0};
+  int nuc_f {-1};
+  int32_t mat_f {-1};
 };
 
 //! Density of (y, E2, u2) from one flight (shorter than d_max) and one
@@ -94,7 +99,7 @@ struct SmoothParent {
 double one_collision_density(const SmoothParent& par, Position y, double E2,
   Direction u2, int nuc, int32_t mat_y, double d_max, double E_min,
   const double* dens, const vector<double>& fine, Position lo, Position hi,
-  KernelScratch& tr, XsProbe& probe);
+  KernelScratch& tr, XsProbe& probe, double* abs_total = nullptr);
 
 //! two_collision_density for any nuclides (first collision nuc1 on the
 //! record's path in any material holding it, second nuc2 at y in mat_y)

@@ -645,12 +645,15 @@ extern "C" int openmc_rmc_ock_sums(int64_t n_cand, const double* y,
   const double* par_Elo, const double* par_Ehi, const int32_t* par_table,
   const int64_t* par_region, const int32_t* par_imu, const int32_t* par_iph,
   int32_t n_mu, int32_t n_phi, const double* dens, double d_max,
-  double E_min, double* num, double* den)
+  double E_min, const double* par_Ef, const int32_t* par_nucf, int64_t n_grid,
+  const double* grid, double* num, double* den)
 {
   if (int err = prepare())
     return err;
   const auto& field = *rmc::loaded_field;
-  const auto& fine = field.fine_edges();
+  // table laws on the field's fine grid, or on the grid given
+  const vector<double> fine = n_grid > 1 ? vector<double>(grid, grid + n_grid)
+                                         : field.fine_edges();
   const int64_t R = field.n_regions();
   rmc::KernelScratch tr;
   rmc::XsProbe probe;
@@ -680,11 +683,19 @@ extern "C" int openmc_rmc_ock_sums(int64_t n_cand, const double* y,
       p.iph = par_iph[j];
       p.n_mu = par_imu[j] < 0 ? 0 : n_mu;
       p.n_phi = n_phi;
+      if (p.table == -2) {
+        p.E_f = par_Ef[j];
+        p.nuc_f = par_nucf[j];
+        p.mat_f = field.region_material(p.region);
+        if (p.nuc_f < 0 || p.mat_f < 0)
+          return OPENMC_E_INVALID_ARGUMENT;
+      }
+      double Ka = 0.0;
       double K = rmc::one_collision_density(p, yc, E2[c], uc, nuc_c[c], mat_y,
         d_max, E_min, dens, fine, field.box_lower_left(), field.box_upper_right(),
-        tr, probe);
+        tr, probe, &Ka);
       sn += par_w[j] * K;
-      sd += std::abs(par_w[j]) * K;
+      sd += std::abs(par_w[j]) * Ka;
     }
     num[c] = sn;
     den[c] = sd;

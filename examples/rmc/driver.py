@@ -423,6 +423,13 @@ class OpenMCBackend:
             for z in (x, y):
                 if 'xrw' not in z:
                     z['xrw'] = np.ones(len(z['w']), dtype=np.int8)
+        if ('xan' in x) != ('xan' in y):
+            # analog-weight flag of flight children (one-collision births),
+            # 0 where a part does not carry it
+            x, y = dict(x), dict(y)
+            for z in (x, y):
+                if 'xan' not in z:
+                    z['xan'] = np.zeros(len(z['w']), dtype=np.int8)
         if ('xr' in x) != ('xr' in y):
             # grandparent record index (diagnostic dumps), -1 where absent
             x, y = dict(x), dict(y)

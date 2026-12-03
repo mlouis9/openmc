@@ -250,6 +250,9 @@ A binned gate like the ones above has not been run for them.
 - The control amplitude must be the same in T2's subtraction and in T3/T4. Running controls must be lagged: updated after the generation's samples.
 - The control's noise is booked twice at full emission (≈ 87 per unit relative error) when the subtraction and the add-back are separate particle populations. It cancels in the total's mean and variance, not in Σ|w|.
 - All-band rays: 10 408 lanes per segment. Per-band subcell arrays are subcells × 10 408 × moments doubles; `band_ray_t2p` stores entering fluxes as float.
+- Resident memory that grows by ~50 MB per generation (3.0 cm graphite: 4.7 GB to the 6.27 GB limit by generation 14) is heap fragmentation: run with `MALLOC_ARENA_MAX=1 MALLOC_MMAP_THRESHOLD_=131072 MALLOC_TRIM_THRESHOLD_=131072` (bit-identical results, flat at 5.2-5.7 GB).
+- A smooth-parent kernel (one-collision laws, births with chi(E | E_in)) must group by quantities fixed before the parents' own sampled variables. Sorting births by their own energy conditions their law on the key and biases the mixture (assigned weight 0.28 of actual); `gates/birth_gate.py` with `GATE_DIAG=1` checks the assigned-weight identity in one replica.
+- Analog problem definitions must keep neutrons inside the field's energy domain: the data-floor cutoff applies to every problem (0079).
 
 ## 10. Open threads
 

@@ -305,7 +305,9 @@ int openmc_rmc_ock_sums(int64_t n_cand, const double* y, const double* E2,
   const double* par_r, const double* par_w, const double* par_Elo,
   const double* par_Ehi, const int32_t* par_table, const int64_t* par_region,
   const int32_t* par_imu, const int32_t* par_iph, int32_t n_mu, int32_t n_phi,
-  const double* dens, double d_max, double E_min, double* num, double* den);
+  const double* dens, double d_max, double E_min, const double* par_Ef,
+  const int32_t* par_nucf, int64_t n_grid, const double* grid, double* num,
+  double* den);
 int openmc_rmc_two_collision_sums_g(int64_t n_cand, const double* y,
   const double* E2, const double* u2, const int32_t* nuc1, const int32_t* nuc2,
   const int64_t* region_c, const int64_t* offset, const int64_t* member,

@@ -119,6 +119,23 @@ VARIANTS = {
 
 
 class Stage8Backend(driver.OpenMCBackend):
+    def resample(self, bank, n, seed):
+        """With an analog completion region and comp_entries > 0, the
+        entries below E_c and above it are compressed separately (n and
+        comp_entries sites), each unbiased; otherwise the usual compression."""
+        na = int(getattr(self, 'comp_entries', 0) or 0)
+        comp = getattr(self, 'completion', None)
+        if na <= 0 or comp is None or len(bank['w']) == 0:
+            return driver.OpenMCBackend.resample(bank, n, seed)
+        inA = np.asarray(bank['E']) < comp[0]
+        A = driver.OpenMCBackend.resample({k_: v_[inA] for k_, v_ in bank.items()}, na, seed + 1)
+        R = driver.OpenMCBackend.resample({k_: v_[~inA] for k_, v_ in bank.items()}, n, seed)
+        if len(A.get('w', ())) == 0:
+            return R
+        if len(R.get('w', ())) == 0:
+            return A
+        return {k_: np.concatenate([R[k_], A[k_]]) for k_ in R}
+
     def __init__(self, files, mesh, variant, N_B, tally_points=20_000, tally_mg_points=0,
                  n_sub=1, coarsen=(3, 3)):
         import openmc.lib.rmc as rmc
@@ -604,7 +621,24 @@ class Stage8Backend(driver.OpenMCBackend):
             self._bank_tally = np.zeros(rmc.field_n_regions())
             return self.empty()
         comp0_ = getattr(self, 'completion', None)
-        if comp0_ is not None:
+        if comp0_ is not None and int(getattr(self, 'comp_entries', 0) or 0) > 0:
+            # separately resampled completion entries: the importance makes
+            # every entry's |w| g equal (fixed before the flights, exact), and
+            # the flights outside the region keep their expected number
+            aw_ = np.abs(np.asarray(bank['w'], float))
+            inA0_ = np.asarray(bank['E']) < comp0_[0]
+            WA_, WR_ = float(aw_[inA0_].sum()), float(aw_[~inA0_].sum())
+            nA_, nR_ = int(inA0_.sum()), int((~inA0_).sum())
+            if WA_ > 0 and WR_ > 0 and nA_ > 0 and nR_ > 0:
+                g_ = (WR_ / nR_) / (WA_ / nA_)
+                rmc.set_completion(comp0_[0], g_)
+                self.completion = comp0_ = (comp0_[0], g_)
+                n = int(round(n * (WR_ + g_ * WA_) / WR_))
+            self.info['comp_W'] = WA_
+            self.info['comp_n'] = nA_
+            self.info['comp_g'] = float(comp0_[1])
+            self.info['comp_flights'] = n
+        elif comp0_ is not None:
             # with the completion region's importance, keep the expected
             # number of flights outside it: n sum |w| g / sum |w|
             aw_ = np.abs(np.asarray(bank['w'], float))
@@ -813,7 +847,7 @@ class Stage8Backend(driver.OpenMCBackend):
                 arr = canc.with_records(arr)
             if self.lr.chunk_len > 0 and 'lc' in bank and self._canc_active:
                 arr = self._lane_children(bank, arr, aux)
-            if getattr(self, 'x1_placed', 0) and 'pk' in bank:
+            if getattr(self, 'x1_placed', 0) and 'pk' in bank and getattr(self, '_canc_active', True):
                 arr = self._placed_children(bank, arr, aux, seed)
         if self.exact2 is not None and getattr(self, 'lr', None) is not None and self.lr.chunk_len > 0:
             # this generation's lane groups become the next flight's records
@@ -844,6 +878,15 @@ class Stage8Backend(driver.OpenMCBackend):
         if self.regional is not None:
             arr, info = self.regional(bank, arr, aux, np.random.default_rng(seed + 1))
             self.info['regional'] = info
+        if getattr(self, 'x1_births', False) and len(arr['w']) == len(w_an_):
+            # children that keep their analog weight (a fission birth's weight
+            # then does not depend on its sampled energy, as the one-collision
+            # kernel's emission law for births requires)
+            arr = dict(arr)
+            f_ = arr['w'] != w_an_
+            for c_ in self._xrw_idx:
+                f_[c_] = True
+            arr['xan'] = (~f_).astype(np.int8)
         if getattr(self, 'ev_rb', 1) > 1:
             # analog flight children (weight independent of their direction)
             arr = dict(arr)
@@ -926,20 +969,54 @@ class Stage8Backend(driver.OpenMCBackend):
         rmc = self.rmc
         info = dict()
         par = aux['parent']
-        d_max, E_min = self.x2_d_max, 1e-5
-        pl = np.flatnonzero(bank['pk'] == 1)
-        cand = np.flatnonzero((bank['pk'][par] == 1) & (aux['mt'] == 2) & (aux['E_in'] > E_min) &
+        n = len(bank['w'])
+        # with an analog completion region below E_c, flights there are drawn
+        # with importance: members and candidates stay above E_c
+        E_c = float((getattr(self, 'completion', None) or (0.0, 1.0))[0])
+        d_max, E_min = self.x2_d_max, max(1e-5, E_c)
+        memb = (bank['pk'] == 1) & (bank['pElo'] >= E_c)
+        law_ = getattr(getattr(self, 'lr', None), 'iid_law', None)
+        iid = np.zeros(n, bool)
+        if law_ is not None and getattr(self, 'x1_births', False):
+            # placed fission particles with their region's table law (pk 2):
+            # the table of the generation that placed them (this bank's)
+            iid = bank['pk'] == 2
+            memb |= iid
+        born = np.zeros(n, bool)
+        if getattr(self, 'x1_births', False) and 'rn' in bank:
+            # fission births with their analog weight are smooth parents: a
+            # fixed site, isotropic, energy law chi(E | E_in) of the fissioning
+            # nuclide (rk 0 with the nuclide and incident energy recorded)
+            born = (bank['rk'] == 0) & (bank['rn'] >= 0) & (bank['pk'] == 0) & (bank['E'] >= E_min)
+            if 'xan' in bank:
+                born &= bank['xan'] == 1
+            memb |= born
+        pl = np.flatnonzero(memb)
+        cand = np.flatnonzero(memb[par] & (aux['mt'] == 2) & (aux['E_in'] > E_min) &
                               (aux['path'] < d_max) & (arr['tag'] == 0))
         info.update(candidates=int(cand.size), W_cand_before=float(np.abs(arr['w'][cand]).sum()),
-                    W_placed_children=float(np.abs(arr['w'][bank['pk'][par] == 1]).sum()))
+                    W_placed_children=float(np.abs(arr['w'][bank['pk'][par] == 1]).sum()),
+                    births=int(born.sum()), W_births=float(np.abs(bank['w'][born]).sum()),
+                    cand_births=int(born[par[cand]].sum()),
+                    W_cand_births_before=float(np.abs(arr['w'][cand[born[par[cand]]]]).sum()))
         if cand.size == 0:
             self.info['placed'] = info
             return arr
         t0 = time.perf_counter()
-        n = len(bank['w'])
         reg = np.maximum(rmc.field_locate(bank['r']), 0)
         rg = np.random.default_rng(seed + 77)
-        order = pl[np.lexsort((rg.random(pl.size), reg[pl], np.floor(np.log10(np.maximum(bank['pElo'][pl], 1e-6)) * 10)))]
+        # sort keys must not depend on a smooth parent's own sampled energy:
+        # placed particles by their bin, births by an independent draw
+        # (lognormal about 1.5 MeV on the same decade scale)
+        key = np.floor(np.log10(np.maximum(bank['pElo'], 1e-6)) * 10)
+        nbn = int(born.sum())
+        if nbn:
+            key = key.copy()
+            key[born] = np.floor((np.log10(1.5e6) + 0.35 * rg.standard_normal(nbn)) * 10)
+        if iid.any():
+            key = key.copy()
+            key[iid] = np.floor((np.log10(1.5e6) + 0.35 * rg.standard_normal(int(iid.sum()))) * 10)
+        order = pl[np.lexsort((rg.random(pl.size), reg[pl], key[pl]))]
         G = self.x1_placed
         gid = np.full(n, -1, np.int64)
         gid[order] = np.arange(order.size) // G
@@ -949,23 +1026,39 @@ class Stage8Backend(driver.OpenMCBackend):
         sizes = offs[g + 1] - offs[g]
         coff = np.r_[0, np.cumsum(sizes)].astype(np.int64)
         cmem = np.concatenate([order[offs[x]:offs[x + 1]] for x in g]).astype(np.int64)
-        lw = dict(r=bank['r'], w=bank['w'], E_lo=bank['pElo'], E_hi=bank['pEhi'],
-                  table=np.full(n, -1, np.int32), region=reg, imu=np.full(n, -1, np.int32),
-                  iph=np.zeros(n, np.int32))
+        lw = dict(r=bank['r'], w=np.where(iid, np.abs(bank['w']), bank['w']),
+                  E_lo=np.where(born, 0.0, bank['pElo']), E_hi=np.where(born, 3e7, bank['pEhi']),
+                  table=np.where(born, -2, np.where(iid, 1, -1)).astype(np.int32), region=reg,
+                  imu=np.full(n, -1, np.int32), iph=np.zeros(n, np.int32),
+                  E_f=np.where(born, bank['rE'], 0.0), nuc_f=np.where(born, bank['rn'], -1).astype(np.int32))
+        dens_, grid_ = np.zeros(1), None
+        if iid.any():
+            # the signed table law, on the placement grid (table index 1)
+            D_ = law_['dens']
+            if D_.shape[0] != rmc.field_n_regions():
+                raise RuntimeError('pk 2 law: rows are not field regions')
+            dens_ = np.stack([np.zeros_like(D_), D_]).astype(float)
+            grid_ = law_['edges']
         regc = rmc.field_locate(arr['r'][cand])
         yl = bank['r'][par[cand]] + aux['path'][cand][:, None] * bank['u'][par[cand]]
         rmc.two_collision_set_labels(yl)
         try:
             num, den = rmc.ock_sums(arr['r'][cand], arr['E'][cand], arr['u'][cand], aux['nuclide'][cand],
-                                    regc, coff, cmem, lw, 1, 1, np.zeros(1), d_max, E_min)
+                                    regc, coff, cmem, lw, 1, 1, dens_, d_max, E_min, grid=grid_)
         finally:
             rmc.two_collision_set_labels(None)
         ok = den > 0
         w = arr['w'].copy()
         w[cand[ok]] = np.abs(w[cand[ok]]) * num[ok] / den[ok]
         info.update(reweighted=int(ok.sum()), missed=int((~ok).sum()),
-                    W_cand_after=float(np.abs(w[cand]).sum()), time=time.perf_counter() - t0)
+                    W_cand_after=float(np.abs(w[cand]).sum()), time=time.perf_counter() - t0,
+                    W_cand_births_after=float(np.abs(w[cand[born[par[cand]]]]).sum()))
         self.info['placed'] = info
+        if os.environ.get('RMC_X1_LOG'):
+            print('    x1: births %d W_births %.3f W_placed_ch %.3f cand %d W_cand %.3f -> %.3f (births %.3f -> %.3f)' %
+                  (info['births'], info['W_births'], info['W_placed_children'], info['candidates'],
+                   info['W_cand_before'], info['W_cand_after'], info['W_cand_births_before'],
+                   info['W_cand_births_after']), flush=True)
         out = dict(arr)
         out['w'] = w
         return out
@@ -1809,6 +1902,17 @@ def main():
     ap.add_argument('--x2-skip-same-sign', action='store_true',
                     help='two-collision kernel: skip the candidates of groups whose records all '
                          'have one sign (exact; they remove no absolute weight in expectation)')
+    ap.add_argument('--comp-entries', type=int, default=0,
+                    help='with --completion: compress the bank entries below E_c separately to this '
+                         'many sites, each flown once (importance set per generation)')
+    ap.add_argument('--place-cap', type=int, default=0,
+                    help='at most this many particles per placed term (T3, T4) and tag (0: no cap)')
+    ap.add_argument('--f-iid', action='store_true',
+                    help='place the fission bracket term (T4, f) with independent energy bins per '
+                         'region (pk 2, a smooth table law for --x1-births)')
+    ap.add_argument('--x1-births', action='store_true',
+                    help='with --x1-placed: fission births with their analog weight join the groups '
+                         'as smooth parents (emission law chi(E | E_in), exact)')
     ap.add_argument('--x1-placed', type=int, default=0,
                     help='exact one-collision cancellation of the children of placed (T3, '
                          'T4) particles, groups of this size (0: off)')
@@ -2144,6 +2248,9 @@ def main():
                         print(f'  shape importance table built in {info_["time"]:.0f} s', flush=True)
                 backend.lr.combine_t34 = args.lr_combine_t34
                 backend.x1_placed = args.x1_placed
+                backend.x1_births = args.x1_births
+                backend.lr.f_iid = args.f_iid
+                backend.lr.place_cap = args.place_cap
                 backend.x2_skip_same = args.x2_skip_same_sign
                 backend.x2_sign_balance = args.x2_sign_balance
                 backend.lr.site_expo = args.site_expo
@@ -2164,6 +2271,9 @@ def main():
                 if args.completion:
                     rmc.set_completion(args.completion[0], args.completion[1])
                     backend.completion = (float(args.completion[0]), float(args.completion[1]))
+                    backend.comp_entries = args.comp_entries
+                    if getattr(backend, 'lr', None) is not None:
+                        backend.lr.comp_Ec, backend.lr.comp_n = float(args.completion[0]), args.comp_entries
                 if args.bank_path_tally:
                     rmc.set_flight_path_tally(True, *args.bank_path_tally)
                 backend.bank_tally_kind = args.bank_tally
@@ -2351,6 +2461,10 @@ def main():
                       f"a-b {d['a_s'] - d['b_s']:+.4f} {d['a_f'] - d['b_f']:+.4f}  "
                       f"W_abs {d['W_abs']:.4g}  bank {d['size']} -> "
                       f"{d['size_resampled']}  {d['time']:.1f} s", flush=True)
+                if os.environ.get('RMC_ROWS_JSONL'):
+                    # every generation's row as it completes (runs that may not finish)
+                    with open(os.environ['RMC_ROWS_JSONL'], 'a') as fj_:
+                        fj_.write(json.dumps(d, default=lambda o: o.tolist() if hasattr(o, 'tolist') else str(o)) + '\n')
                 if os.environ.get('RMC_TRACEMALLOC') and d['n'] == int(os.environ['RMC_TRACEMALLOC']):
                     # diagnostic: the largest live Python/numpy allocations
                     import tracemalloc
