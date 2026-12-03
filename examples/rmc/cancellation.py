@@ -521,7 +521,9 @@ class GroupedFissionCancellation:
         sizes = offset[g + 1] - offset[g]
         coff = np.r_[0, np.cumsum(sizes)].astype(np.int64)
         cmem = np.concatenate([members[offset[q]:offset[q + 1]] for q in g])
-        W_abs = float(np.abs(bank['w']).sum())
+        # the flights' selection mass (sum |w| g with an analog completion
+        # region's importance g, else sum |w|)
+        W_abs = float(getattr(self, 'W_eff', None) or np.abs(bank['w']).sum())
         rec = dict(r=bank['r'], kind=bank['rk'],
                    E=np.where(bank['rk'] == 1, bank['rE'], bank['E']), u=bank['ru'],
                    nuclide=bank['rn'], w=bank['w'],

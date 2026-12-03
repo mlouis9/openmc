@@ -52,6 +52,13 @@ struct FlightAux {
   //! [R] the expected-value estimate along each site's own direction only
   //! (equal to region_nf_ev unless the conditional directions are on)
   vector<double> region_nf_ev0;
+  //! [R] collision estimate of the nu-fission of the completion region's
+  //! flights (every collision of a flight that starts below the completion
+  //! energy, see completion())
+  vector<double> region_nf_comp;
+  //! [children] collision index within the flight's history at which the
+  //! child was emitted (0: the flight's first collision)
+  vector<int> ncol;
   double ev_rr_tau {4.0}, ev_rr_p {0.25};
   //! per-flight records (diagnostics): parent index, collision estimates
   //! nu Sigma_f / Sigma_t and Sigma_a / Sigma_t at the collision (0 if the
@@ -65,6 +72,17 @@ struct FlightAux {
 //! systematic (one shared uniform offset, flight j at (j + u) W / n), which
 //! flies every equal-weight parent exactly once when n equals the bank size
 bool& flight_systematic();
+
+//! Analog completion region: a flight that starts below E_c continues its
+//! history through its scatterings while it stays below E_c (its fission
+//! births and any scattering back above E_c end it and are its children),
+//! and such flights are drawn imp times more often than their |w| (each
+//! carrying 1 / imp of the unit weight). E_c = 0: off.
+struct Completion {
+  double E_c {0.0};
+  double imp {1.0};
+};
+Completion& completion();
 
 //! Diagnostics of one propagate() call
 struct FlightStats {

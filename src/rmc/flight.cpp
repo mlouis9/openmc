@@ -71,6 +71,12 @@ bool& flight_systematic()
   return v;
 }
 
+Completion& completion()
+{
+  static Completion c;
+  return c;
+}
+
 FlightPropagator::Collision FlightPropagator::collide(
   Direction u, double k, uint64_t* seed)
 {
@@ -138,17 +144,24 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
   if (m == 0 || n <= 0)
     return st;
 
-  // Cumulative |w| for parent selection
+  // Cumulative |w| for parent selection; with an analog completion region
+  // its sites are drawn imp times more often (importance g_i, each flight
+  // then carries sign (c / n) / g_i: exact)
+  const Completion comp = completion();
+  const bool comp_on = comp.E_c > 0.0;
+  auto g_of = [&](double E) { return (comp_on && E < comp.E_c) ? comp.imp : 1.0; };
   vector<double> cdf(m);
-  double c = 0.0;
+  double c = 0.0, wabs = 0.0;
   for (int64_t i = 0; i < m; ++i) {
-    c += std::abs(in.w[i]);
+    c += std::abs(in.w[i]) * g_of(in.E[i]);
+    wabs += std::abs(in.w[i]);
     cdf[i] = c;
   }
-  st.W_abs = c;
+  st.W_abs = wabs;
   if (!(c > 0.0))
     return st;
   const double unit = c / n;
+  const bool comp_tally = comp_on && region_tally && !aux->region_nf_comp.empty();
   const int n_E = tally && tally->active() ? tally->E_edges.size() - 1 : 0;
   const bool sys = flight_systematic();
   double u_sys = 0.0;
@@ -320,7 +333,8 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
     // State of the flight: energy and signed weight change at scatterings
     // (history mode); position and direction live in g_
     double E = par.E;
-    double wgt = sign * unit;
+    const bool in_comp = comp_on && E < comp.E_c;
+    double wgt = sign * unit / g_of(E);
     if (E < neutron_cutoff()) {
       // born below the cutoff: emission of a collision whose kill is booked
       // with that collision (the field's first-flight loss, or a flight's
@@ -384,7 +398,7 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
       }
       if (!collided) {
         ++st.leaked;
-        if (path_tally && n_col == 0)
+        if (path_tally && n_col == 0 && !in_comp)
           ev_scores(i, par.r, par.u, E, wgt, path,
             future_seed(static_cast<uint64_t>(j) * 7919ULL + 3, seed ^ 0x5bd1e995ULL));
         if (rec && n_col == 0) {
@@ -423,9 +437,18 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
         }
       }
 
+      // Collision estimate of the completion flights' nu-fission (every
+      // collision of the history)
+      if (in_comp && comp_tally) {
+        int64_t reg = loaded_field->locate(g_);
+        const auto& xs = probe_.particle().macro_xs();
+        if (reg >= 0 && xs.total > 0.0)
+          aux->region_nf_comp[reg] += wgt * xs.nu_fission / xs.total;
+      }
+
       // The collision, at the probe's state (material of the collision cell)
       Collision col = collide(g_.u(), k, &s);
-      if (path_tally && n_col == 0)
+      if (path_tally && n_col == 0 && !in_comp)
         ev_scores(i, par.r, par.u, E, wgt, path,
           future_seed(static_cast<uint64_t>(j) * 7919ULL + 3, seed ^ 0x5bd1e995ULL));
       if (col.kind == 0) {
@@ -447,7 +470,7 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
       if (col.factor == 0.0)
         break;
 
-      if (history && col.kind == 1) {
+      if (col.kind == 1 && (history || (in_comp && col.E < comp.E_c))) {
         // Continue the history from the scattering: new energy, direction,
         // and weight (factor > 1 only for multiplying reactions)
         E = col.E;
@@ -464,6 +487,7 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
         col.kind == 1 ? Tag::s : Tag::f});
       if (aux && aux->children) {
         aux->parent.push_back(i);
+        aux->ncol.push_back(static_cast<int>(n_col));
         aux->path.push_back(path);
         aux->nuclide.push_back(col.nuclide);
         aux->E_in.push_back(E);

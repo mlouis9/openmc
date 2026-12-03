@@ -1284,6 +1284,12 @@ def propagate_aux(bank, n, k, seed=1, out=None, children=True, region_tally=True
             _dp(aux['E_in']), _dp(aux['u_in']), aux['mt'].ctypes.data_as(POINTER(c_int)))
     aux['region_fission'] = rf[:R]
     aux['region_nu_fission'] = rnf[:R]
+    comp_ = np.zeros(max(R, 1))
+    ncol_ = np.zeros(max(m, 1), dtype=np.int32)
+    _dll.openmc_rmc_flight_completion(_dp(comp_), ncol_.ctypes.data_as(POINTER(c_int)))
+    aux['region_nf_comp'] = comp_[:R]
+    if children:
+        aux['ncol'] = ncol_[:m]
     if _path_tally_on[0] and region_tally:
         tl, ev = np.zeros(max(R, 1)), np.zeros(max(R, 1))
         _dll.openmc_rmc_flight_path_tally(_dp(tl), _dp(ev))
@@ -1307,6 +1313,14 @@ def set_ev_rb(M, ru=None, mode=None):
     mode = np.ascontiguousarray(mode, dtype=np.int8)
     _dll.openmc_rmc_set_ev_rb(c_int(int(M)), c_int64(len(mode)), _dp(ru),
                               mode.ctypes.data_as(POINTER(c_int8)))
+
+
+def set_completion(E_c, imp=1.0):
+    """Analog completion region below E_c (0: off): flights that start below
+    E_c continue through their scatterings while below E_c, are drawn imp
+    times more often than their |w| (exact), and their collisions are tallied
+    in aux['region_nf_comp'] instead of the expected-value tally."""
+    _dll.openmc_rmc_set_completion(c_double(float(E_c)), c_double(float(imp)))
 
 
 def set_flight_systematic(on):

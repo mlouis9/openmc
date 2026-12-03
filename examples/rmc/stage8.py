@@ -603,6 +603,18 @@ class Stage8Backend(driver.OpenMCBackend):
         if len(bank['w']) == 0:
             self._bank_tally = np.zeros(rmc.field_n_regions())
             return self.empty()
+        comp0_ = getattr(self, 'completion', None)
+        if comp0_ is not None:
+            # with the completion region's importance, keep the expected
+            # number of flights outside it: n sum |w| g / sum |w|
+            aw_ = np.abs(np.asarray(bank['w'], float))
+            inA0_ = np.asarray(bank['E']) < comp0_[0]
+            Wt_ = float(aw_.sum())
+            if Wt_ > 0:
+                n = int(round(n * float((aw_ * np.where(inA0_, comp0_[1], 1.0)).sum()) / Wt_))
+            self.info['comp_W'] = float(aw_[inA0_].sum())
+            self.info['comp_n'] = int(inA0_.sum())
+            self.info['comp_flights'] = n
         bdiag = os.environ.get('RMC_BANK_DIAG')
         if bdiag:
             # bank composition: signed and absolute weight per (tag, field
@@ -704,8 +716,27 @@ class Stage8Backend(driver.OpenMCBackend):
             st_['coll'].append(np.array(rows_c)); st_['ev'].append(np.array(rows_e))
             st_['W'].append([float(np.abs(np.asarray(bank['w'])[cls_ == c_]).sum()) for c_ in range(8)])
             np.savez(bsplit, coll=np.array(st_['coll']), ev=np.array(st_['ev']), W=np.array(st_['W']))
+        comp_ = getattr(self, 'completion', None)
         if self.grouped is not None:
             gid, goff, gmem = self.grouped.groups(bank, np.random.default_rng(seed + 2))
+            if comp_ is not None:
+                # entries of the analog completion region are no records: the
+                # grouped kernel's flight counts assume |w|-proportional draws
+                inA_ = np.asarray(bank['E']) < comp_[0]
+                if inA_.any():
+                    gid = gid.copy()
+                    keep_ = ~inA_[gmem]
+                    gid[inA_] = -1
+                    gmem_ = gmem[keep_]
+                    # regroup the remaining members in their order
+                    n_g_ = (len(gmem_) + self.grouped.g - 1) // self.grouped.g
+                    gid[gmem_] = np.arange(len(gmem_)) // self.grouped.g
+                    goff = np.minimum(np.arange(n_g_ + 1) * self.grouped.g, len(gmem_)).astype(np.int64)
+                    gmem = gmem_
+            if comp_ is not None:
+                # expected flights per record: n |w| g / sum |w| g
+                gw_ = np.where(np.asarray(bank['E']) < comp_[0], comp_[1], 1.0)
+                self.grouped.W_eff = float((np.abs(bank['w']) * gw_).sum())
         if getattr(self, 'ev_rb', 1) > 1:
             nb_ = len(bank['w'])
             mode_ = np.zeros(nb_, np.int8)
@@ -791,8 +822,12 @@ class Stage8Backend(driver.OpenMCBackend):
         self._bank_tally = aux['region_nu_fission'] if self.nu else aux['region_fission']
         self._bank_tally_all = dict(coll=np.asarray(aux['region_nu_fission'], float))
         if 'region_nf_ev' in aux:
-            self._bank_tally_all.update(tl=np.asarray(aux['region_nf_tl'], float),
-                                        ev=np.asarray(aux['region_nf_ev'], float))
+            # the completion region's flights are tallied by collisions over
+            # their whole history (zero when the region is off)
+            cpt_ = np.asarray(aux.get('region_nf_comp', 0.0), float)
+            self._bank_tally_all.update(tl=np.asarray(aux['region_nf_tl'], float) + cpt_,
+                                        ev=np.asarray(aux['region_nf_ev'], float) + cpt_)
+            self.info['comp_nf'] = float(np.sum(cpt_))
             if getattr(self, 'ev_rb', 1) > 1 and 'region_nf_ev0' in aux:
                 self._bank_tally_all['ev0'] = np.asarray(aux['region_nf_ev0'], float)
             kind = getattr(self, 'bank_tally_kind', 'coll')
@@ -1666,6 +1701,11 @@ def main():
     ap.add_argument('--resolve-control', type=int, default=0, metavar='RAYS',
                     help='with --resolve-field: the rays\' control is the RESOLVE lane flux of the loaded '
                          'field (a lane sweep of RAYS rays), decoded onto the bands, fixed for the run')
+    ap.add_argument('--completion', type=float, nargs=2, default=None, metavar=('E_C', 'IMP'),
+                    help='analog completion region below E_C (eV): bank flights there continue their '
+                         'histories while below E_C, are drawn IMP times more often (exact), and are '
+                         'tallied by collisions; use with a field whose scattering emission is zero '
+                         'below E_C (field_cut.py)')
     ap.add_argument('--fixed-control', default=None,
                     help='a fixed control for the rays (.npy, region-integrated band fluxes per unit '
                          'amplitude [R, lanes], e.g. resolve_cc.py control.npy)')
@@ -2121,6 +2161,9 @@ def main():
                     backend.fd.const = []
                     backend.fd.region_rows = []
                 rmc.set_flight_systematic(args.flight_systematic)
+                if args.completion:
+                    rmc.set_completion(args.completion[0], args.completion[1])
+                    backend.completion = (float(args.completion[0]), float(args.completion[1]))
                 if args.bank_path_tally:
                     rmc.set_flight_path_tally(True, *args.bank_path_tally)
                 backend.bank_tally_kind = args.bank_tally

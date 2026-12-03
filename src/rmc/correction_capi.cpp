@@ -567,6 +567,9 @@ extern "C" int openmc_rmc_propagate_aux(int32_t in, int64_t n, double k,
       last_aux.region_nf_tl.assign(R, 0.0);
       last_aux.region_nf_ev.assign(R, 0.0);
       last_aux.region_nf_ev0.assign(R, 0.0);
+    }
+    if (rmc::completion().E_c > 0.0) {
+      last_aux.region_nf_comp.assign(R, 0.0);
       last_aux.ev_rr_tau = path_tally_cfg().rr_tau;
       last_aux.ev_rr_p = path_tally_cfg().rr_p;
     }
@@ -591,6 +594,25 @@ extern "C" int openmc_rmc_propagate_aux(int32_t in, int64_t n, double k,
   stats[7] = st.absorption;
   stats[8] = st.multiplied;
   stats[9] = st.nu_fission;
+  return 0;
+}
+
+extern "C" int openmc_rmc_set_completion(double E_c, double imp)
+{
+  rmc::completion().E_c = E_c;
+  rmc::completion().imp = imp > 0.0 ? imp : 1.0;
+  return 0;
+}
+
+//! The last propagate_aux() call's completion tally [R] and the children's
+//! collision indices [children]
+extern "C" int openmc_rmc_flight_completion(double* comp, int* ncol)
+{
+  const int64_t R = rmc::loaded_field ? rmc::loaded_field->n_regions() : 0;
+  for (int64_t r = 0; r < R; ++r)
+    comp[r] = r < static_cast<int64_t>(last_aux.region_nf_comp.size()) ? last_aux.region_nf_comp[r] : 0.0;
+  if (ncol)
+    std::copy(last_aux.ncol.begin(), last_aux.ncol.end(), ncol);
   return 0;
 }
 
