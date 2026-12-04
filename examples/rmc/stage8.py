@@ -2465,6 +2465,15 @@ def main():
                     # every generation's row as it completes (runs that may not finish)
                     with open(os.environ['RMC_ROWS_JSONL'], 'a') as fj_:
                         fj_.write(json.dumps(d, default=lambda o: o.tolist() if hasattr(o, 'tolist') else str(o)) + '\n')
+                    rq_ = getattr(backend, 'ray_qoi', None)
+                    if os.environ.get('RMC_QOI_SNAP') and rq_ is not None:
+                        try:
+                            sm_ = rq_.summary()
+                        except Exception:
+                            sm_ = None
+                        if sm_ is not None:
+                            with open(os.environ['RMC_QOI_SNAP'], 'w') as fq_:
+                                json.dump(sm_, fq_)
                 if os.environ.get('RMC_TRACEMALLOC') and d['n'] == int(os.environ['RMC_TRACEMALLOC']):
                     # diagnostic: the largest live Python/numpy allocations
                     import tracemalloc

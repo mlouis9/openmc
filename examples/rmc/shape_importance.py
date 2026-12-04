@@ -22,7 +22,11 @@ import time
 
 import numpy as np
 
-R_EDGES = np.array([0.0, 0.2, 0.3, 0.37, 0.4096, 0.5, 0.6, 0.7, 10.0])
+import os
+# radial classes (cm from the pin axis); RMC_SHI_REDGES overrides for other
+# pitches (comma-separated, ending with a bound beyond the cell's corner)
+R_EDGES = np.array([float(x) for x in os.environ['RMC_SHI_REDGES'].split(',')]) \
+    if os.environ.get('RMC_SHI_REDGES') else np.array([0.0, 0.2, 0.3, 0.37, 0.4096, 0.5, 0.6, 0.7, 10.0])
 
 
 def radial_class(rad):
