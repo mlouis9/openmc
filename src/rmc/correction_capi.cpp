@@ -1503,6 +1503,12 @@ extern "C" int openmc_rmc_long_ray_set_qoi_k(int k)
   return 0;
 }
 
+extern "C" int openmc_rmc_long_ray_set_qoi_fissile(int on)
+{
+  openmc::rmc::lr_qoi_fissile() = on != 0;
+  return 0;
+}
+
 static double* bellman_gate()
 {
   static double g[3] = {0.0, 1e300, 0.0};

@@ -98,3 +98,28 @@ def cell_importance(info, rep, region_mat, edges):
     m = np.sqrt(info['table'][cls_reg][:, eb])
     floor = 0.02 * m[m > 0].mean() if (m > 0).any() else 1.0
     return np.maximum(m, floor)
+
+
+def smooth(info, window=2, pool_above=1.0, floor=0.2):
+    """A table whose cells are averaged over 2 window + 1 neighbouring energy
+    bins within each radial class, pooled over the classes above pool_above
+    eV (where the one-generation estimate is noisy about small values and
+    the importance hardly depends on the position), and floored at floor
+    times the median of m. Noisy zeros in the raw table starve cells and
+    produce heavy weights; the smoothed table does not."""
+    T = np.asarray(info['table'], float)
+    e = np.asarray(info['e_edges'], float)
+    mid = np.sqrt(e[1:] * e[:-1])
+    C, N = T.shape
+    S = np.zeros_like(T)
+    for c in range(C):
+        for j in range(N):
+            S[c, j] = T[c, max(0, j - window):j + window + 1].mean()
+    for j in np.flatnonzero(mid > pool_above):
+        S[:, j] = T[:, max(0, j - window):j + window + 1].mean()
+    m = np.sqrt(S)
+    fl = floor * np.median(m[m > 0]) if (m > 0).any() else 1.0
+    out = dict(info)
+    out['table'] = np.maximum(m, fl) ** 2
+    return out
+

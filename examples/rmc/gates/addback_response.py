@@ -27,7 +27,7 @@ with pipeline.ce_session(model, mesh, os.path.abspath('sess2')):
             o, st, aux = rmc.propagate_aux(B, 1, 1.126, seed=1000 + i, children=False, region_tally=True)
             o.free(); B.free()
             resp[i] = aux['region_nf_ev'][:60]
-        np.savez(f'{PFX}_resp_{g:03d}.npz', resp=resp, w=w, D=d['D'], D2=d['D2'], dens=d['dens'], E=d['E'], reg=d['reg'], r=d['r'])
+        np.savez(f'{PFX}_resp_{g:03d}.npz', resp=resp, w=w, D=d['D'], D2=(d['D2'] if 'D2' in d else d['D']), dens=d['dens'], E=d['E'], reg=d['reg'], r=d['r'])
         c = w[:, None] * resp
         tot = c.sum(0)
         j = np.argmax(np.abs(c).max(0) / np.maximum(np.abs(c).sum(0), 1e-300))

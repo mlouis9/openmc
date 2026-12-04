@@ -1815,6 +1815,12 @@ def main():
                          'parent flown once when N_delta = N_B) instead of multinomial')
     ap.add_argument('--state-importance', default=None,
                     help='npz of the pin-shape importance table of add-back states (built if missing)')
+    ap.add_argument('--state-imp-build', type=int, nargs=2, default=(192, 16), metavar=('STATES', 'HISTORIES'),
+                    help='states per cell and histories per half-batch when the importance table is built '
+                         '(the built table is smoothed, shape_importance.smooth)')
+    ap.add_argument('--state-imp-mix', type=float, default=1.0,
+                    help='weight of the importance-weighted proposal in a mixture with the unweighted '
+                         'one (1: importance only)')
     ap.add_argument('--state-imp-gamma', type=float, default=1.0,
                     help='exponent of the importance in the add-back proposal')
     ap.add_argument('--adapt-beta', type=float, default=0.5,
@@ -1902,6 +1908,8 @@ def main():
     ap.add_argument('--x2-skip-same-sign', action='store_true',
                     help='two-collision kernel: skip the candidates of groups whose records all '
                          'have one sign (exact; they remove no absolute weight in expectation)')
+    ap.add_argument('--lr-qoi-fissile', action='store_true',
+                    help='tally-only ray records only in regions with nu-fission (memory)')
     ap.add_argument('--comp-entries', type=int, default=0,
                     help='with --completion: compress the bank entries below E_c separately to this '
                          'many sites, each flown once (importance set per generation)')
@@ -2126,6 +2134,7 @@ def main():
         rmc.forward_energy_importance(args.f_energy_importance, 'f')
         rmc.long_ray_set_lhs(args.lr_lhs)
         rmc.long_ray_set_qoi_k(args.lr_qoi_k)
+        rmc.long_ray_set_qoi_fissile(args.lr_qoi_fissile)
         cone_on = args.cone > 0.0
         if cone_on:
             import cone_setup
@@ -2229,6 +2238,7 @@ def main():
                 backend.lr.control_amp = args.lr_control_amp
                 backend.lr.adapt_beta = args.adapt_beta
                 backend.lr.state_imp_gamma = args.state_imp_gamma
+                backend.lr.state_imp_mix = args.state_imp_mix
                 if args.state_importance:
                     import shape_importance as shi
                     sip = Path(args.state_importance)
@@ -2242,7 +2252,9 @@ def main():
                             vol_ = f_['regions/volume_rr'][()]
                             Qf_ = f_['regions/Q_f'][()].reshape(-1, G_).sum(1)
                         fu_ = np.flatnonzero(mat_ == 1)
-                        info_ = shi.build(rmc, backend.lr.rep, Qf_[fu_] * vol_[fu_], fu_, backend.lr.region_mat)
+                        ns_, nh_ = args.state_imp_build
+                        info_ = shi.smooth(shi.build(rmc, backend.lr.rep, Qf_[fu_] * vol_[fu_], fu_,
+                                                     backend.lr.region_mat, n_states=ns_, n_hist=nh_))
                         np.savez(sip, **{k_: v_ for k_, v_ in info_.items() if k_ != 'time'})
                         backend.lr.state_imp = info_
                         print(f'  shape importance table built in {info_["time"]:.0f} s', flush=True)

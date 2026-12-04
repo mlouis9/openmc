@@ -1922,6 +1922,12 @@ def long_ray_set_qoi_k(k):
     _dll.openmc_rmc_long_ray_set_qoi_k(c_int(int(k)))
 
 
+def long_ray_set_qoi_fissile(on):
+    """Tally-only records only in regions with nu-fission (the others
+    contribute zero to the difference term; saves their memory)."""
+    _dll.openmc_rmc_long_ray_set_qoi_fissile(c_int(int(bool(on))))
+
+
 _dll.openmc_rmc_bellman.restype = c_int
 _dll.openmc_rmc_bellman.errcheck = _error_handler
 

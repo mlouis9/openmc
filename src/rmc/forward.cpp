@@ -455,6 +455,12 @@ int& lr_lhs()
   return v;
 }
 
+bool& lr_qoi_fissile()
+{
+  static bool f = false;
+  return f;
+}
+
 int& lr_qoi_K()
 {
   static int v = 0;
@@ -3108,6 +3114,10 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
           pcq = c.st > 0.0 ? qs + (pcq - qs) * std::exp(-c.st * q.l) : pcq + qce * q.l;
         }
         for (const auto& kv : accq) {
+          // with fissile_only, regions without nu-fission carry no record
+          // (their difference-term contribution fce - ck pf (...) is zero)
+          if (lr_qoi_fissile() && kv.second[3] == 0.0)
+            continue;
           out.tl_lane.push_back(-2);
           out.tl_region.push_back(kv.first);
           out.tl_value.push_back(0.0);

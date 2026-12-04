@@ -997,10 +997,20 @@ class LongRayResidual:
                     self._imp_cells = shi.cell_importance(si, self.rep, self.region_mat, np.asarray(pedges))
                     self._imp_key = key_
                 imp = self._imp_cells ** float(getattr(self, 'state_imp_gamma', 1.0))
+                self._fs_noimp = Fs
                 Fs = Fs * imp
             if hy.get('adapt'):
                 # after lifting, so the lagged statistics live on the same cells
                 Fs = self._adaptive('hyb', Fs, imp=imp, beta=float(getattr(self, 'adapt_beta', 0.5)))
+            mix_ = float(getattr(self, 'state_imp_mix', 1.0))
+            if imp is not None and mix_ < 1.0:
+                # defensive mixture with the proposal without the importance:
+                # every state's weight is at most 1/(1 - mix) times its weight
+                # under that proposal (fixed before the draws, exact)
+                P0_ = self._fs_noimp
+                if hy.get('adapt'):
+                    P0_ = self._adaptive('hyb', P0_, imp=None, beta=float(getattr(self, 'adapt_beta', 0.5)))
+                Fs = (1.0 - mix_) * P0_ / P0_.sum() + mix_ * Fs / Fs.sum()
             if hy.get('inc'):
                 rmc.set_hybrid(float(hy['d']), bool(hy.get('t1', False)))
                 rmc.set_hybrid_ce(bool(hy.get('ce', False)))
