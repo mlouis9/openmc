@@ -25,7 +25,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     import band_field as bfm, fine_lifts as fl, pipeline
     from field_lab import nr_split, mat_split
-    w, files, _ = fl.fine_lift_files(work, [200, 200, 200, 200, 200, 4000, 800, 200])
+    w, files, _ = fl.fine_lift_files(work, __import__("mg").FINE)
     files['lifts'] = mg_lifts
     t0 = time.time()
     with pipeline.ce_session(w.model, w.mesh, out / 'session'):

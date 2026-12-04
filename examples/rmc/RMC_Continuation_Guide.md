@@ -254,6 +254,12 @@ A binned gate like the ones above has not been run for them.
 - A smooth-parent kernel (one-collision laws, births with chi(E | E_in)) must group by quantities fixed before the parents' own sampled variables. Sorting births by their own energy conditions their law on the key and biases the mixture (assigned weight 0.28 of actual); `gates/birth_gate.py` with `GATE_DIAG=1` checks the assigned-weight identity in one replica.
 - Analog problem definitions must keep neutrons inside the field's energy domain: the data-floor cutoff applies to every problem (0079).
 
+### Patch 0083: fixed field constants and the fast lattice
+- `--const-fixed FILE` (with `--const-balance`): the field's first-flight production and net loss and the cone constants are drawn once (`--const-fixed-samples`, default 1000, seeds 9e8+7919 i) and reused; exact. The file is written on first use (g30 19 min, water 37 min). Runs then have no constants' sampling, and their eigenvalue error is the bank's plus the file's common error (about 16 pcm).
+- The final eigenvalue (`k_final`) now includes the cone constants (earlier runs: -10 pcm water, -20 pcm g30). `/home/claude/vwork/kfix.py REFGLOB CONST.json RUN.json...` recombines finished runs with fixed constants.
+- Fast lattice: `RMC_MODERATOR=fast RMC_GROUPS=FAST-8` (oxygen coolant at sodium's atom density, 20 wt% UO2, `RMC_ENRICH`), work dir `/home/claude/vwork/e2e/fast`, fields in `/home/claude/vwork/fast` (`build.sh`, `qbest.sh`, `ref.sh`); fine lifts `200 1600 1600 1600 400 400 400 200`.
+- Memory: never start a field build next to a production run. `MemAvailable` is not the container's limit; an e2e band build beside a g30 run triggered the OOM killer.
+
 ## 10. Open threads
 
 1. **Band-only backtracing for T2's add-back.** Outgoing-first integration over incident directions at a birth point, using band fluxes traced upstream (no CE). This is the only route found that reaches the inherited structure. The user has excluded backtracing so far.

@@ -194,7 +194,7 @@ class Stage8Backend(driver.OpenMCBackend):
         constants (per unit a_s): nu-fission X, absorption L and the regional
         nu-fission R, accumulated over the run."""
         c = getattr(self, 'cone', None)
-        if c is None:
+        if c is None or c.get('fixed'):
             return
         X, L, Rr = self.rmc.cone_first_flight(c['nper'], seed=int(seed) * 7 + 12345)
         c['X'] += X
@@ -1531,7 +1531,7 @@ class Stage8Backend(driver.OpenMCBackend):
         lr = getattr(self, 'lr', None)
         cb = getattr(self, 'cbal', None)
         if cb is not None:
-            if cb.on or not cb.L:
+            if cb.fixed is None and (cb.on or not cb.L):
                 t0 = time.perf_counter()
                 _, L, _, _ = self.rmc.field_first_flight_rates(self.fl_points, 1, seed=seed)
                 cb.add('L', L, time.perf_counter() - t0)
@@ -1590,6 +1590,57 @@ class Stage8Backend(driver.OpenMCBackend):
             return qa.step(a, f, self._bank_tally, sample, time.perf_counter()).tolist()
         X = self.tallier.field_part(a, seed)
         return ((X + self._bank_tally) / f).tolist()
+
+
+def const_fixed(backend, path, samples):
+    """Frozen-field constants of the eigenvalue balance estimated once.
+
+    X and L (production and net loss of the field's first-flight flux per
+    source tag) and the cone correction's X, L and regional rates are
+    properties of the frozen field alone, so they can be estimated before
+    the iteration, by the same estimators the run would use per generation,
+    from seeds no run uses, and reused by every run on that field. An
+    iteration with fixed constants stays exact, its eigenvalue error is the
+    bank's alone plus the constants' own, which is common to the runs that
+    share the file. path is written (samples draws of each) if missing."""
+    import pathlib
+    p = pathlib.Path(path)
+    rmc, cb = backend.rmc, backend.cbal
+    if not p.exists():
+        t0 = time.perf_counter()
+        X, L, cX, cL, cR = [], [], [], [], []
+        c = getattr(backend, 'cone', None)
+        for i in range(samples):
+            sd = 900_000_000 + 7919 * i
+            X.append(np.asarray(rmc.field_production(backend.fp_points, backend.fp_energies, seed=sd,
+                                                     cutoff=math.exp(-3))[0], float))
+            L.append(np.asarray(rmc.field_first_flight_rates(backend.fl_points, 1, seed=sd + 1)[1], float))
+            if c is not None:
+                x_, l_, r_ = rmc.cone_first_flight(c['nper'], seed=sd + 2)
+                cX.append(x_); cL.append(l_); cR.append(np.asarray(r_, float))
+            if (i + 1) % 50 == 0:
+                print(f'  const-fixed: {i + 1}/{samples} samples, {time.perf_counter() - t0:.0f} s', flush=True)
+        X, L = np.array(X), np.array(L)
+        out = dict(samples=samples, time=time.perf_counter() - t0, fp_points=backend.fp_points,
+                   fl_points=backend.fl_points, X=X.mean(0).tolist(), L=L.mean(0).tolist(),
+                   X_se=(X.std(0, ddof=1) / np.sqrt(samples)).tolist(),
+                   L_se=(L.std(0, ddof=1) / np.sqrt(samples)).tolist(),
+                   X_s=X.tolist(), L_s=L.tolist())
+        if c is not None:
+            out.update(cone_X=float(np.mean(cX)), cone_L=float(np.mean(cL)), cone_n=samples * c['nper'],
+                       cone_X_se=float(np.std(cX, ddof=1) / np.sqrt(samples)),
+                       cone_L_se=float(np.std(cL, ddof=1) / np.sqrt(samples)),
+                       cone_R=np.mean(cR, axis=0).tolist())
+        p.write_text(json.dumps(out))
+        print(f'  const-fixed: wrote {p} ({out["time"]:.0f} s)', flush=True)
+    d = json.loads(p.read_text())
+    cb.fixed = dict(X=d['X'], L=d['L'], X_se=d['X_se'], L_se=d['L_se'], samples=d['samples'],
+                    X_s=d.get('X_s'), L_s=d.get('L_s'))
+    c = getattr(backend, 'cone', None)
+    if c is not None and 'cone_X' in d:
+        c.update(X=d['cone_X'], L=d['cone_L'], n=1, R=np.asarray(d['cone_R'], float), fixed=True,
+                 X2=d['cone_X'] ** 2, L2=d['cone_L'] ** 2)
+    print(f'  const-fixed: X {d["X"]} L {d["L"]} from {d["samples"]} samples', flush=True)
 
 
 # ---------------------------------------------------------------------------
@@ -1750,6 +1801,11 @@ def main():
                     help='directory for the flight diagnostics (fdiag.py): per-generation balance '
                          'decomposition, group statistics, snapshots')
     ap.add_argument('--fdiag-snaps', type=int, nargs='*', default=[45, 70, 99])
+    ap.add_argument('--const-fixed', default=None,
+                    help='with --const-balance: JSON of the frozen-field constants X, L (and the cone '
+                         "correction's), estimated once and reused (written first if missing); exact")
+    ap.add_argument('--const-fixed-samples', type=int, default=1000,
+                    help='--const-fixed: draws of each constant when the file is written')
     ap.add_argument('--const-balance', action='store_true',
                     help='load-balanced on-the-fly field constants (balance_ctl), with the dedicated '
                          'estimators also in the MG-field mode')
@@ -2436,6 +2492,8 @@ def main():
                 import balance_ctl as bctl
                 backend.cbal = bctl.ConstantBalancer(args.balance_reset)
                 backend.cbal.act = []
+                if args.const_fixed:
+                    const_fixed(backend, args.const_fixed, args.const_fixed_samples)
             if args.ray_qoi:
                 backend.nu = True
                 backend.no_tally = False if args.tally_points > 0 else backend.no_tally
@@ -2506,11 +2564,17 @@ def main():
                 # the eigenvalue recomputed with the final constants applied to
                 # every active generation (the iteration itself used the
                 # running means available at each generation)
+                # with the cone correction's first-flight constants on tag s,
+                # as in every generation's balance (field_production and
+                # field_loss add them; patch 0083, earlier runs omitted them
+                # here only)
                 Xf, Lf = cbal.mean('X'), cbal.mean('L')
-                num = sum(float(a @ Xf) + P for a, P, _ in cbal.act)
-                den = sum(float(a @ Lf) + A for a, _, A in cbal.act)
+                Xc, Lc = backend.cone_XL()
+                num = sum(float(a @ Xf) + a[0] * Xc + P for a, P, _ in cbal.act)
+                den = sum(float(a @ Lf) + a[0] * Lc + A for a, _, A in cbal.act)
                 kf = num / den
-                results[-1]['const_balance'] = dict(cbal.summary(kf), k_final=kf,
+                results[-1]['const_balance'] = dict(cbal.summary(kf), k_final=kf, k_final_cone=True,
+                                                    fixed=cbal.fixed,
                                                     act=[[np.asarray(a, float).tolist(), float(P), float(A)]
                                                          for a, P, A in cbal.act],
                                                     X=[np.asarray(v, float).tolist() for v in cbal.X],

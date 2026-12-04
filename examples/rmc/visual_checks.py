@@ -68,7 +68,7 @@ class Work:
         # The MG model is rebuilt (cheaply) from the cached MGXS library
         import copy
         m = copy.deepcopy(self.model)
-        m.convert_to_multigroup(method='material_wise', groups='CASMO-8',
+        m.convert_to_multigroup(method='material_wise', groups=mg.GROUPS,
                                 mgxs_path=w / 'rr' / 'mgxs.h5')
         m.convert_to_random_ray()
         m.settings.random_ray['source_region_meshes'] = mg.source_region_meshes(m, self.mesh)

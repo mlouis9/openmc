@@ -31,7 +31,7 @@ import band_field as bfm
 import data_term as dtm
 import resolve_lo as rlo
 
-FINE = [200, 200, 200, 200, 200, 4000, 800, 200]
+from mg import FINE  # fine lift bins per group (RMC_GROUPS)
 
 
 def main():

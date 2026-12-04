@@ -107,6 +107,10 @@ class ConstantBalancer:
         self.on = False
         self._t_last = None
         self._t_sample = 0.0
+        # precomputed constants (stage8 --const-fixed): dict(X, L) of the
+        # frozen field, estimated once beforehand by independent samples;
+        # the run then never samples them
+        self.fixed = None
 
     def start_generation(self, k, P_B, A_B, L_now, t_now):
         """Called once per generation before the constants are used."""
@@ -124,7 +128,7 @@ class ConstantBalancer:
         if len(self.D) >= 10:
             L = np.mean(self.Lbar)
             bank = tau_batch(self.D) * np.var(self.D, ddof=1) / len(self.D) / L ** 2
-        self.on = self.gate.decide(active, var_s, bank)
+        self.on = False if self.fixed is not None else self.gate.decide(active, var_s, bank)
         return self.on
 
     def sample_var(self, k):
@@ -143,10 +147,14 @@ class ConstantBalancer:
             self.gate.n += 1
 
     def mean(self, kind):
+        if self.fixed is not None:
+            return np.asarray(self.fixed[kind], float)
         v = self.X if kind == 'X' else self.L
         return np.mean(v, axis=0) if v else None
 
     def sigma_c(self, k):
+        if self.fixed is not None:
+            return self.fixed.get('sigma_k')
         v = self.sample_var(k)
         return None if v is None else float(np.sqrt(v / max(len(self.X), 1)))
 

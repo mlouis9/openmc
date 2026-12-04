@@ -58,10 +58,9 @@ import h5py
 import numpy as np
 import scipy.sparse as sp
 
-FINE = [200, 200, 200, 200, 200, 4000, 800, 200]
-NUCLIDES = (['U234', 'U235', 'U236', 'U238', 'O16', 'O17', 'H1']
-            if os.environ.get('RMC_MODERATOR', 'graphite') == 'water'
-            else ['U234', 'U235', 'U236', 'U238', 'O16', 'O17', 'C0'])
+from mg import FINE  # fine lift bins per group (RMC_GROUPS)
+NUCLIDES = ['U234', 'U235', 'U236', 'U238', 'O16', 'O17'] + {
+    'water': ['H1'], 'fast': []}.get(os.environ.get('RMC_MODERATOR', 'graphite'), ['C0'])
 TEMPERATURE = '294K'
 KT = 294.0 * 8.617333262e-5
 

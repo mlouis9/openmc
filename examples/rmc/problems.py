@@ -82,13 +82,27 @@ def matched_physics(settings):
 
 
 def materials():
-    """UO2 fuel (3.1 wt%) and graphite without S(alpha,beta)."""
+    """UO2 fuel (3.1 wt%) and graphite without S(alpha,beta), or the water
+    and fast variants selected by RMC_MODERATOR."""
     fuel = openmc.Material(material_id=MAT_FUEL, name='fuel')
-    fuel.add_element('U', 1.0, enrichment=3.1)
+    moderator = os.environ.get('RMC_MODERATOR', 'graphite')
+    # the fast benchmark raises the enrichment (RMC_ENRICH overrides either)
+    enrich = float(os.environ.get('RMC_ENRICH', '20.0' if moderator == 'fast' else '3.1'))
+    fuel.add_element('U', 1.0, enrichment=enrich)
     fuel.add_element('O', 2.0)
     fuel.set_density('g/cm3', 10.4)
 
-    if os.environ.get('RMC_MODERATOR', 'graphite') == 'water':
+    if moderator == 'fast':
+        # fast-spectrum benchmark from the nuclides already in the library:
+        # an oxygen coolant at the atom density of liquid sodium (0.0227
+        # atoms/b-cm, 0.60 g/cm3) stands in for sodium, whose slowing-down
+        # power it nearly matches (xi = 0.12 against 0.085), around 20 wt%
+        # UO2, so that almost no flux reaches thermal energies
+        mod = openmc.Material(material_id=MAT_MOD, name='oxygen coolant')
+        mod.add_nuclide('O16', 1.0)
+        mod.set_density('atom/b-cm', 0.0227)
+        return fuel, mod
+    if moderator == 'water':
         # light water without S(alpha,beta) (stationary targets, as for
         # graphite), hot-zero-power density; the water-moderated benchmark
         # keeps the same pin, pitch and mesh, so only the moderator changes

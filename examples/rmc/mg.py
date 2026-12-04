@@ -2,11 +2,25 @@
 that writes the frozen field, and the continuous-energy tallies that define
 the within-group lifts (docs/source/methods/rmc.rst, methods_rmc_field)."""
 import copy
+import os
 from pathlib import Path
 
 import numpy as np
 
 import openmc
+
+# Group structure of the multigroup field and fine bins per group of the lift
+# grid. CASMO-8 serves the thermal benchmarks. The fast benchmark
+# (RMC_GROUPS=FAST-8) keeps eight groups but places them where its flux lives:
+# almost nothing falls below 300 eV, the second to fourth groups hold the
+# resolved resonances of U-235 (to 2.25 keV) and U-238 (to 20 keV) at the
+# finest lift grids, and oxygen's resonances above 100 keV get 400 bins each.
+GROUP_SETS = {
+    'CASMO-8': ('CASMO-8', [200, 200, 200, 200, 200, 4000, 800, 200]),
+    'FAST-8': ([0.0, 300.0, 2.25e3, 1.0e4, 2.5e4, 1.0e5, 4.0e5, 1.4e6, 2.0e7],
+               [200, 1600, 1600, 1600, 400, 400, 400, 200]),
+}
+GROUPS, FINE = GROUP_SETS[os.environ.get('RMC_GROUPS', 'CASMO-8')]
 
 
 def source_region_meshes(model, meshes):
@@ -34,7 +48,7 @@ def meshes_of(meshes):
     return out
 
 
-def run_random_ray(ce_model, mesh, workdir, groups='CASMO-8', mgxs_particles=20_000,
+def run_random_ray(ce_model, mesh, workdir, groups=GROUPS, mgxs_particles=20_000,
                    rays=2_000, batches=150, inactive=50, field_file='rmc_field.h5',
                    mgxs_path=None, random_ray=None, seed=None, threads=None):
     """Convert to multigroup, run random ray, and export the frozen field.
@@ -66,7 +80,7 @@ def run_random_ray(ce_model, mesh, workdir, groups='CASMO-8', mgxs_particles=20_
     return workdir / field_file, Path(sp), mgxs_path, mg
 
 
-def mg_model(ce_model, mesh, mgxs_path, groups='CASMO-8', mgxs_particles=20_000,
+def mg_model(ce_model, mesh, mgxs_path, groups=GROUPS, mgxs_particles=20_000,
              rays=2_000, batches=150, inactive=50, field_file='rmc_field.h5',
              random_ray=None, seed=None):
     """The multigroup random ray model of a CE model, with the MGXS library

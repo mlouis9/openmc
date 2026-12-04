@@ -222,7 +222,7 @@ def write_mg_field(files, out, s, fp, k, phi_r, V, region_mat, ctx, fine, gof, G
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--work', required=True)
-    ap.add_argument('--fine-lifts', type=int, nargs='+', default=[200, 200, 200, 200, 200, 4000, 800, 200])
+    ap.add_argument('--fine-lifts', type=int, nargs='+', default=None)
     ap.add_argument('--band-field', default='128x16')
     ap.add_argument('--out', required=True)
     ap.add_argument('--iterations', type=int, default=40)
@@ -230,7 +230,8 @@ def main():
     ap.add_argument('--rays', type=int, default=400)
     a = ap.parse_args()
     b, m = map(int, a.band_field.split('x'))
-    new, info = build(a.work, a.fine_lifts, b, m, a.out, a.iterations, a.average, a.rays)
+    import mg
+    new, info = build(a.work, a.fine_lifts or mg.FINE, b, m, a.out, a.iterations, a.average, a.rays)
     print(json.dumps({k: v for k, v in info.items() if k != 'hist'}))
 
 
