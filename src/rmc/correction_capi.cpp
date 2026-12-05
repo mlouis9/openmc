@@ -1503,6 +1503,24 @@ extern "C" int openmc_rmc_long_ray_set_qoi_k(int k)
   return 0;
 }
 
+extern "C" int openmc_rmc_resolve_current_on(int on)
+{
+  openmc::rmc::resolve_current_on() = on != 0;
+  return 0;
+}
+
+extern "C" int64_t openmc_rmc_resolve_current_size()
+{
+  return static_cast<int64_t>(openmc::rmc::resolve_current().size());
+}
+
+extern "C" int openmc_rmc_resolve_current_get(double* out)
+{
+  const auto& v = openmc::rmc::resolve_current();
+  std::copy(v.begin(), v.end(), out);
+  return 0;
+}
+
 extern "C" int openmc_rmc_long_ray_set_qoi_cdf(const double* cdf, int n)
 {
   auto& v = openmc::rmc::lr_qoi_cdf();

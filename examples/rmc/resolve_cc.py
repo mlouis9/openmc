@@ -41,6 +41,10 @@ def main():
     ap.add_argument('--out', required=True)
     ap.add_argument('--rays', type=int, default=4000)
     ap.add_argument('--data-term', default='4_2_8')
+    ap.add_argument('--p1', action='store_true',
+                    help='also write the control\'s current (control_J.npy, [3, R, bands]) and the '
+                         'field\'s first-moment elastic emission of it (q1_sub.npz, [3, R, sub-bins], '
+                         'region-integrated), both at the field\'s scale')
     args = ap.parse_args()
     import openmc.lib.rmc as rmc
     import fine_lifts as fl
@@ -65,8 +69,36 @@ def main():
             lo = pickle.load(fh)
         lo.load(rmc, slot=2)
         t0 = time.time()
+        if args.p1:
+            rmc.resolve_current_on(True)
         ctl, _ = rlo.control(rmc, lo, files, V, off, n_rays=args.rays)
         res['t_control'] = time.time() - t0
+        Jb, Q1 = None, None
+        if args.p1:
+            # the control's current, decoded onto the bands like the flux,
+            # and its first-moment elastic emission into the fine bins (the
+            # band field's elastic table with each outgoing bin weighted by
+            # the stationary-target lab cosine; gates/p1_field_lab.py)
+            J = rmc.resolve_current()
+            rmc.resolve_current_on(False)
+            Rr = ctl.shape[0]
+            Jb = np.stack([lo.band_flux(J[c].reshape(Rr, -1), off) for c in range(3)])
+            import importlib.util as _iu
+            _sp = _iu.spec_from_file_location('p1lab', str(Path(__file__).parent / 'gates' / 'p1_field_lab.py'))
+            _m = _iu.module_from_spec(_sp)
+            _sp.loader.exec_module(_m)
+            K1 = _m.k1_tables(rmc, T, T.mats, T.grids, T.info, T.fine)
+            Q1 = np.zeros((3, Rr, T.nF))
+            for r_ in range(Rr):
+                mi_ = ctx['region_mat'][r_]
+                if mi_ < 0:
+                    continue
+                for g_ in range(T.G):
+                    Kg = K1.get((mi_, g_))
+                    if Kg is None:
+                        continue
+                    Q1[:, r_, :] += (Kg.T @ Jb[:, r_, off[g_]:off[g_] + Kg.shape[0]].T).T
+            res['t_p1'] = time.time() - t0 - res['t_control']
         rm = ctx['region_mat']
         nF = T.nF
         c = T.collide(ctl, off, rm, which=('el', 'ne', 'fp'))
@@ -135,6 +167,9 @@ def main():
     # the control at the loaded field's scale (1/P), so that the field is
     # exactly the control's collision: T3 + T4 = (lam - b) K phi~
     np.save(out / 'control.npy', ctl / P)
+    if Jb is not None:
+        np.save(out / 'control_J.npy', Jb / P)
+        np.savez(out / 'q1_sub.npz', q1=np.repeat(Q1 / P / n_sub, n_sub, axis=2), sub=sub)
     # the field's emission per sub-bin at unit amplitude, region-integrated
     np.savez(out / 'F_sub.npz', s=s_sub, f=fp_sub / k)
     (out / 'cc.json').write_text(json.dumps(res, indent=1))

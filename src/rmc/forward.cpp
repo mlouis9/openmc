@@ -1871,6 +1871,18 @@ void lane_far_terms(const LaneStore& st, const LaneChunk& ch, const LaneSeg& L, 
 }
 
 
+vector<double>& resolve_current()
+{
+  static vector<double> v;
+  return v;
+}
+
+bool& resolve_current_on()
+{
+  static bool on = false;
+  return on;
+}
+
 void resolve_sweep(const FrozenField& field, int slot, int64_t n_rays, double dead,
   double active, uint64_t seed, vector<double>& Phi, vector<int>& offset)
 {
@@ -1916,6 +1928,14 @@ void resolve_sweep(const FrozenField& field, int slot, int64_t n_rays, double de
   SegmentList seg;
   vector<double> psi(NL), tmp(NL);
   const Position lo = field.box_lower_left(), hi = field.box_upper_right();
+  // optional current (resolve_current_on): the first angular moment of the
+  // same track integrals, J = int psi Omega, by component [3][R][NL]; the
+  // local part (q/D) l is isotropic and carries no current in expectation
+  const bool want_J = resolve_current_on();
+  vector<double>& Jc = resolve_current();
+  if (want_J)
+    Jc.assign(3 * static_cast<size_t>(R) * NL, 0.0);
+  Direction udir {0.0, 0.0, 1.0};
   auto advance = [&](int64_t r, int32_t m, double l, bool tally) {
     const double* sg = &sig[static_cast<size_t>(m) * NL];
     const double* qq = &q[static_cast<size_t>(r) * NL];
@@ -1926,8 +1946,17 @@ void resolve_sweep(const FrozenField& field, int slot, int64_t n_rays, double de
       double sl = sg[i] * l;
       double e = std::exp(-sl), qs = qq[i] / sg[i];
       double tr0 = psi[i] - qs;
-      if (tally)
-        ph[i] += tr0 * (-std::expm1(-sl)) / sg[i];
+      if (tally) {
+        double t = tr0 * (-std::expm1(-sl)) / sg[i];
+        ph[i] += t;
+        if (want_J) {
+          const size_t b = static_cast<size_t>(r) * NL + i;
+          const size_t st = static_cast<size_t>(R) * NL;
+          Jc[b] += t * udir.x;
+          Jc[st + b] += t * udir.y;
+          Jc[2 * st + b] += t * udir.z;
+        }
+      }
       psi[i] = qs + tr0 * e;
     }
   };
@@ -1976,6 +2005,7 @@ void resolve_sweep(const FrozenField& field, int slot, int64_t n_rays, double de
         if (cur >= 0 && m != cur)
           change(cur, m);
         cur = m;
+        udir = seg.direction[j];
         if (done + l <= dead) {
           advance(r, m, l, false);
         } else if (done >= dead) {
@@ -1994,6 +2024,9 @@ void resolve_sweep(const FrozenField& field, int slot, int64_t n_rays, double de
   const double scale = 4.0 * PI * vbox / (static_cast<double>(n_rays) * active);
   for (auto& v : Phi)
     v *= scale;
+  if (want_J)
+    for (auto& v : Jc)
+      v *= scale;
   for (int64_t r = 0; r < R; ++r) {
     int32_t m = field.region_material(r);
     if (m < 0)

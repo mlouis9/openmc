@@ -1922,6 +1922,22 @@ def long_ray_set_qoi_k(k):
     _dll.openmc_rmc_long_ray_set_qoi_k(c_int(int(k)))
 
 
+def resolve_current_on(on):
+    """Tally the current (first angular moment) in resolve_sweep."""
+    _dll.openmc_rmc_resolve_current_on(c_int(int(bool(on))))
+
+
+def resolve_current():
+    """Current of the last resolve_sweep with resolve_current_on(True):
+    array [3, R * NL] (components x, y, z; same scale as Phi)."""
+    _dll.openmc_rmc_resolve_current_size.restype = c_int64
+    n = int(_dll.openmc_rmc_resolve_current_size())
+    a = np.zeros(n)
+    if n:
+        _dll.openmc_rmc_resolve_current_get(a.ctypes.data_as(POINTER(c_double)))
+    return a.reshape(3, -1)
+
+
 def long_ray_set_qoi_cdf(cdf):
     """Cumulative proposal of the tally-only energies over the rays' fine bins
     (len = number of fine bins); None or empty restores the rays' proposal."""
