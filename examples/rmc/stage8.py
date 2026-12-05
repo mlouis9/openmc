@@ -1915,6 +1915,15 @@ def main():
                          '(both kernels evaluated for every candidate of a group); 0 off')
     ap.add_argument('--lane-ekey', type=float, default=10.0,
                     help='lane chunk groups: energy keys per decade')
+    ap.add_argument('--ray-floor', type=float, default=0.0,
+                    help='share of the long rays\' energy proposal from a static floor (half emission, '
+                         'half uniform in lethargy; exact)')
+    ap.add_argument('--hyb-floor', type=float, default=0.0,
+                    help='share of the add-back states uniform in volume and lethargy over all cells '
+                         '(defensive floor of the state proposal; exact)')
+    ap.add_argument('--qoi-mix', type=float, default=0.0,
+                    help='with --lr-qoi-k: share of the tally-only energies\' proposal from the static '
+                         'emission proposal (defensive mixture with the rays\' adapted one; exact)')
     ap.add_argument('--d-beta', type=float, default=0.0,
                     help='with --ray-qoi: share of the long rays\' energies drawn from the lagged rms of the '
                          'pin difference term per fine bin (exact, the rays divide by the realized density)')
@@ -2324,6 +2333,9 @@ def main():
                 backend.lr.site_expo = args.site_expo
                 backend.lr.lane_adapt = args.lane_adapt
                 backend.lr.d_beta = float(args.d_beta)
+                backend.lr.qoi_mix = float(args.qoi_mix)
+                backend.lr.hyb_floor = float(args.hyb_floor)
+                backend.lr.ray_floor = float(args.ray_floor)
                 backend.lr.site_res = args.site_res
                 backend.lr.split_f = args.split_f
                 backend.lr.site_alloc = args.site_alloc

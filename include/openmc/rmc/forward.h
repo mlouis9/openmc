@@ -197,6 +197,7 @@ bool& hyb_all_images();
 int& lr_lhs();
 bool& lr_qoi_fissile(); //!< tally-only records only in regions with nu-fission
 int& lr_qoi_K();   //!< tally-only energies per long ray (pins' difference term)
+vector<double>& lr_qoi_cdf(); //!< their own cumulative proposal over the rays' fine bins (empty: the rays')
 //! multigroup lanes carried by band_sweep alongside the bands (set with the
 //! long rays' MG totals): totals [n_mat][G] and the last sweep's
 //! region-integrated MG flux [R][G]

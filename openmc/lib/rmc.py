@@ -1922,6 +1922,13 @@ def long_ray_set_qoi_k(k):
     _dll.openmc_rmc_long_ray_set_qoi_k(c_int(int(k)))
 
 
+def long_ray_set_qoi_cdf(cdf):
+    """Cumulative proposal of the tally-only energies over the rays' fine bins
+    (len = number of fine bins); None or empty restores the rays' proposal."""
+    a = np.ascontiguousarray(np.asarray(cdf if cdf is not None else [], float))
+    _dll.openmc_rmc_long_ray_set_qoi_cdf(a.ctypes.data_as(POINTER(c_double)), c_int(a.size))
+
+
 def long_ray_set_qoi_fissile(on):
     """Tally-only records only in regions with nu-fission (the others
     contribute zero to the difference term; saves their memory)."""

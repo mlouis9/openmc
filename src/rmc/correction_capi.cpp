@@ -1503,6 +1503,13 @@ extern "C" int openmc_rmc_long_ray_set_qoi_k(int k)
   return 0;
 }
 
+extern "C" int openmc_rmc_long_ray_set_qoi_cdf(const double* cdf, int n)
+{
+  auto& v = openmc::rmc::lr_qoi_cdf();
+  v.assign(cdf, cdf + (n > 0 ? n : 0));
+  return 0;
+}
+
 extern "C" int openmc_rmc_long_ray_set_qoi_fissile(int on)
 {
   openmc::rmc::lr_qoi_fissile() = on != 0;

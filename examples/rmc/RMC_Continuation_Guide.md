@@ -260,6 +260,11 @@ A binned gate like the ones above has not been run for them.
 - Fast lattice: `RMC_MODERATOR=fast RMC_GROUPS=FAST-8` (oxygen coolant at sodium's atom density, 20 wt% UO2, `RMC_ENRICH`), work dir `/home/claude/vwork/e2e/fast`, fields in `/home/claude/vwork/fast` (`build.sh`, `qbest.sh`, `ref.sh`); fine lifts `200 1600 1600 1600 400 400 400 200`.
 - Memory: never start a field build next to a production run. `MemAvailable` is not the container's limit; an e2e band build beside a g30 run triggered the OOM killer.
 
+### Patch 0084: proposal coverage
+- `--qoi-mix B`: the tally-only energies' own proposal, (1-B) rays' + B low part's fission rate per group (lethargy-uniform within the group). `--hyb-floor F`, `--ray-floor F`: volume-lethargy floor of the add-back cells, static floor of the rays' energies. All exact; recommended B = 0.5, F = 0.1 on every problem.
+- Fast lattice best: `--qoi-mix 0.5 --hyb-floor 0.1 --ray-floor 0.1 --hybrid 16 1 6000 16 --N-B 100000 --N-delta 100000` (pin FOM 4.0-5.6). Check max/median per-generation shape deviation (`ldb.py`-style); above ~3 means a heavy tail.
+- Open: fast-lattice eigenvalue reads -71 to -275 pcm with the defensive proposals (skew or a floor-related inconsistency; test each floor alone).
+
 ## 10. Open threads
 
 1. **Band-only backtracing for T2's add-back.** Outgoing-first integration over incident directions at a birth point, using band fluxes traced upstream (no CE). This is the only route found that reaches the inherited structure. The user has excluded backtracing so far.

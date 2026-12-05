@@ -770,6 +770,18 @@ class LongRayResidual:
                 # rays' estimators divide by the realized density, so exact
                 pn = (1.0 - dpb) * pn + dpb * self.d_prop / self.d_prop.sum()
             self.e_cdf = np.cumsum(pn)
+        rfl = float(getattr(self, 'ray_floor', 0.0) or 0.0)
+        if rfl > 0.0:
+            # defensive floor of the rays' energy proposal: half the static
+            # emission proposal, half uniform in lethargy over the whole
+            # grid, so that energies the adapted parts neglect (a starved
+            # group, the fission spectrum's tail) keep a density bounded
+            # below; fixed before the draws, so exact
+            p_ = np.diff(np.concatenate([[0.0], self.e_cdf]))
+            p_ = p_ / p_.sum()
+            du_ = np.diff(np.log(np.maximum(self.e_edges, 1e-300)))
+            fl_ = 0.5 * self.p_E0 / self.p_E0.sum() + 0.5 * du_ / du_.sum()
+            self.e_cdf = np.cumsum((1.0 - rfl) * p_ + rfl * fl_)
         # mass-proportional site allocation: the reference site weight is
         # site_alloc times the previous generation's mean lane bound
         # C0 M / (p_E n_sites) (deterministic given the past, so exact)
@@ -778,6 +790,43 @@ class LongRayResidual:
             rmc.set_site_wref(sal * self._lane_bound, int(getattr(self, 'site_nmax', 16)))
         else:
             rmc.set_site_wref(0.0)
+        qm = float(getattr(self, 'qoi_mix', 0.0) or 0.0)
+        if qm > 0.0:
+            # the tally-only energies' own proposal: a defensive mixture of
+            # the rays' (adapted to the residual's lanes) with the static
+            # emission proposal p_E0, which covers every energy the field
+            # emits at, so that the pin fission at energies the residual
+            # seldom needs (fast fission) is never drawn with a tiny density;
+            # fixed before the draws, so exact
+            pr_ = np.diff(np.concatenate([[0.0], self.e_cdf]))
+            pr_ = pr_ / pr_.sum()
+            # the defensive part follows the multigroup low part's own fission
+            # rate per group (the running sweep flux of the past generations
+            # times nu Sigma_f), uniform in lethargy within each group, which
+            # is the scale of the tally-only energies' integrand group by
+            # group, so that no group carrying pin fission in the low part
+            # is drawn with a tiny density
+            fr = None
+            try:
+                ph_ = self.mg_flux().sum(0)                       # [R, G]
+                m_ = np.asarray(self.region_mat)
+                ok_ = m_ >= 0
+                fr = (self.mg_nsf[m_[ok_]] * ph_[ok_]).sum(0)
+            except Exception:
+                fr = None
+            fine_ = self.e_edges
+            if fr is not None and np.isfinite(fr).all() and fr.sum() > 0:
+                import band_field as bfm
+                gof_ = bfm.group_of_fine(fine_, np.array(self.rmc.field_groups()))
+                du_ = np.diff(np.log(np.maximum(fine_, 1e-300)))
+                dug_ = np.bincount(gof_, weights=du_, minlength=len(fr))
+                pd_ = (fr / fr.sum())[gof_] * du_ / np.maximum(dug_[gof_], 1e-300)
+                # floor every group at 1e-3 of the rays' own share so that
+                # nothing the rays could draw is impossible here
+                pd_ = 0.999 * pd_ / pd_.sum() + 0.001 * pr_
+            else:
+                pd_ = self.p_E0 / self.p_E0.sum()
+            rmc.long_ray_set_qoi_cdf(np.cumsum((1.0 - qm) * pr_ + qm * pd_ / pd_.sum()))
         try:
             rmc.long_ray_set_pair(bool(getattr(self, 'pair', False)))
             pts, st = rmc.long_ray_residual(n_rays, self.K, self.n_sites, self.e_edges, self.e_cdf,
@@ -1011,6 +1060,20 @@ class LongRayResidual:
                 if hy.get('adapt'):
                     P0_ = self._adaptive('hyb', P0_, imp=None, beta=float(getattr(self, 'adapt_beta', 0.5)))
                 Fs = (1.0 - mix_) * P0_ / P0_.sum() + mix_ * Fs / Fs.sum()
+            hfl = float(getattr(self, 'hyb_floor', 0.0) or 0.0)
+            if hfl > 0.0:
+                # defensive floor: a share of the states uniform in volume
+                # and lethargy over every (region, bin) cell with a material,
+                # so that no cell whose defect is large relative to its
+                # emission (the fission spectrum's tail above 10 MeV in a
+                # fast lattice) is drawn with a tiny density; fixed before
+                # the draws, so exact
+                pe_ = np.asarray(pedges, float)
+                du_ = np.diff(np.log(np.maximum(pe_, 1e-300)))
+                vol_ = np.where(np.asarray(self.region_mat) >= 0, self.V, 0.0)
+                U_ = vol_[:, None] * du_[None, :]
+                if U_.shape == Fs.shape and U_.sum() > 0:
+                    Fs = (1.0 - hfl) * Fs / Fs.sum() + hfl * U_ / U_.sum()
             if hy.get('inc'):
                 rmc.set_hybrid(float(hy['d']), bool(hy.get('t1', False)))
                 rmc.set_hybrid_ce(bool(hy.get('ce', False)))

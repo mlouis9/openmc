@@ -467,6 +467,12 @@ int& lr_qoi_K()
   return v;
 }
 
+vector<double>& lr_qoi_cdf()
+{
+  static vector<double> v;
+  return v;
+}
+
 BandMg& band_mg()
 {
   static BandMg v;
@@ -2927,14 +2933,19 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
     if (Kq > 0) {
       uint64_t sq = future_seed(static_cast<uint64_t>(n) * 7919ULL + 13, o.seed ^ 0x51515151ULL);
       double shift = prn(&sq);
+      // their own proposal over the same fine bins when one is set
+      // (long_ray_set_qoi_cdf; fixed before the draws, so exact), else the
+      // rays' energy proposal
+      const vector<double>& qc = lr_qoi_cdf();
+      const double* cdf = (static_cast<int>(qc.size()) == o.n_e) ? qc.data() : o.e_cdf;
       for (int kk = 0; kk < Kq; ++kk) {
-        double xq = (kk + shift) / Kq * o.e_cdf[o.n_e - 1];
-        int j = static_cast<int>(std::upper_bound(o.e_cdf, o.e_cdf + o.n_e, xq) - o.e_cdf);
+        double xq = (kk + shift) / Kq * cdf[o.n_e - 1];
+        int j = static_cast<int>(std::upper_bound(cdf, cdf + o.n_e, xq) - cdf);
         j = std::min(j, o.n_e - 1);
-        double pj = o.e_cdf[j] - (j > 0 ? o.e_cdf[j - 1] : 0.0);
+        double pj = cdf[j] - (j > 0 ? cdf[j - 1] : 0.0);
         double w = o.e_edges[j + 1] - o.e_edges[j];
         Eq[kk] = o.e_edges[j] + prn(&sq) * w;
-        pEq[kk] = pj / o.e_cdf[o.n_e - 1] / w;
+        pEq[kk] = pj / cdf[o.n_e - 1] / w;
       }
     }
     // dead length: optical depth >= tau_dead at every E_k in every material,
