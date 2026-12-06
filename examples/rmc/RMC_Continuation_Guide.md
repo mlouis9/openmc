@@ -265,6 +265,15 @@ A binned gate like the ones above has not been run for them.
 - Fast lattice best: `--qoi-mix 0.5 --hyb-floor 0.1 --ray-floor 0.1 --hybrid 16 1 6000 16 --N-B 100000 --N-delta 100000` (pin FOM 4.0-5.6). Check max/median per-generation shape deviation (`ldb.py`-style); above ~3 means a heavy tail.
 - Open: fast-lattice eigenvalue reads -71 to -275 pcm with the defensive proposals (skew or a floor-related inconsistency; test each floor alone).
 
+### Patch 0085: field current
+- `resolve_cc.py --p1` writes the RESOLVE lane sweep's current (`control_J.npy`) and the first-moment elastic emission (`q1_sub.npz`); `gates/p1_field_lab.py` validates it on the water add-back states. Not yet consumed by the rays, add-back, constants or band lanes.
+
+### Patch 0086: eigenvalue audit
+- `gates/k_audit.py analog SP...` (per-estimator analog means over runs) and `gates/k_audit.py rmc --kref K [--const FILE] RUN...` (offset, batch-means errors, field-only k, bank's share of the correction).
+- Fast analog reference is now **1.66178 ± 0.00009** (seven hashed-seed runs, 100k x 150 active, `/home/claude/vwork/fast/ana3`). The stage-8 replicas (seeds 911-919, consecutive) were 27 pcm high; always hash analog seeds.
+- Remaining fast offset: production field (cc) -46 ± 17, sixth RESOLVE iterate (cci6, field error -590) -17 ± 18, pooled -32 ± 13 pcm. Excluded: 1/N effects (quarter-size run identical), birth cancellation, x2, lattice CV, shadow/rim, cone, data-term sub-bins (4_2_8 same k, W_abs x3), constants (backward/forward check +5 pcm), bias proportional to field error.
+- Next if needed: an in-situ gate of one generation's expected residual from a frozen state against analog transport of the same field emission (targets data-term quadrature, band tables of T4, hybrid line quadrature). Water and g30 references also use consecutive seeds: rerun with hashed seeds before interpreting their -48/-57 pcm.
+
 ## 10. Open threads
 
 1. **Band-only backtracing for T2's add-back.** Outgoing-first integration over incident directions at a birth point, using band fluxes traced upstream (no CE). This is the only route found that reaches the inherited structure. The user has excluded backtracing so far.
