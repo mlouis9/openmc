@@ -3669,8 +3669,13 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
           if (o.carve_rays && tg == 0 &&
               !(q.m == o.hyb_skip_m && E >= o.hyb_skip_lo && E < o.hyb_skip_hi))
             continue;   // carve-out backward: the backward estimator has these
+          double ref_t = ref;
+          if (tg == 1 && o.f_cur) {
+            const double* jf = o.f_cur + (static_cast<size_t>(q.r) * NL + lane) * 3;
+            ref_t += gk / (4.0 * PI) * 3.0 * (jf[0] * q.dir.x + jf[1] * q.dir.y + jf[2] * q.dir.z);
+          }
           double w1 = C * S * (psi_ce - psi_b - (hyb ? hyb_dp : 0.0)),
-                 w2 = o.t1_only ? 0.0 : C * S * (psi_b - (hyb ? hyb_psi : ref));
+                 w2 = o.t1_only ? 0.0 : C * S * (psi_b - (hyb ? hyb_psi : ref_t));
           out.t1lin[tg * 2 + 0] += std::abs(w1 - C * S * dpsi);
           out.t1lin[tg * 2 + 1] += std::abs(C * S * dpsi);
           out.stats[tg * 8 + 0] += w1;

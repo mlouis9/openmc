@@ -252,6 +252,12 @@ struct LongRayOptions {
   const double* phi_grad {nullptr};
   const double* phi_cur {nullptr};
   const double* centroid {nullptr};
+  //! First-moment control of the fission tag only (optional): current
+  //! density j [R x NL x 3] of the control per region and lane. T2 of tag f
+  //! subtracts g_k/4pi 3 j.Omega at the ray's direction as well; fission
+  //! emission does not depend on the incident direction, so the image of the
+  //! subtracted term is exactly zero and nothing is added back
+  const double* f_cur {nullptr};
   //! > 0: keep the lanes as exact-cancellation records (lane_store(0), the
   //! previous call's moved to slot 1), cut into chunks of about this length
   double chunk_len {0.0};

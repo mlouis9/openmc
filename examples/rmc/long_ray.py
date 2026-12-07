@@ -827,12 +827,19 @@ class LongRayResidual:
             else:
                 pd_ = self.p_E0 / self.p_E0.sum()
             rmc.long_ray_set_qoi_cdf(np.cumsum((1.0 - qm) * pr_ + qm * pd_ / pd_.sum()))
+        fJ = getattr(self, 'f_cur_J', None)
+        if fJ is not None:
+            # first-moment control of the fission tag's T2 (its image is
+            # exactly zero: nothing is added back), at the control's amplitude
+            rmc.long_ray_set_fcur(lam * np.moveaxis(fJ, 0, -1) / self.V[:, None, None])
         try:
             rmc.long_ray_set_pair(bool(getattr(self, 'pair', False)))
             pts, st = rmc.long_ray_residual(n_rays, self.K, self.n_sites, self.e_edges, self.e_cdf,
                                             phi_cv=phi / self.V[:, None], a=a, k=k, tau_dead=self.tau_dead,
                                             active=self.active, seed=seed, merge=self.merge)
         finally:
+            if fJ is not None:
+                rmc.long_ray_set_fcur(None)
             if hy is not None:
                 rmc.set_hybrid(0.0, False)
                 rmc.path_table_set(False)
@@ -1196,6 +1203,7 @@ class LongRayResidual:
                     self._shape.update(cells_sh, rr[:, 0] * cm_ / (n_exp * Fs.ravel()[ci_]))
                     cm_ = cm_ / f_sh
                 pz['w'] = rr[:, 0] * cm_ / (n_exp * Fs.ravel()[ci_])
+                _dens = n_exp * Fs.ravel()[ci_] / cm_      # state density per unit volume, energy, sr
                 if Kf > 1:
                     if f_sh is not None:
                         raise ValueError('hybrid fan: the state shape is not supported')
@@ -1220,6 +1228,7 @@ class LongRayResidual:
                         insh = (rad_ > Rr - dl) & (rad_ < Rr)
                         dtot = dtot + np.where(insh, Ns_ * pE_[jb] / dE / Vsh / (4.0 * np.pi), 0.0)
                     pz['w'] = rr[:, 0] / dtot
+                    _dens = dtot
                     pz['b1'] = np.arange(len(pz['w'])) < nb1
                     info['s_hyb_fan'] = int(nfan)
                 elif Ns > 0:
@@ -1232,7 +1241,23 @@ class LongRayResidual:
                     insh = (rad_ > Rr - dl) & (rad_ < Rr)
                     d2 = np.where(insh, Ns_ * pE_[jb] / dE / Vsh / (4.0 * np.pi), 0.0)
                     pz['w'] = rr[:, 0] / (d1 + d2)
+                    _dens = d1 + d2
                     pz['b1'] = np.arange(len(pz['w'])) < nb1
+                q1p = getattr(self, 'hyb_p1', None)
+                if q1p is not None:
+                    # first-moment control of the add-back: the anisotropic
+                    # emission lam 3 Omega.q1 / (4 pi V dE) of the control's
+                    # current (q1 = K1 J per region and cell, region-integrated)
+                    # is subtracted at every state and placed below as
+                    # antithetic dipoles; exact for any q1
+                    if f_sh is not None or q1p.shape[2] != len(pedges) - 1:
+                        raise ValueError('hybrid p1: needs the plain cell proposal on the q1 grid')
+                    jb_ = ci_ % (len(pedges) - 1)
+                    q1z = q1p[:, reg, jb_].T                                  # [n, 3]
+                    fz = lam * 3.0 * np.einsum('ij,ij->i', pz['u'], q1z) / (4.0 * np.pi * self.V[reg] * dE)
+                    info['s_hyb_abs_pre_p1'] = float(np.abs(pz['w']).sum())
+                    pz['w'] = pz['w'] - fz / _dens
+                    self._hy_p1_edges = pedges
                 if t34_on:
                     # T3 + T4 of tag s are absorbed into the add-back's states
                     # after they are computed below: keep what that needs
@@ -1296,6 +1321,33 @@ class LongRayResidual:
             info['s_T3_abs'], info['s_T4_abs'] = float(np.abs(T3['s']).sum()), float(np.abs(T4['s']).sum())
             terms['s'] = ()
             self._hy_t34 = None
+        if hy is not None and getattr(self, 'hyb_p1', None) is not None and self._hy_parts is not None \
+                and getattr(self, '_hy_p1_edges', None) is not None:
+            # the add-back's first-moment control booked back: antithetic
+            # dipoles at the cells of |q1|, weight lam 3 (u.q1_hat) W / n
+            q1p = self.hyb_p1
+            mag = np.sqrt((q1p ** 2).sum(0))
+            nd = int(getattr(self, 'hyb_p1_n', 0) or max(1, len(self._hy_parts['w']) // 2))
+            pd = self._place(mag, nd, self._hy_p1_edges, 0, rng)
+            if pd is not None:
+                nbin_ = len(self._hy_p1_edges) - 1
+                regd = self.rmc.field_locate(pd['r'])
+                jd = np.clip(np.searchsorted(self._hy_p1_edges, pd['E'], side='right') - 1, 0, nbin_ - 1)
+                qh = q1p[:, regd, jd].T / np.maximum(mag[regd, jd], 1e-300)[:, None]
+                wd = lam * 3.0 * pd['w'] * np.einsum('ij,ij->i', pd['u'], qh) * 0.5
+                pd2 = {k_: np.concatenate([pd[k_], -pd[k_]]) if k_ == 'u' else np.concatenate([pd[k_], pd[k_]])
+                       for k_ in pd}
+                pd2['w'] = np.concatenate([wd, -wd])
+                pd2['pk'] = np.zeros(len(pd2['w']), np.int8)
+                if 'b1' in self._hy_parts:
+                    pd2['b1'] = np.zeros(len(pd2['w']), bool)
+                for k_ in self._hy_parts:
+                    if k_ not in pd2:
+                        raise ValueError(f'hybrid p1: add-back field {k_} not set for the dipoles')
+                self._hy_parts = {k_: np.concatenate([self._hy_parts[k_], pd2[k_]]) for k_ in self._hy_parts}
+                info['s_p1_abs'] = float(np.abs(pd2['w']).sum())
+                info['s_hyb_abs'] = float(np.abs(self._hy_parts['w']).sum())
+                info['s_hyb_net'] = float(self._hy_parts['w'].sum())
         # particles: the same weight per particle as the rays' points
         t0 = time.time()
         out = {}

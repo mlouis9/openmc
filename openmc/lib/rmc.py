@@ -1477,6 +1477,17 @@ def band_moments():
     return mx[:n.value].reshape(R, -1, 3), mj[:n.value].reshape(R, -1, 3)
 
 
+def long_ray_set_fcur(cur=None):
+    """First-moment control of the fission tag's T2 on the long rays: the
+    control's current density [R, NL, 3] per unit volume, at the control's
+    amplitude. None clears it."""
+    if cur is None:
+        _dll.openmc_rmc_long_ray_set_fcur(c_int64(0), None)
+        return
+    j = np.ascontiguousarray(cur, dtype=np.float64).ravel()
+    _dll.openmc_rmc_long_ray_set_fcur(c_int64(j.size), _dp(j))
+
+
 def long_ray_set_shape(grad=None, cur=None, centroids=None):
     """Shaped control for long_ray_residual: gradient [R, NL, 3] and current
     density [R, NL, 3] of the band flux per unit volume about centroids

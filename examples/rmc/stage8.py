@@ -1871,6 +1871,14 @@ def main():
                          'parent flown once when N_delta = N_B) instead of multinomial')
     ap.add_argument('--state-importance', default=None,
                     help='npz of the pin-shape importance table of add-back states (built if missing)')
+    ap.add_argument('--hyb-p1', default=None,
+                    help='q1_sub.npz (resolve_cc.py --p1): first-moment control of the hybrid add-back, '
+                         'subtracted at its states and booked back as antithetic dipoles (exact)')
+    ap.add_argument('--hyb-p1-n', type=int, default=0, help='dipole count (default: half the states)')
+    ap.add_argument('--lr-fcur', default=None,
+                    help='control current [3, R, bands] (resolve_cc.py --p1, control_J.npy) at the '
+                         'control\'s scale: first-moment control of the fission tag\'s T2 on the long '
+                         'rays (exact, its image is zero)')
     ap.add_argument('--state-imp-build', type=int, nargs=2, default=(192, 16), metavar=('STATES', 'HISTORIES'),
                     help='states per cell and histories per half-batch when the importance table is built '
                          '(the built table is smoothed, shape_importance.smooth)')
@@ -2304,6 +2312,11 @@ def main():
                 backend.lr.adapt_beta = args.adapt_beta
                 backend.lr.state_imp_gamma = args.state_imp_gamma
                 backend.lr.state_imp_mix = args.state_imp_mix
+                if args.hyb_p1:
+                    backend.lr.hyb_p1 = np.load(args.hyb_p1)['q1']
+                    backend.lr.hyb_p1_n = args.hyb_p1_n
+                if args.lr_fcur:
+                    backend.lr.f_cur_J = np.load(args.lr_fcur)
                 if args.state_importance:
                     import shape_importance as shi
                     sip = Path(args.state_importance)

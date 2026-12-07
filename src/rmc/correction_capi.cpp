@@ -1196,6 +1196,22 @@ static std::array<vector<double>, 3>& long_ray_shape()
   return s;
 }
 
+static vector<double>& long_ray_fcur()
+{
+  static vector<double> v;
+  return v;
+}
+
+extern "C" int openmc_rmc_long_ray_set_fcur(int64_t n3, const double* cur)
+{
+  auto& v = long_ray_fcur();
+  if (n3 <= 0 || !cur)
+    v.clear();
+  else
+    v.assign(cur, cur + n3);
+  return 0;
+}
+
 extern "C" int openmc_rmc_long_ray_set_shape(int64_t n3, const double* grad, const double* cur,
   int64_t nr3, const double* centroid)
 {
@@ -1278,6 +1294,8 @@ extern "C" int openmc_rmc_long_ray_residual(int64_t n_rays, int K, int n_sites, 
     o.phi_cur = sh[1].data();
     o.centroid = sh[2].data();
   }
+  if (!long_ray_fcur().empty())
+    o.f_cur = long_ray_fcur().data();
   auto& out = long_ray_store();
   try {
     rmc::long_ray_residual(*rmc::loaded_field, o, out);
