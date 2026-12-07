@@ -91,6 +91,18 @@ def materials():
     fuel.add_element('U', 1.0, enrichment=enrich)
     fuel.add_element('O', 2.0)
     fuel.set_density('g/cm3', 10.4)
+    # RMC_NUC_SCALE="U235:1.02[,NUC:f...]" scales single fuel nuclides' atom densities
+    # (composition perturbations for correlated-statepoint tests), keeping every other
+    # nuclide's atom density: the fuel's density is then given as a sum of atom densities
+    ns = os.environ.get('RMC_NUC_SCALE')
+    if ns:
+        fac = {k: float(v) for k, v in (t.split(':') for t in ns.split(','))}
+        dens = fuel.get_nuclide_atom_densities()
+        pert = openmc.Material(material_id=MAT_FUEL, name='fuel')
+        for nuc, n in dens.items():
+            pert.add_nuclide(nuc, n * fac.get(nuc, 1.0))
+        pert.set_density('sum')
+        fuel = pert
 
     if moderator == 'fast':
         # fast-spectrum benchmark from the nuclides already in the library:

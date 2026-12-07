@@ -190,26 +190,45 @@ def build_subgroup(rmc, mats, region_mat, grids, n_windows, n_levels, spacing='q
     R = len(region_mat)
     regions = np.arange(R)
     blocks, cross, sources, info = {}, {}, {}, {}
+    # RMC_BAND_PARTITION=FILE.npz freezes the partition of the grid into bands:
+    # written by the first run that names the file, read by every later run.
+    # The partition depends on the composition (levels of Sigma_t, and the
+    # reference material is the one with the largest range of Sigma_t in the
+    # group, which can switch under a small perturbation), while the fixed
+    # control and the field are stored per band of the partition they were
+    # built with. Any partition is exact; a frozen one keeps the control's
+    # meaning when the composition changes (correlated statepoints).
+    bp_path = os.environ.get('RMC_BAND_PARTITION')
+    bp_load = dict(np.load(bp_path)) if bp_path and os.path.exists(bp_path) else None
+    bp_save = {}
     for g, edges in grids.items():
         Em = np.sqrt(edges[:-1] * edges[1:])
         u = np.log(Em)
         w = np.diff(np.log(edges))
         sig = {mi: rmc.xs_total(mid, Em) for mi, mid in mats.items()}
-        ref = max(sig, key=lambda mi: sig[mi].max() / max(sig[mi].min(), 1e-30))
-        lw = np.log(np.maximum(sig[ref], 1e-30))
-        win = np.minimum((n_windows * (u - u[0]) / max(u[-1] - u[0], 1e-30)).astype(int), n_windows - 1)
-        band = np.empty(Em.size, dtype=np.int64)
-        for k in range(n_windows):
-            sel = np.flatnonzero(win == k)
-            if sel.size == 0:
-                continue
-            if spacing == 'log':
-                # levels uniform in log Sigma_t: resonance peaks get their own bands
-                qs = np.linspace(lw[sel].min(), lw[sel].max(), n_levels + 1)[1:-1]
-            else:
-                qs = np.quantile(lw[sel], np.linspace(0, 1, n_levels + 1)[1:-1])
-            band[sel] = k * n_levels + np.searchsorted(qs, lw[sel])
-        ids, band = np.unique(band, return_inverse=True)
+        if bp_load is not None:
+            band = bp_load[f'band_{g}']
+            assert band.size == Em.size and np.allclose(bp_load[f'edges_{g}'], edges), \
+                f'RMC_BAND_PARTITION: group {g} grid differs from the saved partition'
+        else:
+            ref = max(sig, key=lambda mi: sig[mi].max() / max(sig[mi].min(), 1e-30))
+            lw = np.log(np.maximum(sig[ref], 1e-30))
+            win = np.minimum((n_windows * (u - u[0]) / max(u[-1] - u[0], 1e-30)).astype(int), n_windows - 1)
+            band = np.empty(Em.size, dtype=np.int64)
+            for k in range(n_windows):
+                sel = np.flatnonzero(win == k)
+                if sel.size == 0:
+                    continue
+                if spacing == 'log':
+                    # levels uniform in log Sigma_t: resonance peaks get their own bands
+                    qs = np.linspace(lw[sel].min(), lw[sel].max(), n_levels + 1)[1:-1]
+                else:
+                    qs = np.quantile(lw[sel], np.linspace(0, 1, n_levels + 1)[1:-1])
+                band[sel] = k * n_levels + np.searchsorted(qs, lw[sel])
+            ids, band = np.unique(band, return_inverse=True)
+            bp_save[f'band_{g}'] = band
+            bp_save[f'edges_{g}'] = edges
+        ids = np.unique(band)
         L = ids.size
         mass = np.bincount(band, weights=w, minlength=L)
         U = None  # indicator lanes, carried by the bands (resolve_load bands=)
@@ -227,6 +246,9 @@ def build_subgroup(rmc, mats, region_mat, grids, n_windows, n_levels, spacing='q
                 h = rmc.field_shape(np.full(Em.size, r), Em, which) * Em
                 if h.sum() > 0:
                     sources[(int(r), t, g)] = np.bincount(band, weights=w * h, minlength=L) / np.sqrt(mass)
+    if bp_path and bp_load is None:
+        np.savez(bp_path, **bp_save)
+        print(f'  band partition saved to {bp_path}', flush=True)
     return blocks, cross, sources, info
 
 
