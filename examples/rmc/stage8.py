@@ -2395,6 +2395,15 @@ def main():
             # the field's first-flight constants by the backward points and by
             # the forward rays, at large sample sizes (diagnostic, then exit)
             nck = int(os.environ['RMC_XL_CHECK'])
+            if os.environ.get('RMC_XL_BACK'):
+                # backward points only, hashed seeds, RMC_XL_BACK repetitions
+                for rep_ in range(int(os.environ['RMC_XL_BACK'])):
+                    sd_ = (2654435761 * (rep_ + 17)) % 2147483647
+                    Xb, vXb = rmc.field_production(nck, backend.fp_energies, seed=sd_, cutoff=math.exp(-3))
+                    Lb, vLb = rmc.field_production(nck, backend.fp_energies, seed=sd_ + 7, cutoff=math.exp(-3), score='loss')
+                    print('XLBACK', json.dumps(dict(Xb=Xb.tolist(), sXb=np.sqrt(vXb).tolist(), Lb=Lb.tolist(),
+                                                    sLb=np.sqrt(vLb).tolist())), flush=True)
+                raise SystemExit(0)
             for rep_ in range(4):
                 Xb, vXb = rmc.field_production(nck, backend.fp_energies, seed=11 + rep_, cutoff=math.exp(-3))
                 Lb, vLb = rmc.field_production(nck, backend.fp_energies, seed=101 + rep_, cutoff=math.exp(-3), score='loss')
