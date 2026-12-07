@@ -41,6 +41,8 @@ def main():
     ap.add_argument('--out', required=True)
     ap.add_argument('--rays', type=int, default=4000)
     ap.add_argument('--data-term', default='4_2_8')
+    ap.add_argument('--p2', action='store_true',
+                    help='with --p1: also the traceless second moment and its emission (q2 in q1_sub.npz)')
     ap.add_argument('--p1', action='store_true',
                     help='also write the control\'s current (control_J.npy, [3, R, bands]) and the '
                          'field\'s first-moment elastic emission of it (q1_sub.npz, [3, R, sub-bins], '
@@ -70,19 +72,21 @@ def main():
         lo.load(rmc, slot=2)
         t0 = time.time()
         if args.p1:
-            rmc.resolve_current_on(True)
+            rmc.resolve_current_on(True, moment2=args.p2)
         ctl, _ = rlo.control(rmc, lo, files, V, off, n_rays=args.rays)
         res['t_control'] = time.time() - t0
-        Jb, Q1 = None, None
+        Jb, Q1, Q2 = None, None, None
         if args.p1:
             # the control's current, decoded onto the bands like the flux,
             # and its first-moment elastic emission into the fine bins (the
             # band field's elastic table with each outgoing bin weighted by
             # the stationary-target lab cosine; gates/p1_field_lab.py)
-            J = rmc.resolve_current()
+            J = rmc.resolve_current(8 if args.p2 else None)
             rmc.resolve_current_on(False)
             Rr = ctl.shape[0]
             Jb = np.stack([lo.band_flux(J[c].reshape(Rr, -1), off) for c in range(3)])
+            Mb = (np.stack([lo.band_flux(J[3 + c].reshape(Rr, -1), off) for c in range(5)])
+                  if args.p2 else None)
             import importlib.util as _iu
             _sp = _iu.spec_from_file_location('p1lab', str(Path(__file__).parent / 'gates' / 'p1_field_lab.py'))
             _m = _iu.module_from_spec(_sp)
@@ -98,6 +102,19 @@ def main():
                     if Kg is None:
                         continue
                     Q1[:, r_, :] += (Kg.T @ Jb[:, r_, off[g_]:off[g_] + Kg.shape[0]].T).T
+            Q2 = None
+            if args.p2:
+                K2 = _m.k1_tables(rmc, T, T.mats, T.grids, T.info, T.fine, order=2)
+                Q2 = np.zeros((5, Rr, T.nF))
+                for r_ in range(Rr):
+                    mi_ = ctx['region_mat'][r_]
+                    if mi_ < 0:
+                        continue
+                    for g_ in range(T.G):
+                        Kg = K2.get((mi_, g_))
+                        if Kg is None:
+                            continue
+                        Q2[:, r_, :] += (Kg.T @ Mb[:, r_, off[g_]:off[g_] + Kg.shape[0]].T).T
             res['t_p1'] = time.time() - t0 - res['t_control']
         rm = ctx['region_mat']
         nF = T.nF
@@ -169,7 +186,10 @@ def main():
     np.save(out / 'control.npy', ctl / P)
     if Jb is not None:
         np.save(out / 'control_J.npy', Jb / P)
-        np.savez(out / 'q1_sub.npz', q1=np.repeat(Q1 / P / n_sub, n_sub, axis=2), sub=sub)
+        extra_ = {} if Q2 is None else dict(q2=np.repeat(Q2 / P / n_sub, n_sub, axis=2))
+        np.savez(out / 'q1_sub.npz', q1=np.repeat(Q1 / P / n_sub, n_sub, axis=2), sub=sub, **extra_)
+        if Q2 is not None:
+            np.save(out / 'control_M.npy', Mb / P)
     # the field's emission per sub-bin at unit amplitude, region-integrated
     np.savez(out / 'F_sub.npz', s=s_sub, f=fp_sub / k)
     (out / 'cc.json').write_text(json.dumps(res, indent=1))

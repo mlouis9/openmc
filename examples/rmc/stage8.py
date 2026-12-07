@@ -192,7 +192,17 @@ class Stage8Backend(driver.OpenMCBackend):
     def cone_update(self, seed):
         """One more independent estimate of the cone correction's first-flight
         constants (per unit a_s): nu-fission X, absorption L and the regional
-        nu-fission R, accumulated over the run."""
+        nu-fission R, accumulated over the run. The field's first-moment part
+        (--field-p1) has its own accumulator, never fixed."""
+        p = getattr(self, 'p1', None)
+        if p is not None:
+            X, L, Rr = self.rmc.p1_first_flight(p['nper'], seed=int(seed) * 11 + 54321)
+            p['X'] += X
+            p['L'] += L
+            p['R'] = p['R'] + Rr
+            p['X2'] += X * X
+            p['L2'] += L * L
+            p['n'] += 1
         c = getattr(self, 'cone', None)
         if c is None or c.get('fixed'):
             return
@@ -205,10 +215,14 @@ class Stage8Backend(driver.OpenMCBackend):
         c['n'] += 1
 
     def cone_XL(self):
-        c = getattr(self, 'cone', None)
-        if c is None or c['n'] == 0:
-            return 0.0, 0.0
-        return c['X'] / c['n'], c['L'] / c['n']
+        """First-flight X, L of the control's correction (cone part plus the
+        field's first-moment part), per unit a_s."""
+        X = L = 0.0
+        for c in (getattr(self, 'cone', None), getattr(self, 'p1', None)):
+            if c is not None and c['n'] > 0:
+                X += c['X'] / c['n']
+                L += c['L'] / c['n']
+        return X, L
 
     def residual(self, t, n, a, b, k, seed):
         self._k_cur = k
@@ -1476,7 +1490,7 @@ class Stage8Backend(driver.OpenMCBackend):
     def tag_transfer(self):
         """tag_transfer with the cone correction's constants on tag s."""
         v = self._tag_transfer()
-        if v is None or getattr(self, 'cone', None) is None:
+        if v is None or (getattr(self, 'cone', None) is None and getattr(self, 'p1', None) is None):
             return v
         Xc, Lc = self.cone_XL()
         X, L = np.array(v[0], float), np.array(v[1], float)
@@ -1875,6 +1889,20 @@ def main():
                     help='q1_sub.npz (resolve_cc.py --p1): first-moment control of the hybrid add-back, '
                          'subtracted at its states and booked back as antithetic dipoles (exact)')
     ap.add_argument('--hyb-p1-n', type=int, default=0, help='dipole count (default: half the states)')
+    ap.add_argument('--field-p1', default=None,
+                    help='q1_sub.npz (resolve_cc.py --p1): first-moment part of the field\'s scattering emission, '
+                         '3 u.q1 / (4 pi V dE), carried as part of the control\'s correction C (cone.h) by the '
+                         'add-back\'s lines and state term and by its own first-flight constants (exact)')
+    ap.add_argument('--field-p1-scale', type=float, default=1.0, help='scale of the first-moment part')
+    ap.add_argument('--field-p1-ff', type=int, default=5000,
+                    help='samples per generation of the first-moment part\'s first-flight constants')
+    ap.add_argument('--field-p1-emax', type=float, default=4.0e4,
+                    help='first-moment part only below this energy (the add-back carries elastic scattering)')
+    ap.add_argument('--field-p1-fuel', action='store_true', help='also in the fuel regions (default: moderator only)')
+    ap.add_argument('--field-p1-births', type=int, default=5000,
+                    help='first-flight samples per generation for the fission births of the first-moment part')
+    ap.add_argument('--field-p2', action='store_true',
+                    help='with --field-p1: also the second-moment part (q2 of resolve_cc.py --p1 --p2)')
     ap.add_argument('--lr-fcur', default=None,
                     help='control current [3, R, bands] (resolve_cc.py --p1, control_J.npy) at the '
                          'control\'s scale: first-moment control of the fission tag\'s T2 on the long '
@@ -2317,6 +2345,23 @@ def main():
                     backend.lr.hyb_p1_n = args.hyb_p1_n
                 if args.lr_fcur:
                     backend.lr.f_cur_J = np.load(args.lr_fcur)
+                if args.field_p1:
+                    d_p1 = np.load(args.field_p1)
+                    q1_ = np.array(d_p1['q1'], float)
+                    sub_ = np.asarray(d_p1['sub'], float)
+                    nb_ = int(np.sum(sub_[1:] <= args.field_p1_emax))
+                    q1_, sub_ = q1_[:, :, :nb_], sub_[:nb_ + 1]
+                    q2_ = np.array(d_p1['q2'], float)[:, :, :nb_] if args.field_p2 else None
+                    if not args.field_p1_fuel:
+                        q1_[:, fuel_regions(files)[0], :] = 0.0
+                        if q2_ is not None:
+                            q2_[:, fuel_regions(files)[0], :] = 0.0
+                    rmc.cone_p1_set(q1_, sub_, backend.lr.V, lam=args.field_p1_scale, q2=q2_)
+                    backend.p1 = dict(X=0.0, L=0.0, X2=0.0, L2=0.0, R=np.zeros(rmc.field_n_regions()), n=0,
+                                      nper=args.field_p1_ff)
+                    backend.lr.p1_births = args.field_p1_births
+                    print(f'  field P1: |q1| kept {np.abs(q1_).sum() / max(np.abs(d_p1["q1"]).sum(), 1e-300):.3f} '
+                          f'of the total, scale {args.field_p1_scale}', flush=True)
                 if args.state_importance:
                     import shape_importance as shi
                     sip = Path(args.state_importance)
@@ -2537,6 +2582,7 @@ def main():
                                               fuel_regions(files)[0], alt_lifts=args.qoi_lifts,
                                               nr_shapes=args.qoi_nr, band_rays=args.qoi_band_rays)
                 backend.ray_qoi.cone = getattr(backend, 'cone', None)
+                backend.ray_qoi.p1 = getattr(backend, 'p1', None)
             if args.qoi_active and args.tally_points > 0:
                 import balance_ctl as bctl
                 backend.qoi = bctl.QoiAccumulator(args.balance_reset, fuel_regions(files)[0])

@@ -195,6 +195,21 @@ double ConeTable::rho_node(double rho) const
 
 double ConeTable::eval(Position x, Direction u, double E, int64_t region) const
 {
+  return (on ? eval_cone(x, u, E, region) : 0.0) + (p1 ? eval_p1(u, E, region) : 0.0);
+}
+
+double ConeTable::eval_p1(Direction u, double E, int64_t region) const
+{
+  if (!p1 || region < 0 || region >= p1_R || !(E >= p1_edges.front() && E < p1_edges.back()))
+    return 0.0;
+  int i = static_cast<int>(std::upper_bound(p1_edges.begin(), p1_edges.end(), E) - p1_edges.begin()) - 1;
+  i = std::clamp(i, 0, p1_nb - 1);
+  const double* c = &p1_c[(static_cast<size_t>(region) * p1_nb + i) * 3];
+  return lam_p1 * (u.x * c[0] + u.y * c[1] + u.z * c[2]);
+}
+
+double ConeTable::eval_cone(Position x, Direction u, double E, int64_t region) const
+{
   if (!on || !(E >= E_lo && E < E_hi) || region < 0 || region >= static_cast<int64_t>(reg_fuel.size()))
     return 0.0;
   const int rf = reg_fuel[region];
@@ -386,6 +401,7 @@ void cone_first_flight(int64_t n, uint64_t seed, double zh, double tau_max, vect
   const ConeTable& t = cone_table();
   if (!t.on || !loaded_field)
     fatal_error("RMC cone: no table or no field.");
+  // the cone part alone (the first-moment part has its own constants)
   const int64_t R = loaded_field->n_regions();
   out.assign(2 + R, 0.0);
   // energy profile: mean |T - S| over the nodes at each table energy
@@ -431,7 +447,7 @@ void cone_first_flight(int64_t n, uint64_t seed, double zh, double tau_max, vect
     tr.extend(1, chunk);
     if (chunk.size() == 0 || chunk.region[0] < 0)
       continue;
-    const double C = t.eval(x, u, E, chunk.region[0]);
+    const double C = t.eval_cone(x, u, E, chunk.region[0]);
     if (C == 0.0)
       continue;
     double w = C * vol * 4.0 * PI / pE;
@@ -475,6 +491,308 @@ void cone_first_flight(int64_t n, uint64_t seed, double zh, double tau_max, vect
   }
   for (auto& v : out)
     v /= static_cast<double>(n);
+}
+
+void cone_p1_set(bool on, int64_t R, int nb, const double* q1, const double* edges, const double* V, double lam,
+  const double* q2)
+{
+  ConeTable& t = cone_table();
+  if (!on) {
+    t.p1 = false;
+    t.p1_c.clear();
+    t.p1_edges.clear();
+    t.p2_c.clear();
+    t.p1_R = 0;
+    t.p1_nb = 0;
+    return;
+  }
+  t.p1_R = R;
+  t.p1_nb = nb;
+  t.lam_p1 = lam;
+  t.p1_edges.assign(edges, edges + nb + 1);
+  t.p1_c.assign(static_cast<size_t>(R) * nb * 3, 0.0);
+  for (int64_t r = 0; r < R; ++r) {
+    if (!(V[r] > 0.0))
+      continue;
+    for (int i = 0; i < nb; ++i) {
+      const double f = 3.0 / (4.0 * PI * V[r] * (edges[i + 1] - edges[i]));
+      for (int c = 0; c < 3; ++c)
+        t.p1_c[(static_cast<size_t>(r) * nb + i) * 3 + c] = f * q1[(static_cast<size_t>(c) * R + r) * nb + i];
+    }
+  }
+  t.p2_c.clear();
+  if (q2) {
+    // u^T Q2 u with Q2 = [[a, c, d], [c, b, e], [d, e, -a - b]]
+    //   = a (ux^2 - uz^2) + b (uy^2 - uz^2) + 2 (c ux uy + d ux uz + e uy uz)
+    t.p2_c.assign(static_cast<size_t>(R) * nb * 5, 0.0);
+    for (int64_t r = 0; r < R; ++r) {
+      if (!(V[r] > 0.0))
+        continue;
+      for (int i = 0; i < nb; ++i) {
+        const double f = 7.5 / (4.0 * PI * V[r] * (edges[i + 1] - edges[i]));
+        for (int c = 0; c < 5; ++c)
+          t.p2_c[(static_cast<size_t>(r) * nb + i) * 5 + c] = f * q2[(static_cast<size_t>(c) * R + r) * nb + i];
+      }
+    }
+  }
+  t.p1 = true;
+}
+
+void p1_first_flight(int64_t n, uint64_t seed, double tau_max, vector<double>& out)
+{
+  ProfScope prof_ff(14);
+  const ConeTable& t = cone_table();
+  if (!t.p1 || !loaded_field)
+    fatal_error("RMC field P1: no first-moment table or no field.");
+  const FrozenField& field = *loaded_field;
+  const int64_t R = field.n_regions();
+  out.assign(2 + R, 0.0);
+  // bin profile: sum over regions of |q1| (region-integrated), with a floor
+  const int nb = t.p1_nb;
+  vector<double> cdf(nb + 1, 0.0);
+  {
+    vector<double> prof(nb, 0.0);
+    double mx = 0.0;
+    for (int64_t r = 0; r < std::min(R, t.p1_R); ++r)
+      for (int i = 0; i < nb; ++i) {
+        const double* c = &t.p1_c[(static_cast<size_t>(r) * nb + i) * 3];
+        double m2 = c[0] * c[0] + c[1] * c[1] + c[2] * c[2];
+        if (!t.p2_c.empty()) {
+          const double* d = &t.p2_c[(static_cast<size_t>(r) * nb + i) * 5];
+          for (int k = 0; k < 5; ++k)
+            m2 += d[k] * d[k];
+        }
+        prof[i] += field.volume(r) * (t.p1_edges[i + 1] - t.p1_edges[i]) * std::sqrt(m2);
+      }
+    for (double v : prof)
+      mx = std::max(mx, v);
+    for (int i = 0; i < nb; ++i)
+      cdf[i + 1] = cdf[i] + prof[i] + 1e-4 * mx;
+  }
+  const double ctot = cdf[nb];
+  if (!(ctot > 0.0))
+    return;
+  const Position lo = field.box_lower_left(), hi = field.box_upper_right();
+  const double vbox = (hi.x - lo.x) * (hi.y - lo.y) * (hi.z - lo.z);
+  XsProbe probe;
+  ChannelRegistry registry;
+  CharacteristicTracer tr(field);
+  SegmentList chunk;
+  const int n_mat = model::materials.size();
+  vector<double> sg(n_mat), nf(n_mat), ls(n_mat);
+  vector<int64_t> stamp(n_mat, -1);
+  auto loss_xs = [&](int32_t m, double dm) {
+    // as the field's own first-flight loss (correction.cpp)
+    if (probe.E() < 1.0e6)
+      return probe.particle().macro_xs().absorption + cutoff_kill_xs(probe, m, dm);
+    double loss = probe.particle().macro_xs().total;
+    for (const auto& c : registry.channels(m))
+      if (c.kind != ChannelKind::fission)
+        loss -= ChannelRegistry::production(c, dm, probe);
+    return loss;
+  };
+  for (int64_t j = 0; j < n; ++j) {
+    uint64_t s = future_seed(static_cast<uint64_t>(j) * 2654435761ULL + 7, seed);
+    Position x {lo.x + (hi.x - lo.x) * prn(&s), lo.y + (hi.y - lo.y) * prn(&s), lo.z + (hi.z - lo.z) * prn(&s)};
+    const double mu = 2.0 * prn(&s) - 1.0, ph = 2.0 * PI * prn(&s), sq = std::sqrt(1.0 - mu * mu);
+    Direction u {sq * std::cos(ph), sq * std::sin(ph), mu};
+    const double xc = prn(&s) * ctot;
+    int ib = static_cast<int>(std::upper_bound(cdf.begin(), cdf.end(), xc) - cdf.begin()) - 1;
+    ib = std::clamp(ib, 0, nb - 1);
+    const double dEi = t.p1_edges[ib + 1] - t.p1_edges[ib];
+    const double E = t.p1_edges[ib] + dEi * prn(&s);
+    const double pE = (cdf[ib + 1] - cdf[ib]) / ctot / dEi;
+    tr.begin(x, u);
+    tr.extend(1, chunk);
+    if (chunk.size() == 0 || chunk.region[0] < 0)
+      continue;
+    const double C = t.eval_p1(u, E, chunk.region[0]);
+    if (C == 0.0)
+      continue;
+    double w = C * vbox * 4.0 * PI / pE;
+    tr.begin(x, u);
+    double tau = 0.0, next = tau_max;
+    bool alive = true;
+    while (alive) {
+      tr.extend(64, chunk);
+      if (chunk.size() == 0)
+        break;
+      for (int k = 0; k < chunk.size() && alive; ++k) {
+        const int32_t m = chunk.material[k];
+        const double l = chunk.length[k];
+        if (m == MATERIAL_VOID)
+          continue;
+        if (stamp[m] != j) {
+          sg[m] = probe.total(m, E, chunk.sqrtkT[k], chunk.density_mult[k]);
+          nf[m] = probe.particle().macro_xs().nu_fission;
+          ls[m] = loss_xs(m, chunk.density_mult[k]);
+          stamp[m] = j;
+        }
+        const double fl = w * std::exp(-tau) * (sg[m] > 0.0 ? -std::expm1(-sg[m] * l) / sg[m] : l);
+        out[0] += nf[m] * fl;
+        out[1] += ls[m] * fl;
+        if (chunk.region[k] >= 0)
+          out[2 + chunk.region[k]] += nf[m] * fl;
+        tau += sg[m] * l;
+        while (tau >= next && alive) {
+          if (prn(&s) < 0.25) {
+            w *= 4.0;
+            next += 4.0;
+          } else {
+            alive = false;
+          }
+        }
+      }
+      if (chunk.ends_in_vacuum)
+        break;
+    }
+  }
+  for (auto& v : out)
+    v /= static_cast<double>(n);
+}
+
+void p1_fission_births(int64_t n, uint64_t seed, double k, double tau_max, vector<double>& xo,
+  vector<double>& Eo, vector<double>& uo, vector<double>& wo)
+{
+  const ConeTable& t = cone_table();
+  xo.clear();
+  Eo.clear();
+  uo.clear();
+  wo.clear();
+  if (!t.p1 || !loaded_field)
+    fatal_error("RMC field P1: no first-moment table or no field.");
+  const FrozenField& field = *loaded_field;
+  const int nb = t.p1_nb;
+  vector<double> cdf(nb + 1, 0.0);
+  {
+    vector<double> prof(nb, 0.0);
+    double mx = 0.0;
+    for (int64_t r = 0; r < std::min(field.n_regions(), t.p1_R); ++r)
+      for (int i = 0; i < nb; ++i) {
+        const double* c = &t.p1_c[(static_cast<size_t>(r) * nb + i) * 3];
+        double m2 = c[0] * c[0] + c[1] * c[1] + c[2] * c[2];
+        if (!t.p2_c.empty()) {
+          const double* d = &t.p2_c[(static_cast<size_t>(r) * nb + i) * 5];
+          for (int q = 0; q < 5; ++q)
+            m2 += d[q] * d[q];
+        }
+        prof[i] += field.volume(r) * (t.p1_edges[i + 1] - t.p1_edges[i]) * std::sqrt(m2);
+      }
+    for (double v : prof)
+      mx = std::max(mx, v);
+    for (int i = 0; i < nb; ++i)
+      cdf[i + 1] = cdf[i] + prof[i] + 1e-4 * mx;
+  }
+  const double ctot = cdf[nb];
+  if (!(ctot > 0.0))
+    return;
+  const Position lo = field.box_lower_left(), hi = field.box_upper_right();
+  const double vbox = (hi.x - lo.x) * (hi.y - lo.y) * (hi.z - lo.z);
+  static ChannelRegistry reg_all(true);
+  XsProbe probe;
+  CharacteristicTracer tr(field);
+  SegmentList chunk;
+  const int n_mat = model::materials.size();
+  vector<double> sg(n_mat), pf(n_mat);
+  vector<int64_t> stamp(n_mat, -1);
+  struct Fs {
+    Position p;
+    Direction d;
+    double l, st, a;
+    int32_t m;
+    double sk, dm;
+  };
+  vector<Fs> fs;
+  for (int64_t j = 0; j < n; ++j) {
+    uint64_t s = future_seed(static_cast<uint64_t>(j) * 2654435761ULL + 11, seed);
+    Position x {lo.x + (hi.x - lo.x) * prn(&s), lo.y + (hi.y - lo.y) * prn(&s), lo.z + (hi.z - lo.z) * prn(&s)};
+    const double mu = 2.0 * prn(&s) - 1.0, ph = 2.0 * PI * prn(&s), sq = std::sqrt(1.0 - mu * mu);
+    Direction u {sq * std::cos(ph), sq * std::sin(ph), mu};
+    const double xc = prn(&s) * ctot;
+    int ib = static_cast<int>(std::upper_bound(cdf.begin(), cdf.end(), xc) - cdf.begin()) - 1;
+    ib = std::clamp(ib, 0, nb - 1);
+    const double dEi = t.p1_edges[ib + 1] - t.p1_edges[ib];
+    const double E = t.p1_edges[ib] + dEi * prn(&s);
+    const double pE = (cdf[ib + 1] - cdf[ib]) / ctot / dEi;
+    tr.begin(x, u);
+    tr.extend(1, chunk);
+    if (chunk.size() == 0 || chunk.region[0] < 0)
+      continue;
+    const double C = t.eval_p1(u, E, chunk.region[0]);
+    if (C == 0.0)
+      continue;
+    double w = C * vbox * 4.0 * PI / pE;
+    tr.begin(x, u);
+    double tau = 0.0, next = tau_max, P = 0.0;
+    bool alive = true;
+    fs.clear();
+    while (alive) {
+      tr.extend(64, chunk);
+      if (chunk.size() == 0)
+        break;
+      for (int q = 0; q < chunk.size() && alive; ++q) {
+        const int32_t m = chunk.material[q];
+        const double l = chunk.length[q];
+        if (m == MATERIAL_VOID)
+          continue;
+        if (stamp[m] != j) {
+          sg[m] = probe.total(m, E, chunk.sqrtkT[q], chunk.density_mult[q]);
+          pf[m] = reg_all.production(Tag::f, Route::sampler, probe) / k;
+          stamp[m] = j;
+        }
+        if (pf[m] > 0.0) {
+          const double fl = w * std::exp(-tau) * (sg[m] > 0.0 ? -std::expm1(-sg[m] * l) / sg[m] : l);
+          const double a = pf[m] * fl;
+          P += a;
+          fs.push_back({chunk.start[q], chunk.direction[q], l, sg[m], std::abs(a), m, chunk.sqrtkT[q],
+            chunk.density_mult[q]});
+        }
+        tau += sg[m] * l;
+        while (tau >= next && alive) {
+          if (prn(&s) < 0.25) {
+            w *= 4.0;
+            next += 4.0;
+          } else {
+            alive = false;
+          }
+        }
+      }
+      if (chunk.ends_in_vacuum)
+        break;
+    }
+    if (fs.empty() || P == 0.0)
+      continue;
+    double A = 0.0;
+    for (const auto& f : fs)
+      A += f.a;
+    double y = prn(&s) * A;
+    size_t pick = fs.size() - 1;
+    for (size_t q = 0; q < fs.size(); ++q) {
+      y -= fs[q].a;
+      if (y < 0.0) {
+        pick = q;
+        break;
+      }
+    }
+    const Fs& f = fs[pick];
+    // site within the segment with density proportional to e^{-S t}
+    double tt = f.st > 0.0 ? -std::log1p(-prn(&s) * (-std::expm1(-f.st * f.l))) / f.st : prn(&s) * f.l;
+    tt = std::clamp(tt, 0.0, f.l);
+    const Position site = f.p + tt * f.d;
+    probe.total(f.m, E, f.sk, f.dm);
+    auto smp = sample_sampler_route(reg_all, Tag::f, f.d, probe, &s);
+    if (!(smp.production > 0.0))
+      continue;
+    // all of the flight's fission production in this one birth
+    xo.push_back(site.x);
+    xo.push_back(site.y);
+    xo.push_back(site.z);
+    Eo.push_back(smp.E);
+    uo.push_back(smp.u.x);
+    uo.push_back(smp.u.y);
+    uo.push_back(smp.u.z);
+    wo.push_back(P / static_cast<double>(n));
+  }
 }
 
 } // namespace rmc

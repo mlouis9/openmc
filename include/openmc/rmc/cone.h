@@ -25,6 +25,7 @@
 #ifndef OPENMC_RMC_CONE_H
 #define OPENMC_RMC_CONE_H
 
+#include <algorithm>
 #include <cstdint>
 
 #include "openmc/position.h"
@@ -45,8 +46,55 @@ struct ConeTable {
   vector<int> reg_fuel;        //!< field region -> fuel index or -1
   int n_fuel {0};
   vector<float> S;             //!< [NE][n_fuel] region averages of T
+  //! First-moment (P1) part of the correction, any region and energy:
+  //!   C_1(x, u, E) = lam_p1 3 u . q1(r, i) / (4 pi V_r dE_i),
+  //! with q1 the field's first-moment emission (K1 J, region-integrated per
+  //! bin i of p1_edges). It is part of the same C and is consumed by the same
+  //! terms (the add-back's state term and lines, and its own first-flight
+  //! constants, p1_first_flight), so any q1 keeps the method exact.
+  bool p1 {false};
+  double lam_p1 {1.0};
+  vector<double> p1_edges;     //!< [nb + 1]
+  vector<double> p1_c;         //!< [R][nb][3] 3 q1 / (4 pi V dE)
+  //! optional second-moment part (15/2) u^T Q2 u / (4 pi V dE), Q2 traceless
+  //! from (xx, yy, xy, xz, yz): [R][nb][5] already scaled
+  vector<double> p2_c;
+  int64_t p1_R {0};
+  int p1_nb {0};
+  bool active() const { return on || p1; }
+  //! true if any part of C can be nonzero at E in material m
+  bool covers(double E, int32_t m) const
+  {
+    return (on && m == fuel_mat && E >= E_lo && E < E_hi) ||
+           (p1 && p1_nb > 0 && E >= p1_edges.front() && E < p1_edges.back());
+  }
   //! C at (x, u, E') in field region r (0 outside the fuel or range)
   double eval(Position x, Direction u, double E, int64_t region) const;
+  //! the cone part alone, and the first-moment part alone
+  double eval_cone(Position x, Direction u, double E, int64_t region) const;
+  double eval_p1(Direction u, double E, int64_t region) const;
+  //! bin of E in p1_edges (-1 outside), and the first-moment part at a known bin
+  int p1_bin(double E) const
+  {
+    if (!p1 || !(E >= p1_edges.front() && E < p1_edges.back()))
+      return -1;
+    const int i = static_cast<int>(std::upper_bound(p1_edges.begin(), p1_edges.end(), E) - p1_edges.begin()) - 1;
+    return std::clamp(i, 0, p1_nb - 1);
+  }
+  double eval_p1_bin(Direction u, int i, int64_t region) const
+  {
+    if (i < 0 || region < 0 || region >= p1_R)
+      return 0.0;
+    const size_t k = static_cast<size_t>(region) * p1_nb + i;
+    const double* c = &p1_c[k * 3];
+    double v = u.x * c[0] + u.y * c[1] + u.z * c[2];
+    if (!p2_c.empty()) {
+      const double* d = &p2_c[k * 5];
+      v += d[0] * (u.x * u.x - u.z * u.z) + d[1] * (u.y * u.y - u.z * u.z) +
+           2.0 * (d[2] * u.x * u.y + d[3] * u.x * u.z + d[4] * u.y * u.z);
+    }
+    return lam_p1 * v;
+  }
   //! table position (rho node coordinate)
   double rho_node(double rho) const;
 };
@@ -109,6 +157,27 @@ void cone_build(int32_t fuel_mat, double R, double lam, double E_lo, double E_hi
 //! table's |C| energy profile: out = [X (nu-fission), L (absorption), R_r
 //! (nu-fission by field region, R of them)].
 void cone_first_flight(int64_t n, uint64_t seed, double zh, double tau_max, vector<double>& out);
+
+//! Set the first-moment part: q1 [3][R][nb] region-integrated per bin,
+//! edges [nb + 1], V [R] region volumes, scale lam (on = false clears it).
+void cone_p1_set(bool on, int64_t R, int nb, const double* q1, const double* edges, const double* V, double lam,
+  const double* q2 = nullptr);
+
+//! First-flight CE rates of the first-moment part (per unit a_s), by n points
+//! uniform in the field's box, isotropic, with E from the bins' |q1| profile:
+//! out = [X (nu-fission), L (net loss as the field's constants: absorption
+//! and cutoff kill below 1 MeV), R_r (nu-fission by field region)].
+void p1_first_flight(int64_t n, uint64_t seed, double tau_max, vector<double>& out);
+
+//! Fission births of the first-moment part's first flight (per unit a_s),
+//! the fission tag's share of its defect: n source points as in
+//! p1_first_flight; each flight's fission production / k is concentrated in
+//! one site drawn in proportion to it along the flight, where an outgoing
+//! fission neutron is drawn (sampler route). Unbiased for
+//! int K_f psi~[C_1] / k. Births: x [3m], E [m], u [3m], w [m] (w of a birth
+//! already divided by n).
+void p1_fission_births(int64_t n, uint64_t seed, double k, double tau_max, vector<double>& x,
+  vector<double>& E, vector<double>& u, vector<double>& w);
 
 } // namespace rmc
 } // namespace openmc

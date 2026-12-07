@@ -36,9 +36,10 @@ def mu_lab(A, mu_cm):
     return (1.0 + A * mu_cm) / np.sqrt(1.0 + A * A + 2.0 * A * mu_cm)
 
 
-def elastic_bins_p1(cdf, A, E, fine, chunk=4000):
+def elastic_bins_p1(cdf, A, E, fine, chunk=4000, order=1):
     """As band_field.elastic_bins, with each outgoing bin's probability
-    weighted by the lab cosine at the bin's centre-of-mass midpoint."""
+    weighted by the lab cosine at the bin's centre-of-mass midpoint (order 1)
+    or by its second Legendre polynomial (order 2)."""
     alpha = ((A - 1.0) / (A + 1.0)) ** 2
     nF = fine.size - 1
     R, C, P = [], [], []
@@ -64,7 +65,8 @@ def elastic_bins_p1(cdf, A, E, fine, chunk=4000):
         keep = np.diff(owner) == 0
         own = owner[:-1][keep]
         bin_ = (jl[own] - 1 + pos[:-1][keep])
-        prob = dF[keep] * mu_lab(A, mid[keep])
+        ml = mu_lab(A, mid[keep])
+        prob = dF[keep] * (ml if order == 1 else 0.5 * (3.0 * ml * ml - 1.0))
         ok = (bin_ >= 0) & (bin_ < nF) & (prob != 0)
         R.append(own[ok] + c0)
         C.append(bin_[ok])
@@ -72,8 +74,9 @@ def elastic_bins_p1(cdf, A, E, fine, chunk=4000):
     return np.concatenate(R), np.concatenate(C), np.concatenate(P)
 
 
-def k1_tables(rmc, T, mats, grids, info, fine):
-    """First-moment elastic tables [L, nF] per (material index, group)."""
+def k1_tables(rmc, T, mats, grids, info, fine, order=1):
+    """First-moment (order 1) or second-moment (order 2) elastic tables
+    [L, nF] per (material index, group)."""
     import openmc.data
     import openmc.lib
     lib = openmc.data.DataLibrary.from_xml(os.environ['OPENMC_CROSS_SECTIONS'])
@@ -101,14 +104,14 @@ def k1_tables(rmc, T, mats, grids, info, fine):
                     for c0 in range(0, Em.size, 100):
                         sl = slice(c0, c0 + 100)
                         rows, cols, prob = elastic_bins_p1(cdfs[nuc], d.atomic_weight_ratio, Em[sl], fine,
-                                                           chunk=100)
+                                                           chunk=100, order=order)
                         rows = rows + c0
                         Kd += np.bincount(bnd[rows] * nF + cols, weights=sel[rows] * du[rows] * prob,
                                           minlength=L * nF)
                     K = K + sp.csr_matrix(Kd.reshape(L, nF))
                     del Kd
                 else:
-                    rows, cols, prob = elastic_bins_p1(cdfs[nuc], d.atomic_weight_ratio, Em, fine)
+                    rows, cols, prob = elastic_bins_p1(cdfs[nuc], d.atomic_weight_ratio, Em, fine, order=order)
                     v = sel[rows] * du[rows] * prob
                     K = K + sp.csr_matrix((v, (bnd[rows], cols)), shape=(L, nF))
             K1[(mi, g)] = sp.csr_matrix(K.multiply(1.0 / mass[:, None]))

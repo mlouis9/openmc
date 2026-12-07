@@ -1933,20 +1933,23 @@ def long_ray_set_qoi_k(k):
     _dll.openmc_rmc_long_ray_set_qoi_k(c_int(int(k)))
 
 
-def resolve_current_on(on):
-    """Tally the current (first angular moment) in resolve_sweep."""
-    _dll.openmc_rmc_resolve_current_on(c_int(int(bool(on))))
+def resolve_current_on(on, moment2=False):
+    """Tally the current (first angular moment) in resolve_sweep, and with
+    moment2 also the traceless second moment (components xx, yy, xy, xz, yz
+    of int (Omega Omega - I/3) psi)."""
+    _dll.openmc_rmc_resolve_current_on(c_int(2 if (on and moment2) else int(bool(on))))
 
 
-def resolve_current():
+def resolve_current(moment2_components=None):
     """Current of the last resolve_sweep with resolve_current_on(True):
-    array [3, R * NL] (components x, y, z; same scale as Phi)."""
+    array [3, R * NL] (components x, y, z; same scale as Phi); with
+    moment2_components=8 the current and the traceless second moment."""
     _dll.openmc_rmc_resolve_current_size.restype = c_int64
     n = int(_dll.openmc_rmc_resolve_current_size())
     a = np.zeros(n)
     if n:
         _dll.openmc_rmc_resolve_current_get(a.ctypes.data_as(POINTER(c_double)))
-    return a.reshape(3, -1)
+    return a.reshape(3, -1) if moment2_components is None else a.reshape(moment2_components, -1)
 
 
 def long_ray_set_qoi_cdf(cdf):
@@ -2046,7 +2049,51 @@ def cone_first_flight(n, seed=1, zh=1.0, tau_max=12.0):
     _dll.openmc_rmc_cone_first_flight(c_int64(int(n)), c_uint64(int(seed)), c_double(zh), c_double(tau_max), _dp(out))
     return out[0], out[1], out[2:]
 
-for _nm in ('openmc_rmc_cone_build', 'openmc_rmc_cone_set', 'openmc_rmc_cone_eval', 'openmc_rmc_cone_first_flight'):
+def cone_p1_set(q1=None, edges=None, V=None, lam=1.0, q2=None):
+    """Set (or clear, q1=None) the first-moment part of the control's
+    correction: q1 [3, R, nb] region-integrated first-moment emission per
+    bin of edges [nb + 1], V [R] region volumes, scale lam; q2 [5, R, nb]
+    (xx, yy, xy, xz, yz of the traceless second-moment emission) adds the
+    second-moment part."""
+    if q1 is None:
+        _dll.openmc_rmc_cone_p1_set(c_int(0), c_int64(0), c_int(0), None, None, None, c_double(1.0), None)
+        return
+    q1 = np.ascontiguousarray(q1, float)
+    edges = np.ascontiguousarray(edges, float)
+    V = np.ascontiguousarray(V, float)
+    assert q1.shape[0] == 3 and q1.shape[2] == edges.size - 1 and V.size == q1.shape[1]
+    q2p = None
+    if q2 is not None:
+        q2 = np.ascontiguousarray(q2, float)
+        assert q2.shape == (5,) + q1.shape[1:]
+        q2p = _dp(q2)
+    _dll.openmc_rmc_cone_p1_set(c_int(1), c_int64(q1.shape[1]), c_int(q1.shape[2]), _dp(q1), _dp(edges), _dp(V),
+                                c_double(lam), q2p)
+
+
+def p1_fission_births(n, seed=1, k=1.0, tau_max=12.0):
+    """Fission births (per unit a_s) of the first-moment part's first flight:
+    dict r [m, 3], E [m], u [m, 3], w [m]."""
+    _dll.openmc_rmc_p1_fission_births.restype = c_int64
+    m = int(_dll.openmc_rmc_p1_fission_births(c_int64(int(n)), c_uint64(int(seed)), c_double(k),
+                                                c_double(tau_max)))
+    if m < 0:
+        raise RuntimeError('p1_fission_births failed')
+    x, E, u, w = np.zeros(3 * m), np.zeros(m), np.zeros(3 * m), np.zeros(m)
+    if m:
+        _dll.openmc_rmc_p1_births_get(_dp(x), _dp(E), _dp(u), _dp(w))
+    return dict(r=x.reshape(m, 3), E=E, u=u.reshape(m, 3), w=w)
+
+
+def p1_first_flight(n, seed=1, tau_max=12.0):
+    """First-flight CE rates of the first-moment part per unit a_s:
+    (X nu-fission, L net loss, R_r nu-fission by field region)."""
+    out = np.zeros(2 + field_n_regions())
+    _dll.openmc_rmc_p1_first_flight(c_int64(int(n)), c_uint64(int(seed)), c_double(tau_max), _dp(out))
+    return out[0], out[1], out[2:]
+
+for _nm in ('openmc_rmc_cone_build', 'openmc_rmc_cone_set', 'openmc_rmc_cone_eval', 'openmc_rmc_cone_first_flight',
+            'openmc_rmc_cone_p1_set', 'openmc_rmc_p1_first_flight'):
     getattr(_dll, _nm).restype = c_int
     getattr(_dll, _nm).errcheck = _error_handler
 

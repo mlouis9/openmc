@@ -1883,6 +1883,12 @@ bool& resolve_current_on()
   return on;
 }
 
+bool& resolve_moment2_on()
+{
+  static bool on = false;
+  return on;
+}
+
 void resolve_sweep(const FrozenField& field, int slot, int64_t n_rays, double dead,
   double active, uint64_t seed, vector<double>& Phi, vector<int>& offset)
 {
@@ -1932,9 +1938,11 @@ void resolve_sweep(const FrozenField& field, int slot, int64_t n_rays, double de
   // same track integrals, J = int psi Omega, by component [3][R][NL]; the
   // local part (q/D) l is isotropic and carries no current in expectation
   const bool want_J = resolve_current_on();
+  const bool want_M = want_J && resolve_moment2_on();
+  const int ncomp = want_M ? 8 : 3;
   vector<double>& Jc = resolve_current();
   if (want_J)
-    Jc.assign(3 * static_cast<size_t>(R) * NL, 0.0);
+    Jc.assign(ncomp * static_cast<size_t>(R) * NL, 0.0);
   Direction udir {0.0, 0.0, 1.0};
   auto advance = [&](int64_t r, int32_t m, double l, bool tally) {
     const double* sg = &sig[static_cast<size_t>(m) * NL];
@@ -1955,6 +1963,14 @@ void resolve_sweep(const FrozenField& field, int slot, int64_t n_rays, double de
           Jc[b] += t * udir.x;
           Jc[st + b] += t * udir.y;
           Jc[2 * st + b] += t * udir.z;
+          if (want_M) {
+            // traceless second moment (the local isotropic part has none)
+            Jc[3 * st + b] += t * (udir.x * udir.x - 1.0 / 3.0);
+            Jc[4 * st + b] += t * (udir.y * udir.y - 1.0 / 3.0);
+            Jc[5 * st + b] += t * udir.x * udir.y;
+            Jc[6 * st + b] += t * udir.x * udir.z;
+            Jc[7 * st + b] += t * udir.y * udir.z;
+          }
         }
       }
       psi[i] = qs + tr0 * e;
@@ -4173,15 +4189,21 @@ static void backward_residual_s_range(const FrozenField& field, const BackResOpt
     double a, st, cum;
   };
   vector<CFW> cfw;
-  if (cone.on && !(o.hyb_d > 0.0))
+  if (cone.active() && !(o.hyb_d > 0.0))
     fatal_error("RMC cone: the correction is carried by the hybrid add-back only (hyb_d > 0).");
   // line integral of the cone correction C along the backward line (CE
   // transport at the incident energy E, one uniform point per fuel segment,
   // continued beyond depth d by a roulette-weighted trace): unbiased for
   // int_0^inf e^{-tau(s)} C(y(s), W(s), E) ds
   auto cone_line = [&](double E, uint64_t* sd, const Position& x0, const Direction& om) -> double {
-    if (!cone.on || !(E >= cone.E_lo && E < cone.E_hi))
+    const bool cone_E = cone.on && E >= cone.E_lo && E < cone.E_hi;
+    const int ib1 = cone.p1_bin(E);
+    if (!cone_E && ib1 < 0)
       return 0.0;
+    // the first-moment part is rouletted along the line: beyond 8 optical
+    // depths it survives every 4 with probability 1/4 (weight w1)
+    bool p1a = ib1 >= 0;
+    double w1 = 1.0, nx1 = 8.0;
     double tau = 0.0, acc = 0.0, dn = 0.0;
     // CE totals at E by (material, sqrtkT, density): a pincell has two
     struct CS {
@@ -4212,13 +4234,29 @@ static void backward_residual_s_range(const FrozenField& field, const BackResOpt
         continue;
       }
       cst = ctot(hq.m, hq.sqk, hq.dm);
-      if (hq.m == cone.fuel_mat && hq.r >= 0 && hq.l > 0.0) {
+      if (p1a && hq.r >= 0 && hq.l > 0.0) {
+        // the first-moment part is flat along a segment: integrated exactly
+        const double c1 = cone.eval_p1_bin(-hq.d, ib1, hq.r);
+        if (c1 != 0.0)
+          acc += w1 * std::exp(-tau) * c1 * (cst > 0.0 ? -std::expm1(-cst * hq.l) / cst : hq.l);
+      }
+      if (cone_E && hq.m == cone.fuel_mat && hq.r >= 0 && hq.l > 0.0) {
         const double a = hq.l * std::exp(-tau);
         Aw += a;
         cfw.push_back({k, a, cst, Aw});
       }
       tau += cst * hq.l;
       dn += hq.l;
+      while (p1a && tau >= nx1) {
+        if (prn(sd) < 0.25) {
+          w1 *= 4.0;
+          nx1 += 4.0;
+        } else {
+          p1a = false;
+        }
+      }
+      if (!p1a && !cone_E)
+        return acc;
     }
     if (Aw > 0.0) {
       const int npick = 2;
@@ -4236,12 +4274,12 @@ static void backward_residual_s_range(const FrozenField& field, const BackResOpt
         const double t = prn(sd) * hq.l;
         const Position y = hq.p + t * hq.d;
         // hq.d is the backward direction; the emission travels along -hq.d
-        acc += Aw / npick * std::exp(-cfw[lo].st * t) * cone.eval(y, -hq.d, E, hq.r);
+        acc += Aw / npick * std::exp(-cfw[lo].st * t) * cone.eval_cone(y, -hq.d, E, hq.r);
       }
     }
     // beyond depth d: continue with probability 1/8, then roulette every 4
     // optical depths with survival 1/4
-    if (prn(sd) < 0.125) {
+    if ((cone_E || p1a) && prn(sd) < 0.125) {
       double w = 8.0, next = tau + 4.0;
       CharacteristicTracer tr2(*loaded_field);
       SegmentList ch;
@@ -4268,10 +4306,15 @@ static void backward_residual_s_range(const FrozenField& field, const BackResOpt
             continue;
           const double ls = l - l0;
           cst = ctot(m, ch.sqrtkT[j], ch.density_mult[j]);
-          if (m == cone.fuel_mat && ch.region[j] >= 0 && ls > 0.0) {
+          if (p1a && ch.region[j] >= 0 && ls > 0.0) {
+            const double c1 = cone.eval_p1_bin(-ch.direction[j], ib1, ch.region[j]);
+            if (c1 != 0.0)
+              acc += w * w1 * std::exp(-tau) * c1 * (cst > 0.0 ? -std::expm1(-cst * ls) / cst : ls);
+          }
+          if (cone_E && m == cone.fuel_mat && ch.region[j] >= 0 && ls > 0.0) {
             const double tt = prn(sd) * ls;
             const Position y = ch.start[j] + (l0 + tt) * ch.direction[j];
-            acc += w * ls * std::exp(-(tau + cst * tt)) * cone.eval(y, -ch.direction[j], E, ch.region[j]);
+            acc += w * ls * std::exp(-(tau + cst * tt)) * cone.eval_cone(y, -ch.direction[j], E, ch.region[j]);
           }
           tau += cst * ls;
           while (tau >= next && alive) {
@@ -4492,7 +4535,7 @@ static void backward_residual_s_range(const FrozenField& field, const BackResOpt
           for (const auto& t : tab_h)
             hseg.push_back({t.first, t.second->m, t.second->r, path_table().inst[t.second->inst].first,
                             path_table().inst[t.second->inst].second, Position {}, Direction {}});
-          if (cone.on)
+          if (cone.active())
             fatal_error("RMC cone: the path table carries no positions; trace the lines.");
           stop = true;
         } else {
@@ -4640,7 +4683,7 @@ static void backward_residual_s_range(const FrozenField& field, const BackResOpt
             lv += (line_value(hseg.size(), hseg.back().l) - lv) / hpf;
           const double ref = o.phi_cv ? gk * o.phi_cv[static_cast<size_t>(r0) * NL + lane] / (4.0 * PI) : 0.0;
           sampled += wk * (lv - ref) * dw / o.M;
-          if (cone.on) {
+          if (cone.active()) {
             ProfScope prof_cn(12);
             sampled += wk * o.a_s * cone_line(E, &sc, x, om) * dw / o.M;
           }
@@ -4717,7 +4760,7 @@ static void backward_residual_s_range(const FrozenField& field, const BackResOpt
     }
     if (o.hyb_d > 0.0) {
       // the cone correction's own term at the state: - a_s C(z)
-      if (cone.on)
+      if (cone.active())
         sampled -= o.a_s * cone.eval(x, uo, Eo, r0);
       out[4 * i + 1] = sampled;
       out[4 * i] = sampled;
@@ -4776,7 +4819,7 @@ void incident_nearpart(const FrozenField& field, const BackResOptions& o, int64_
     Direction d;
   };
   vector<HSeg> hseg;
-  if (cone_table().on)
+  if (cone_table().active())
     fatal_error("RMC cone: incident_nearpart does not carry the cone correction.");
   vector<std::pair<double, const TabSeg*>> tab_h;
   vector<double> qb_flat(static_cast<size_t>(R) * NL, -1.0);

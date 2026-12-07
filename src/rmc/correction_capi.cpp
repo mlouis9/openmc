@@ -1523,7 +1523,9 @@ extern "C" int openmc_rmc_long_ray_set_qoi_k(int k)
 
 extern "C" int openmc_rmc_resolve_current_on(int on)
 {
+  // 1: the current; 2: the current and the traceless second moment
   openmc::rmc::resolve_current_on() = on != 0;
+  openmc::rmc::resolve_moment2_on() = on >= 2;
   return 0;
 }
 
@@ -1695,6 +1697,46 @@ extern "C" int openmc_rmc_cone_first_flight(int64_t n, uint64_t seed, double zh,
   vector<double> v;
   rmc::cone_first_flight(n, seed, zh, tau_max, v);
   std::copy(v.begin(), v.end(), out);
+  return 0;
+}
+
+//! First-moment part of the correction (cone.h): q1 [3][R][nb], edges [nb + 1], V [R]
+extern "C" int openmc_rmc_cone_p1_set(int on, int64_t R, int nb, const double* q1, const double* edges,
+  const double* V, double lam, const double* q2)
+{
+  if (int err = prepare())
+    return err;
+  rmc::cone_p1_set(on != 0, R, nb, q1, edges, V, lam, q2);
+  return 0;
+}
+
+extern "C" int openmc_rmc_p1_first_flight(int64_t n, uint64_t seed, double tau_max, double* out)
+{
+  if (int err = prepare())
+    return err;
+  vector<double> v;
+  rmc::p1_first_flight(n, seed, tau_max, v);
+  std::copy(v.begin(), v.end(), out);
+  return 0;
+}
+
+//! fission births of the first-moment part (cone.h); the arrays are kept
+//! until the next call: openmc_rmc_p1_births_get copies them
+static std::vector<double> p1b_x, p1b_E, p1b_u, p1b_w;
+extern "C" int64_t openmc_rmc_p1_fission_births(int64_t n, uint64_t seed, double k, double tau_max)
+{
+  if (int err = prepare())
+    return -1;
+  rmc::p1_fission_births(n, seed, k, tau_max, p1b_x, p1b_E, p1b_u, p1b_w);
+  return static_cast<int64_t>(p1b_w.size());
+}
+
+extern "C" int openmc_rmc_p1_births_get(double* x, double* E, double* u, double* w)
+{
+  std::copy(p1b_x.begin(), p1b_x.end(), x);
+  std::copy(p1b_E.begin(), p1b_E.end(), E);
+  std::copy(p1b_u.begin(), p1b_u.end(), u);
+  std::copy(p1b_w.begin(), p1b_w.end(), w);
   return 0;
 }
 

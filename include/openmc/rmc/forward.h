@@ -199,7 +199,8 @@ bool& lr_qoi_fissile(); //!< tally-only records only in regions with nu-fission
 int& lr_qoi_K();   //!< tally-only energies per long ray (pins' difference term)
 vector<double>& lr_qoi_cdf();
 vector<double>& resolve_current(); //!< [3][R][NL] current of the last resolve_sweep (when on)
-bool& resolve_current_on(); //!< their own cumulative proposal over the rays' fine bins (empty: the rays')
+bool& resolve_current_on();
+bool& resolve_moment2_on(); //!< with the current, also M = int (Omega Omega - I/3) psi: comps 3..7 = xx, yy, xy, xz, yz //!< their own cumulative proposal over the rays' fine bins (empty: the rays')
 //! multigroup lanes carried by band_sweep alongside the bands (set with the
 //! long rays' MG totals): totals [n_mat][G] and the last sweep's
 //! region-integrated MG flux [R][G]

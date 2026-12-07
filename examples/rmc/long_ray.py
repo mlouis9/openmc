@@ -1417,6 +1417,35 @@ class LongRayResidual:
             out[t] = {key: np.concatenate([pp[key] for pp in parts]) for key in parts[0]}
             info[f'{t}_rays_abs'] = Wr
         self.cost['place'] += time.time() - t0
+        nb1_ = int(getattr(self, 'p1_births', 0) or 0)
+        if nb1_ > 0 and 'f' in out and len(out['f']['w']):
+            # the fission tag's share of the field's first-moment part: the
+            # fission births of its first flight (the add-back carries its
+            # scattering, the first-flight constants its X, L and pins)
+            t1_ = time.time()
+            bb_ = rmc.p1_fission_births(nb1_, seed=int(seed) * 13 + 977, k=k)
+            m_ = len(bb_['w'])
+            if m_:
+                tm_ = out['f']
+                pt_ = {}
+                for key_, v_ in tm_.items():
+                    if key_ in ('r', 'u', 'E'):
+                        pt_[key_] = np.asarray(bb_[key_], v_.dtype)
+                    elif key_ == 'w':
+                        pt_[key_] = a[0] * bb_['w']
+                    elif key_ == 'tag':
+                        pt_[key_] = np.ones(m_, v_.dtype)
+                    elif key_ in ('lc', 'ln'):
+                        pt_[key_] = np.full(m_, -1, v_.dtype)
+                    elif key_ == 'org':
+                        pt_[key_] = np.full(m_, 9, v_.dtype)
+                    else:
+                        pt_[key_] = np.zeros((m_,) + v_.shape[1:], v_.dtype)
+                out['f'] = {key_: np.concatenate([tm_[key_], pt_[key_]]) for key_ in tm_}
+                info['f_p1_abs'] = float(np.abs(pt_['w']).sum())
+                info['f_p1_net'] = float(pt_['w'].sum())
+                info['f_p1_n'] = int(m_)
+            self.cost['p1_births'] = self.cost.get('p1_births', 0.0) + time.time() - t1_
         if os.environ.get('RMC_INJ_DIAG'):
             # signed net and sum of squares of the injection by origin, energy
             # band (<1 eV, 1 eV-1 keV, 1-100 keV, >100 keV) and fuel/moderator

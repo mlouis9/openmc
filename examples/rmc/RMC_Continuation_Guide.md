@@ -283,6 +283,12 @@ A binned gate like the ones above has not been run for them.
 - Water injection 0.27/unit source (thermal moderator 1/3, moderator >4 eV 40%); W_abs ~ 10 x injection (fast: 20 x 0.043). Next gains need a smaller field residual (P1 field in all consumers, epithermal moderator resolution) or cheaper every-generation x2 (a third of water time; 87% of it is the on-path density integral).
 - Environment restarts: export `RMC_ROWS_JSONL` and `RMC_QOI_SNAP` (or use `gates/resumable_job.sh NAME DIR MINLINES cmd...`); `gates/pin_fom.py REFGLOB T_ANALOG RUN[.json]` reads finished or partial runs.
 
+### Patch 0089: current-carrying field (water)
+- `--field-p1 q1_sub.npz` (resolve_cc.py --p1): the field's scattering emission gains C_1 = 3 u.q1 / (4 pi V dE), carried as part of the control's correction C (cone.h, `cone_p1_set`): add-back lines (exact per-segment integral, rouletted beyond 8 optical depths), state term -a_s C, own first-flight constants (`p1_first_flight`: X, net loss as the field's, regional nu-fission for the pins) and the fission births of its first flight (`p1_fission_births`, `--field-p1-births`, default 5000; without them the pins' chi2 rises to 1.85 and 1.2% of the fission source is missing). Moderator only and below `--field-p1-emax` 40 keV (the add-back carries elastic scattering only). Scale 1 (1.5 is worse).
+- Water, same-session pairs: seed 70000 pin FOM 0.31 -> 0.47 (sigma 0.757 -> 0.629%, time +11%), seed 72000 0.33 -> 0.43 (0.752 -> 0.655%), thermal moderator injection -37%, chi2 1.48 (baseline 1.44). Machine speed varies ~15% between environment sessions: compare times within one session only.
+- `--field-p2` (resolve_cc.py --p1 --p2, traceless second moment from the lane sweep, K2 tables with P2(mu_lab)): no further injection reduction, FOM 0.35. Not used.
+- Graphite 3.0 cm and fast: |q1| is 0.1% of the scalar emission (water 1%); the first moment is not their lever.
+
 ## 10. Open threads
 
 1. **Band-only backtracing for T2's add-back.** Outgoing-first integration over incident directions at a birth point, using band fluxes traced upstream (no CE). This is the only route found that reaches the inherited structure. The user has excluded backtracing so far.
