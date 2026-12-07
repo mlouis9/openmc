@@ -1,4 +1,6 @@
-# Residual Monte Carlo with a Band Field: Continuation Guide (patch 0044)
+# Residual Monte Carlo with a Band Field: Continuation Guide (patch 0044, superseded)
+
+**Start with `RMC_Agent_Guide.md` (patch 0090).** This file keeps the history before patch 0044 and the round notes for 0083–0089.
 
 This guide hands the work over to a later session. It says what the code does, how to rebuild everything, how to run each experiment, what the numbers are, and what is still open. The full history is in the project doc `claude/Speedup_Study.md` (Rounds 1–28d). The method description is in `claude/Long_Ray_Band_RMC.md`, with its PDF `Long_Ray_Band_RMC.pdf`.
 

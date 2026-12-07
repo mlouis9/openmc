@@ -1,0 +1,629 @@
+usage: stage8.py [-h] [--work WORK]
+                 [--variant {none,binned,binned_exact_low,exact,combined,grouped,grouped_net,forward,bcv,bcv_nr,history,band,band_history,band_history_net,tandem_band,band_exact,band_bp,band_lr,band_lr_net,tandem_mg,frozen_mg}]
+                 [--replicas REPLICAS] [--inactive INACTIVE] [--active ACTIVE]
+                 [--N N] [--N-f N_F] [--N-delta N_DELTA] [--N-B N_B]
+                 [--tally-points TALLY_POINTS] [--n-sub N_SUB]
+                 [--fine-sub FINE_SUB] [--fine-groups [FINE_GROUPS ...]]
+                 [--res-beta RES_BETA] [--res-cut RES_CUT] [--res-ko RES_KO]
+                 [--res-ein RES_EIN] [--res-ir RES_IR]
+                 [--res-nd RES_ND RES_ND] [--group-size GROUP_SIZE]
+                 [--group-dmax GROUP_DMAX] [--exact-points EXACT_POINTS]
+                 [--pck-dmax PCK_DMAX] [--lr-rays LR_RAYS] [--ev-rb EV_RB]
+                 [--cone CONE] [--lattice-cv LATTICE_CV]
+                 [--lattice-cv-tau LATTICE_CV_TAU] [--cone-ne CONE_NE]
+                 [--cone-ff CONE_FF] [--lr-qoi-k LR_QOI_K] [--mg-field]
+                 [--backward-s NZ M J RR_TAU RAYS_F]
+                 [--mg-prior-rays MG_PRIOR_RAYS] [--lr-K LR_K]
+                 [--lr-sites LR_SITES] [--lr-tau LR_TAU]
+                 [--lr-active LR_ACTIVE] [--lr-band-rays LR_BAND_RAYS]
+                 [--lr-prior LR_PRIOR] [--lane-chunk LANE_CHUNK]
+                 [--lane-group LANE_GROUP] [--mu-is MU_IS]
+                 [--lane-boost E_LO E_HI B]
+                 [--lifted-proposal LIFTED_PROPOSAL] [--fdiag FDIAG]
+                 [--fdiag-snaps [FDIAG_SNAPS ...]] [--const-fixed CONST_FIXED]
+                 [--const-fixed-samples CONST_FIXED_SAMPLES] [--const-balance]
+                 [--importance IMPORTANCE] [--imp-expect]
+                 [--imp-learn IMP_LEARN] [--imp-alpha IMP_ALPHA]
+                 [--imp-J IMP_J] [--ray-qoi] [--qoi-active]
+                 [--mg-lifts MG_LIFTS] [--lr-pair] [--mg-split NPZ KEY]
+                 [--mg-stride MG_STRIDE] [--mg-match] [--split-f SPLIT_F]
+                 [--site-res EPS] [--lane-adapt LANE_ADAPT] [--site-expo]
+                 [--resolve-field RESOLVE_FIELD] [--resolve-control RAYS]
+                 [--completion E_C IMP] [--fixed-control FIXED_CONTROL]
+                 [--bank-path-tally RR_TAU RR_P] [--bank-tally {coll,tl,ev}]
+                 [--bank-sort {none,region}] [--flight-systematic]
+                 [--state-importance STATE_IMPORTANCE] [--hyb-p1 HYB_P1]
+                 [--hyb-p1-n HYB_P1_N] [--field-p1 FIELD_P1]
+                 [--field-p1-scale FIELD_P1_SCALE] [--field-p1-ff FIELD_P1_FF]
+                 [--field-p1-emax FIELD_P1_EMAX] [--field-p1-fuel]
+                 [--field-p1-births FIELD_P1_BIRTHS] [--field-p2]
+                 [--lr-fcur LR_FCUR] [--state-imp-build STATES HISTORIES]
+                 [--state-imp-mix STATE_IMP_MIX]
+                 [--state-imp-gamma STATE_IMP_GAMMA] [--adapt-beta ADAPT_BETA]
+                 [--adapt-proposal] [--hybrid-skip MAT E_LO E_HI]
+                 [--hybrid-inc N M] [--hybrid-t34 HYBRID_T34]
+                 [--qoi-band-rays QOI_BAND_RAYS] [--qoi-nr [QOI_NR ...]]
+                 [--qoi-lifts QOI_LIFTS] [--x2-bit] [--x2-period X2_PERIOD]
+                 [--x2-alternate] [--lane-union LANE_UNION]
+                 [--lane-ekey LANE_EKEY] [--ray-floor RAY_FLOOR]
+                 [--hyb-floor HYB_FLOOR] [--qoi-mix QOI_MIX] [--d-beta D_BETA]
+                 [--lr-lhs LR_LHS] [--fast-pin X0 X1 Y0 Y1 Z0 Z1 CX CY R NXY]
+                 [--hybrid-sys] [--hybrid-anti] [--hybrid-fan K DELTA]
+                 [--hybrid-rim GAMMA DELTA R CX CY Z0 Z1]
+                 [--hybrid-shadow BETA NPZ] [--hybrid-allimg] [--hybrid-ce]
+                 [--hybrid-reflect] [--site-alloc SITE_ALLOC]
+                 [--site-nmax SITE_NMAX] [--hybrid-table NX NY NPHI]
+                 [--hybrid D T1 NZ M] [--x2-sign-balance]
+                 [--x2-skip-same-sign] [--lr-qoi-fissile]
+                 [--comp-entries COMP_ENTRIES] [--place-cap PLACE_CAP]
+                 [--f-iid] [--x1-births] [--x1-placed X1_PLACED]
+                 [--lr-t2-band RAYS SITES BANDS] [--lr-lane-control]
+                 [--lr-running-constants] [--lr-control-amp {abar,b}]
+                 [--lr-combine-t34] [--lr-refresh LR_REFRESH]
+                 [--lr-merge LR_MERGE] [--lr-data-term LR_DATA_TERM]
+                 [--exact-pool EXACT_POOL] [--x2-label]
+                 [--x2-order {zone,fsr,fsrdir}]
+                 [--x2-per-decade X2_PER_DECADE] [--exact-general]
+                 [--exact-ock EXACT_OCK] [--ock-dmax OCK_DMAX]
+                 [--net-every NET_EVERY] [--placement {field,empirical}]
+                 [--b-fixed B_FIXED B_FIXED] [--amp-gamma AMP_GAMMA]
+                 [--amplitudes {fixed,follow,kratio,matched,blend}]
+                 [--field-production FIELD_PRODUCTION]
+                 [--k-update {production,balance}]
+                 [--balance-window BALANCE_WINDOW]
+                 [--balance-reset BALANCE_RESET] [--field-loss FIELD_LOSS]
+                 [--forward-rays FORWARD_RAYS]
+                 [--forward-energies FORWARD_ENERGIES]
+                 [--forward-n-out FORWARD_N_OUT FORWARD_N_OUT]
+                 [--forward-mg-rays FORWARD_MG_RAYS]
+                 [--mg-flux MG_FLUX [MG_FLUX ...]] [--n-control N_CONTROL]
+                 [--loss-estimator {backward,forward}]
+                 [--field-constants FIELD_CONSTANTS] [--collision-production]
+                 [--damping DAMPING] [--seed-base SEED_BASE]
+                 [--coarsen COARSEN COARSEN]
+                 [--tally-mg-points TALLY_MG_POINTS] [--reference]
+                 [--ref-particles REF_PARTICLES] [--ref-batches REF_BATCHES]
+                 [--ref-inactive REF_INACTIVE] [--ref-seed-base REF_SEED_BASE]
+                 [--out OUT] [--field-groups FIELD_GROUPS]
+                 [--mgxs-particles MGXS_PARTICLES]
+                 [--fine-lifts FINE_LIFTS [FINE_LIFTS ...]]
+                 [--zone-lifts ZONE_LIFTS ZONE_LIFTS]
+                 [--field-mesh FIELD_MESH] [--band-field BAND_FIELD]
+                 [--on-band-field] [--band-n1 BAND_N1] [--band-rays BAND_RAYS]
+                 [--band-angular] [--band-sample BAND_SAMPLE]
+                 [--fission-group G DMAX] [--exact-fission] [--exact-scatter]
+                 [--x2 X2 X2 X2] [--diag DIAG] [--diag-snaps [DIAG_SNAPS ...]]
+                 [--frozen-sweeps FROZEN_SWEEPS] [--tandem-rays TANDEM_RAYS]
+                 [--f-energy-importance F_ENERGY_IMPORTANCE]
+                 [--run-name RUN_NAME]
+
+The RMC iteration with sign cancellation and correction tallies (Stage 8),
+and its first end-to-end measurement on the graphite pincell.
+
+    python stage8.py --work rmc_visual_work --variant combined --replicas 3
+    python stage8.py --work rmc_visual_work --reference   # CE Monte Carlo reference
+
+The tuned campaign of results/stage8 (combined variants):
+
+    python stage8.py --variant combined --inactive 40 --active 60         --N-delta 200000 --N-B 40000 --tally-points 10000 --tally-mg-points 400000
+    python stage8.py --reference --ref-batches 70 --ref-inactive 20 --replicas 4
+
+Variants (VARIANTS): the residual estimator per tag, the cancellers, and the
+low term's treatment. Each replica runs --inactive + --active generations of
+driver.generation with Stage8Backend; per generation it records k, f, the
+amplitudes, W_abs before and after cancellation, and the correction
+tally of the fission rate by field region. The reference is OpenMC's
+eigenvalue calculation with the same physics, tallying fission by fuel
+region (cell x source-region mesh), in independent replicas, with its run
+time, so that figures of merit compare like with like.
+
+options:
+  -h, --help            show this help message and exit
+  --work WORK
+  --variant {none,binned,binned_exact_low,exact,combined,grouped,grouped_net,forward,bcv,bcv_nr,history,band,band_history,band_history_net,tandem_band,band_exact,band_bp,band_lr,band_lr_net,tandem_mg,frozen_mg}
+  --replicas REPLICAS
+  --inactive INACTIVE
+  --active ACTIVE
+  --N N
+  --N-f N_F             residual samples of tag f (default: --N)
+  --N-delta N_DELTA
+  --N-B N_B
+  --tally-points TALLY_POINTS
+  --n-sub N_SUB         energy bins per group of the netting representation
+  --fine-sub FINE_SUB   energy bins of each --fine-groups group (default: one
+                        per fine lift bin)
+  --fine-groups [FINE_GROUPS ...]
+                        groups (ascending index) whose every fine lift bin is
+                        its own netting energy bin (resonance-resolved
+                        netting)
+  --res-beta RES_BETA   log-uniform weight of the outgoing-energy proposal
+                        (both tags)
+  --res-cut RES_CUT     roulette cutoff of the backward tails, in optical
+                        depth
+  --res-ko RES_KO       outgoing states per destination of the scattering
+                        residual
+  --res-ein RES_EIN     tabulated incident-energy proposal of the scattering
+                        sampler route, with this log-uniform weight
+  --res-ir RES_IR       image roulette floor of the scattering residual
+  --res-nd RES_ND RES_ND
+                        directions per destination for tags s and f
+  --group-size GROUP_SIZE
+                        records per group of the grouped fission cancellation
+  --group-dmax GROUP_DMAX
+                        longest path (cm) of the grouped fission cancellation
+  --exact-points EXACT_POINTS
+                        group size of the exact cancellation of the elastic
+                        points at injection
+  --pck-dmax PCK_DMAX
+  --lr-rays LR_RAYS     long rays per generation (band_lr)
+  --ev-rb EV_RB         directions per analog bank child of the expected-value
+                        bank tally (azimuths about the incident direction;
+                        isotropic for fission births)
+  --cone CONE           scale lam of the analytic in-fuel correction of the
+                        control (cone.cpp); 0 = off
+  --lattice-cv LATTICE_CV
+                        directions Mg of the lattice-model control variate of
+                        the add-back lines; 0 = off
+  --lattice-cv-tau LATTICE_CV_TAU
+                        optical depth of the lattice model's walk before its
+                        moderator closure
+  --cone-ne CONE_NE     table energies of the cone correction
+  --cone-ff CONE_FF     samples per generation of the cone correction's first-
+                        flight constants
+  --lr-qoi-k LR_QOI_K   tally-only energies per long ray for the pins
+                        difference term (0: the rays own K)
+  --mg-field            band_lr: keep the multigroup field (band-resolved
+                        lifts) instead of the band field; multigroup lanes on
+                        the long rays give a lagged running control and
+                        running per-tag field constants X, L
+  --backward-s NZ M J RR_TAU RAYS_F
+                        band_lr: the scattering residual by the backward
+                        common-state estimator (NZ outgoing states, M traced
+                        directions each, J cosines for the control add-back,
+                        roulette every RR_TAU band optical depths), the
+                        fission residual on RAYS_F forward rays
+  --mg-prior-rays MG_PRIOR_RAYS
+                        --mg-field: rays of the prior multigroup sweep
+                        (independent of the run)
+  --lr-K LR_K           incident energies per long ray
+  --lr-sites LR_SITES   collision sites per energy
+  --lr-tau LR_TAU       optical depth of the dead zone
+  --lr-active LR_ACTIVE
+                        scored length of a long ray [cm]
+  --lr-band-rays LR_BAND_RAYS
+                        band sweep rays per generation for the running control
+                        flux
+  --lr-prior LR_PRIOR   weight of the build's averaged flux in the running
+                        control flux (sweeps)
+  --lane-chunk LANE_CHUNK
+                        exact cancellation of the children of long-ray points
+                        against their lanes, in chunks of this length (0: off)
+  --lane-group LANE_GROUP
+                        chunks per lane group
+  --mu-is MU_IS         backward and add-back incident cosines importance-
+                        sampled from the elastic kernel on this many cosine
+                        bins (0: stratified uniform)
+  --lane-boost E_LO E_HI B
+                        multiply the long rays' lane-energy density by B in
+                        [E_LO, E_HI) eV
+  --lifted-proposal LIFTED_PROPOSAL
+                        backward and hybrid add-back states: this fraction
+                        from the lifted (resonance-resolved) scattering
+                        emission per lift fine bin
+  --fdiag FDIAG         directory for the flight diagnostics (fdiag.py): per-
+                        generation balance decomposition, group statistics,
+                        snapshots
+  --fdiag-snaps [FDIAG_SNAPS ...]
+  --const-fixed CONST_FIXED
+                        with --const-balance: JSON of the frozen-field
+                        constants X, L (and the cone correction's), estimated
+                        once and reused (written first if missing); exact
+  --const-fixed-samples CONST_FIXED_SAMPLES
+                        --const-fixed: draws of each constant when the file is
+                        written
+  --const-balance       load-balanced on-the-fly field constants
+                        (balance_ctl), with the dedicated estimators also in
+                        the MG-field mode
+  --importance IMPORTANCE
+                        MG importance file (mg_adjoint.py) for importance
+                        diagnostics
+  --imp-expect          with --importance: expected-value pass of every flown
+                        bank
+  --imp-learn IMP_LEARN
+                        learn a (material, fine bin) importance correction
+                        over this many generations
+  --imp-alpha IMP_ALPHA
+  --imp-J IMP_J         shadow collisions per cell instance in the expected-
+                        value pass
+  --ray-qoi             fuel-region nu-fission rates with the field part on
+                        the residual rays (MG low part + first-flight
+                        difference)
+  --qoi-active          regional tallies: running field part (load balanced)
+                        and on-the-fly active averages with batch-means
+                        uncertainty
+  --mg-lifts MG_LIFTS   MG field: lift file to use instead of the CE-tallied
+                        one
+  --lr-pair             paired long rays: dead + active + dead traced once,
+                        swept both ways
+  --mg-split NPZ KEY    MG field: band split of the control [R, G, NL] from
+                        NPZ[KEY]
+  --mg-stride MG_STRIDE
+                        MG field: the multigroup lanes ride on every this-
+                        many-th residual ray
+  --mg-match            MG field: collision-matched control (per material and
+                        group)
+  --split-f SPLIT_F     long rays: site points heavier than this multiple of
+                        the previous generation's mean point weight emit
+                        several independent outgoing draws
+  --site-res EPS        long rays: site density proportional to a bound on the
+                        residual integrand, plus EPS times the flux bound
+  --lane-adapt LANE_ADAPT
+                        long rays: this share of the lane-energy proposal from
+                        a lagged running estimate of sqrt(E[M^2|E]) per lift
+                        fine bin (M: lane site mass)
+  --site-expo           long rays: site position within a segment from the
+                        exponential mixture of the site-density integrand
+                        instead of uniform
+  --resolve-field RESOLVE_FIELD
+                        directory of a RESOLVE low order (resolve_build.py):
+                        its field, lifts and volumes replace the MG field's
+  --resolve-control RAYS
+                        with --resolve-field: the rays' control is the RESOLVE
+                        lane flux of the loaded field (a lane sweep of RAYS
+                        rays), decoded onto the bands, fixed for the run
+  --completion E_C IMP  analog completion region below E_C (eV): bank flights
+                        there continue their histories while below E_C, are
+                        drawn IMP times more often (exact), and are tallied by
+                        collisions; use with a field whose scattering emission
+                        is zero below E_C (field_cut.py)
+  --fixed-control FIXED_CONTROL
+                        a fixed control for the rays (.npy, region-integrated
+                        band fluxes per unit amplitude [R, lanes], e.g.
+                        resolve_cc.py control.npy)
+  --bank-path-tally RR_TAU RR_P
+                        also tally the flights' regional nu-fission by track
+                        length and by expected value along each straight path
+                        (roulette every RR_TAU optical depths, survival RR_P)
+  --bank-tally {coll,tl,ev}
+                        estimator of the bank part of the regional rates (tl,
+                        ev need --bank-path-tally)
+  --bank-sort {none,region}
+                        order of the bank before the systematic flight
+                        selection: region sorts by (field region, sign,
+                        energy), which stratifies the comb by region
+  --flight-systematic   systematic parent selection of the bank flights (every
+                        equal-weight parent flown once when N_delta = N_B)
+                        instead of multinomial
+  --state-importance STATE_IMPORTANCE
+                        npz of the pin-shape importance table of add-back
+                        states (built if missing)
+  --hyb-p1 HYB_P1       q1_sub.npz (resolve_cc.py --p1): first-moment control
+                        of the hybrid add-back, subtracted at its states and
+                        booked back as antithetic dipoles (exact)
+  --hyb-p1-n HYB_P1_N   dipole count (default: half the states)
+  --field-p1 FIELD_P1   q1_sub.npz (resolve_cc.py --p1): first-moment part of
+                        the field's scattering emission, 3 u.q1 / (4 pi V dE),
+                        carried as part of the control's correction C (cone.h)
+                        by the add-back's lines and state term and by its own
+                        first-flight constants (exact)
+  --field-p1-scale FIELD_P1_SCALE
+                        scale of the first-moment part
+  --field-p1-ff FIELD_P1_FF
+                        samples per generation of the first-moment part's
+                        first-flight constants
+  --field-p1-emax FIELD_P1_EMAX
+                        first-moment part only below this energy (the add-back
+                        carries elastic scattering)
+  --field-p1-fuel       also in the fuel regions (default: moderator only)
+  --field-p1-births FIELD_P1_BIRTHS
+                        first-flight samples per generation for the fission
+                        births of the first-moment part
+  --field-p2            with --field-p1: also the second-moment part (q2 of
+                        resolve_cc.py --p1 --p2)
+  --lr-fcur LR_FCUR     control current [3, R, bands] (resolve_cc.py --p1,
+                        control_J.npy) at the control's scale: first-moment
+                        control of the fission tag's T2 on the long rays
+                        (exact, its image is zero)
+  --state-imp-build STATES HISTORIES
+                        states per cell and histories per half-batch when the
+                        importance table is built (the built table is
+                        smoothed, shape_importance.smooth)
+  --state-imp-mix STATE_IMP_MIX
+                        weight of the importance-weighted proposal in a
+                        mixture with the unweighted one (1: importance only)
+  --state-imp-gamma STATE_IMP_GAMMA
+                        exponent of the importance in the add-back proposal
+  --adapt-beta ADAPT_BETA
+                        share of the lagged per-cell estimate in the adaptive
+                        proposal
+  --adapt-proposal      backward and hybrid add-back states from a defensive
+                        mixture of the base proposal and a lagged per-cell RMS
+                        of the estimate
+  --hybrid-skip MAT E_LO E_HI
+                        no hybrid control at sites of material index MAT with
+                        lane energy in [E_LO, E_HI) eV (those keep the flat
+                        control on the rays)
+  --hybrid-inc N M      hybrid near part by incident-first sampling: N states,
+                        M rotations about Omega'
+  --hybrid-t34 HYBRID_T34
+                        absorb tag-s T3 + T4 into the hybrid add-back states
+                        (proposal share of |T3 + T4|)
+  --qoi-band-rays QOI_BAND_RAYS
+                        with --ray-qoi: band-lane decomposition L_b + D_b of
+                        the pin rates, L_b from this many band-sweep rays per
+                        tag and generation (accumulated)
+  --qoi-nr [QOI_NR ...]
+                        with --ray-qoi: paired tally-only lifts with the
+                        narrow-resonance shape 1/(Sigma_t + Sigma_e) within
+                        each fine bin, one per escape cross section given
+  --qoi-lifts QOI_LIFTS
+                        with --ray-qoi: a second lift set for the pin tally
+                        decomposition L + D (any fixed lifts are exact),
+                        reported as L2_gen, D2_gen
+  --x2-bit              per-lineage phase of the exact reweightings: every
+                        generation reweights the candidates whose
+                        intermediates carry their analog weight; records whose
+                        children were reweighted leave the next sums (exact,
+                        replaces --x2-alternate)
+  --x2-period X2_PERIOD
+                        with --x2-alternate, reweight on one generation in
+                        every x2_period (exact for any period of at least two:
+                        the intermediates of every reweighted generation are
+                        analog)
+  --x2-alternate        two-collision reweighting on every other generation
+                        only (diagnostic: no reweighted intermediates)
+  --lane-union LANE_UNION
+                        union groups of this size over the bank flights and
+                        the lane chunks (both kernels evaluated for every
+                        candidate of a group); 0 off
+  --lane-ekey LANE_EKEY
+                        lane chunk groups: energy keys per decade
+  --ray-floor RAY_FLOOR
+                        share of the long rays' energy proposal from a static
+                        floor (half emission, half uniform in lethargy; exact)
+  --hyb-floor HYB_FLOOR
+                        share of the add-back states uniform in volume and
+                        lethargy over all cells (defensive floor of the state
+                        proposal; exact)
+  --qoi-mix QOI_MIX     with --lr-qoi-k: share of the tally-only energies'
+                        proposal from the static emission proposal (defensive
+                        mixture with the rays' adapted one; exact)
+  --d-beta D_BETA       with --ray-qoi: share of the long rays' energies drawn
+                        from the lagged rms of the pin difference term per
+                        fine bin (exact, the rays divide by the realized
+                        density)
+  --lr-lhs LR_LHS       Latin hypercube over the long rays (bit 1 energies,
+                        bit 2 directions); each ray stays marginally iid, so
+                        the residual and the pin difference term are exact
+  --fast-pin X0 X1 Y0 Y1 Z0 Z1 CX CY R NXY
+                        exact fast tracer for an axially invariant single-pin
+                        cell with reflective faces and an NXY x NXY source-
+                        region mesh (tracer.h, FastPin)
+  --hybrid-sys          systematic placement of the add-back states over the
+                        region-major cell order (exact: expected counts
+                        unchanged)
+  --hybrid-anti         antithetic add-back directions: each primary state
+                        paired with the opposite direction at the same
+                        position and energy; exact
+  --hybrid-fan K DELTA  energy fan of the add-back: K - 1 siblings of each
+                        primary state at its position and direction, lethargy
+                        offsets U(-DELTA, DELTA); exact (summed densities)
+  --hybrid-rim GAMMA DELTA R CX CY Z0 Z1
+                        share GAMMA of the add-back states uniform in the
+                        surface shell R-DELTA<r<R of a z-cylinder (fuel),
+                        weighted by the summed density of both batches; exact
+  --hybrid-shadow BETA NPZ
+                        add-back state proposal mixed (weight BETA) with the
+                        fuel elastic resonance shadow V_r int S(E) dE/E of NPZ
+                        (E, S); exact
+  --hybrid-allimg       add-back sums every elastic image per backward
+                        direction
+  --hybrid-ce           hybrid near sweep in continuous energy (exact CE
+                        propagation of the depth-D control, needs T1=1)
+  --hybrid-reflect      with --hybrid-inc: also the reflected incident
+                        direction at its image energy
+  --site-alloc SITE_ALLOC
+                        mass-proportional site counts: reference site weight =
+                        this x mean lane bound
+  --site-nmax SITE_NMAX
+  --hybrid-table NX NY NPHI
+                        hybrid control from tabulated ordered paths
+                        (path_table.h) on NX x NY position and NPHI azimuth
+                        bins, for the rays and the add-back
+  --hybrid D T1 NZ M    hybrid forward control: depth-D band control on the
+                        rays (T1=1 adds its tangent-linear CE correction),
+                        add-back at NZ states by M backward lines of length D
+  --x2-sign-balance     two-collision groups interleave the signs by mass
+                        within each (energy, FSR) stratum
+  --x2-skip-same-sign   two-collision kernel: skip the candidates of groups
+                        whose records all have one sign (exact; they remove no
+                        absolute weight in expectation)
+  --lr-qoi-fissile      tally-only ray records only in regions with nu-fission
+                        (memory)
+  --comp-entries COMP_ENTRIES
+                        with --completion: compress the bank entries below E_c
+                        separately to this many sites, each flown once
+                        (importance set per generation)
+  --place-cap PLACE_CAP
+                        at most this many particles per placed term (T3, T4)
+                        and tag (0: no cap)
+  --f-iid               place the fission bracket term (T4, f) with
+                        independent energy bins per region (pk 2, a smooth
+                        table law for --x1-births)
+  --x1-births           with --x1-placed: fission births with their analog
+                        weight join the groups as smooth parents (emission law
+                        chi(E | E_in), exact)
+  --x1-placed X1_PLACED
+                        exact one-collision cancellation of the children of
+                        placed (T3, T4) particles, groups of this size (0:
+                        off)
+  --lr-t2-band RAYS SITES BANDS
+                        T2 on band rays (rays, sites per ray, bands per group;
+                        0 all) with their band-flux tally as the running
+                        control; the long rays sample T1 only
+  --lr-lane-control     running control flux from the residual rays' own band
+                        lanes (no sweeps)
+  --lr-running-constants
+                        field production X and loss L from the residual rays'
+                        CE lanes each generation (active averaged by the
+                        balance sums) instead of constants
+  --lr-control-amp {abar,b}
+                        amplitude of the control flux in T2, T3, T4 (any value
+                        is exact)
+  --lr-combine-t34      net T3 and T4 cell by cell on the sub-bins before
+                        placement
+  --lr-refresh LR_REFRESH
+                        refresh the running control (and T3, T4) every this
+                        many sweeps
+  --lr-merge LR_MERGE   T1/T2 draws: 1 shared when the signs differ, 0
+                        independent, 2 always shared
+  --lr-data-term LR_DATA_TERM
+                        data term tables (data_term.py tag)
+  --exact-pool EXACT_POOL
+                        pooled exact cancellation (exact_pool.py): one
+                        deterministic mixture of size G over the rays of the
+                        elastic points and the grandparents of the elastic
+                        grandchildren (needs --exact-scatter --exact-general)
+  --x2-label            two-collision kernel: candidates carry their second
+                        flight's image
+  --x2-order {zone,fsr,fsrdir}
+                        record order within an energy bin: zone/position or
+                        FSR
+  --x2-per-decade X2_PER_DECADE
+                        energy bins per decade in the two-collision record
+                        order
+  --exact-general       --exact-scatter for any nuclides and materials and all
+                        energies
+  --exact-ock EXACT_OCK
+                        group size of the exact one-collision cancellation of
+                        the elastic children of a freshly netted bank
+                        (exact_ock.py; band_bp)
+  --ock-dmax OCK_DMAX
+  --net-every NET_EVERY
+                        apply netting every this many generations
+  --placement {field,empirical}
+                        where netting places re-sampled particles within a bin
+  --b-fixed B_FIXED B_FIXED
+                        the fixed amplitudes b = (b_s, b_f) (diagnostics: the
+                        result must not depend on them)
+  --amp-gamma AMP_GAMMA
+                        with --amplitudes blend: b = b_kratio + gamma
+                        (b_matched - b_kratio)
+  --amplitudes {fixed,follow,kratio,matched,blend}
+                        field amplitudes b: fixed (1, 1), follow a (b = a;
+                        drifts: a random walk with no anchor), or kratio (1,
+                        k_field / k_n)
+  --field-production FIELD_PRODUCTION
+                        backward points per generation of the direct estimate
+                        of the field's fission production (0: through the
+                        fission residual)
+  --k-update {production,balance}
+                        eigenvalue update (driver.Config.k_update)
+  --balance-window BALANCE_WINDOW
+                        generations in the balance sums (0: all)
+  --balance-reset BALANCE_RESET
+                        generation at which the balance sums restart (-1:
+                        never)
+  --field-loss FIELD_LOSS
+                        backward points per generation of the field's net loss
+                        rate (balance update)
+  --forward-rays FORWARD_RAYS
+                        rays per generation of the forward residual (variant
+                        forward)
+  --forward-energies FORWARD_ENERGIES
+                        energies per ray of the forward residual
+  --forward-n-out FORWARD_N_OUT FORWARD_N_OUT
+                        forced scatterings and fissions per material and
+                        source energy (0 fissions: as many as scatterings)
+  --forward-mg-rays FORWARD_MG_RAYS
+                        multigroup-only rays per generation (0: the multigroup
+                        identities of the field, biased by its convergence)
+  --mg-flux MG_FLUX [MG_FLUX ...]
+                        files of multigroup_deposits.py (the uncollided
+                        multigroup fluxes of the field from random ray
+                        sweeps); replica r uses file r modulo their number,
+                        for M instead of multigroup-only rays, and its time is
+                        added to the replica time
+  --n-control N_CONTROL
+                        particles per generation carrying the control term
+                        (bcv)
+  --loss-estimator {backward,forward}
+                        estimator of the field's net loss: backward points
+                        (rmc.field_production) or forward rays integrated
+                        analytically (rmc.field_first_flight_rates; --field-
+                        loss is then the number of rays)
+  --field-constants FIELD_CONSTANTS
+                        JSON file with the field's production X and net loss L
+                        per source tag (field_constants.py); replaces the per-
+                        generation estimates
+  --collision-production
+                        the bank's fission production from the flights'
+                        collision estimator
+  --damping DAMPING     normalization damping (driver.Config.damping)
+  --seed-base SEED_BASE
+                        replica r uses seed seed-base + r
+  --coarsen COARSEN COARSEN
+                        zones per axis of the netting representation
+  --tally-mg-points TALLY_MG_POINTS
+                        points of the one-off MG low tally (0: CE field tally
+                        only)
+  --reference
+  --ref-particles REF_PARTICLES
+  --ref-batches REF_BATCHES
+  --ref-inactive REF_INACTIVE
+  --ref-seed-base REF_SEED_BASE
+                        reference replica r uses seed ref-seed-base + r
+  --out OUT
+  --field-groups FIELD_GROUPS
+                        field of field_variants.field_files with this group
+                        structure (default: the 8-group field of the
+                        controlled study)
+  --mgxs-particles MGXS_PARTICLES
+  --fine-lifts FINE_LIFTS [FINE_LIFTS ...]
+                        fine lift bins per group (fine_lifts.py)
+  --zone-lifts ZONE_LIFTS ZONE_LIFTS
+                        lifts per zone (fuel rings, graphite rings) from
+                        zone_lifts.py
+  --field-mesh FIELD_MESH
+                        source-region mesh per side of the field variant
+  --band-field BAND_FIELD
+                        windows x levels of the band field (variant band;
+                        band_field.py build and bracket first)
+  --on-band-field       run any variant on the band field of --band-field
+  --band-n1 BAND_N1     CE non-elastic points (part 1) per tag-s point
+                        (variant band)
+  --band-rays BAND_RAYS
+                        band sweep rays per source tag and generation for the
+                        bracket's running means (variant band; 0: the
+                        precomputed bracket.npz, whose error is then shared by
+                        every replica)
+  --band-angular        diagnostic: spread the bracket's partner emission over
+                        the direction bins as the partner's points are,
+                        instead of evenly
+  --band-sample BAND_SAMPLE
+                        bands per group carried by each bracket ray (0: all)
+  --fission-group G DMAX
+                        grouped fission cancellation: group size and longest
+                        reweighted child flight (cm)
+  --exact-fission       band_exact: grouped cancellation at fission births
+                        (G8.10)
+  --exact-scatter       band_exact: two-collision grouped weights of elastic
+                        grandchildren in graphite
+  --x2 X2 X2 X2         two-collision: s_max, d_max (cm), group size
+  --diag DIAG           directory for per-generation accounting and particle
+                        snapshots (diagnostics.py; band variant)
+  --diag-snaps [DIAG_SNAPS ...]
+                        generations of replica 0 saved as particle snapshots
+  --frozen-sweeps FROZEN_SWEEPS
+                        frozen_mg: random ray sweeps of the field for the
+                        precomputed bracket
+  --tandem-rays TANDEM_RAYS
+                        tandem variants: rays of the low-order sweep per
+                        generation (band: tag-s source rays, tag f a quarter;
+                        multigroup: rays per random ray batch)
+  --f-energy-importance F_ENERGY_IMPORTANCE
+                        forward points: probability of drawing a tag-f source
+                        energy from the lift times the first-collision fission
+                        yield (0: off)
+  --run-name RUN_NAME   name of the working subdirectory (default: the
+                        variant), so that runs of one variant can run at once
