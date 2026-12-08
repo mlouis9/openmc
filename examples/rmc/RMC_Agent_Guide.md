@@ -44,12 +44,12 @@ Read this guide in order the first time. Sections 1–3 tell you what the method
 | item | value |
 |---|---|
 | repository | `/home/claude/ommc` (OpenMC fork), remote `origin = https://github.com/mlouis9/openmc.git` |
-| branch | `rmc-continuous-forward`, **51 commits ahead of `origin/rmc-continuous-forward`** (through 0094) (origin is at `93a01ab62`, patch ≈0044) |
+| branch | `rmc-continuous-forward`, **pushed to `origin` on 8 December 2026** through patch 0094 and the report sources (`dede23012`); before that origin was at `93a01ab62` (patch ≈0044) |
 | first unpushed commit | `928783275` "band field, long-ray residual, exact cancellation kernels, and the T2 studies" (patch 0045) |
 | patches | `/home/claude/plan/patches/0046-*.patch … 0094-*.patch`, one per commit, made with `git format-patch -1 --start-number N -o /home/claude/plan/patches`; the user also has them as a zip (`RMC_patches_reports_0094.zip`) because the project's knowledge store is near its size limit |
 | build | out of tree in `build/`; `openmc/lib/libopenmc.so` is the copy the Python bindings load |
 
-**Apply on a fresh clone:** check out `origin/rmc-continuous-forward`, then apply the commits 0045… in order with `git am`. The user has offered this branch as a push target. **Never push without being asked.**
+**Fresh clone:** `origin/rmc-continuous-forward` holds every commit through 0094, so no patches need applying. The patch files remain as a record. **Never push without being asked.**
 
 **Commit convention.** Commits end with:
 
@@ -441,7 +441,7 @@ Rejected or neutral, with the reason:
 4. **Fast-lattice offset −52 ± 16 pcm** on field `cc` only: zero-emission gate.
 5. **Realism**: S(α,β) and inelastic kernels for the add-back and the two-collision kernel.
 6. **Cancellation kernel**: path tracing 21 %, pair evaluation 67 % of its time (0093 profile); micro-optimization worth ≤10 % of a generation. The densities must stay exact.
-7. **Pushing.** The 51 local commits are not on GitHub. Ask the user before pushing.
+7. **Pushing.** Everything through 0094 is on `origin/rmc-continuous-forward`. Push later rounds only when the user asks (the session needs the repository attached with push access).
 
 ---
 
