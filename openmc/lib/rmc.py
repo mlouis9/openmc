@@ -1330,6 +1330,53 @@ def set_completion(E_c, imp=1.0):
     _dll.openmc_rmc_set_completion(c_double(float(E_c)), c_double(float(imp)))
 
 
+def set_twin(on, mat=-1, nuc=-1, dN=0.0, ratio_r=None, ratio_t=None):
+    """Twin composition of the flights (rmc::TwinSpec): dN atoms/b-cm of
+    nuclide index nuc in material index mat; ratio_r, ratio_t per bank
+    particle (reference and twin weight over the flown weight)."""
+    if ratio_r is None:
+        _dll.openmc_rmc_set_twin(c_int(int(bool(on))), c_int32(mat), c_int(nuc), c_double(dN), None, None,
+                                 c_int64(0))
+        return
+    rr = np.ascontiguousarray(ratio_r, dtype=np.float64)
+    rt = np.ascontiguousarray(ratio_t, dtype=np.float64)
+    _dll.openmc_rmc_set_twin(c_int(int(bool(on))), c_int32(mat), c_int(nuc), c_double(dN), _dp(rr), _dp(rt),
+                             c_int64(len(rr)))
+
+
+def twin_records(R):
+    """Twin data of the last propagate_aux: per flight dtau, twin nuSigma_f
+    and Sigma_a over the reference Sigma_t; the twin's EV regional tally."""
+    n = c_int64()
+    _dll.openmc_rmc_twin_records(byref(n), None, None, None, None, c_int64(0))
+    m = n.value
+    out = dict(dt=np.empty(m), pt=np.empty(m), at=np.empty(m), ev_t=np.zeros(max(R, 1)))
+    _dll.openmc_rmc_twin_records(byref(n), _dp(out['dt']), _dp(out['pt']), _dp(out['at']), _dp(out['ev_t']),
+                                 c_int64(R))
+    out['ev_t'] = out['ev_t'][:R]
+    return out
+
+
+def twin_extra():
+    """Twin data of the last propagate_aux: per flight, the loss per unit
+    weight of the collision's outcome beyond Sigma_a / Sigma_t (kill weight
+    below the cutoff, less factor - 1 of multiplying scatterings) and the
+    collision nuclide (-1 if none)."""
+    n = c_int64()
+    _dll.openmc_rmc_twin_extra(byref(n), None, None)
+    m = n.value
+    out = dict(x=np.empty(m), nuc=np.empty(m, dtype=np.int32))
+    _dll.openmc_rmc_twin_extra(byref(n), _dp(out['x']), out['nuc'].ctypes.data_as(POINTER(c_int)))
+    return out
+
+
+def set_flight_keys(keys):
+    """Lineage keys of the next propagate's bank (one uint64 per particle);
+    an empty array switches the keyed streams off."""
+    k = np.ascontiguousarray(keys, dtype=np.uint64)
+    _dll.openmc_rmc_set_flight_keys(k.ctypes.data_as(POINTER(c_uint64)), c_int64(len(k)))
+
+
 def set_flight_systematic(on):
     """Parent selection of the flights: systematic (True) or multinomial."""
     _dll.openmc_rmc_set_flight_systematic(c_int(int(bool(on))))

@@ -66,12 +66,40 @@ struct FlightAux {
   vector<int64_t> f_parent;
   vector<double> f_p, f_a, f_E;
   vector<int64_t> f_region;
+  //! twin physics (twin()): per flight, the optical-depth change dtau of the
+  //! twin composition up to the collision (or along the whole flight if it
+  //! leaked), and the twin's nu Sigma_f and Sigma_a at the collision, both
+  //! over the reference Sigma_t; the twin's expected-value regional
+  //! nu-fission [R]
+  vector<double> f_dt, f_pt, f_at;
+  //! twin: per flight, the loss per unit weight booked by the collision's
+  //! outcome beyond Sigma_a / Sigma_t (the kill weight below the energy
+  //! cutoff, less the gain factor - 1 of multiplying scatterings), and the
+  //! collision nuclide (-1 if none)
+  vector<double> f_x;
+  vector<int> f_nuc;
+  vector<double> region_nf_ev_t;
 };
+
+//! Twin composition for correlated statepoints: the twin differs from the
+//! loaded model by dN (atoms/b-cm) of nuclide nuc in material mat. With
+//! ratio vectors set (one entry per bank particle: its reference and twin
+//! weights over the weight it flies with), the flights also record the
+//! twin's likelihood data and score both expected-value tallies.
+struct TwinSpec {
+  bool on {false};
+  int32_t mat {-1};
+  int nuc {-1};
+  double dN {0.0};
+  std::vector<double> ratio_r, ratio_t;
+};
+TwinSpec& twin();
 
 //! Parent selection of propagate(): multinomial by |w| (default) or
 //! systematic (one shared uniform offset, flight j at (j + u) W / n), which
 //! flies every equal-weight parent exactly once when n equals the bank size
 bool& flight_systematic();
+std::vector<uint64_t>& flight_keys();
 
 //! Analog completion region: a flight that starts below E_c continues its
 //! history through its scatterings while it stays below E_c (its fission

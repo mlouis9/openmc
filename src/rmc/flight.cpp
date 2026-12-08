@@ -71,6 +71,23 @@ bool& flight_systematic()
   return v;
 }
 
+TwinSpec& twin()
+{
+  static TwinSpec t;
+  return t;
+}
+
+std::vector<uint64_t>& flight_keys()
+{
+  // lineage keys of the bank's particles (correlated-statepoint runs): when
+  // the vector has one key per bank particle and every particle flies once,
+  // a flight's random streams are seeded by its parent's key instead of its
+  // position in the bank, so that a particle keeps its random numbers when
+  // the bank's other weights change
+  static std::vector<uint64_t> v;
+  return v;
+}
+
 Completion& completion()
 {
   static Completion c;
@@ -182,14 +199,27 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
     ptr = ptr_own.get();
   }
   const bool ev0_on = path_tally && !aux->region_nf_ev0.empty();
+  const TwinSpec& tw = twin();
+  const bool tw_on = tw.on && rec && static_cast<int64_t>(tw.ratio_r.size()) == m &&
+                     static_cast<int64_t>(tw.ratio_t.size()) == m;
+  double tw_wr = 1.0, tw_wt = 0.0;
+  if (tw_on) {
+    aux->f_dt.clear();
+    aux->f_pt.clear();
+    aux->f_at.clear();
+    aux->f_x.clear();
+    aux->f_nuc.clear();
+    if (path_tally)
+      aux->region_nf_ev_t.assign(aux->region_nf_ev.size(), 0.0);
+  }
   auto path_scores = [&](Position r0, Direction u0, double E, double wgt,
                        double path, uint64_t sseed, double w0) {
     ProfScope prof_ps(5);
     uint64_t sr = sseed;
-    double tau = 0.0, wrr = 1.0, s_done = 0.0;
+    double tau = 0.0, wrr = 1.0, s_done = 0.0, tau_t = 0.0;
     double next_cp = aux->ev_rr_tau;
     int32_t xc_mat[8];
-    double xc_skT[8], xc_dm[8], xc_sig[8], xc_nsf[8];
+    double xc_skT[8], xc_dm[8], xc_sig[8], xc_nsf[8], xc_dst[8], xc_dnsf[8];
     int n_xc = 0;
     ptr->begin(r0, u0);
     bool alive = true;
@@ -201,7 +231,7 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
         const double l = pchunk.length[j];
         const int64_t reg = pchunk.region[j];
         const int32_t mt_ = pchunk.material[j];
-        double sig = 0.0, nsf = 0.0;
+        double sig = 0.0, nsf = 0.0, dst = 0.0, dnsf = 0.0;
         if (mt_ != MATERIAL_VOID) {
           // The energy is fixed along the path, so the cross sections depend
           // only on the segment's material state: a few cached entries
@@ -221,10 +251,18 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
             xc_dm[hit] = dmu;
             xc_sig[hit] = sig;
             xc_nsf[hit] = nsf;
+            xc_dst[hit] = xc_dnsf[hit] = 0.0;
+            if (tw_on && mt_ == tw.mat) {
+              const auto& mi = probe_.particle().neutron_xs(tw.nuc);
+              xc_dst[hit] = dmu * tw.dN * mi.total;
+              xc_dnsf[hit] = dmu * tw.dN * mi.nu_fission;
+            }
           } else {
             sig = xc_sig[hit];
             nsf = xc_nsf[hit];
           }
+          dst = xc_dst[hit];
+          dnsf = xc_dnsf[hit];
         }
         if (reg >= 0 && nsf > 0.0) {
           // track length up to the realized collision
@@ -234,12 +272,19 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
           // expected value: int exp(-tau) ds over the segment
           const double ex = sig > 0.0 ? -std::expm1(-sig * l) / sig : l;
           const double evc = wrr * nsf * std::exp(-tau) * ex;
-          aux->region_nf_ev[reg] += wgt * evc;
+          if (tw_on) {
+            const double sgt = sig + dst;
+            const double ext = sgt > 0.0 ? -std::expm1(-sgt * l) / sgt : l;
+            aux->region_nf_ev[reg] += wgt * tw_wr * evc;
+            aux->region_nf_ev_t[reg] += wgt * tw_wt * wrr * (nsf + dnsf) * std::exp(-tau_t) * ext;
+          } else
+            aux->region_nf_ev[reg] += wgt * evc;
           if (ev0_on && w0 != 0.0)
             aux->region_nf_ev0[reg] += w0 * evc;
         }
         s_done += l;
         tau += sig * l;
+        tau_t += (sig + dst) * l;
         while (tau >= next_cp) {
           if (s_done >= path && prn(&sr) >= aux->ev_rr_p) {
             alive = false;
@@ -305,6 +350,8 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
     aux->f_region.clear();
   }
 
+  const auto& fkeys = flight_keys();
+  const bool keyed = sys && n == m && static_cast<int64_t>(fkeys.size()) == m;
   for (int64_t j = 0; j < n; ++j) {
     uint64_t s = future_seed(static_cast<uint64_t>(j) * 999983ULL + 1, seed);
     ++st.flights;
@@ -313,8 +360,17 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
     double x = sys ? (static_cast<double>(j) + u_sys) / static_cast<double>(n) * c : prn(&s) * c;
     int64_t i = std::min<int64_t>(
       std::upper_bound(cdf.begin(), cdf.end(), x) - cdf.begin(), m - 1);
+    // keyed streams: the flight's own stream and its expected-value stream
+    const uint64_t jkey = keyed ? fkeys[i] : static_cast<uint64_t>(j);
+    if (keyed)
+      s = future_seed(jkey * 999983ULL + 1, seed);
     const SignedSite par = in[i];
     const double sign = (par.w < 0.0) ? -1.0 : 1.0;
+    if (tw_on) {
+      tw_wr = tw.ratio_r[i];
+      tw_wt = tw.ratio_t[i];
+    }
+    double dtau = 0.0;
 
     // Place the geometry particle
     g_.r() = par.r;
@@ -346,6 +402,13 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
         aux->f_a.push_back(0.0);
         aux->f_E.push_back(E);
         aux->f_region.push_back(-1);
+        if (tw_on) {
+          aux->f_dt.push_back(0.0);
+          aux->f_pt.push_back(0.0);
+          aux->f_at.push_back(0.0);
+          aux->f_x.push_back(0.0);
+          aux->f_nuc.push_back(-1);
+        }
       }
       continue;
     }
@@ -377,6 +440,8 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
         double d_b = g_.boundary().distance();
         bool hit = sigma * d_b > tau;
         double d = hit ? tau / sigma : d_b;
+        if (tw_on && mat == tw.mat)
+          dtau += cell.density_mult(inst) * tw.dN * probe_.particle().neutron_xs(tw.nuc).total * d;
         if (e_bin >= 0) {
           auto it =
             std::find(tally->materials.begin(), tally->materials.end(), mat);
@@ -400,13 +465,20 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
         ++st.leaked;
         if (path_tally && n_col == 0 && !in_comp)
           ev_scores(i, par.r, par.u, E, wgt, path,
-            future_seed(static_cast<uint64_t>(j) * 7919ULL + 3, seed ^ 0x5bd1e995ULL));
+            future_seed(jkey * 7919ULL + 3, seed ^ 0x5bd1e995ULL));
         if (rec && n_col == 0) {
           aux->f_parent.push_back(i);
           aux->f_p.push_back(0.0);
           aux->f_a.push_back(0.0);
           aux->f_E.push_back(E);
           aux->f_region.push_back(-1);
+          if (tw_on) {
+            aux->f_dt.push_back(dtau);
+            aux->f_pt.push_back(0.0);
+            aux->f_at.push_back(0.0);
+            aux->f_x.push_back(0.0);
+            aux->f_nuc.push_back(-1);
+          }
         }
         break;
       }
@@ -423,6 +495,20 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
           aux->f_a.push_back(xs.total > 0.0 ? xs.absorption / xs.total : 0.0);
           aux->f_E.push_back(E);
           aux->f_region.push_back(loaded_field ? loaded_field->locate(g_) : -1);
+          if (tw_on) {
+            double dnsf = 0.0, dsa = 0.0;
+            if (probe_.material() == tw.mat) {
+              const auto& mi = probe_.particle().neutron_xs(tw.nuc);
+              const double f = probe_.particle().density_mult() * tw.dN;
+              dnsf = f * mi.nu_fission;
+              dsa = f * mi.absorption;
+            }
+            aux->f_dt.push_back(dtau);
+            aux->f_pt.push_back(xs.total > 0.0 ? (xs.nu_fission + dnsf) / xs.total : 0.0);
+            aux->f_at.push_back(xs.total > 0.0 ? (xs.absorption + dsa) / xs.total : 0.0);
+            aux->f_x.push_back(0.0);
+            aux->f_nuc.push_back(-1);
+          }
         }
       }
 
@@ -448,9 +534,14 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
 
       // The collision, at the probe's state (material of the collision cell)
       Collision col = collide(g_.u(), k, &s);
+      if (tw_on && n_col == 0 && !aux->f_x.empty()) {
+        aux->f_x.back() = col.kind == 3 ? col.factor
+                          : (col.kind == 1 ? -(col.factor - 1.0) : 0.0);
+        aux->f_nuc.back() = col.nuclide;
+      }
       if (path_tally && n_col == 0 && !in_comp)
         ev_scores(i, par.r, par.u, E, wgt, path,
-          future_seed(static_cast<uint64_t>(j) * 7919ULL + 3, seed ^ 0x5bd1e995ULL));
+          future_seed(jkey * 7919ULL + 3, seed ^ 0x5bd1e995ULL));
       if (col.kind == 0) {
         ++st.captured;
         break;

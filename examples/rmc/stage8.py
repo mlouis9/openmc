@@ -34,6 +34,7 @@ import openmc
 import cancellation as canc
 import controlled_residual_study as cs
 import driver
+import crn
 import pipeline
 import problems
 
@@ -266,6 +267,13 @@ class Stage8Backend(driver.OpenMCBackend):
             # long-ray residual: both tags are made with the tag-s call
             if t == 's':
                 self._abk = (a, b, k)
+                # correlated-statepoint runs: the lagged statistics that shape
+                # this generation's draws are saved (node) or loaded (step)
+                crn.share('lr', self.lr, ('S', 'n', '_phi_c', '_phi_n', '_ad', '_lane_n', '_lane_s2',
+                                          '_lane_bound'))
+                rq_ = getattr(self, 'ray_qoi', None)
+                if rq_ is not None:
+                    crn.share('rq', rq_, ('_dimp_s2', '_dimp_n', '_dband'))
                 self._lr_out = self.lr.generation(a, b, k, seed)
                 self.info['long_ray'] = self.lr.info
             return self._rec(self._lr_out[t])
@@ -631,9 +639,16 @@ class Stage8Backend(driver.OpenMCBackend):
     def propagate(self, bank, n, k, seed):
         rmc = self.rmc
         self._flight_stats = None
+        tw_ = getattr(self, 'twin', None)
         if len(bank['w']) == 0:
             self._bank_tally = np.zeros(rmc.field_n_regions())
+            if tw_ is not None:
+                tw_.P_B = tw_.A_B = 0.0
+                tw_.B = np.zeros(rmc.field_n_regions())
             return self.empty()
+        kz_ = crn.keyed() and 'key' in bank
+        if kz_:
+            n = len(bank['w'])        # every particle of the keyed comb flies once
         comp0_ = getattr(self, 'completion', None)
         if comp0_ is not None and int(getattr(self, 'comp_entries', 0) or 0) > 0:
             # separately resampled completion entries: the importance makes
@@ -703,6 +718,16 @@ class Stage8Backend(driver.OpenMCBackend):
             bank = {key: (v[perm] if isinstance(v, np.ndarray) and v.ndim >= 1 and v.shape[0] == nb_ else v)
                     for key, v in bank.items()}
         core = {key: bank[key] for key in ('r', 'u', 'E', 'w', 'tag')}
+        twr_ = None
+        if tw_ is not None and 'wt' in bank:
+            # twin: the flights are drawn by the mixture magnitude, each
+            # particle's two weights carried as ratios to it
+            mm_ = np.abs(bank['w']) + np.abs(bank['wt'])
+            mm_ = np.where(mm_ > 0, mm_, 1e-300)
+            twr_ = (bank['w'] / mm_, bank['wt'] / mm_)
+            core = dict(core)
+            core['w'] = mm_
+            rmc.set_twin(True, tw_.mat_idx, tw_.nuc_idx, tw_.dN, twr_[0], twr_[1])
         b = rmc.Bank(**core)
         if bdiag and 'age' in bank and os.environ.get('RMC_BANK_DIAG_P'):
             # expected one-flight production of every bank particle, summed by
@@ -799,6 +824,8 @@ class Stage8Backend(driver.OpenMCBackend):
             self.info['ev_rb'] = [int((mode_ == q_).sum()) for q_ in range(3)] + \
                 [float(np.abs(bank['w'])[mode_ > 0].sum() / max(np.abs(bank['w']).sum(), 1e-300))]
         t_fl = time.perf_counter()
+        if hasattr(rmc, 'set_flight_keys'):
+            rmc.set_flight_keys(bank['key'] if kz_ else np.zeros(0, np.uint64))
         out, st, aux = rmc.propagate_aux(b, n, k, seed=seed,
                                          children=(self.regional is not None or
                                                    self.grouped is not None or
@@ -808,9 +835,38 @@ class Stage8Backend(driver.OpenMCBackend):
                                          history=bool(self.v.get('history')))
         arr = out.arrays()
         out.free()
+        if twr_ is not None:
+            fr_ = rmc.flight_records()
+            trc_ = rmc.twin_records(rmc.field_n_regions())
+            rmc.set_twin(False)
+            m_ = len(bank['w'])
+            dt_ = np.zeros(m_)
+            dt_[fr_['parent']] = trc_['dt']
+            par_ = aux['parent']
+            lr_c = np.exp(-dt_[par_]) * np.where(aux['nuclide'] == tw_.nuc_idx, tw_.rho, 1.0)
+            wm_ = np.array(arr['w'], copy=True)
+            arr['wm'] = np.abs(wm_)
+            arr['w'] = wm_ * twr_[0][par_]
+            arr['wt'] = wm_ * twr_[1][par_] * lr_c
+            # collision estimates of both iterations from the flights' records
+            # (each particle flies once with its mixture magnitude)
+            wr_f = bank['w'][fr_['parent']]
+            wt_f = bank['wt'][fr_['parent']] * np.exp(-trc_['dt'])
+            # the collision outcome's loss beyond Sigma_a / Sigma_t (cutoff
+            # kills, less the gain of multiplying scatterings), as the
+            # unpaired flights book it in absorption - multiplied
+            ex_ = rmc.twin_extra()
+            assert len(ex_['x']) == len(fr_['parent']) == len(trc_['dt']), 'twin: record lengths'
+            xt_ = ex_['x'] * np.where(ex_['nuc'] == tw_.nuc_idx, tw_.rho, 1.0)
+            self._twin_PA = (float((wr_f * fr_['p']).sum()), float((wr_f * (fr_['a'] + ex_['x'])).sum()))
+            tw_.P_B, tw_.A_B = (float((wt_f * trc_['pt']).sum()),
+                                float((wt_f * (trc_['at'] + xt_)).sum()))
+            tw_.B = np.asarray(trc_['ev_t'], float)
         w_an_ = np.array(arr['w'], copy=True)
         self._xrw_idx = []
         b.free()
+        if kz_:
+            arr['key'] = crn.child_keys(bank['key'], aux['parent'])
         if 'org' in bank and 'parent' in aux and len(aux['parent']) == len(arr['w']):
             par0 = aux['parent']
             arr['org'] = bank['org'][par0].astype(np.int8)
@@ -889,6 +945,8 @@ class Stage8Backend(driver.OpenMCBackend):
             self.info['births'] = ninfo
         self.info['flights'] = st
         self._flight_stats = st
+        if twr_ is not None:
+            self._flight_stats = dict(st, nu_fission=self._twin_PA[0], absorption=self._twin_PA[1], multiplied=0.0)
         if self.regional is not None:
             arr, info = self.regional(bank, arr, aux, np.random.default_rng(seed + 1))
             self.info['regional'] = info
@@ -1182,9 +1240,32 @@ class Stage8Backend(driver.OpenMCBackend):
                          gp=(bank['xr'][par[cand]] if 'xr' in bank else np.full(len(cand), -1)),
                          offset=prev['offset'], members=prev['members'])
             getattr(self, '_xrw_idx', []).append(np.array(cand, copy=True))
-            num, den = rmc.two_collision_sums_g(arr['r'][cand], arr['E'][cand], arr['u'][cand],
-                                                xn[par[cand]], aux['nuclide'][cand], regc, coff, cmem,
-                                                prev['rec'], s_max, d_max, E_min)
+            tw_ = getattr(self, 'twin', None)
+            if tw_ is not None and 'wt' in arr and 'm' in prev['rec']:
+                # twin: reference and twin signed densities over the records'
+                # mixture-magnitude density (the law the candidates were drawn
+                # from); the twin's with its composition and twin weights
+                args_ = (arr['r'][cand], arr['E'][cand], arr['u'][cand], xn[par[cand]], aux['nuclide'][cand],
+                         regc, coff, cmem)
+                num, _ = rmc.two_collision_sums_g(*args_, prev['rec'], s_max, d_max, E_min)
+                _, den = rmc.two_collision_sums_g(*args_, dict(prev['rec'], w=prev['rec']['m']), s_max, d_max,
+                                                  E_min)
+                tw_.to_t()
+                try:
+                    num_t, _ = rmc.two_collision_sums_g(*args_, dict(prev['rec'], w=prev['rec']['wt']), s_max,
+                                                        d_max, E_min)
+                finally:
+                    tw_.to_r()
+                okt_ = den > 0
+                wt_new = arr['wt'].copy()
+                wt_new[cand[okt_]] = arr['wm'][cand[okt_]] * num_t[okt_] / den[okt_]
+                arr = dict(arr)
+                arr['wt'] = wt_new
+                w[cand] = np.sign(num) * arr['wm'][cand]      # so that |w| num / den below is wm num / den
+            else:
+                num, den = rmc.two_collision_sums_g(arr['r'][cand], arr['E'][cand], arr['u'][cand],
+                                                    xn[par[cand]], aux['nuclide'][cand], regc, coff, cmem,
+                                                    prev['rec'], s_max, d_max, E_min)
             rmc.two_collision_set_labels(None)
             U = getattr(self, '_lane_union_prev', None) if union else None
             if U is not None:
@@ -1254,10 +1335,16 @@ class Stage8Backend(driver.OpenMCBackend):
             order = np.lexsort((rng.random(n), np.round(bank['r'][:, 1], 2), np.round(bank['r'][:, 0], 2),
                                 self.rep.zone[reg], ekey))
         G = self.x2_group
-        gid = np.empty(n, dtype=np.int64)
-        gid[order] = np.arange(n) // G
-        n_g = (n + G - 1) // G
-        off = np.minimum(np.arange(n_g + 1) * G, n).astype(np.int64)
+        if crn.keyed() and 'key' in bank:
+            # keyed buckets within (energy key, FSR) strata: a record's group
+            # does not move when other records appear or vanish
+            gid, off, order = crn.groups(ekey.astype(np.int64) * 1000003 + reg, bank['key'], G)
+            n_g = len(off) - 1
+        else:
+            gid = np.empty(n, dtype=np.int64)
+            gid[order] = np.arange(n) // G
+            n_g = (n + G - 1) // G
+            off = np.minimum(np.arange(n_g + 1) * G, n).astype(np.int64)
         LG = getattr(getattr(self, 'lr', None), 'lane_groups', None) if union else None
         self._lane_union_next = None
         if LG is not None and 'E' in LG:
@@ -1301,6 +1388,9 @@ class Stage8Backend(driver.OpenMCBackend):
         w_rec = np.where(ep, 0.0, bank['w']) if bit else bank['w']
         self._x2prev = dict(rec=dict(r=bank['r'], u=bank['u'], E=bank['E'], w=w_rec),
                             offset=off, members=order.astype(np.int64), same=same)
+        if 'wt' in bank and getattr(self, 'twin', None) is not None:
+            self._x2prev['rec']['wt'] = bank['wt']
+            self._x2prev['rec']['m'] = np.abs(bank['w']) + np.abs(bank['wt'])
         if 'xg' not in out:
             out = canc.with_records(out)
         if bit:
@@ -1453,6 +1543,7 @@ class Stage8Backend(driver.OpenMCBackend):
             Lm = cb.mean('L')
             L_now = float(Lm.sum()) + A_B if Lm is not None else 1.0 / k
             cb.start_generation(k, P_B, A_B, L_now, time.perf_counter())
+            crn.share('cb', cb, ('on',))
             if cb.gen > cb.reset:
                 cb.act.append((np.asarray(a, float), P_B, A_B))
             if cb.on:
@@ -2630,6 +2721,10 @@ def main():
                     snap_ = tracemalloc.take_snapshot()
                     for st_ in snap_.statistics('lineno')[:25]:
                         print('  MEM', st_, flush=True)
+            import twin as twin_mod
+            if twin_mod.spec() is not None and getattr(backend, 'twin', None) is None:
+                import problems as prob_
+                backend.twin = twin_mod.Twin(backend, args, k_mg, prob_.MAT_FUEL)
             try:
                 driver.run(backend, cfg, k_mg, args.inactive + args.active, callback=cb)
             except driver.EstimatorFailure as e:
@@ -2663,6 +2758,14 @@ def main():
                       f"on {results[-1]['const_balance']['on_share']:.2f} of generations, "
                       f"sigma_c {1e5 * (results[-1]['const_balance']['sigma_c'] or 0):.1f} pcm, "
                       f"k_final {kf:.5f}", flush=True)
+            tw_ = getattr(backend, 'twin', None)
+            if tw_ is not None and tw_.cb.act:
+                results[-1]['twin'] = dict(k_final=twin_mod.k_final(tw_),
+                                           X=tw_.cb.fixed['X'], L=tw_.cb.fixed['L'],
+                                           act=[[np.asarray(a, float).tolist(), float(P), float(A)]
+                                                for a, P, A in tw_.cb.act],
+                                           ray_qoi=tw_.rq.summary() if tw_.rq is not None else None)
+                print(f"  twin: k_final {results[-1]['twin']['k_final']:.5f}", flush=True)
             if getattr(backend, 'ray_qoi', None) is not None:
                 results[-1]['ray_qoi'] = backend.ray_qoi.summary()
                 if getattr(backend, 'cone', None) is not None and backend.cone['n'] > 0:

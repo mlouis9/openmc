@@ -496,6 +496,14 @@ class GroupedFissionCancellation:
         zone = self.rep.zone[reg]
         E = np.where(bank['rk'][el] == 1, bank['rE'][el], bank['E'][el])
         dec = np.floor(np.log10(np.maximum(E, 1e-5))).astype(np.int64)
+        import crn
+        if crn.keyed() and 'key' in bank:
+            # keyed buckets within (zone, record kind, decade) strata
+            strata = (zone.astype(np.int64) * 8 + (bank['rk'][el].astype(np.int64) + 1)) * 64 + (dec + 20)
+            gl, offset, order = crn.groups(strata, bank['key'][el], self.g)
+            members = el[order]
+            gid[el] = gl
+            return gid, offset, members
         order = np.lexsort((rng.random(len(el)), dec, bank['rk'][el], zone))
         members = el[order]
         n_g = (len(members) + self.g - 1) // self.g

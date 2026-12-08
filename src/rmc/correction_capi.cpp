@@ -616,6 +616,55 @@ extern "C" int openmc_rmc_flight_completion(double* comp, int* ncol)
   return 0;
 }
 
+extern "C" int openmc_rmc_set_twin(int on, int32_t mat, int nuc, double dN,
+  const double* rr, const double* rt, int64_t n)
+{
+  auto& t = rmc::twin();
+  t.on = on != 0;
+  t.mat = mat;
+  t.nuc = nuc;
+  t.dN = dN;
+  if (n > 0 && rr && rt) {
+    t.ratio_r.assign(rr, rr + n);
+    t.ratio_t.assign(rt, rt + n);
+  } else {
+    t.ratio_r.clear();
+    t.ratio_t.clear();
+  }
+  return 0;
+}
+
+extern "C" int openmc_rmc_twin_records(int64_t* n, double* dt, double* pt, double* at, double* ev_t,
+  int64_t R)
+{
+  *n = static_cast<int64_t>(last_aux.f_dt.size());
+  if (!dt)
+    return 0;
+  std::copy(last_aux.f_dt.begin(), last_aux.f_dt.end(), dt);
+  std::copy(last_aux.f_pt.begin(), last_aux.f_pt.end(), pt);
+  std::copy(last_aux.f_at.begin(), last_aux.f_at.end(), at);
+  for (int64_t r = 0; r < R; ++r)
+    ev_t[r] = r < static_cast<int64_t>(last_aux.region_nf_ev_t.size()) ? last_aux.region_nf_ev_t[r] : 0.0;
+  return 0;
+}
+
+extern "C" int openmc_rmc_twin_extra(int64_t* n, double* x, int* nuc)
+{
+  *n = static_cast<int64_t>(last_aux.f_x.size());
+  if (!x)
+    return 0;
+  std::copy(last_aux.f_x.begin(), last_aux.f_x.end(), x);
+  std::copy(last_aux.f_nuc.begin(), last_aux.f_nuc.end(), nuc);
+  return 0;
+}
+
+extern "C" int openmc_rmc_set_flight_keys(const uint64_t* keys, int64_t n)
+{
+  auto& v = rmc::flight_keys();
+  v.assign(keys, keys + std::max<int64_t>(n, 0));
+  return 0;
+}
+
 extern "C" int openmc_rmc_set_flight_systematic(int on)
 {
   rmc::flight_systematic() = on != 0;

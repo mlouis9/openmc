@@ -954,6 +954,8 @@ class LongRayResidual:
         if hy is not None and hy.get('t34'):
             T34n = np.abs(T3['s'] + t4sub(T4['s']))
             self._t34_prop = T34n / max(T34n.sum(), 1e-300)
+            import crn
+            crn.share('t34', self, ('_t34_prop',))
         if getattr(self, 'combine_t34', False):
             # both flat in their cells: T4 spread flat into the sub-bins and
             # netted with T3 cell by cell before placement (exact)

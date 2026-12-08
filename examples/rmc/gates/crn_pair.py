@@ -13,6 +13,7 @@ efficiency of the difference, 1 / (err^2 * cost of the pair), RMC against analog
 Usage:
   python crn_pair.py rmc R1.json T1.json [R2.json T2.json ...]
   python crn_pair.py analog DIR E_R E_T
+  python crn_pair.py twin RUN1.json [RUN2.json ...]   (RMC_TWIN runs: r and t in one population)
 """
 import glob
 import json
@@ -89,6 +90,21 @@ def rmc_series(path):
     return k, Y, t, ng, kf
 
 
+def twin_series(path):
+    """The r and t series of one twin run (two weights per particle)."""
+    r = json.load(open(path))['replicas'][0]
+    q, qt = r['ray_qoi'], r['twin']['ray_qoi']
+    na = q['n_active']
+    rows = r['rows'][-na:]
+    kr = np.array([x['k_balance'] for x in rows])
+    kt = np.array([x['twin']['k_balance'] for x in rows])
+    Yr = np.array(q['L_gen']) + np.array(q['D_gen']) + np.array(q['B_gen'])
+    Yt = np.array(qt['L_gen']) + np.array(qt['D_gen']) + np.array(qt['B_gen'])
+    t = float(np.mean([x['time'] for x in rows]))
+    kfr = r.get('const_balance', {}).get('k_final')
+    return kr, kt, Yr, Yt, t, len(r['rows']), kfr, r['twin']['k_final']
+
+
 def main():
     mode = sys.argv[1]
     res = []
@@ -100,6 +116,12 @@ def main():
             o = compare(kr, kt, Yr, Yt, a.split('/')[-1] + ' vs ' + b.split('/')[-1])
             o.update(t_gen=(tr, tt), gens=(ngr, ngt), cost_pair=tr * ngr + tt * ngt,
                      dk_final_pcm=None if kfr is None or kft is None else 1e5 * (kft - kfr))
+            res.append(o)
+    elif mode == 'twin':
+        for a in sys.argv[2:]:
+            kr, kt, Yr, Yt, t, ng, kfr, kft = twin_series(a)
+            o = compare(kr, kt, Yr, Yt, a.split('/')[-1] + ' (twin)')
+            o.update(t_gen=t, gens=ng, cost_pair=t * ng, dk_final_pcm=1e5 * (kft - kfr))
             res.append(o)
     else:
         d, er, et = sys.argv[2:5]

@@ -28,6 +28,7 @@ import math
 import time
 import zlib
 
+import crn
 import numpy as np
 
 
@@ -219,6 +220,8 @@ def generation(state, backend, cfg):
         r = backend.residual(t, cfg.N[t], state.a, b, k, seed_of(cfg.seed, n, 'res_' + t))
         cand = backend.concat(cand, r)
     residual_f = backend.tag_sum(cand, 'f')
+    if crn.keyed() and 'w' in cand:
+        cand['key'] = crn.injection_keys(n, len(cand['w']))
     imp = getattr(backend, 'imp_score', None)
     H = {}
     if imp is not None:
@@ -230,6 +233,9 @@ def generation(state, backend, cfg):
     if imp is not None:
         H['children'] = imp(children)
         H['exp'] = getattr(backend, '_imp_exp', None)
+    if 'key' in cand and 'key' not in children:
+        children = dict(children)
+        children['key'] = np.zeros(len(children['w']), np.uint64)
     cand = backend.concat(cand, children)
     t2 = time.perf_counter()
 
@@ -293,7 +299,10 @@ def generation(state, backend, cfg):
     # flights of the incoming bank), if the backend has one
     if hasattr(backend, 'tally'):
         diag['tally'] = backend.tally(state.a, f, seed_of(cfg.seed, n, 'tally'))
-    cand = backend.resample(cand, cfg.N_B, seed_of(cfg.seed, n, 'resample'))
+    if crn.keyed() and 'key' in cand:
+        cand = crn.resample(cand, cfg.N_B, n)
+    else:
+        cand = backend.resample(cand, cfg.N_B, seed_of(cfg.seed, n, 'resample'))
     diag['size_resampled'] = backend.size(cand)
     if imp is not None:
         H['combed'] = imp(cand)
@@ -310,7 +319,11 @@ def run(backend, cfg, k0, n_generations, state=None, callback=None):
     state = initial_state(backend, k0) if state is None else state
     rows = []
     for _ in range(n_generations):
-        state, d = generation(state, backend, cfg)
+        if getattr(backend, 'twin', None) is not None:
+            import twin as twin_
+            state, d = twin_.generation(state, backend, cfg)
+        else:
+            state, d = generation(state, backend, cfg)
         rows.append(d)
         if callback is not None:
             callback(state, d)
