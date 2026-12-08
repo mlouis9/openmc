@@ -56,7 +56,7 @@ Read this guide in order the first time. Sections 1–3 tell you what the method
     Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
     Claude-Session: https://claude.ai/code/session_01FzAPB65PndTQidFao44iBR
 
-(Use the attribution of the session you are in.) Each round produces one patch file, numbered consecutively. The next number is **0095**.
+(Use the attribution of the session you are in.) Each round produces one patch file, numbered consecutively. The next number is **0096**.
 
 Appendix A lists every patch since the last large report.
 
@@ -433,6 +433,16 @@ Rejected or neutral, with the reason:
 
 ---
 
+## 10b. Second-moment budget (patch 0095)
+
+`bash production/run_g30_sm.sh NAME` then `python gates/sm_budget.py $ROOT/g30/tq/NAME.json --lags 8`.
+- The population's importance $M=\sum w g$ is booked after injection, flights, reweighting, normalization and comb; the increments telescope to the pin shape for any $g$ (diagnostic only, runs are bit-identical with and without it).
+- Tables: two independent half-tables (192 histories per region and energy bin and half, 8-fold symmetry pooling, 547 s on g30); covariances are cross-table, which removes table noise. A single 48-history table had a Bellman slope of $-0.89$ and is useless. $V$ must be the collision tally of whole histories: `propagate_aux`'s `region_nf_ev` covers only part of a multi-flight history ($k_F$ 0.016).
+- The residual's amplitude term $(a_n-b_n)Q$ is the largest per-generation increment and telescopes ($d_{n+1}\propto$ the previous normalization error); `sm_budget.py` regresses it out before the white budget.
+- g30 (rebuilt from NNDC ENDF/B-VII.1 in this round): flights 66 %, rays' D 25 %, add-back state sampling 14 % (0.29 × iid), comb 2 %, reweighting 0 exactly; white asymptotic 4.59e-5 vs measured 4.4–5.0e-5. Doubling N_B, N_delta: predicted 0.69–0.73, measured 0.88–0.93; half of the flights' term is injection-bound (most likely fresh states' direction, which the isotropic table cannot resolve). FOM ×0.87.
+- `gates/pin_fom.py` clamps τ ≥ 1, which overstated g30's asymptotic variance by 13 % (pin series lag-1 autocorrelation +0.05).
+- Next: two direction bins (toward/away from the pin) in the table; split the flight increment by parent age; the same budget on water.
+
 ## 11. Open threads (ordered by expected value)
 
 1. **Residual sampled at common points for the twin.** About 30 % of the step's injected weight comes from residual sites whose sampling density depends on the cross sections, so the two compositions draw different points from the same numbers. Draw the ray sites and the add-back emission from a composition-independent density and weight them by each composition's source. This should lift the Δk gain toward the pin gain (the unpaired third drives a slow drift of the bank's net weight, τ ≈ 15).
@@ -526,6 +536,7 @@ Rejected or neutral, with the reason:
 | 0092 | shared lagged proposals, lineage keys (flights, comb, groups), the twin (`twin.py`, C++ `TwinSpec`), paired residual sites, twin outcome loss terms, `crn_pair.py twin` |
 | 0093 | RQMC states (`--hybrid-rqmc`), per-state line counts/rotations/variances (`set_line_options`), line allocation (`--hybrid-lines`, water production default), `bankfb` amplitudes, linear twin, `gates/rqmc_lab.py` |
 | 0094 | this guide updated |
+| 0095 | second-moment budget of the production estimator: `sm_importance.py` (two symmetry-pooled half-tables of the deflated future pin tally), `--sm-importance`/`--sm-build`, `diag['sm']` hooks in `driver.generation`, `gates/sm_budget.py`, `production/run_g30_sm.sh`; g30 data-term fix in `build_lattice.sh` |
 
 ## Appendix B. Reports since the last large report (project `claude/` namespace)
 

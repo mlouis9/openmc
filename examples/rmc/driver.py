@@ -248,12 +248,22 @@ def generation(state, backend, cfg):
     if imp is not None:
         H['inj'] = imp(cand)
         H['bank'] = imp(state.bank)
+    # second-moment accounting (sm_importance.py): the population's shape
+    # importance sum at fixed points of the generation; diagnostic only
+    smf = getattr(backend, 'sm_score', None)
+    SM = {}
+    if smf is not None:
+        SM['inj'] = smf(cand, split='org')
+        SM['bank'] = smf(state.bank, split='age')
     t1 = time.perf_counter()
     children = backend.propagate(state.bank, cfg.N_delta, k, seed_of(cfg.seed, n, 'flight'))
     children_f = backend.tag_sum(children, 'f')
     if imp is not None:
         H['children'] = imp(children)
         H['exp'] = getattr(backend, '_imp_exp', None)
+    if smf is not None:
+        SM['children'] = smf(children, split='tag')
+        SM['flight_tally'] = backend.sm_tally() if hasattr(backend, 'sm_tally') else None
     if 'key' in cand and 'key' not in children:
         children = dict(children)
         children['key'] = np.zeros(len(children['w']), np.uint64)
@@ -267,6 +277,8 @@ def generation(state, backend, cfg):
         cand, cancel_info = backend.cancel(cand, b, seed_of(cfg.seed, n, 'cancel'))
     if imp is not None:
         H['cancelled'] = imp(cand)
+    if smf is not None:
+        SM['cancelled'] = smf(cand)
     t3 = time.perf_counter()
 
     # Fission production, eigenvalue, normalization (never clipped). With a
@@ -300,6 +312,9 @@ def generation(state, backend, cfg):
     s_s, s_f = 1.0 / g, k / (k_next * g)
     cand = backend.scale(cand, s_s, s_f)
     a_next = (b[0] * s_s, b[1] * s_f)
+    if smf is not None:
+        SM['scaled'] = smf(cand)
+        SM['s_s'], SM['s_f'] = s_s, s_f
     if imp is not None:
         H['scaled'] = imp(cand)
         H['s_s'], H['s_f'] = s_s, s_f
@@ -325,6 +340,9 @@ def generation(state, backend, cfg):
     else:
         cand = backend.resample(cand, cfg.N_B, seed_of(cfg.seed, n, 'resample'))
     diag['size_resampled'] = backend.size(cand)
+    if smf is not None:
+        SM['combed'] = smf(cand)
+        diag['sm'] = SM
     if imp is not None:
         H['combed'] = imp(cand)
         diag['imp'] = H

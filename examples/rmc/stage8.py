@@ -560,6 +560,66 @@ class Stage8Backend(driver.OpenMCBackend):
     def empty(self):
         return self._rec(driver.OpenMCBackend.empty())
 
+    # ---- second-moment accounting (patch 0095, sm_importance.py) ----
+    def sm_load(self, info, fuel):
+        """Deflated future regional tallies g[region, energy bin, Q] for diag['sm'] (the
+        two independent half-tables a and b when present); they change no particle."""
+        tabs = [np.asarray(info[k_], float) for k_ in ('gv_a', 'gv_b') if k_ in info] or \
+            [np.asarray(info['gv'] if 'gv' in info else info['m'], float)]
+        self._sm = dict(tabs=tabs, e=np.asarray(info['e_edges'], float),
+                        fuel=np.asarray(fuel, int), S=np.asarray(info['S'], float), Ybar=float(info['Ybar']))
+        self.sm_score = self._sm_score
+
+    def _sm_score(self, bank, split=None):
+        """Per table t (suffix '' for a, '_b' for b): sum_i w_i g(z_i) (a Q-vector) of a
+        population, and per class: injection by origin (add-back, ray sites, placed,
+        other) with the per-particle squares of its relative shape contributions, the
+        bank by age (fresh, aged), the children by tag; also sum |w g| and the count."""
+        sm = self._sm
+        Q = sm['tabs'][0].shape[2]
+        if len(bank['w']) == 0:
+            out = dict(n=0)
+            for t_, _ in enumerate(sm['tabs']):
+                sfx = '' if t_ == 0 else '_b'
+                out['all' + sfx] = [0.0] * Q
+                out['abs' + sfx] = [0.0] * Q
+            return out
+        w = np.asarray(bank['w'], float)
+        reg = self.rmc.field_locate(np.asarray(bank['r']))
+        eb = np.clip(np.searchsorted(sm['e'], np.asarray(bank['E']), side='right') - 1, 0, sm['tabs'][0].shape[1] - 1)
+        out = dict(n=int(len(w)))
+        for t_, tab in enumerate(sm['tabs']):
+            sfx = '' if t_ == 0 else '_b'
+            mv = tab[np.maximum(reg, 0), eb]
+            mv[reg < 0] = 0.0
+            wm = w[:, None] * mv
+            out['all' + sfx] = wm.sum(0).tolist()
+            out['abs' + sfx] = np.abs(wm).sum(0).tolist()
+            if split == 'org' and 'org' in bank:
+                o = np.asarray(bank['org'], int)
+                cls = {'addback': np.isin(o, (4, 5)), 'rays': np.isin(o, (1, 6)),
+                       'placed': np.isin(o, (2, 3, 7, 8))}
+                cls['other'] = ~(cls['addback'] | cls['rays'] | cls['placed'])
+                S_, Yb_ = sm['S'], sm['Ybar']
+                pm = (wm - wm.sum(1, keepdims=True) * S_[None, :]) / (Yb_ * S_[None, :])
+                for c_, s_ in cls.items():
+                    out[c_ + sfx] = wm[s_].sum(0).tolist()
+                    out[c_ + '_iid2' + sfx] = (pm[s_] ** 2).sum(0).tolist()
+                    out[c_ + '_n'] = int(s_.sum())
+            elif split == 'age' and 'age' in bank:
+                a = np.asarray(bank['age'], int)
+                out['fresh' + sfx] = wm[a == 0].sum(0).tolist()
+                out['aged' + sfx] = wm[a > 0].sum(0).tolist()
+            elif split == 'tag':
+                f = np.asarray(bank['tag']) == 1
+                out['s' + sfx] = wm[~f].sum(0).tolist()
+                out['f' + sfx] = wm[f].sum(0).tolist()
+        return out
+
+    def sm_tally(self):
+        """The bank's regional tally of the flights just flown, over the fuel regions."""
+        return np.asarray(self._bank_tally, float)[self._sm['fuel']].tolist()
+
     def imp_load(self, path, expect=False, J=4, rr_tau=2.0, rr_p=0.6, learn=0, alpha=0.3,
                  fine_edges=None):
         """Load an MG importance h[region, group] (mg_adjoint.py) for the
@@ -1914,6 +1974,10 @@ def main():
     ap.add_argument('--const-balance', action='store_true',
                     help='load-balanced on-the-fly field constants (balance_ctl), with the dedicated '
                          'estimators also in the MG-field mode')
+    ap.add_argument('--sm-importance', default=None,
+                    help='shape importance table for the second-moment accounting (sm_importance.py), built if missing')
+    ap.add_argument('--sm-build', type=int, nargs=2, default=[192, 40000], metavar=('N_CELL', 'N_BIRTH'),
+                    help='histories per (region, energy bin) cell and fission births for the --sm-importance build')
     ap.add_argument('--importance', default=None,
                     help='MG importance file (mg_adjoint.py) for importance diagnostics')
     ap.add_argument('--imp-expect', action='store_true',
@@ -2691,6 +2755,24 @@ def main():
             if args.qoi_active and args.tally_points > 0:
                 import balance_ctl as bctl
                 backend.qoi = bctl.QoiAccumulator(args.balance_reset, fuel_regions(files)[0])
+            if args.sm_importance:
+                import sm_importance as smi
+                smp_ = Path(args.sm_importance)
+                fu_sm_ = fuel_regions(files)[0]
+                if smp_.exists():
+                    sm_info_ = dict(np.load(smp_))
+                else:
+                    with h5py.File(files['field']) as f_:
+                        G_ = f_['group_edges'][()].size - 1
+                        vol_ = f_['regions/volume_rr'][()]
+                        Qf_ = f_['regions/Q_f'][()].reshape(-1, G_).sum(1)
+                    sm_info_ = smi.build(rmc, backend.lr.rep, Qf_[fu_sm_] * vol_[fu_sm_], fu_sm_, k_mg,
+                                         n_cell=args.sm_build[0], n_birth=args.sm_build[1],
+                                         region_mat=backend.lr.region_mat)
+                    np.savez(smp_, **{k_: v_ for k_, v_ in sm_info_.items()})
+                    print(f'  sm importance tables built in {sm_info_["time"]:.0f} s, k_F {sm_info_["k_F"]:.5f}, '
+                          f'dominance {sm_info_["dominance"]:.3f}, symmetry pooling {sm_info_["sym"]}', flush=True)
+                backend.sm_load(sm_info_, fu_sm_)
             if args.importance:
                 fe_ = None
                 if args.imp_learn:

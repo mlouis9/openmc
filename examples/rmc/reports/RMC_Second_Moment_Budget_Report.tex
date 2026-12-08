@@ -1,0 +1,216 @@
+\documentclass[11pt]{article}
+\usepackage[a4paper,margin=2.2cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{mathpazo}
+\usepackage{amsmath,amssymb,amsthm,bm}
+\usepackage{booktabs,array,tabularx}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{caption,float,graphicx}
+\usepackage{enumitem}
+\usepackage{fancyhdr}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+\usepackage[capitalise,noabbrev]{cleveref}
+\emergencystretch=2em
+\definecolor{cB}{HTML}{257DE0}\definecolor{cO}{HTML}{F47230}
+\captionsetup{font=small,labelfont=bf,margin=0.5em}
+\setlist{itemsep=2pt,topsep=3pt}
+\pagestyle{fancy}\fancyhf{}\renewcommand{\headrulewidth}{0.3pt}
+\fancyhead[L]{\small Second-moment budget of the production RMC estimator}\fancyhead[R]{\small\thepage}
+\newtcolorbox{keybox}[1][]{colback=cB!5,colframe=cB!70!black,boxrule=0.5pt,arc=1pt,left=4pt,right=4pt,top=3pt,bottom=3pt,fonttitle=\bfseries\small,title={#1}}
+\newtcolorbox{correction}[1][]{colback=cO!6,colframe=cO!70!black,boxrule=0.5pt,arc=1pt,left=4pt,right=4pt,top=3pt,bottom=3pt,fonttitle=\bfseries\small,title={#1}}
+\newtheorem{proposition}{Proposition}\newtheorem{lemma}{Lemma}
+\newcommand{\E}{\mathbb E}\newcommand{\Var}{\operatorname{Var}}\newcommand{\Cov}{\operatorname{Cov}}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries A Second-Moment Budget of the\\[2pt] Production Residual Estimator}\\[6pt]
+{\large Importance-weighted increments of every operation of the generation, measured on graphite 3.0~cm}\\[8pt]
+{\small 8 December 2026 \;$\bullet$\; patch 0095 on \texttt{rmc-continuous-forward} at patch 0094}
+\end{center}
+
+\begin{abstract}\noindent
+The production residual Monte Carlo iteration is a population algorithm, in which residual injection, flights, exact mixture reweighting, normalization and the systematic comb act on one signed bank, and its pin-shape variance therefore cannot be read from a single-history moment equation. This report gives it an exact second-moment accounting. Each operation of a generation is booked by the change it makes to the population's importance, the sum over particles of weight times the expected future pin-shape tally, and these increments telescope to the run's pin shape for any importance. With the exact importance they are martingale differences, so the asymptotic variance is the sum of their variances. The importance is built from production's own physics as a deflated fission-matrix series of one-generation responses per field region and energy bin, in two independent half-tables whose cross-covariance cancels the tables' noise. On the graphite lattice at 3.0~cm pitch, rebuilt from the data up in this work, the accounting changes no particle and chains exactly from generation to generation. The importance passes its Bellman test with a slope of $-0.03$. After a telescoping amplitude channel is separated, the remaining increments are uncorrelated across generations and sum to an asymptotic relative variance of $4.59\times10^{-5}$ per generation, against $4.4$--$5.0\times10^{-5}$ measured on the pin tally. Two thirds of it is the realization of the bank's flights, a quarter the rays' difference term $D$, a seventh the add-back's state sampling, and 2\% the comb. The two-collision and birth reweighting changes the importance sum by $10^{-31}$, so it acts only through the noise of later flights. In practice the budget gives a ranked list of where production noise is made, at the cost of a table built once per lattice in nine minutes and table look-ups during the run, and it can be used to predict the effect of a change before the change is run. Doubling the bank and the flights was predicted to multiply the variance by 0.69--0.73 and measured at 0.88--0.93. The rays' and add-back's terms stayed fixed and the comb's halved, as predicted, but half of the flights' term did not scale with the bank. That part is fixed by the injection and is most likely the direction dependence of fresh states' first flights, which a direction-averaged table cannot resolve, so the budget's attribution is only as fine as its table. The next gains lie in that injection-bound part and in the rays' difference term, while a larger bank costs more time than it removes (FOM $\times0.87$).
+\end{abstract}
+
+\begin{keybox}[Summary of findings]
+\begin{enumerate}[leftmargin=1.4em]
+\item \textbf{Exact accounting.} Increments of injection, flights, reweighting, normalization and comb telescope to the pin shape for any importance (\cref{sec:theory}).
+\item \textbf{Table noise is the obstacle, and two halves remove it.} One noisy table gave a Bellman slope of $-0.89$ and increments 50 times the measured variance. Two symmetry-pooled half-tables gave $-0.03$ and closure (\cref{sec:closure}).
+\item \textbf{The budget on g30.} Flights 66\%, rays' $D$ 25\%, add-back state sampling 14\%, comb 2\%, reweighting 0 exactly, less 17\% of covariances (\cref{sec:budget}).
+\item \textbf{A hidden amplitude channel.} The residual carries $(a_n-b_n)$ times the field's emission. It is the largest single increment and cancels completely over generations (\cref{sec:amp}).
+\item \textbf{Prediction, partly wrong.} Doubling $N_B$ and $N_\delta$ was predicted at 0.69--0.73 and measured at 0.88--0.93. Half of the flights' term is fixed by the injection, not by the bank (\cref{sec:pred}).
+\end{enumerate}
+\end{keybox}
+
+\tableofcontents
+
+%======================================================================
+\section{Purpose}\label{sec:intro}
+The second-moment calculus of the previous report solved the moment equations of a single history on a discretized slab and confirmed them against independent sampling. It also showed where that approach stops. Exact cancellation, the comb and the normalization act on the population, and the production iteration's variance depends on them. This report treats the production estimator itself. It books every random operation of a generation by its effect on one scalar functional of the population, proves that the booking is exact, measures it in production runs, and uses it to predict the effect of a parameter change before running it.
+
+%======================================================================
+\section{The estimator and its operations}\label{sec:est}
+A generation of the production iteration (\texttt{driver.generation}) applies, in order, the residual injection of both tags, the flights of the incoming bank with their expected-value tally $B_n$, the exact mixture reweighting on alternate generations, the normalization by the generation's production, and the systematic comb to $N_B$ particles. The pin estimate is
+\begin{equation}
+R_j=\frac{\sum_n\big(L_{n,j}+D_{n,j}+B_{n,j}\big)}{\sum_nf_n},\qquad S_j=\frac{R_j}{\sum_iR_i},
+\end{equation}
+with $L_n$ the field's low-order part at the amplitudes $a_n$, $D_n$ the rays' CE-minus-low-order difference and $f_n$ the production. The shape does not depend on the $f_n$. Linearized about its mean, its change is $\delta S=P\,\delta\sum_ny_n$ with $y_n=L_n+D_n+B_n$ and
+\begin{equation}
+P=\frac{I-S\mathbf 1^{\!\top}}{\bar Y},\qquad \bar Y=\frac1N\sum_n\mathbf 1^{\!\top}y_n .
+\end{equation}
+All variances below are of $u_n=Py_n/S$ componentwise, the per-generation relative pin shape, averaged over the 60 fuel regions, as in \texttt{gates/pin\_fom.py}.
+
+%======================================================================
+\section{The budget}\label{sec:theory}
+\subsection{Telescoping}
+Let $g(z)\in\mathbb R^Q$ be any function of a particle's emission state and write $M(X)=\sum_{i\in X}w_ig(z_i)$ for a population $X$. Define the increments of generation $n$ as
+\begin{align*}
+\text{amplitude}&=L_n, \qquad \text{rays}=D_n, \qquad \text{injection}=M(I_n),\\
+\text{flight}&=B_n+M(C_n)-M(\mathcal B_n),\\
+\text{reweighting}&=M(X^{\rm rw}_n)-M(I_n)-M(C_n),\\
+\text{scale}&=M(X^{\rm sc}_n)-M(X^{\rm rw}_n),\qquad \text{comb}=M(\mathcal B_{n+1})-M(X^{\rm sc}_n),
+\end{align*}
+with $I_n$ the injected residual (split into add-back, ray sites, placed tables and other), $\mathcal B_n$ the incoming bank, $C_n$ its children, and $X^{\rm rw}_n$, $X^{\rm sc}_n$ the candidates after reweighting and after normalization.
+
+\begin{proposition}[Exact accounting]\label{prop:tel}
+For any $g$, the increments of a generation sum to $y_n+M(\mathcal B_{n+1})-M(\mathcal B_n)$, so their sum over the run equals $\sum_ny_n$ up to the boundary term $M(\mathcal B_{N+1})-M(\mathcal B_1)$, which is bounded.
+\end{proposition}
+The proof is the cancellation of consecutive terms. The identity holds sample by sample, so the accounting cannot bias or misattribute the total, whatever the quality of $g$.
+
+\subsection{Orthogonality}
+Let $g$ be the expected future pin tally of a unit-weight particle, $g(z)=\E[\text{all later }B\text{ from }z]$, with the eigenvalue's fundamental deflated (\cref{sec:table}).
+\begin{proposition}[Martingale increments]\label{prop:mart}
+The comb increment has conditional mean zero for every $g$, because the systematic comb is unbiased for the population's weights at fixed states. The injection's conditional mean is predictable. The sum of the flight, reweighting and scale increments has conditional mean zero given the incoming bank exactly when $g$ satisfies the one-collision Bellman equation $g(z)=\E[\text{tally of the flight}+\sum_{\rm children}g\mid z]$. With such a $g$ the centred increments are martingale differences, uncorrelated across generations and with every earlier increment, and the asymptotic variance of the run's shape is the sum of their within-generation variances and covariances.
+\end{proposition}
+The reweighting is exact in expectation over the flights that produced its candidates and not conditionally on them, so its increment correlates with the flight increment of the same generation and the two are read together. When $g$ is constant on cells within which the reweighting conserves net weight, the reweighting increment vanishes identically. This is the netting floor of the previous report, a measure-preserving step that changes no conditional mean.
+
+\subsection{Removing the table's noise}
+A table estimated from histories carries noise $\epsilon$. Increments booked with $g+\epsilon$ have variances inflated by terms quadratic in $\epsilon$, and the telescoping returns them as negative covariances across generations. Two half-tables $g+\epsilon_a$ and $g+\epsilon_b$, built from independent histories, remove this.
+\begin{lemma}[Cross-table covariance]
+If $\epsilon_a$ and $\epsilon_b$ are independent of each other and of the run, then $\E\big[\Cov(\Delta^{(a)}_k,\Delta^{(b)}_l)\big]$ over the tables equals the covariance of the increments booked with $g$ itself.
+\end{lemma}
+Every quadratic term in a single table's noise appears in the cross-covariance as a product of independent zero-mean factors. All covariances below are cross-table.
+
+\subsection{Bellman test}
+The regression slope of the flight increment (table b) on the incoming bank's importance (table a) is zero for the exact $g$ and $-1$ when none of the bank's predicted future is realized. It measures the table's error and needs no reference.
+
+%======================================================================
+\section{The importance table}\label{sec:table}
+For a unit-weight particle at $z$, let $V(z)\in\mathbb R^Q$ be the expected $\nu$-fission it produces in each fuel region over its whole history, through its scatterings to capture or fission. $V$ is its expected contribution to the bank's tally and, divided by $k$, the expected weight of its fission births by region. With $F_{:,i}$ the mean of $V$ over births in fuel region $i$ (uniform, isotropic, Watt energies),
+\begin{equation}
+g=\sum_{m\ge0}(F/k)^mV\;\longrightarrow\; g=\big[(I-F/k_F+\Pi)^{-1}-\Pi\big]V,\qquad \Pi=\frac{\phi\psi^{\!\top}}{\psi^{\!\top}\phi},
+\end{equation}
+where $k_F$, $\phi$, $\psi$ are the dominant eigenvalue and eigenvectors of $F$. The series grows along the fundamental, which $P$ annihilates, so the deflated form gives the same shape importance. The table holds $g$ per field region (812) and energy bin (4 per decade, 50 bins), as the mean over states drawn uniformly in position and direction. It is pooled over the 8 symmetries of the square pin cell and built twice from independent histories (192 per cell and half, 40\,000 births). The build takes 547~s once per lattice. $V$ is scored by collisions over the whole history. The expected-value path tally of \texttt{propagate\_aux} covers only part of a multi-flight history (a table built from it gave $k_F=0.016$), and the code records this.
+
+\begin{table}[H]\centering\footnotesize
+\begin{tabular}{@{}lrr@{}}\toprule
+Quantity & single table & two half-tables\\\midrule
+Histories per (region, energy bin) & 48 & $2\times192$, pooled $\times8$\\
+$k_F$ of the fission matrix & 1.130 & 1.129 / 1.134\\
+Dominance ratio of $F$ & 0.051 & 0.022\\
+Signal-to-noise power of the shape importance & $\approx0.5$ & 15 per half\\
+Build time & 75~s & 547~s\\\bottomrule
+\end{tabular}
+\caption{The importance tables on g30. The run's balance eigenvalue is 1.1272.}\label{tab:table}
+\end{table}
+
+%======================================================================
+\section{Rebuild and runs}\label{sec:runs}
+This environment held no build, data or field, so the lattice was rebuilt from the data up. The neutron data are the NNDC ENDF/B-VII.1 HDF5 files (\texttt{openmc-data-storage}), the same \texttt{h5\_files} layout as the original session's library, with inelastic and $(n,xn)$ channels removed by \texttt{runs/make\_noinel.py}. OpenMC at patch 0094 was built with pinned fmt and pugixml. The g30 precompute (\texttt{production/build\_lattice.sh g30}) needed one fix: its line passed no data term, so \texttt{resolve\_cc.py} looked for \texttt{4\_2\_8} while stage A had built \texttt{1\_2\_8}, the data term the run wrappers use. The consistent field has $k=1.12257$. The runs use the production wrapper (\texttt{run\_g30.sh}, 30 inactive and 120 active generations, $N_B=N_\delta=100$k) with \texttt{--sm-importance} added (\texttt{run\_g30\_sm.sh}).
+
+\begin{table}[H]\centering\footnotesize
+\begin{tabular}{@{}lrrr@{}}\toprule
+Quantity & sm1 (one table) & sm2 (two tables) & sm3 ($N_B=N_\delta=200$k)\\\midrule
+Balance eigenvalue $k_{\rm final}$ & 1.12720 & 1.12720 & 1.12689\\
+Pin relative error after 120 generations & 0.063\% & 0.063\% & 0.059\%\\
+Time per generation (active) & 11.5~s & 11.5~s & 15.1~s\\
+Bank chain error $|M(\mathcal B_{n+1})-M(\text{combed}_n)|$ & 0 & 0 & 0\\
+Reweighting increment (relative variance) & $5\times10^{-31}$ & $3\times10^{-33}$ & $1\times10^{-33}$\\\bottomrule
+\end{tabular}
+\caption{Runs. sm1 and sm2 are the same run with different tables and agree to the last digit, which confirms that the accounting changes no particle.}\label{tab:runs}
+\end{table}
+
+%======================================================================
+\section{Closure}\label{sec:closure}
+\begin{table}[H]\centering\footnotesize
+\begin{tabular}{@{}lrr@{}}\toprule
+Relative variance per generation ($\times10^{-5}$) & single table & two half-tables\\\midrule
+Sum of increments within a generation & 240 & 12.1\\
+Sum of covariances across generations (lags 1--8) & $-234$ & $-8.7$\\
+Bellman slope (median over pins) & $-0.84$ & $-0.03$\\
+White budget, amplitude channel removed (\cref{sec:amp}) & --- & 4.59\\
+Measured, batch means (5--40 batches) & 4.5--5.0 & 4.5--5.0\\
+Measured, Sokal $\tau$ unclamped / clamped at 1 & 4.42 / 5.30 & 4.42 / 5.30\\\bottomrule
+\end{tabular}
+\caption{Closure of the budget against the variance measured on the pin tally of the same run.}\label{tab:closure}
+\end{table}
+
+A noisy table makes every increment fifty times too large and returns the excess as cross-generation anticorrelation, as the telescoping requires. The Bellman slope of $-0.84$ says the same, since 84\% of the bank's booked importance was noise that its flights never realized. With two pooled half-tables the slope is $-0.03$, the flights' lag covariances vanish, and once the amplitude channel is separated the remaining increments sum to the measured variance within 4\% of batch means. The pin series has lag-1 autocorrelation $+0.05$ and an unclamped Sokal $\tau$ of 1.05, so the clamp $\tau\ge1$ of \texttt{pin\_fom.py} overstates this run's variance by 13\%.
+
+%======================================================================
+\section{The amplitude channel}\label{sec:amp}
+Before separation, the add-back's injection increment had the largest variance of any component ($7.4\times10^{-5}$, 3.1 times its independent-draw prediction) and a lag-1 autocorrelation of $-0.45$. A regression on $d_n=a_n-b_n$ explains 85\% of it. The residual $B(aQ)-bQ$ contains $(a_n-b_n)$ times the field's emission, the two tags' differences are identical to $10^{-7}$, and $d_{n+1}$ is exactly proportional to the previous generation's normalization error (correlation $-1.000$). The series has lag-1 autocorrelation $-0.502$, and its largest partial sum over 120 generations is 0.0068 against 0.0185 for a random walk with the same steps. Its contribution therefore telescopes and leaves no asymptotic variance, which is why the pin series shows no anticorrelation. The fixed amplitude rule (patch 0063) already removed the random walk of the amplitudes. What remains is a large per-generation exchange between the field's amplitude and the bank that cancels inside the iteration.
+
+%======================================================================
+\section{The budget on graphite 3.0~cm}\label{sec:budget}
+\begin{table}[H]\centering\footnotesize
+\begin{tabular}{@{}lrrl@{}}\toprule
+Component & $\times10^{-5}$ & share & reading\\\midrule
+Flights of the bank (fresh and aged) & 3.34 & 0.66 & realization of flights and children\\
+Rays' difference term $D$ & 1.29 & 0.25 & CE minus low order along the long rays\\
+Add-back state sampling & 0.70 & 0.14 & 0.29 of an independent draw\\
+Comb & 0.12 & 0.02 & systematic, unbiased for any $g$\\
+Normalization (scale) & 0.0003 & 0.00 & \\
+Ray-site and placed injection & $\approx0$ & 0.00 & paired with $D$, or tiny\\
+Reweighting & $3\times10^{-28}$ & 0 & conserves the importance exactly\\
+Same-generation covariances & $-0.37$ & $-0.07$ & \\
+Cross-generation covariances (lags 1--8) & $-0.53$ & $-0.10$ & within noise\\\midrule
+Asymptotic total & 4.59 & & measured 4.4--5.0\\\bottomrule
+\end{tabular}
+\caption{The white budget of sm2: cross-table variances per generation in relative pin-shape units, averaged over the 60 fuel regions, with the amplitude channel removed.}\label{tab:budget}
+\end{table}
+
+Three readings follow. The flights dominate. Their increment contains the first flights of the fresh add-back states as well as those of the aged bank, so this split complements the lineage split of patch 0071 rather than contradicting it: the lineage split attributes each tally to the particle that scored it, while the budget attributes each change of expected outcome to the operation that caused it. The add-back's choice of states contributes 14\% at the table's resolution, already 0.29 times as noisy as independent draws would be, although \cref{sec:pred} shows that part of the flights' term belongs with it. The rays' difference term $D$ is a quarter, which makes the tally-only energies and the ray count first-order levers. The reweighting changes nothing directly, as \cref{prop:mart} requires, and its value appears in the smaller flight increments of the netted bank.
+
+%======================================================================
+\section{A prediction}\label{sec:pred}
+Before sm3 was run, the budget of sm2 gave a prediction for doubled $N_B$ and $N_\delta$. The rays' term and the add-back's term are unchanged, since neither depends on the bank. The flights' and comb's terms halve if they scale with the number of particles, and the same-generation covariances shrink by between one half and nothing. That gives $3.36$--$3.54\times10^{-5}$, a ratio of 0.69--0.73 to sm2, recorded in \texttt{prediction\_sm3.txt}.
+
+\begin{table}[H]\centering\footnotesize
+\begin{tabular}{@{}lrrr@{}}\toprule
+Relative variance per generation ($\times10^{-5}$) & sm2, measured & sm3, predicted & sm3, measured\\\midrule
+Rays' difference term $D$ & 1.29 & 1.29 & 1.29\\
+Add-back state sampling & 0.70 & 0.70 & 0.65\\
+Flights of the bank & 3.34 & 1.67 & 2.53\\
+Comb & 0.12 & 0.06 & 0.05\\
+White budget per generation, with same-generation covariances & 5.10 & 3.37--3.55 & 4.40\\
+Measured asymptotic variance, batch means & 4.53--4.95 & & 3.94--4.38\\
+Measured asymptotic variance, Sokal unclamped & 4.42 & & 4.10\\
+Variance ratio sm3/sm2, measured (batch / Sokal) & & 0.69--0.73 & 0.88 / 0.93\\
+Variance ratio sm3/sm2, budget per generation & & 0.66--0.70 & 0.86\\
+Time per generation & 11.5~s & & 15.1~s\\
+FOM ratio sm3/sm2 & & 1.06 & 0.87\\\bottomrule
+\end{tabular}
+\caption{The prediction for doubled $N_B$ and $N_\delta$ against the run. The candidates' mean absolute weight $W_{\rm abs}$ was 4.00 and 3.98 in the two runs.}\label{tab:pred}
+\end{table}
+
+The rays' and the add-back's terms stayed where the budget put them and the comb halved, so three of the four predictions held. The flights' term fell to 0.76 of its value instead of one half, and the measured variance followed it. The budget's own total moved by 0.86, so the accounting registered the change correctly, and only the scaling assumption for the flights was wrong. Writing the flights' term as $F_0+F_1/N_B$ and fitting the two runs gives $F_0\approx1.7\times10^{-5}$, about half of it, that does not depend on the bank. Its most likely source is the fresh add-back states. Their first flight depends strongly on direction, toward or away from the fuel, and the table averages over direction. The state-selection noise that the table cannot resolve therefore appears in the flight increment instead of the injection's, and it is fixed by the number of injected states. The test refines the reading of \cref{tab:budget}. The injection-bound share of the variance is about 14\% plus 1.7 of 3.34 of the flights, roughly half of the total, and the bank-bound share is the remaining flights and the comb. A table with two direction bins (toward and away from the pin) would move that part to where it belongs and is the next step.
+
+%======================================================================
+\section{Relation to the earlier analyses}\label{sec:rel}
+\begin{correction}[What this changes]
+\begin{itemize}[leftmargin=1.2em]
+\item The proxy calculus placed most of the netted-bank variance in where children land, after any cancellation. On g30 the flights are two thirds of the budget at the table's resolution, but half of that is fixed by the injection (\cref{sec:pred}), so the split between fresh and aged noise is closer to even than the table alone suggests.
+\item The earlier projection credited 2.2--2.5 to expected-value scoring, which production has had since patch 0057, and the previous report withdrew it. The budget confirms that the remaining levers are the flights and the rays' $D$, and shows that the add-back's state sampling is a small share on g30.
+\item The amplitude random walk removed by patch 0063 left a per-generation exchange between field and bank that is the largest single increment and cancels completely. Per-generation diagnostics of the injection's weight or importance include it, and only accounting across generations shows that it is harmless.
+\item \texttt{pin\_fom.py} clamps the integrated autocorrelation time at 1, which overstated this run's asymptotic variance by 13\%.
+\end{itemize}
+\end{correction}
+
+%======================================================================
+\section{Conclusions}\label{sec:conc}
+A population Monte Carlo method can be analyzed as exactly as a single history once each of its operations is booked by its change of the population's expected future. The booking telescopes for any importance, so it is safe to build from noisy estimates, and its quality can be judged internally, by the Bellman slope and by the decay of cross-generation covariances, without a reference solution. The importance's own noise is the main practical obstacle, and independent half-tables remove it in expectation. What remains is a ranked list of where variance is made, in which steps that preserve the importance, such as the exact reweighting, contribute nothing directly and are judged by what they do to later steps, and in which feedback loops that move weight between the field and the bank, such as the amplitude exchange, are recognized by their telescoping. The list is predictive only as far as the randomness inside each step is known. The prediction for a larger bank held for every step whose randomness the table resolves and failed for the flights, half of whose term was injection noise that a direction-averaged importance attributes to the flights. The attribution is therefore only as fine as the importance's phase space, and a two-run fit of a component's scaling separates what a step itself causes from what it inherits.
+
+\paragraph{Code (patch 0095).} \sloppy \texttt{examples/\allowbreak rmc/\allowbreak sm\_importance.py} (tables), \texttt{driver.py} and \texttt{stage8.py} (\texttt{--sm-importance}, \texttt{--sm-build}, \texttt{diag['sm']}), \texttt{gates/sm\_budget.py} (budget), \texttt{production/run\_g30\_sm.sh}, and the data-term fix in \texttt{production/build\_lattice.sh}.
+\end{document}
