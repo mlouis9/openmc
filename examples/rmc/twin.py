@@ -264,6 +264,14 @@ def generation(state, backend, cfg):
     if n > cfg.balance_reset:
         tw.cb.act.append((np.asarray(st.a, float), tw.P_B, tw.A_B))
     sf_t = st.k / k_next_t
+    if os.environ.get('RMC_TWIN_LINEAR') == '1':
+        # linear twin: no normalization of its own; the twin's weights and
+        # field amplitude take the reference's factors, so that the twin's
+        # population is the reference's normalization times a linear
+        # function of the shared samples (its fission emission keeps the
+        # division by its own lagged eigenvalue, which makes the twin's
+        # iteration stationary on its own fundamental mode)
+        sf_t = s_f
     a_next_t = (b_t[0], b_t[1] * sf_t)
 
     tag = cand['tag'] == 1

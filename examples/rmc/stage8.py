@@ -2070,6 +2070,16 @@ def main():
     ap.add_argument('--hybrid-fan', type=float, nargs=2, default=None, metavar=('K', 'DELTA'),
                     help='energy fan of the add-back: K - 1 siblings of each primary state at its '
                          'position and direction, lethargy offsets U(-DELTA, DELTA); exact (summed densities)')
+    ap.add_argument('--hybrid-rqmc', choices=('gen', 'seq'), default=None,
+                    help='randomized QMC add-back states: one Owen-scrambled Sobol point per primary state '
+                         '(cell by inverse CDF over the region-major order, position, energy, direction, '
+                         'and the rotation of its line set); gen: a fresh scrambling per generation, seq: one '
+                         'scrambled sequence across generations; exact')
+    ap.add_argument('--hybrid-lines', type=float, nargs=4, default=None, metavar=('RATIO', 'MMIN', 'MMAX', 'START'),
+                    help='state-dependent line counts M ~ l^(RATIO/2) per (material, energy cell of 4 per decade), '
+                         'l the lagged mean importance-weighted line variance of a state weight (RATIO = 1: '
+                         'the fixed-budget optimum), normalized to the mean M of --hybrid, clipped to '
+                         '[MMIN, MMAX], from generation START on; exact')
     ap.add_argument('--hybrid-rim', type=float, nargs=7, default=None,
                     metavar=('GAMMA', 'DELTA', 'R', 'CX', 'CY', 'Z0', 'Z1'),
                     help='share GAMMA of the add-back states uniform in the surface shell R-DELTA<r<R of a '
@@ -2157,7 +2167,7 @@ def main():
                     help='the fixed amplitudes b = (b_s, b_f) (diagnostics: the result must not depend on them)')
     ap.add_argument('--amp-gamma', type=float, default=None,
                     help='with --amplitudes blend: b = b_kratio + gamma (b_matched - b_kratio)')
-    ap.add_argument('--amplitudes', choices=['fixed', 'follow', 'kratio', 'matched', 'blend'], default='fixed',
+    ap.add_argument('--amplitudes', choices=['fixed', 'follow', 'kratio', 'matched', 'blend', 'bankfb'], default='fixed',
                     help='field amplitudes b: fixed (1, 1), follow a (b = a; drifts: a random '
                          'walk with no anchor), or kratio (1, k_field / k_n)')
     ap.add_argument('--field-production', type=int, default=0,
@@ -2412,6 +2422,8 @@ def main():
                                     if args.hybrid_fan else {}),
                                  **({'anti': True} if args.hybrid_anti else {}),
                                  **({'sys': True} if args.hybrid_sys else {}),
+                                 **({'rqmc': args.hybrid_rqmc} if args.hybrid_rqmc else {}),
+                                 **({'lines': tuple(args.hybrid_lines)} if args.hybrid_lines else {}),
                                  **({'shadow': (float(args.hybrid_shadow[0]), args.hybrid_shadow[1])}
                                     if args.hybrid_shadow else {}),
                                  **({'inc': dict(N=int(args.hybrid_inc[0]), M=int(args.hybrid_inc[1]),
@@ -2654,6 +2666,8 @@ def main():
                                             if args.amplitudes == 'matched'
                                             else driver.BlendedAmplitudes(k_mg, args.amp_gamma)
                                             if args.amplitudes == 'blend'
+                                            else driver.BankFeedbackAmplitudes(k_mg, args.amp_gamma)
+                                            if args.amplitudes == 'bankfb'
                                             else driver.FixedAmplitudes(tuple(args.b_fixed))))
             if cone_on:
                 backend.cone = dict(X=0.0, L=0.0, X2=0.0, L2=0.0, R=np.zeros(rmc.field_n_regions()), n=0,

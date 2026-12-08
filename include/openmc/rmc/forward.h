@@ -448,6 +448,19 @@ struct BackResOptions {
 void backward_residual_s(const FrozenField& field, const BackResOptions& o, int64_t n,
   const double* x, const double* u, const double* E, vector<double>& out);
 
+//! Per-state options of the next backward_residual_s call with n states:
+//! line counts (count[i] lines for state i, else o.M), rotation uniforms
+//! of the stratified line set (rot[3 i .. 3 i + 2], else drawn), and the
+//! per-state estimate of the line mean's variance (var_out[i]).
+struct LineOptions {
+  int64_t n {-1};
+  const int* count {nullptr};
+  const double* rot {nullptr};
+  double* var_out {nullptr};
+};
+LineOptions& lineopt();
+void stratified_directions_u(int J, double x1, double x2, double x3, vector<Direction>& out);
+
 //! Incident-first near part of the hybrid control (forward-backward hybrid):
 //! at n incident states (x, E, Omega) drawn by the caller from a density that
 //! does not depend on Omega, one outgoing state z = (E', Omega') is drawn from

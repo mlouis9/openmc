@@ -119,6 +119,27 @@ class BlendedAmplitudes:
         return tuple(x + self.gamma * (y - x) for x, y in zip(bk, bm))
 
 
+class BankFeedbackAmplitudes:
+    """b = b_kratio + gamma <1, dQ_t> / <1, Q^MG_t>: the fixed rule plus a
+    share gamma of the bank's signed tag sum, so that a persistent net weight
+    of the bank in tag t is moved into the field's amplitude and returned to
+    the residual as field-shaped weight of the opposite sign, which the
+    cancellation can meet. The bank's sums are known before the generation's
+    samples, so the iteration is exact for any gamma; the rule has no memory
+    in a (unlike the matched rule), so it adds no random walk."""
+
+    def __init__(self, k_field, gamma):
+        self.k_field = float(k_field)
+        self.gamma = float(gamma)
+
+    def __call__(self, state, backend):
+        bk = (1.0, self.k_field / state.k)
+        if state.bank is None or len(state.bank.get('w', ())) == 0:
+            return bk
+        return tuple(x + self.gamma * backend.tag_sum(state.bank, t) / backend.field_mass(t)
+                     for x, t in zip(bk, 'sf'))
+
+
 class FollowAmplitudes:
     """b = a: the field emits what its normalized flux produces, so its
     residual a K phi^MG - a Q^MG carries no part proportional to a - b. With

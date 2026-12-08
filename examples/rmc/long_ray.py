@@ -368,7 +368,67 @@ class LongRayResidual:
         return self._phi_c
 
     # -- particles of known signed cell amplitudes ---------------------------
-    def _place(self, c, n, edges, tag, rng, systematic=False):
+    # -- randomized QMC states and adaptive line counts -----------------------
+    def _rqmc_points(self, mode, n, seed):
+        """[n, 10] scrambled Sobol' points: 7 for the state, 3 for the
+        rotation of its line set. gen: a fresh scrambling per generation;
+        seq: consecutive blocks of one scrambled sequence (fixed at the first
+        call from the run's seed)."""
+        from scipy.stats import qmc
+        if mode == 'seq':
+            if getattr(self, '_sob_seq', None) is None:
+                self._sob_seq = qmc.Sobol(10, scramble=True, seed=np.random.default_rng([int(seed) % (2**32), 4242]))
+            return self._sob_seq.random(n)
+        return qmc.Sobol(10, scramble=True, seed=np.random.default_rng([int(seed) % (2**32), 4243])).random(n)
+
+    def _line_key(self, reg, E):
+        """Line-allocation cell of a state: material of its region and energy
+        cell (8 per decade from 1e-5 eV)."""
+        mat = np.clip(np.asarray(self.region_mat)[reg], 0, 1)
+        eb = np.clip(np.floor(4.0 * (np.log10(np.maximum(E, 1e-5)) + 5.0)).astype(np.int64), 0, 99)
+        return mat * 100 + eb
+
+    def _line_counts(self, hy, reg, E, n, gen):
+        """Per-state line counts M_c ~ sqrt(l_c) of the state's cell, with l_c
+        the lagged mean importance-weighted line variance of a state's weight
+        in the cell at one line (the allocation that minimizes the summed
+        line variance at a fixed number of lines), normalized to the mean M
+        of --hybrid and clipped. Fixed before the states' line draws, so every
+        line estimate keeps its expectation."""
+        ratio, mmin, mmax, start = hy['lines']
+        M0 = int(hy.get('M', 64))
+        st = getattr(self, '_line_st', None)
+        if st is None or gen < start:
+            return None
+        key = self._line_key(reg, E)
+        lm = np.where(st['n'] > 20, st['l'], np.nan)
+        if not np.isfinite(lm).any():
+            return None
+        lm = np.where(np.isfinite(lm), lm, np.nanmedian(lm))
+        raw = np.sqrt(np.maximum(lm[key], 0.0)) ** float(ratio)
+        m = M0 * raw / max(float(np.mean(raw)), 1e-300)
+        return np.clip(np.round(m), mmin, mmax).astype(np.int32)
+
+    def _line_stats_update(self, hy, reg, E, lvw, cnt):
+        """Lagged per-cell mean (exponential average over generations) of a
+        state's line variance at one line, sigma_w^2 = M var(weight), weighted
+        by the squared importance."""
+        K = 200
+        if getattr(self, '_line_st', None) is None:
+            self._line_st = dict(l=np.zeros(K), n=np.zeros(K))
+        st = self._line_st
+        key = self._line_key(reg, E)
+        x = lvw * cnt
+        ok = np.isfinite(x)
+        tot = np.bincount(key[ok], weights=x[ok], minlength=K)
+        c = np.bincount(key[ok], minlength=K).astype(float)
+        has = c > 0
+        mean = np.where(has, tot / np.maximum(c, 1), 0.0)
+        lam = 0.7
+        st['l'] = np.where(has, np.where(st['n'] > 0, lam * st['l'] + (1 - lam) * mean, mean), st['l'])
+        st['n'] = st['n'] + c
+
+    def _place(self, c, n, edges, tag, rng, systematic=False, U=None):
         """About n particles for amplitudes c [R, n_bins]: cells by |c| with
         stochastic rounding (or, with systematic, exactly n cells by one
         systematic comb over the region-major cell order, so that every
@@ -381,6 +441,34 @@ class LongRayResidual:
         if not W > 0.0 or n <= 0:
             return None
         expect = n * a / W
+        if U is not None:
+            # randomized QMC: exactly n states, cell by the inverse CDF of
+            # the first coordinate over the region-major cell order, the
+            # rest from the remaining coordinates; every state is marginally
+            # a draw of the cell proposal, so E[n_cell] = n |c| / sum |c|
+            cell = np.minimum(np.searchsorted(np.cumsum(a), U[:, 0] * W, side='right'), a.size - 1)
+            w = c.ravel()[cell] / expect[cell]
+            nbin = c.shape[1]
+            reg, j = cell // nbin, cell % nbin
+            mm = len(cell)
+            lo, hi = rep.lo[reg], rep.hi[reg]
+            r = lo + (hi - lo) * U[:, 1:4]
+            ok = self.rmc.field_locate(r) == reg
+            todo = np.flatnonzero(~ok)
+            while todo.size:
+                # rejected box points: independent redraws, uniform in the region
+                cand = rep.lo[reg[todo]] + (rep.hi[reg[todo]] - rep.lo[reg[todo]]) * rng.random((todo.size, 3))
+                ok2 = self.rmc.field_locate(cand) == reg[todo]
+                r[todo[ok2]] = cand[ok2]
+                todo = todo[~ok2]
+            E = edges[j] + U[:, 4] * (edges[j + 1] - edges[j])
+            mu = 2 * U[:, 5] - 1
+            ph = 2 * np.pi * U[:, 6]
+            st = np.sqrt(np.maximum(0.0, 1 - mu ** 2))
+            u = np.column_stack([st * np.cos(ph), st * np.sin(ph), mu])
+            return dict(r=r, u=u, E=E, w=w, tag=np.full(mm, tag, dtype=np.int32),
+                        lc=np.full(mm, -1, np.int64), ln=np.full(mm, -1, np.int32),
+                        pk=np.ones(mm, np.int8), pElo=edges[j].copy(), pEhi=edges[j + 1].copy())
         if systematic:
             cs = np.cumsum(expect)
             pts = rng.random() + np.arange(n)
@@ -702,6 +790,7 @@ class LongRayResidual:
         (r, u, E, w, tag) and per-term diagnostics in self.info."""
         rmc = self.rmc
         rng = np.random.default_rng(seed + 5)
+        self.generation_index = getattr(self, 'generation_index', -1) + 1
         self._sweep(seed + 1)
         abar = (a[0] * self.M_s + a[1] * self.M_f) / (self.M_s + self.M_f)
         phi_c = self.phi_ctl()
@@ -1106,8 +1195,15 @@ class LongRayResidual:
                 Ns = int(round(float(rim[0]) * Nz)) if rim else 0
                 # with a fan, Nz counts every state: (Nz - Ns) / K primaries
                 anti = bool(hy.get('anti')) and Kf == 1
+                Uq = None
+                rot_q = None
+                if hy.get('rqmc'):
+                    if anti or Kf > 1:
+                        raise ValueError('hybrid rqmc: not with antithetic or fan states')
+                    Uq = self._rqmc_points(hy['rqmc'], Nz - Ns, seed)
+                    rot_q = Uq[:, 7:10]
                 pz = self._place(Fs, (Nz - Ns) // (2 if anti else Kf), pedges, 0, rng,
-                                 systematic=bool(hy.get('sys')))
+                                 systematic=bool(hy.get('sys')), U=(Uq[:, :7] if Uq is not None else None))
                 if anti:
                     # antithetic directions: every primary is paired with the
                     # same position and energy and the opposite direction;
@@ -1173,6 +1269,18 @@ class LongRayResidual:
                 rmc.set_hybrid_all_images(bool(hy.get('allimg', False)))
                 rmc.set_mu_is(int(hy.get('mu_is', 0) or 0))
                 rmc.path_table_set(bool(hy.get('table')))
+                nstate = len(pz['E'])
+                lcount, rot_all = None, None
+                if rot_q is not None:
+                    # the primary states' line rotations from their QMC points,
+                    # the rim batch's from independent uniforms
+                    rot_all = np.vstack([rot_q, rng.random((nstate - len(rot_q), 3))])
+                if hy.get('lines'):
+                    lcount = self._line_counts(hy, reg, pz['E'], nstate, self.generation_index)
+                want_var = bool(hy.get('lines')) or bool(os.environ.get('RMC_LINE_VAR'))
+                lvar = None
+                if lcount is not None or rot_all is not None or want_var:
+                    lvar = rmc.set_line_options(nstate, count=lcount, rot=rot_all, want_var=want_var)
                 try:
                     rr = rmc.backward_residual_s(pz['r'], pz['u'], pz['E'], phi / self.V[:, None],
                                                  M=int(hy.get('M', 64)), J=0, a=a, b_s=b[0],
@@ -1187,6 +1295,7 @@ class LongRayResidual:
                     rmc.set_hybrid(0.0, False)
                     rmc.set_mu_is(0)
                     rmc.path_table_set(False)
+                    rmc.set_line_options(-1)
                 if os.environ.get('RMC_ADDBACK_TEST'):
                     # gate of the state proposals: a smooth known integrand in
                     # place of the add-back
@@ -1260,6 +1369,13 @@ class LongRayResidual:
                     info['s_hyb_abs_pre_p1'] = float(np.abs(pz['w']).sum())
                     pz['w'] = pz['w'] - fz / _dens
                     self._hy_p1_edges = pedges
+                if lvar is not None and want_var:
+                    # importance-weighted line variance of each state's weight
+                    imp_c = getattr(self, '_imp_cells', None)
+                    imp_s = imp_c.ravel()[ci_] if imp_c is not None and imp_c.size == Fs.size else 1.0
+                    self._line_stats_update(hy, reg, pz['E'], lvar * (imp_s / _dens) ** 2,
+                                            lcount if lcount is not None else np.full(nstate, int(hy.get('M', 64))))
+                    info['s_hyb_lines_mean'] = float(np.mean(lcount)) if lcount is not None else float(hy.get('M', 64))
                 if t34_on:
                     # T3 + T4 of tag s are absorbed into the add-back's states
                     # after they are computed below: keep what that needs

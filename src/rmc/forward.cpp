@@ -4132,6 +4132,33 @@ void set_hyb_split(double d1, double p)
 static void backward_residual_s_range(const FrozenField& field, const BackResOptions& o, int64_t i_lo,
   int64_t i_hi, const double* xs, const double* us, const double* Es, vector<double>& out);
 
+LineOptions& lineopt()
+{
+  static LineOptions v;
+  return v;
+}
+
+void stratified_directions_u(int J, double x1, double x2, double x3, vector<Direction>& out)
+{
+  // the spherical Fibonacci set of stratified_directions, rotated by Arvo's
+  // method with the given uniforms (randomized QMC: uniform rotation)
+  const double golden = PI * (3.0 - std::sqrt(5.0));
+  out.resize(J);
+  for (int j = 0; j < J; ++j) {
+    double z = 1.0 - (2.0 * j + 1.0) / J;
+    double rho = std::sqrt(std::max(0.0, 1.0 - z * z));
+    out[j] = {rho * std::cos(golden * j), rho * std::sin(golden * j), z};
+  }
+  double theta = 2.0 * PI * x1, phi = 2.0 * PI * x2, z = x3;
+  double c = std::cos(theta), sn = std::sin(theta);
+  Direction v {std::cos(phi) * std::sqrt(z), std::sin(phi) * std::sqrt(z), std::sqrt(1 - z)};
+  for (auto& d : out) {
+    Direction a {c * d.x - sn * d.y, sn * d.x + c * d.y, d.z};
+    double vd = v.dot(a);
+    d = {2 * vd * v.x - a.x, 2 * vd * v.y - a.y, 2 * vd * v.z - a.z};
+  }
+}
+
 void backward_residual_s(const FrozenField& field, const BackResOptions& o, int64_t n,
   const double* xs, const double* us, const double* Es, vector<double>& out)
 {
@@ -4152,6 +4179,7 @@ void backward_residual_s(const FrozenField& field, const BackResOptions& o, int6
 static void backward_residual_s_range(const FrozenField& field, const BackResOptions& o, int64_t i_lo,
   int64_t i_hi, const double* xs, const double* us, const double* Es, vector<double>& out)
 {
+  const int64_t i_total = static_cast<int64_t>(out.size() / 4);
   const auto& lib = resolve_library(o.slot);
   const int G = lib.n_groups;
   const int64_t R = field.n_regions();
@@ -4407,8 +4435,14 @@ static void backward_residual_s_range(const FrozenField& field, const BackResOpt
   };
   vector<NucK> nk;
   vector<Direction> gdirs;
+  vector<double> line_vals;
   for (int64_t i = i_lo; i < i_hi; ++i) {
     uint64_t s = future_seed(static_cast<uint64_t>(i) * 7919ULL + 11, o.seed);
+    // per-state line count and rotation of the line set (line_options):
+    // both fixed before the state's own draws, so every line estimate keeps
+    // its expectation
+    const int Mi = (lineopt().count && lineopt().n == i_total) ? std::max(1, lineopt().count[i]) : o.M;
+    const double* rot_i = (lineopt().rot && lineopt().n == i_total) ? lineopt().rot + 3 * i : nullptr;
     Position x {xs[3 * i], xs[3 * i + 1], xs[3 * i + 2]};
     Direction uo {us[3 * i], us[3 * i + 1], us[3 * i + 2]};
     const double Eo = Es[i];
@@ -4483,8 +4517,8 @@ static void backward_residual_s_range(const FrozenField& field, const BackResOpt
       kcdf[0] = 0.0;
       for (int j = 0; j < Jm; ++j)
         kcdf[j + 1] = kcdf[j] + (ksum > 0.0 ? 0.5 * kgrid[j] / ksum : 0.0) + (ksum > 0.0 ? 0.5 : 1.0) / Jm;
-      for (int i2 = 0; i2 < o.M; ++i2) {
-        double xu = (i2 + prn(&s)) / o.M * kcdf[Jm];
+      for (int i2 = 0; i2 < Mi; ++i2) {
+        double xu = (i2 + prn(&s)) / Mi * kcdf[Jm];
         int j = static_cast<int>(std::upper_bound(kcdf.begin(), kcdf.end(), xu) - kcdf.begin()) - 1;
         j = std::clamp(j, 0, Jm - 1);
         double pj = (kcdf[j + 1] - kcdf[j]) / kcdf[Jm];
@@ -4493,12 +4527,24 @@ static void backward_residual_s_range(const FrozenField& field, const BackResOpt
         dws.push_back(2.0 * PI / (pj * Jm / 2.0));     // 1 / (p(mu) / 2 pi)
       }
     } else {
-      stratified_directions(o.M, &s, dirs);
+      if (rot_i)
+        stratified_directions_u(Mi, rot_i[0], rot_i[1], rot_i[2], dirs);
+      else
+        stratified_directions(Mi, &s, dirs);
       dws.assign(dirs.size(), 4.0 * PI);
     }
+    // per-line contributions, for the line-noise estimate of the state
+    line_vals.assign(dirs.size(), 0.0);
     for (size_t idir = 0; idir < dirs.size(); ++idir) {
       const Direction& om = dirs[idir];
       const double dw = dws[idir];
+      struct LineRec {
+        double& v;
+        const double& smp;
+        const double& cvl;
+        double s0, c0, inv;
+        ~LineRec() { v = (smp - s0) - (cvl - c0) * inv; }
+      } line_rec {line_vals[idir], sampled, cv_lines, sampled, cv_lines, 1.0 / Mi};
       if (use_cv && !nk.empty()) {
         ProfScope prof_cv(13);
         cv_lines += gfun(om) * dw;
@@ -4682,10 +4728,10 @@ static void backward_residual_s_range(const FrozenField& field, const BackResOpt
           if (split && far)
             lv += (line_value(hseg.size(), hseg.back().l) - lv) / hpf;
           const double ref = o.phi_cv ? gk * o.phi_cv[static_cast<size_t>(r0) * NL + lane] / (4.0 * PI) : 0.0;
-          sampled += wk * (lv - ref) * dw / o.M;
+          sampled += wk * (lv - ref) * dw / Mi;
           if (cone.active()) {
             ProfScope prof_cn(12);
-            sampled += wk * o.a_s * cone_line(E, &sc, x, om) * dw / o.M;
+            sampled += wk * o.a_s * cone_line(E, &sc, x, om) * dw / Mi;
           }
         }
         continue;
@@ -4742,7 +4788,7 @@ static void backward_residual_s_range(const FrozenField& field, const BackResOpt
           break;
       }
       const double ref = o.phi_cv ? gk * o.phi_cv[static_cast<size_t>(r0) * NL + lane] / (4.0 * PI) : 0.0;
-      sampled += ktot * (pce - ref) * dw / o.M;
+      sampled += ktot * (pce - ref) * dw / Mi;
     }
     // add-back K_el phi~ at z: the control is isotropic and flat in the
     // region, so the integrand depends on mu = Omega . Omega' only:
@@ -4753,10 +4799,21 @@ static void backward_residual_s_range(const FrozenField& field, const BackResOpt
       stratified_directions(lm.Mg, &sc, gdirs);
       for (const Direction& W : gdirs)
         gm += gfun(W);
-      sampled += -cv_lines / o.M + 4.0 * PI * gm / gdirs.size();
+      sampled += -cv_lines / Mi + 4.0 * PI * gm / gdirs.size();
       static FILE* gfp = std::getenv("RMC_CV_GOUT") ? std::fopen(std::getenv("RMC_CV_GOUT"), "w") : nullptr;
       if (gfp)
         std::fprintf(gfp, "%lld %.9e\n", static_cast<long long>(i), 4.0 * PI * gm / gdirs.size());
+    }
+    if (lineopt().var_out && lineopt().n == i_total && line_vals.size() > 1) {
+      double mlv = 0.0;
+      for (double v : line_vals)
+        mlv += v;
+      mlv /= line_vals.size();
+      double ss = 0.0;
+      for (double v : line_vals)
+        ss += (v - mlv) * (v - mlv);
+      // variance of the sum of the line contributions (the state's line mean)
+      lineopt().var_out[i] = ss * line_vals.size() / (line_vals.size() - 1.0);
     }
     if (o.hyb_d > 0.0) {
       // the cone correction's own term at the state: - a_s C(z)

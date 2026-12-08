@@ -1882,6 +1882,27 @@ def incident_nearpart(x, u, E, phi_cv, M=8, reflect=False, a=(1.0, 1.0), seed=1,
     return out[:19 * n].reshape(n, 19)
 
 
+_line_opts = [None]
+
+
+def set_line_options(n=-1, count=None, rot=None, want_var=False):
+    """Per-state options of the next backward_residual_s call with n states
+    (n = -1 clears them): line counts count [n] (int), rotation uniforms of
+    the stratified line set rot [n, 3], and, with want_var, an array that
+    receives the per-state estimate of the line mean's variance (returned)."""
+    if n < 0:
+        _line_opts[0] = None
+        _dll.openmc_rmc_set_line_options(c_int64(-1), None, None, None)
+        return None
+    cnt = None if count is None else np.ascontiguousarray(count, dtype=np.int32)
+    rt = None if rot is None else np.ascontiguousarray(rot, dtype=np.float64).reshape(-1)
+    var = np.zeros(n) if want_var else None
+    _line_opts[0] = (cnt, rt, var)    # kept alive for the C++ pointers
+    _dll.openmc_rmc_set_line_options(c_int64(n), None if cnt is None else cnt.ctypes.data_as(POINTER(c_int)),
+                                     None if rt is None else _dp(rt), None if var is None else _dp(var))
+    return var
+
+
 def backward_residual_s(x, u, E, phi_cv, M=16, J=64, a=(1.0, 1.0), b_s=1.0, rr_tau=2.0, rr_p=0.5,
                         seed=1, slot=1, hybrid=False):
     """Backward estimate of the scattering residual at outgoing states

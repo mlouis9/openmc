@@ -1449,6 +1449,16 @@ extern "C" int openmc_rmc_backward_quadrature_diag2(int64_t n_z, int nM, const i
 }
 
 
+extern "C" int openmc_rmc_set_line_options(int64_t n, const int* count, const double* rot, double* var_out)
+{
+  auto& lo = rmc::lineopt();
+  lo.n = n;
+  lo.count = count;
+  lo.rot = rot;
+  lo.var_out = var_out;
+  return 0;
+}
+
 extern "C" int openmc_rmc_backward_residual_s(int64_t n, const double* x, const double* u,
   const double* E, int M, int J, double a_s, double a_f, double b_s, const double* phi_cv,
   double rr_tau, double rr_p, uint64_t seed, int slot, double* out)
