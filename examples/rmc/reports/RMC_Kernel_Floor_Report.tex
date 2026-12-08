@@ -1,0 +1,104 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: pair kernel and injection floor}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo on the graphite pincell}\\[4pt]
+{\Large The limits of the pair kernel and of the injection floor}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0075}\\[2pt]
+{\normalsize December 2026}
+\end{center}
+
+\begin{abstract}
+\noindent The previous report left two levers with a possible factor of two each, a pair kernel several times faster for the two-collision reweighting and a smaller injection from a better control. This round pursues both far enough to bound them. On the kernel side the run tests of every candidate--record pair now run four at a time in AVX2 with the scalar arithmetic reproduced operation by operation, which gives identical decisions on 8.7 million runs, and the second elastic factor reuses the nuclide data already evaluated for the second flight's optical depth. Measured back to back on the full dumped generation, the kernel takes 18.1--18.6\,s against 22.5--23.1\,s on the paths of the previous kernel, a factor of 1.24 that adds to the factor of 1.35 of the last round. An instruction profile shows why a further factor of several is out of reach for this kernel. A third of its work is the evaluation of nuclear data at the intermediate energy of every root (two materials' total cross sections, one elastic cross section and two angular densities), and the rest is spread over many small tests whose count is set by the number of pairs and runs. On the control side the existing decomposition of the add-back floor is combined with a new measurement of the injection's coherent part. Averaged over 172 regions and 60 energy bins, the mean injection retains 0.11 of the add-back's absolute weight of 0.50, and averaging over the outgoing direction removes 21--26\% of the floor, so a correction of the control per region and energy bin, or a linear-anisotropic emission, can each lower the injection by at most about a fifth. Through the measured variance budget this bounds each control lever at about 14\% in the pin-shape figure of merit, and both together at about 30\%. The practical implication is that the exact iteration on this graphite benchmark has reached a plateau of about four to five times analog for the normalized pin shape, and that the remaining factors call for a different kernel with fewer roots per unit of removed weight, an injection scheme that does not leave the floor's incoherent structure in the bank, or a benchmark whose sign noise does not persist through a graphite history's many collisions.
+\end{abstract}
+
+\begin{keypoints}
+\begin{itemize}
+\item AVX2 run tests and reuse of nuclide data make the pair kernel 1.24 times faster with unchanged results, and the projected effect on the figure of merit is about 7\%.
+\item A third of the kernel's remaining work is nuclear-data evaluation at each root's intermediate energy, which no reorganization of the geometry removes.
+\item Only a fifth of the add-back injection is coherent at the resolution of the field's regions and 60 energy bins, and a fifth to a quarter of the floor depends on the outgoing direction.
+\item Each control lever is bounded at about 14\% in the figure of merit, both together at about 30\%.
+\end{itemize}
+\end{keypoints}
+
+\section{Pair kernel}\label{sec:kernel}
+
+\paragraph{Vectorized run tests.} For each candidate--record pair the flat label loop tests every collinear run of the record path (axis box grown by $d_{\max}$, distance to the run, and the range bound of the energy condition) before visiting its segments. The runs of each record are now stored in structure-of-arrays form, padded to a multiple of eight, and tested four at a time with AVX2 intrinsics. Each scalar operation (IEEE addition, multiplication, division and square root, and the select order of \texttt{std::min}, \texttt{std::max} and \texttt{std::clamp}) is reproduced lane by lane, so that the decisions are those of the scalar test. A checking mode compares both on every run, and on 40\,000 candidates (8.7 million runs) they never differ. The function carries the AVX2 target attribute and is chosen at run time, with the scalar path kept for processors without AVX2.
+
+\paragraph{Reuse of nuclide data.} The second flight's optical depth starts in the candidate's material at the intermediate energy $E'$ and evaluates that material's nuclides there. The second elastic factor $\Sigma_{s,2}(E')$ now reads the nuclide's cached microscopic data when its energy and temperature match, as OpenMC's own cache would, instead of recomputing the material.
+
+\begin{table}[!htbp]\centering\small
+\caption{Full dumped generation (182\,425 candidates, groups of 32), two back-to-back runs each; the previous kernel's paths are selected at run time (\texttt{RMC\_TC\_V1}, \texttt{RMC\_TC\_CSG}, \texttt{RMC\_TC\_GENERIC}).}\label{tab:kernel}
+\begin{tabularx}{0.8\textwidth}{@{}L C C@{}}
+\toprule
+seconds & previous paths & present kernel\\
+\midrule
+total & 22.5 / 23.1 & 18.1 / 18.6\\
+record traces & 1.71 / 1.78 & 1.02 / 1.04\\
+roots & 6.62 / 6.81 & 4.02 / 4.03\\
+second-flight optical depths & 4.06 / 4.20 & 1.81 / 1.84\\
+pairs excluding roots & 12.3 / 12.7 & 11.2 / 11.7\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Where the remaining work is.} Under an instruction profile of the pair function, the material cross-section evaluations take 26\% of the work (the second flight's two materials at $E'$ and the second elastic factor), the analytic optical-depth trace 19\% including those evaluations, the elastic angular densities at both collisions 8\%, and the vectorized run tests 8\%. The rest is spread over the segment tests, the root search and the bookkeeping of 5.8 million pairs. None of these parts is large enough for its removal alone to give a factor of two, and the nuclear-data evaluations at each root are intrinsic to an exact density. A kernel several times cheaper would therefore have to evaluate fewer roots per unit of removed weight, for instance by selecting the records of a candidate's group by their overlap with it rather than by a fixed partition, which the exactness of the mixture reweighting does not permit within the present formulation.
+
+\paragraph{Effect on the iteration.} One reweighting took 21\,s in the production run of the previous report, and the factor of 1.24 brings it to about 17\,s. At one reweighting every second generation and 31.5\,s per generation, the figure of merit rises by about 7\% under the variance model, which is within the uncertainty of a single production run and was not measured separately.
+
+\section{Injection floor}\label{sec:floor}
+
+\paragraph{Composition.} In the production configuration the add-back's absolute weight per generation is 0.47 (fuel 0.27 and moderator 0.20), all of it between 4\,eV and 20\,MeV, with 60\% in the band from 4\,eV to 5.5\,keV. The floor decomposition of an earlier round, made with the same field, evaluated the add-back at 150 states with 2048 lines each and averaged it over position in the region, over outgoing direction, and over $\pm2\%$ in lethargy. Table~\ref{tab:floor} restates it next to the new measurement. In the field laboratory with the production field and control, the mean signed injection over 24 generations, binned in the 172 regions and 60 logarithmic energy bins and extrapolated to infinitely many generations, has an $L_1$ norm of 0.113 against an add-back of 0.504 per generation.
+
+\begin{table}[!htbp]\centering\small
+\caption{Parts of the add-back floor that a change of the control could absorb.}\label{tab:floor}
+\begin{tabularx}{\textwidth}{@{}L C C@{}}
+\toprule
+quantity & fuel, 10\,eV--1\,keV & moderator, 10\,eV--1\,keV\\
+\midrule
+removed by averaging over direction (floor study) & 0.27--0.38 & 0.17--0.18\\
+removed by averaging over $\pm2\%$ lethargy (floor study) & 0.38 & 0.07\\
+kept by averaging over position and direction in the region (floor study) & 0.69--0.75 & 0.63--0.71\\
+\midrule
+coherent part at 172 regions $\times$ 60 energy bins (all, this round) & \multicolumn{2}{c}{0.113 of 0.504 (22\%)}\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{What a better control can absorb.} The region-level value of the add-back at a state's exact energy carries 70\% of the floor, but it changes sign across regions and, in the fuel's resonance range, across energies narrower than 2\% in lethargy. A correction per region and energy bin at the resolution that its estimation can support (60 bins) captures only the 22\% that is coherent at that resolution, and the direction-dependent part that a linear-anisotropic emission could absorb is at most a quarter. Both corrections must also keep the control consistent with the field's balance, as the earlier rounds on lifts and splits showed, and the adaptive one must use only past generations to stay exact.
+
+\paragraph{Bound on the figure of merit.} With groups of 32 the bank-weight term is about 0.0034 of the shape variance of 0.0098 (\%$^2$). Since $W\propto I$ at fixed removal, an injection lower by a fifth lowers that term by 36\% and the variance by 12\%, worth about 14\% in the figure of merit at no extra cost, and the two corrections together, if their parts add, about 30\%.
+
+\section{Conclusions}\label{sec:concl}
+
+\paragraph{The pair kernel.} The two-collision kernel is now limited by work that every exact density requires, the nuclear data at each root's intermediate energy, and by the number of candidate--record pairs that a fixed partition of the records implies. Faster arithmetic has delivered what it can (a factor of 1.7 over two rounds), and further gains must come from evaluating fewer roots per unit of cancelled weight.
+
+\paragraph{The injection.} The add-back's floor is mostly incoherent structure, sign changes between regions and on the fine energy scale of the U-238 resonances, that a control resolved at the field's regions and a practical number of energy bins cannot absorb. Corrections of the control are therefore worth tens of percent and not factors.
+
+\paragraph{The benchmark.} With both levers bounded, the exact residual iteration reaches about four to five times analog for the normalized pin shape on the graphite pincell, where the sign noise persists through the many collisions of a graphite history. The decisive test of whether the method can reach a large speedup is a water-moderated lattice, where histories are short and the persistence that sets $W=I(2-f)/f$ is correspondingly weaker.
+\end{document}

@@ -1,0 +1,132 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: assessment of controls evaluated without storage}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo on the graphite pincell}\\[4pt]
+{\Large Long-run assessment of the cone correction and the lattice control variate, and the origin of the remaining fuel defect}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0070}\\[2pt]
+{\normalsize November 2026}
+\end{center}
+
+\begin{abstract}
+\noindent The previous report measured the gain of the two path-1 devices on 30 active generations. This round repeats the comparison over 110 active generations on a new seed, adds single-device runs, and decomposes the remaining fuel defect with a set of exact laboratory tests. Over the long runs the devices lower the per-generation pin noise from 0.262\% to 0.216\% and cost 4.6\,s per generation, so the pin figure of merit against analog moves only from 1.36 to 1.46, and the 30-generation comparison had overstated the gain by a factor of three through the statistical error of a 30-sample standard deviation. The eigenvalue's error, now computed from the final constants with the bank part and the constants' sampling separated, is 32--34\,pcm for both runs, and its figure of merit of 0.24--0.26 is set by an autocorrelation time of 4--7 generations in the bank part itself, which short runs underestimate. In the laboratory the cone removes 78\% of the second moment of the fuel's resonance-range defect, and the remainder, which still holds most of the injection's second moment, resists every model tested: a table with four times the energy resolution, the exact cone model without a table, a lattice model with neighbouring pins, exact CE lines in place of the tangent-linear sweep, and a correction of the region-mean mismatch between the model and the stored field each leave it unchanged or larger. The stored lifts are smooth, so the defect is not their sampling noise. For the development of the method this closes path 1 on this benchmark at a gain below ten percent, and it places the remaining fuel defect in structure that a flat-emission transport model of the near field cannot represent, while the eigenvalue's limit lies in the slow dynamics of the bank and the amplitudes rather than in any injected weight.
+\end{abstract}
+
+\begin{keypoints}
+\begin{itemize}
+\item Pin figures of merit from 30 active generations carry an uncertainty of about $\pm25\%$, and differences between configurations below that are not resolved without 100 or more generations.
+\item The eigenvalue's bank part is autocorrelated over 4--7 generations in every configuration, so its figure of merit stays near 0.25 regardless of the injected weight.
+\item The cone removes most of the fuel's resonance defect in the laboratory, but the part that remains is not reached by any flat-emission model of the near field.
+\end{itemize}
+\end{keypoints}
+
+\section{Long runs}
+
+Table~\ref{tab:long} compares the baseline with the full path-1 configuration (cone correction and lattice control variate with $M_g=512$, $\tau_{\rm cut}=2$) and with each device alone, at seed 64000, 10 inactive and 110 active generations, timed alone with the inactive time included. The eigenvalue rows use the error of the final estimate described in Section~2.
+
+\begin{table}[h]
+\centering\small
+\caption{Per-generation noise, cost and figures of merit against analog over 110 active generations.}
+\label{tab:long}
+\begin{tabular}{lcccc}
+\toprule
+ & baseline & cone only & control variate only & cone and control variate\\
+\midrule
+net injected weight $W_{\rm abs}$ & 4.31 & 4.07 & 3.76 & 3.32\\
+pin noise per generation (\%) & 0.262 & 0.254 & 0.240 & 0.216\\
+pin autocorrelation time & 1.05 & 1.16 & 1.09 & 1.13\\
+time per generation (s) & 16.1 & 17.5 & 18.2 & 20.7\\
+FOM, pin shape & 1.36 & 1.21 & 1.39 & 1.46\\
+$k$, bank part (pcm) & 14.4 & 14.2 & 11.7 & 11.5\\
+$k$, bank autocorrelation time & 5.1 & 7.8 & 2.5 & 6.8\\
+$k$, constants (pcm) & 10.3 & 10.9 & 10.1 & 10.0\\
+$k$, total error (pcm) & 34.1 & 41.3 & 21.2 & 31.5\\
+FOM, eigenvalue & 0.26 & 0.16 & 0.61 & 0.24\\
+$k$ & 0.71171 & 0.71172 & 0.71173 & 0.71164\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The single-device runs show that the control variate carries most of the noise reduction and the cone on its own does not pay for its 1.4\,s per generation. The eigenvalue's autocorrelation time ranges from 2.5 to 7.8 between runs that differ only in the injected weight, which is the statistical spread of an autocorrelation estimate from 110 correlated samples, so the eigenvalue's figures of merit agree within their uncertainty. The per-generation pin noise falls by 18\% with both devices, which is a variance ratio of 0.68, and the time rises by 29\%, which leaves a gain of 7\%. The same comparison on 30 generations had given 24\%. A standard deviation estimated from $n$ generations has a relative error of $1/\sqrt{2(n-1)}$, 13\% at $n=30$, so the ratio of two such figures of merit, which involves the square of each, is uncertain by about 37\%, and only the long runs resolve differences of the size that individual devices produce.
+
+\section{Eigenvalue error}
+
+The run's eigenvalue is $k=\sum_n(\bm a_n\cdot\bar{\bm X}+P_n)/\sum_n(\bm a_n\cdot\bar{\bm L}+A_n)$, with the bank's production $P_n$ and loss $A_n$ of each active generation and the final means $\bar{\bm X},\bar{\bm L}$ of the field's first-flight constants per tag. To first order its variance is the variance of $\sum_n d_n$, with $d_n=P_n-kA_n+\bm a_n\cdot(\bar{\bm X}-k\bar{\bm L})$, plus that of $(\sum_n\bm a_n)\cdot(\bar{\bm X}-k\bar{\bm L})$ from the constants' samples, both divided by the squared denominator. The per-generation $k_{\rm bal}$ used before mixes the two, because each generation's balance uses the running means of the constants available to it, and its autocorrelation time reflects that mixture. The per-run quantities now saved with every result (\texttt{const\_balance.act}, \texttt{X}, \texttt{L}) separate them. Over 110 generations the bank part has an integrated autocorrelation time of 5.1 in the baseline and 6.8 in the path-1 run (4.8 and 4.0 by batch means), and the constants contribute 10\,pcm in both, for totals of 34 and 32\,pcm. On 30 generations the same estimator gives autocorrelation times of 1--2, because a series that short cannot resolve a correlation over several generations, so the eigenvalue's figure of merit of about 1.3 that those runs suggest is an artefact. The slow component is the one the amplitude split report traced to the bank's net weight and the amplitude rule, and the injected weight does not act on it.
+
+\section{The remaining fuel defect}
+
+The laboratory fixes 4005 states, evaluates the add-back with the control variate on (so that the line noise is negligible) over 8--16 repetitions, and takes the mean state value $m(z)$ as the defect. Table~\ref{tab:defect} lists its parts by material and energy with the cone on.
+
+\begin{table}[h]
+\centering\small
+\caption{Mean defect $\sum f|m|$ and its noise-corrected second moment by material and energy, cone and control variate on, 16 repetitions.}
+\label{tab:defect}
+\begin{tabular}{lcccc}
+\toprule
+ & fuel, $\sum f|m|$ & fuel, $\sum f^2m^2$ & graphite, $\sum f|m|$ & graphite, $\sum f^2m^2$\\
+\midrule
+below 1\,eV & 0.000 & $0.0\times10^{-5}$ & 0.000 & $0.0\times10^{-5}$\\
+1\,eV--1\,keV & 0.074 & $8.9\times10^{-5}$ & 0.029 & $0.8\times10^{-5}$\\
+1--100\,keV & 0.071 & $3.3\times10^{-5}$ & 0.033 & $0.2\times10^{-5}$\\
+100\,keV--1\,MeV & 0.023 & $0.8\times10^{-5}$ & 0.023 & $0.4\times10^{-5}$\\
+above 1\,MeV & 0.026 & $0.6\times10^{-5}$ & 0.018 & $0.2\times10^{-5}$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The fuel between 1\,eV and 1\,keV holds 58\% of the second moment, and the cone has already removed 78\% of the fuel's resonance-range second moment, from $5.5\times10^{-4}$ to $1.2\times10^{-4}$. Table~\ref{tab:tests} lists the tests of what is left, each scored by $\sum f|m-C|$ over the 664 fuel states between 1\,eV and 100\,keV, against 0.231 without the cone and 0.145 with it.
+
+\begin{table}[h]
+\centering\small
+\caption{Remaining fuel resonance-range defect $\sum f|m-C|$ for alternative corrections $C$.}
+\label{tab:tests}
+\begin{tabular}{lc}
+\toprule
+correction & $\sum f|m-C|$\\
+\midrule
+none & 0.231\\
+cone table, 4000 energies (production) & 0.145\\
+cone table, 16\,000 energies & 0.148\\
+exact cone model (no table), 800 or 1600 window points, 12 or 24 azimuths & 0.191\\
+lattice model with neighbouring pins, region mean at the state energy, best scale & 0.168\\
+cone with exact CE lines instead of the tangent-linear sweep & 0.146\\
+cone plus a quarter of the region-mean mismatch $S_r(E')-Q_F(r,E')$ & 0.141\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The exact model correlates with the table at 0.98 and does worse than the table, so the interpolation in angle and radius smooths a model error rather than adding one. The lattice model's neighbouring pins do not help, and neither does exact CE attenuation along the lines. A fine energy scan of the defect at fixed points (800 energies over 1.0--1.1\,keV, $M=256$) shows at the pin rim a part that oscillates on the scale of single resonances, of the same size as the smooth part that the cone leaves, and the cone removes almost none of it. The region-mean mismatch between the model and the stored field correlates with the remaining defect at 0.64 with slope 0.26, and the per-region lifts of the stored field are smooth (lag-one autocorrelation of their deviation from the fuel average 0.996), so the defect is not lift noise. What remains is therefore an interaction between the field's spatially resolved resonance shapes and the elastic kinematics near the rim, which no model with a flat in-fuel emission reproduces.
+
+\section{Other scans}
+
+On 30 active generations, halving the add-back states to 2000 lowers the time per generation from 22.3 to 16.2\,s and raises the pin noise from 0.206\% to 0.238\%, a pin figure of merit of 1.43 against 1.54, and doubling the bank to 80\,000 particles changes neither the noise nor the time beyond the statistical error, in line with the earlier finding that the bank's size does not matter above 40\,000.
+
+\section{Conclusions}
+
+Controls evaluated without storage remove what a deterministic model of the near field can see, the geometric line noise of the add-back and the coarse self-shielding of the fuel, and on this benchmark that is not enough to pay for their cost by more than a few percent. The lesson for the method is that the injected weight left after such controls sits in structure set jointly by the field's own spatially resolved resonance shapes and the elastic kinematics, so that any further reduction has to come from the field's representation or from a correction learned from the transport itself, and that every comparison of configurations needs long runs, because the figure of merit's ratio between two 30-generation runs is uncertain by about a third. The eigenvalue's figure of merit is set by a slow component of the bank and amplitude dynamics, whose correlation time of several generations is visible only in long runs, and this makes the iteration's dynamics, not its injected weight, the place to work for $k$.
+
+\end{document}

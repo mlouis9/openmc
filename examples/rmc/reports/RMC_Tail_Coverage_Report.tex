@@ -1,0 +1,161 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: proposal coverage and the field's angular defect}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}\setlength{\emergencystretch}{2em}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Proposal coverage and the field's angular defect}\\[4pt]
+{\Large Residual Monte Carlo from fast to thermal lattices}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0084}\\[2pt]
+{\normalsize December 2026}
+\end{center}
+
+\begin{abstract}
+\noindent The previous round left the fast lattice at a pin figure of merit of 0.24--0.31 against analog and attributed the loss to the cost of a generation. This round looked for what limits the method in each spectrum before changing it, and the answer differs by spectrum. On the fast lattice the per-generation pin noise is heavy-tailed: a median generation deviates by 0.06--0.07\% from the mean shape, but one generation in twenty to forty deviates by 0.5--1.5\%, and those few set the variance. The outliers come from proposals that are adapted to the residual and leave thin coverage where the integrand is not small, the tally-only energies of the pins' difference term in the starved lowest group and the add-back states in the fission spectrum's tail above 10\,MeV. Defensive mixtures that are fixed before the draws keep the iteration exact and remove the tails. The tally energies take half their density from the low part's own fission rate per group, and the add-back states and the rays' energies take a tenth from a floor uniform in volume and lethargy. With them and a cheaper generation (6000 add-back states and 100\,000 bank particles instead of 16\,000 and 300\,000), the fast lattice reaches a pin figure of merit of 3.0--5.6 on five runs and three seeds, against 0.24--0.31 before. The same options leave water at 0.47 and graphite at 3.0\,cm at 1.92 (1.30 on the same seed without them, part of the difference from the fixed field constants), where the noise is Gaussian and set by the bank. The eigenvalue on the fast lattice remains unresolved, as the runs with the defensive proposals read $-71$ to $-275$\,pcm against analog while the earlier runs were lifted by rare positive production events, so the fast eigenvalue is skewed and its error is not yet trustworthy. A defect laboratory on the fast lattice completes the picture across spectra. A current per region and fine energy bin, the first angular moment of the field's emission, removes 41--44\% of the add-back defect's $L^1$ on graphite, water and the fast lattice alike, so an anisotropic field is the one structural lever common to every spectrum. For the development of the method this means that the fast end is now limited by the eigenvalue's skew and the thermal end by the field's isotropic emission, and that a field carrying the current, computed from its own transport rather than fitted, is the next step for both.
+\end{abstract}
+
+\begin{keypoints}
+\begin{itemize}
+\item \textbf{Fast pins.} Heavy-tailed generations (max/median deviation 10--15) from thin proposal coverage. Defensive tally-energy and state proposals plus a cheaper generation: pin FOM $0.3\to3.0$--5.6.
+\item \textbf{Thermal pins.} Gaussian noise set by the bank. The new options leave water at 0.47 and graphite 3.0\,cm at 1.92.
+\item \textbf{Fast eigenvalue.} Skewed: runs with the defensive proposals read $-71$ to $-275$\,pcm, earlier runs were lifted by rare positive production events. Unresolved.
+\item \textbf{Across spectra.} A current per region and fine bin removes 41--44\% of the add-back defect in graphite, water and the fast lattice.
+\end{itemize}
+\end{keypoints}
+
+\section{Noise by spectrum}
+The pin estimator of a generation is the sum of the rays' estimate of the field's part, $L+D$ (the multigroup low part and the continuous-energy difference on the long rays' tally-only energies), and the bank's tally $B$. Table~\ref{tab:noise} gives the noise of each part, and the ratio of the largest to the median deviation of a generation's shape from the run's mean shape, which stays below about 2 for Gaussian noise over 24--40 generations.
+
+\begin{table}[h]
+\centering\small
+\caption{Per-generation pin-shape noise of one production run per problem before this round (\% of the mean shape, root mean square over the regions), and the shape deviation of the most extreme generation against the median generation.}
+\label{tab:noise}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{5.2cm} C C C C}
+\toprule
+quantity & graphite 1.26\,cm & graphite 3.0\,cm & water & fast\\
+\midrule
+total noise per generation & 0.087 & 0.416 & 0.755 & 0.214\\
+\quad rays' estimate $L+D$ & 0.094 & 0.279 & 0.398 & 0.261\\
+\quad bank $B$ & 0.112 & 0.338 & 0.720 & 0.187\\
+median generation deviation & 0.082 & 0.411 & 0.752 & 0.067\\
+largest over median & 1.3 & 1.2 & 1.3 & 15\\
+time per generation (s) & 31.5 & 43.5 & 32.9 & 29.6\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+On the three thermal and intermediate problems the noise is Gaussian and the bank's part dominates. On the fast lattice the median generation is quiet, at 0.067\%, which with the same time per generation would already be worth a figure of merit near two, and the run's variance comes from a few generations whose deviation reaches 1\%. In those generations the rays' difference term moves by about 3\% in every interior fuel region together, while the bank does not move.
+
+\section{Coverage of the tally energies}
+The difference term is scored on $K_q=32$ tally-only energies per ray, drawn from the rays' energy proposal and weighted by its inverse density. That proposal is adapted to the residual's lanes (30\% from the difference term's lagged root mean square per fine bin, the rest 90\% from the lagged lane mass and 10\% static), which suits the injection but not the tally. On the fast lattice the lowest group (0--300\,eV) carries 0.02\% of the field's flux and its multigroup cross sections are poor (the fuel's collision-matched control factor is 0.56), so the multigroup low part and its continuous-energy difference are large there relative to a density the adapted proposal keeps small, and an occasional draw there produces the outlier generations.
+
+The option \texttt{-{}-qoi-mix} gives the tally energies a proposal of their own over the same fine bins,
+\begin{equation}
+p_q(E)=(1-\beta_q)\,p_{\rm rays}(E)+\beta_q\,p_F(E),\qquad p_F(E)\propto\frac{F_g\,\Delta u(E)}{\Delta u_g},\quad F_g=\sum_R \nu\Sigma_{f,g}^{\rm MG}\,\Phi_{R,g},
+\end{equation}
+where $\Phi$ is the running multigroup flux of the past generations' sweeps, so that $p_F$ follows the low part's own fission rate per group, uniform in lethargy within the group, with a floor of $10^{-3}$ of $p_{\rm rays}$. The density is fixed before the draws and enters the tally weights, so the estimator stays exact. A first version that used the static emission proposal for $p_F$ made the tails worse (largest deviation 1.3--1.9\%), because the emission is small exactly where the low part's fission is not. With $p_F$ as above and $\beta_q=0.5$ the largest deviation fell from 1.02 to 0.15\% and the per-generation noise from 0.214 to 0.080\% on the same seed, and to 0.080\% on a second seed, which raises the pin figure of merit from 0.24--0.31 to 1.38--1.50 at an unchanged time per generation. A run with the ray energies' feedback from the difference term switched off ($\beta_D=0$) gives bitwise the same eigenvalue trajectory with and without the option, which confirms that the tally energies do not enter the iteration.
+
+\section{Coverage of the injection}
+A dump of the add-back's states over 38 generations shows that the states between 1.4 and 20\,MeV carry 28\% of the injection's absolute weight and 66\% of its squared weight, with single states up to 424 times the mean weight, all above 10\,MeV, where the fission spectrum's tail gives the cell proposal little emission while the defect is not small. Two further options bound such weights. \texttt{-{}-hyb-floor} mixes a share of the add-back's cell proposal uniform in volume and lethargy over every cell with a material, and \texttt{-{}-ray-floor} mixes a share of the rays' energy proposal from half the static emission proposal and half a lethargy-uniform density. Both are fixed before the draws and exact.
+
+\section{A cheaper generation}
+On the fast lattice the residual injects 0.07 of absolute weight per generation against 0.5--0.8 on the thermal problems, so the generation was oversized. Single-seed runs with 100\,000 instead of 300\,000 bank particles, or with 6000 instead of 16\,000 add-back states, kept or lowered the median noise while cutting the time per generation to 20 and 23\,s, and the two together with the defensive proposals give 13\,s per generation (Table~\ref{tab:fast}).
+
+\begin{table}[h]
+\centering\small
+\caption{Fast lattice, pin shape against analog (nine replicas, 0.0315\% per 400\,s replica). FOM for 100 active and 20 inactive generations. ``Defensive'': \texttt{-{}-qoi-mix 0.5}, and in the last two columns \texttt{-{}-hyb-floor 0.1}, the latter with \texttt{-{}-ray-floor 0.1}.}
+\label{tab:fast}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.8cm} C C C C C}
+\toprule
+quantity & production & cheaper & defensive & cheaper + defensive & + ray floor\\
+\midrule
+runs (seeds) & 2 (1) & 1 & 2 (2) & 3 (3) & 2 (2)\\
+noise per generation (\%) & 0.182--0.214 & 0.326 & 0.080 & 0.071--0.087 & 0.061--0.071\\
+largest / median deviation & 9--15 & 14 & 2.0--3.6 & 1.8--3.0 & 1.8--1.9\\
+time per generation (s) & 29.6--31.9 & 13.1 & 30.0 & 13.2--13.7 & 13.0\\
+pin FOM, asymptotic & 0.24--0.31 & 0.23 & 1.38--1.50 & 3.00--4.31 & 4.00--5.56\\
+$\chi^2$ per region & 0.81--0.89 & 0.96 & 0.61--0.64 & 0.66--1.16 & 0.89--1.24\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The cheaper generation without the defensive proposals is the worst configuration in the table, at 0.23, because its noise is dominated by the same outliers, which shows that the tails rather than the cost set the earlier result.
+
+\section{Thermal lattices}
+The same three options were run on water (seed 68\,000, with fixed constants and the importance-weighted add-back) and on graphite at 3.0\,cm (seed 91\,000, 1000 rays). In water the pin noise per generation is 0.768\% against 0.782\% without them and the figure of merit 0.47 against 0.38, within the seed-to-seed spread of earlier runs, and the eigenvalue is $-60\pm45$\,pcm. On graphite at 3.0\,cm the pin noise per generation is 0.388\% against 0.416\% on the same seed without them, the time per generation 38.5\,s against 43.5\,s (the fixed field constants remove their sampling), the figure of merit 1.92 against 1.30, and the eigenvalue $-35\pm22$\,pcm. On these problems the noise is Gaussian and carried by the bank, so proposal coverage is not their limit, and the options can be kept as defaults for every spectrum.
+
+\section{Fast eigenvalue}
+Table~\ref{tab:kfast} collects the eigenvalue offsets of the fast lattice, all with the same fixed field constants (400 draws, 12\,pcm). The runs before this round sit near zero, but their eigenvalue trajectories contain rare generations whose fission production jumps by 0.6--1.1\% (for example at generation 17 of seed 62\,000, in every configuration that kept the rays' proposal), and each such event lifts the run by an amount comparable to the offsets in question. The runs with the defensive proposals have no such events, and they read $-71$ to $-275$\,pcm with reported bank errors of 11--76\,pcm.
+
+\begin{table}[h]
+\centering\small
+\caption{Eigenvalue offsets from analog (pcm, analog $1.66205\pm0.00010$) on the fast lattice, fixed constants, bank error in parentheses.}
+\label{tab:kfast}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.4cm} C C}
+\toprule
+quantity & earlier proposals & defensive proposals\\
+\midrule
+runs & 8 (mostly seed 62\,000) & 8 (seeds 62\,000--66\,000)\\
+offsets & $-25$, $+29$, $+53$, $+76$, $-25$, $+1$, $+34$, $+65$ & $-275$, $-88$, $-235$, $-120$, $-275$, $-71$, $-119$, $-164$\\
+reported bank error & 41--114 & 11--76\\
+production jumps above 0.5\% & present & none\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Two readings fit these numbers. Either the eigenvalue estimator is exact but strongly skewed, with rare positive contributions that the defensive proposals now spread over many generations without yet making the typical run unbiased, or one of the new proposals breaks an assumption that the earlier ones happened to satisfy. The bitwise identity of the runs with and without the tally-energy mixture rules out that option, which leaves the two floors and the rays' proposal as candidates. The discriminating test is a set of seeds with each floor alone and with neither, in the cheaper generation, at about 14\,minutes per run. Until then the fast eigenvalue's error bars should not be trusted, and the pin results, which agree with analog ($\chi^2$ per region 0.6--1.2), are the reliable result of this round.
+
+\section{The angular defect across spectra}
+The defect laboratory (\texttt{gates/defect\_split.py}, 150 add-back states, 48 positions and directions each, 1024 lines per evaluation) was run on the fast lattice for comparison with graphite and water (Table~\ref{tab:defect}). It measures the fraction of the add-back defect's $L^1$ left after projecting it onto richer emission representations, with fits that exclude the line noise.
+
+\begin{table}[h]
+\centering\small
+\caption{Fraction of the add-back defect's $L^1$ left by projections, per region and fine bin (bin) or at the state's own energy (point), isotropic (P0), with a current (P1), with a second moment (P2), and linear in space with a current (LS$\times$P1).}
+\label{tab:defect}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.6cm} C C C}
+\toprule
+projection & graphite 1.26\,cm & water & fast\\
+\midrule
+bin P0 & 0.76 & 0.98 & 0.79\\
+bin P1 & 0.56 & 0.57 & 0.59\\
+bin P2 & 0.51 & 0.41 & 0.57\\
+point P1 & 0.55 & 0.57 & 0.53\\
+point LS$\times$P1 & -- & -- & 0.39\\
+largest share of the defect & fuel 1--100\,keV (0.24) & moderator below 1\,eV (0.51) & fuel 1--100\,keV (0.63)\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+A current per region and fine bin removes 41--44\% of the defect in all three spectra, although the defect sits in the moderator's thermal range in water and in the fuel's resolved and unresolved range on the fast lattice. The current is a property of the field's own transport. The add-back's defect at a state is $D(z)=K\tilde\psi[Q^F](z)-Q^F(z)$, with $\tilde\psi$ the band transport of the field's source, so its first angular moment is the first-moment kernel applied to the current $\tilde{\bm J}$ of that transport. For elastic scattering on a stationary target the lab cosine is fixed by the energies, $\mu_{\rm lab}=\tfrac12\big[(A+1)\sqrt{E/E'}-(A-1)\sqrt{E'/E}\big]$, so the first-moment transfer is the existing transfer weighted by this cosine and needs no new data. A field with emission $Q^F(x,\bm\Omega,E)=\big[Q_0(x,E)+3\bm\Omega\cdot\bm Q_1(x,E)\big]/4\pi$ and $\bm Q_1=K_1\tilde{\bm J}$ per region and lane is therefore computable from one more tally in the RESOLVE sweep that builds the control, with no fitting.
+
+Any such field keeps the iteration exact provided every term uses it. The consumers are the long rays (the field's source along a ray, at the ray's direction), the control (a current $\bm J_c$ beside the flux, so that $T_2=K(\psi_b-\psi_c)$ subtracts the angular control and the deterministic terms $T_3+T_4$ keep their first moment consistent, $T_4$'s vanishing exactly when $\bm Q_1=K_{\rm low,1}\bm J_c$), the add-back (the field's emission at the state's direction), the field constants (direction weights $1+3\bm\Omega\cdot\bm Q_1/Q_0$ on isotropically drawn field particles), and the multigroup low part of the pin estimator. The field interface (\texttt{FieldSource::evaluate}) has no direction argument today, so the change is a direction-aware evaluation threaded through these kernels.
+
+\section{Conclusions}
+The method's limit differs by spectrum, and only a measurement of where the noise sits tells which lever applies. On the fast lattice the field is accurate and the residual small, and the loss came from proposals that are adapted to the residual's mass but leave thin coverage where an estimator's integrand is not small, which produced heavy-tailed generations. Every proposal of an exact estimator should therefore carry a defensive share that follows the integrand's own scale, the low part's fission rate for a pin tally and a volume--lethargy floor for injected states, and a run should report the ratio of its largest to its median generation as a check, since a heavy tail makes both the variance and the error bars unreliable. With that, the fast lattice moved from a fifth of analog's efficiency for the pins to three to five times analog, and the method now beats analog for the pins on three of the four problems.
+
+On the thermal lattices the noise is the bank's, set by the field's defect, and the defect's dominant structure is the same in every spectrum, a current that the isotropic field cannot carry. A field whose emission includes the first angular moment, computed from the current of its own transport through the exact elastic kinematics, removes about 40\% of that defect everywhere and is the next step. It scales to a full core as one more tally and one more moment per material, region and lane. The fast eigenvalue's skew is the open correctness question and should be settled before any eigenvalue result on fast lattices is used.
+
+\end{document}

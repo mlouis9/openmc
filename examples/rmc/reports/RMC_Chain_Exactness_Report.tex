@@ -1,0 +1,202 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array,longtable}
+\usepackage{enumitem}
+\usepackage{graphicx}
+\usepackage{adjustbox}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\titleformat{\subsubsection}{\normalsize\itshape}{\thesubsubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: chained reweighting, lane kernel}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+\newtcolorbox{correction}[1][Correction to an earlier statement]{colback=orange!4,colframe=orange!50!black,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=orange!12}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newcommand{\nrm}[1]{\lVert #1\rVert}
+\newcommand{\QF}{Q^{F}}
+\newcommand{\wt}{\widetilde}
+\newcommand{\PEND}[1]{\textcolor{red}{[pending: #1]}}
+\renewcommand{\algorithmicrequire}{\textbf{Input:}}
+\renewcommand{\algorithmicensure}{\textbf{Output:}}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo on the graphite pincell}\\[4pt]
+{\Large Chained reweighting and a faster lane kernel}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0059}\\[2pt]
+{\normalsize November 2026}
+\end{center}
+
+\begin{abstract}
+\noindent The consistent-field runs of the previous report came in low by $2.2\sigma$, and this round set out to test that offset, to make the lane kernel cheap enough to pay, and to combine it with the MG field. The offset is real, and it is not specific to that field. Every grouped reweighting in the iteration, the two-collision cancellation of the bank, the grouped fission births and the lane children, assumes that the intermediate particle between its record and its candidate carries its analog weight, while in the iteration that intermediate was usually reweighted by the generation before. Fields built to be poor amplify the effect into a bias of 28--35\% of the field's own eigenvalue error, $-557\pm136$ pcm for a field 1995 pcm low and $+272\pm81$ and $+534\pm55$ pcm at two seeds for one 770 pcm high, and an in-situ gate that records the net weight each reweighting adds fails at seven to eight standard deviations in those runs. Running every reweighting on alternate generations only, so that each one's intermediates are analog, removes the bias ($-32\pm96$, $+19\pm50$ and $+42\pm49$ pcm for the poor, MG and consistent fields) at the price of half the cancellation, which raises the bank's absolute weight by 55--70\% and lowers the pin FOM from 1.2--1.5 to about 0.6--0.7 and the eigenvalue FOM from 0.7--1.3 to about 0.3 at this round's quiet times. The lane kernel itself is 1.6 times faster with bit-identical sums, from exact pruning of straight path pieces, a bound without trigonometric functions and memoized window data, so that the lanes now add 19\% to a generation instead of 40\%. For the development of the method the results mean that the previous rounds' gains over analog rested in part on an inexact cancellation, that every reweighting must be gated in the iteration and not only on a fixed record set, and that recovering the lost cancellation exactly needs either kernels that carry the intermediate's reweighting ratio, which are about ten times more expensive, or a smaller injection, for which the consistent field and a deeper hybrid window remain the available levers.
+\end{abstract}
+
+\begin{keypoints}
+\begin{enumerate}
+\item \textbf{Bias found.} Chained reweighting violates the kernels' analog assumption. Bias $\approx 0.3\times$ the field's eigenvalue error on poor fields, $-45$ pcm on the consistent field, small but not zero on MG.
+\item \textbf{Exact fix.} All reweightings on alternate generations: bias gone on three fields, in-situ gate passes, $W_B$ $+55$--$70\%$.
+\item \textbf{Honest FOM.} Exact mode, 100 active generations, single seed: pins $\approx0.6$--$0.7$, $k\approx0.3$ (analog $=1$).
+\item \textbf{Lane kernel.} 1.6$\times$ faster, bit-identical. Lanes cost 19\% of a generation (MG field), 33--35\% removal.
+\item \textbf{Side results.} Deeper hybrid window $d=8$ cm: $W_0$ $-8$ to $-9\%$ at $+10\%$ lab time. The backward loss constant disagrees with the forward one by 0.8--1.1\% on two RESOLVE fields; the forward constant used in the runs is consistent with the unbiased exact-mode results.
+\end{enumerate}
+\end{keypoints}
+
+\paragraph{Scope.} The plan for this round listed a bias test of the consistent field at four new seeds, a faster lane kernel, MG with lanes at both seeds, probes of a deeper hybrid window and a longer $s_{\max}$, and the report. The bias test turned into a search for the bias's source (Section~\ref{sec:bias}) that replaced the MG-with-lanes production runs and the $s_{\max}$ probe, which are left for the exact mode. Section~\ref{sec:chain} derives the exactness condition that the iteration violated and the exact alternative, Section~\ref{sec:kernel} the lane kernel's acceleration, Section~\ref{sec:exact} the exact mode's performance, and Section~\ref{sec:next} the levers that remain.
+\section{Chained reweighting}\label{sec:chain}
+
+\subsection{The exactness condition}
+
+A grouped reweighting replaces the weight of every eligible candidate $c$ of a group $\mathcal G$ of records by
+\[
+w_c\ \longleftarrow\ |w_c|\,\frac{N(z_c)}{D(z_c)},\qquad N(z)=\sum_{j\in\mathcal G}\nu_j(z),\quad D(z)=\sum_{j\in\mathcal G}\delta_j(z),
+\]
+and it is exact when $\nu_j$ and $\delta_j$ are the signed and absolute densities with which record $j$ produces eligible candidates, since then
+\[
+\mathbb E\Big[\sum_{c}|w_c|\frac{N(z_c)}{D(z_c)}f(z_c)\Big]=\int D\,\frac ND\,f=\int N f=\mathbb E\Big[\sum_c w_c f(z_c)\Big]
+\]
+for every $f$. The two-collision kernel takes for record $j$, a flight of the previous bank with weight $w_j$, the analog law of the chain $j\to p\to c$,
+\[
+\nu_j(z)=w_j\int k_1^{(j)}(z_p)\,k_2(z\,|\,z_p)\,dz_p,\qquad \delta_j(z)=|w_j|\int k_1^{(j)}(z_p)\,k_2(z\,|\,z_p)\,dz_p ,
+\]
+which assumes that the intermediate particle $p$ carries the weight $w_j$ of its parent through to its own collision. In the iteration every intermediate born within $s_{\max}$ of a record's start whose parent had a record of its own was itself a candidate of the generation before, because $s_{\max}<d_{\max}$, and it left that generation with the weight $|w_j|\,r(z_p)$, $r=N'/D'$ of its own group. The actual densities are
+\[
+\nu^{\rm true}_j(z)=|w_j|\int r(z_p)\,k_1^{(j)}(z_p)\,k_2(z\,|\,z_p)\,dz_p,\qquad
+\delta^{\rm true}_j(z)=|w_j|\int |r(z_p)|\,k_1^{(j)}(z_p)\,k_2(z\,|\,z_p)\,dz_p ,
+\]
+and the reweighting is exact only if $r$ is constant, with the sign of $w_j$, over the intermediates that reach $z$. Its bias in the candidates' net weight is $\int f\,(\delta^{\rm true}N/D-N^{\rm true})$, which grows with the variation of $r$, that is, with how strongly the previous generation cancelled, and therefore with the size and sign structure of the residual. The same holds for every reweighting whose records' children were reweighted, the grouped fission births (whose record is the parent's emission law, the parent having been reweighted) and the lane children (whose reweighted candidates become the next generation's intermediates). The union probe of the previous report failed its in-situ gate for this reason and not for a difference between the kernels' conventions.
+
+\subsection{Alternating generations}
+
+Running every reweighting on every other generation only makes the intermediates of each reweighted generation the children of a generation that was not reweighted, so that their law is the analog one and every kernel is exact. The records are still formed every generation, since the reweighting of generation $n+2$ uses the flights of generation $n+1$, and a lineage alternates between a reweighted and an analog generation. The price is the cancellation of half the generations. A per-particle bit (reweighted or not) generalizes this to lineages of mixed phase, with a record whose own children were reweighted excluded from its group's sums, at the same average rate.
+\section{Bias tests}\label{sec:bias}
+
+\subsection{Amplification by poor fields}
+
+A bias that scales with the field's error is invisible on a good field and large on a poor one, so the iteration was run (60 active generations, the previous report's configuration) with two RESOLVE fields from earlier builds whose eigenvalues are far from the reference, r1 (lift shapes compressed away, $-1995$ pcm) and r2 ($+770$ pcm), and with the consistent field under the RESOLVE control of 400 rays instead of its fixed control. Every one of them is biased (Table~\ref{tab:bias}), and in the direction of the field's own error, by 28--35\% of it for the poor fields. A control perturbed by $\pm30\%$ per region made the bank too heavy ($W_B=49$) for a usable test.
+
+\begin{table}[ht]\centering\small
+\caption{Eigenvalue error (pcm, against the analog reference with its own 20 pcm uncertainty) and the in-situ gate of the two-collision reweighting (net candidate weight added per generation, $10^{-3}$). ``Every'' reweights in every generation as before, ``alternate'' in every other one.}\label{tab:bias}
+\begin{tabular}{lcccc}
+\toprule
+& \multicolumn{2}{c}{every generation} & \multicolumn{2}{c}{alternate}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+field (its $k$ error) & $k-k_{\rm ref}$ & gate & $k-k_{\rm ref}$ & gate\\
+\midrule
+r1 ($-1995$) & $-557\pm136$ & $+0.6\pm3.2$ & -- & --\\
+r2 ($+770$), seed 71000 & $+272\pm81$ & $+17.6\pm2.4$ & $-32\pm96$ & $+5.0\pm4.2$\\
+r2 ($+770$), seed 81000 & $+534\pm55$ & $+16.0\pm1.9$ & -- & --\\
+consistent ($+130$), RESOLVE control & $-105\pm27$ & $+3.3\pm1.7$ & -- & --\\
+consistent ($+130$), fixed control & $-45$ (5 runs) & $-2.2\pm1.7$ & $+42\pm49$ & $+2.4\pm3.0$\\
+MG ($+57$) & $-5$ (4 runs) & $0\pm4$ & $+19\pm50$ & $+7.2\pm3.5$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Isolation}
+
+On r1, three variants located the component. Without the hybrid (and so with $T_3$, $T_4$ placed) the error is $-579\pm250$ pcm, with the hybrid and $T_3$, $T_4$ placed instead of absorbed it is $-1268\pm125$, and with both it is $-557\pm136$, so neither the hybrid nor the absorption is the source, while the variant with the heaviest bank ($W_B=10.1$) is the most biased. The in-situ gate of the two-collision reweighting fails at 7--8$\sigma$ on r2 and at 5$\sigma$ in the placed-$T_3$, $T_4$ variant on r1. Reweighting on alternate generations only (Section~\ref{sec:chain}) removes both the eigenvalue error and the gate's failure on r2, which identifies chained reweighting as the source. The gate's net change per generation is 0.5\% of the candidates' weight on r2, and its effect on the eigenvalue is amplified by the bank's chain of generations, as the inflation amplifies the injection.
+
+\subsection{Field constants}
+
+The eigenvalue's field part uses the first-flight constants $X$ (production) and $L$ (net loss) of the field, estimated by forward rays. A backward estimate of the same constants agrees within 0.2\% for the MG field and the r2 and r3 fields, but its loss is 0.8\% lower for the consistent field and 1.1\% lower for r1, which would move the eigenvalue by about 600 pcm if the forward value were the wrong one. The exact-mode consistent-field run, unbiased with the forward constants, shows that the backward loss estimator is the inexact one on those fields, which is not used in production and is left as a separate defect.
+\section{Lane kernel}\label{sec:kernel}
+
+\subsection{Profile}
+
+The lane kernel evaluates, for every pair of a candidate $z=(y,E_2,\Omega_2)$ and a chunk $j$ of its group, the density with which the chunk's points produce $z$ after two elastic collisions,
+\[
+k_j(z)=\sum_{\text{roots }s}\;f_j(s)\,\Sigma_{{\rm el},n_1}\,p_1\;\frac{e^{-\tau_2}}{d^2}\;\Sigma_{{\rm el},n_2}(E')\,p_2\;\Big|\frac{dE_2}{ds}\Big|^{-1},
+\]
+with $f_j(s)=c_j(a_1+a_2)(s)$ for the signed and $c_j|a_1+a_2|$ or $c_j(|a_1|+|a_2|)$ for the absolute density, and the roots $s$ of $F(s)=E\gamma_1(\mu_1)\gamma_2(\mu_2)-E_2$ along the chunk's segments. An offline benchmark (\texttt{gates/bench\_lane.py}: the gate's residual of 200 rays, 20{,}000 candidates, groups of 64 chunks, 40 energy keys, 1.28 million pairs) and a call-graph profile located the cost (Table~\ref{tab:prof}). Two thirds were spent outside the roots, in the per-segment test that bounds $F$ on a segment and in the 32-point grid that brackets the roots, because a 2 cm chunk crosses 21 segments on average in the pincell's FSR mesh and the bound used three arc tangents and a sine and cosine per segment and image. Of the root cost, the far amplitude took 60\%, its window sweep evaluating the CE total cross section, the band library lookups and the field's emission on every segment of the 4 cm window.
+
+\begin{table}[ht]\centering\small
+\caption{Lane kernel on the benchmark (1.28 million pairs, one core with a second job on the other, identical sums in every column). Memo I caches the CE total and the band source of the window, memo II also the CE source; the trig-free column includes the inlined $\gamma$ and the scalar root function.}\label{tab:prof}
+\begin{tabular}{lccccc}
+\toprule
+quantity & before & straight runs & memo I & trig-free & memo II\\
+\midrule
+total (s) & 7.48 & 5.88 & 5.94 & 4.70 & 4.66\\
+per pair ($\mu$s) & 5.85 & 4.59 & 4.64 & 3.67 & 3.64\\
+roots (s) & 2.08 & 2.00 & 1.93 & 1.81 & 1.78\\
+far amplitude at the roots (s) & 1.25 & 1.23 & 1.10 & 1.05 & 1.03\\
+second-leg optical depth (s) & 0.51 & 0.48 & 0.52 & 0.49 & 0.48\\
+segment--image bounds (millions) & 11.2 & 3.5 & 3.5 & 3.5 & 3.5\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Exact accelerations}
+
+Each change leaves the sums bit-identical on the benchmark, and the bank's two-collision kernel, which shares the code, reproduces its stored sums to the last bit as well.
+\begin{itemize}
+\item \textbf{Straight runs.} Consecutive segments that are collinear and contiguous form one straight piece of the path between reflections. Along a straight piece $\mu_1$ decreases monotonically and the departure direction sweeps a single arc, so the bound on $F$ over the whole piece contains the bound over every segment of it. A piece whose bound excludes zero for every image within $d_{\max}$ is skipped whole, which removed 69\% of the segment--image evaluations.
+\item \textbf{Trig-free bound.} The extrema of $\mu_2=A\cos\theta+B\sin\theta$ over the arc $[0,\theta_1]$ are $A$, its value at the arc's end $(Af_x+Bf_y)/|f|$ with $f$ the end direction in the arc's plane, and $\pm\sqrt{A^2+B^2}$ when $(\pm A,\pm B)$ lies inside the arc, which two signs of cross products decide. The test is the same bound with a tolerance that can only include more segments.
+\item \textbf{Window memoization.} The far amplitude's sweep over the 4 cm window evaluates per segment the band total of the lane, the band source and the CE source of the region and the CE total at the lane's energy. These are now cached per (material, instance, energy) and per (region, group, band, fine bin) for each stored lane context, identified by an epoch that changes with every residual call.
+\item \textbf{Group path cache.} The candidates are ordered by their member list in the Python wrapper, and the kernel keeps the paths of the current group's chunks only, which bounds the cache by the group size.
+\end{itemize}
+In the iteration the lane kernel's time per generation fell from 2.64 to 1.90 s with the MG field and 2.13 s with the consistent field (64-chunk groups) and to 1.13 s with 32-chunk groups, against a generation of 9.97 s (MG with EV, batch b10 on this round's machine), so the lanes now add 19\% to a generation instead of 40\% (every-generation mode; Section~\ref{sec:exact} for the exact mode).
+
+\subsection{A buffer overrun}
+
+Extending the kernel's timer array from four to six entries made the C function that copies it write six doubles into the four-element buffers of two offline benchmarks, which aborted at exit with a heap-corruption message. The function again writes four, a separate \texttt{openmc\_rmc\_two\_collision\_times\_n} returns all six, and no production path called it.
+\section{Exact mode}\label{sec:exact}
+
+Table~\ref{tab:exact} compares the previous report's runs (every generation, inexact) with the exact mode at one seed and 100 active generations, all with this round's quiet times (batch b10, on a machine 10--20\% slower than the previous batch). In exact mode the bank is 55--70\% heavier, the per-generation noise of $k$ rises from 178--207 to 257--290 pcm and the pin rates' bank part from 0.35 to 0.57--0.59\% per generation, and the eigenvalue's autocorrelation lengthens. The two-collision kernel runs on half the generations, so a generation costs 1.5 s less. With the lanes the bank falls by 8\% and the lanes cost 0.7 s per generation on average, but the run's noise did not fall within its precision. The uncertainties of these 100-generation runs are themselves uncertain by about 30\% (the batch estimate grows from 38 to 68 pcm between batches of 5 and 20), so the FOMs are indicative.
+
+\begin{table}[ht]\centering\small
+\caption{Inexact (every generation, previous report, 200 active generations, two seeds) against exact (alternate, 100 active, seed 71000). FOMs relative to analog with batch b10 times; the exact runs' shorter length weights their 40 inactive generations more (about 15\% of FOM).}\label{tab:exact}
+\begin{adjustbox}{max width=\textwidth}\begin{tabular}{lcccccc}
+\toprule
+& \multicolumn{2}{c}{MG, EV, inexact} & \multicolumn{2}{c}{consistent, inexact} & \multicolumn{2}{c}{exact (alternate)}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}
+quantity & 71000 & 81000 & 71000 & 81000 & MG \,/\, MG+lanes & consistent\\
+\midrule
+bank weight $W_B$ & 6.55 & 6.54 & 5.50 & 5.49 & 10.29 \,/\, 9.48 & 8.58\\
+per-generation sd of $k$ (pcm) & 178 & 188 & 184 & 207 & 259 \,/\, 290 & 257\\
+$k-k_{\rm ref}$ (pcm) & $-32$ & $+32$ & $-42$ & $-22$ & $+19$ \,/\, $+83$ & $+42$\\
+total $\sigma_k$ (pcm, batches of 10) & 16 & 22 & 20 & 28 & 50 \,/\, 68 & 49\\
+pins: bank part per generation (\%) & 0.35 & 0.38 & 0.34 & 0.37 & 0.59 \,/\, 0.84 & 0.57\\
+time per generation (s) & 9.55 & 9.55 & 10.65 & 10.65 & 8.02 \,/\, 8.93 & 8.06\\
+$k$ FOM ($\times$ analog) & 1.31 & 0.69 & 0.73 & 0.37 & 0.27 \,/\, 0.13 & 0.28\\
+pin FOM ($\times$ analog) & 1.18 & 1.50 & 0.86 & 1.23 & 0.66 \,/\, 0.60 & 0.61\\
+\bottomrule
+\end{tabular}\end{adjustbox}
+\end{table}
+
+The previous rounds' figures of merit above analog therefore relied in part on the inexact cancellation. The bias it caused on the production fields was within their run uncertainties, from $-5$ pcm on average for MG to $-45$ for the consistent field, but a method whose purpose is an unbiased reference cannot accept it, and the exact mode is now the baseline.
+\section{Recovering the cancellation exactly}\label{sec:next}
+
+\begin{itemize}
+\item \textbf{Chain-aware kernels.} The exact density of a record's candidates carries the intermediate's ratio $r(z_p)=N'(z_p)/D'(z_p)$ of the group that reweighted it. Evaluating it at every root needs the previous group's two-collision sums at the root's intermediate state, about 32 kernel evaluations per root and 0.7 roots per pair, roughly ten times the present kernel's cost. With the kernel now at 3.6 $\mu$s per pair this is 20--30 s per generation, too slow as it stands, but it is the only route that keeps cancellation in every generation.
+\item \textbf{Per-lineage phase.} A bit per particle (its weight was set by a reweighting) lets every generation reweight the candidates whose intermediates are analog, with records whose own children were reweighted excluded from the sums. The average rate equals the alternate scheme's, the bank's weight no longer oscillates between generations (11.2 and 9.4 in the MG run), and the lanes and the grouped fission births can run in every generation on their eligible lineages.
+\item \textbf{Terminal candidates.} Candidates born more than $s_{\max}$ from their parent's start are never intermediates, so they can be reweighted in every generation without breaking a later kernel. Raising $d_{\max}$ beyond $s_{\max}$ enlarges this set at the cost of the intermediates' range.
+\item \textbf{A smaller injection.} The levers on $W_0$ are unaffected by the chain. The consistent field lowers $W_0$ by 18\% (its removed weight was anticorrelated, so it pays only in combination), and the hybrid at $d=8$ cm with a path table lowers the injected weight by 8.3\% (consistent field) and 9\% (MG field) at 10\% more laboratory time per generation.
+\end{itemize}
+\section{Conclusions}\label{sec:concl}
+
+\paragraph{Exactness in the iteration.} A reweighting is exact with respect to the law that its kernel assumes, and the iteration feeds each kernel the products of the previous one. Gates on a fixed record set test the kernel and not this composition, and the in-situ gate, the net weight each reweighting adds per generation, detected the violation where the laboratory gates could not. Every new cancellation should carry such a gate from its first run, and a test with a deliberately poor field, which amplifies any field-proportional bias by an order of magnitude, is the cheapest way to see a small bias that a good field hides.
+
+\paragraph{What the method has.} In exact mode the residual Monte Carlo of this geometry is below analog for both quantities, by about 1.5 for the pin rates and 3 for the eigenvalue. The injection is already near its floor relative to the cancellation that remains, so the gap to analog lies in the cancellation rate, and closing it exactly requires kernels that account for the intermediate's reweighting or a lineage bookkeeping that cancels every eligible chain.
+
+\paragraph{The lane kernel.} The acceleration is independent of the chain question. Exact pruning by straight path pieces, a bound without trigonometric functions and memoized window data made the kernel 1.6 times faster with identical sums, and the same changes made the bank's two-collision kernel about 17\% faster. These are the kernels that a chain-aware scheme would call ten times more often, so their cost now sets that scheme's feasibility.
+\end{document}

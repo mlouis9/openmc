@@ -1,0 +1,145 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: correlated statepoints, shared proposals, keys and twin weights}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+\newtcolorbox{correction}[1][Corrections to earlier statements]{colback=orange!4,colframe=orange!50!black,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=orange!12}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo on the water pincell}\\[4pt]
+{\Large Correlated statepoints: shared proposals, lineage keys and twin weights}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0092 \textbullet{} 8 December 2026}
+\end{center}
+
+\begin{abstract}
+\noindent The first correlated-statepoint test found that two residual Monte Carlo runs with shared seeds keep the correlation of the rays but lose that of the add-back's states and of the bank, and it ranked three remedies. This round implemented and measured all three on the water pincell with a 2\% increase of the U-235 atom density. Sharing the node's lagged proposal statistics with the step run and keying every flight, comb and reweighting group to particle lineage instead of position raises the bank's pin correlation from 0.1 to 0.5 and the variance gain on the pin-shape difference from 1.3--1.4 to 2.5--2.6 at no extra cost, while the gain on $\Delta k$ remains within the wide scatter that 40 active generations allow. Lineage keys alone, without shared proposals, give 1.4. The third remedy carries one population with two weights, the node's and the step's, flies each particle once with the sum of their magnitudes, carries the step's weight by the likelihood ratio of the two compositions through flights and collisions, combs the mixture and reweights both weights in the two-collision step. Computing the step's residual as a separate set of particles leaves the gain at 1.8--1.9, but merging the step's residual sites with the node's wherever both runs sampled the same phase-space point, about 70\% of the step's injected weight, raises the pin-shape gain to 38 at both seeds for 2.4--2.5 times the cost of one run, an efficiency 30--33 times that of two independent runs and 14--17 times that of analog power iteration. The eigenvalue difference gains 11 and 1.8 at the two seeds, with per-generation variance ratios of 15 and 5.4, since the unpaired 30\% of the step's injection accumulates in the bank's persistent net weight with an autocorrelation time of about 15 generations. In practice this means that sensitivities and burnup-step differences of pin powers can be computed with a twin weight at about a thirtieth of the cost of independent runs, that the eigenvalue difference requires the remaining residual sites to be evaluated under both compositions at the same samples, and that every likelihood-ratio estimator must book the full collision outcome, as an omitted multiplication and cutoff term showed by biasing $k$ by 185\,pcm before it was found.
+\end{abstract}
+
+\begin{keypoints}
+\begin{enumerate}
+\item \textbf{Shared proposals with lineage keys.} Pin-shape gain 2.54 and 2.60 at the two seeds (run-level CRN 1.32 and 1.40, independent controls 0.93 and 1.04), bank pin correlation 0.55 and 0.49 (0.09--0.11). Zero extra cost.
+\item \textbf{Keys alone.} Pin-shape gain 1.43 and bank pin correlation 0.04. Lineage keys help only once the injected sites coincide.
+\item \textbf{Twin weights.} With separate residual particles, gains of 1.8--1.9. With residual sites paired, pin-shape gain 38 at both seeds, eigenvalue gain 11 and 1.8 (per generation 15 and 5.4), cost 2.4--2.5 runs. Efficiency on the pin-shape difference 30--33 times two independent runs and 14--17 times analog.
+\item \textbf{Exactness.} All $\Delta k$ agree with analog power iteration ($+478\pm65$\,pcm). A twin bank estimator that omitted the cutoff kills and the gain of multiplying scatterings lowered $k$ by $185\pm48$\,pcm in the first twin run and was fixed before the paired runs, which reproduce the node's $k$ within $0.5\sigma$.
+\end{enumerate}
+\end{keypoints}
+
+\section{Setup}
+The node is the production water run with the current-carrying field, 16 inactive and 40 active generations at seeds 70\,000 and 72\,000, with the band partition frozen as in patch 0091. The step multiplies the fuel's U-235 atom density by 1.02, which raises $k$ by about 520\,pcm. The two-run methods (shared proposals, lineage keys) use the production options, and their differences are measured as in the previous report by \texttt{gates/crn\_pair.py}. The twin runs use the production options with three changes needed by the twin, all exact. The add-back's normalization uses fixed constants sampled once before the run (200 draws of each of the first-flight production and loss constants for each composition), the fission births are flown analogously instead of through the exact-fission netting, and the current-carrying part of the field is off. A run of the same configuration without the twin (\texttt{base\_70000}) gives the cost per generation of one composition, 31.0\,s, against 34.5\,s for the production runs. For each pair the error of the difference is computed from its own per-generation series, $e_\Delta=\mathrm{sd}(\Delta)\sqrt{\tau_\Delta/n}$, and compared with the error that two independent runs of the same length would give, $(e_r^2+e_t^2)^{1/2}$, each with its own autocorrelation time $\tau$. The variance ratio is the gain at equal cost. Because $\tau$ is estimated from 40 generations to within about 40\%, the table also gives the ratio of the per-generation variances, $(s_r^2+s_t^2)/s_\Delta^2$, which ignores the autocorrelation and is the steadier of the two figures.
+
+\section{Methods}
+\subsection{Shared lagged proposals}
+The production iteration adapts several proposal distributions to running statistics of its own past: the add-back's state proposal and its lane allocation, the long rays' site allocation and control, the ray tallies' energy proposal and the switch that decides whether the first-flight constants are sampled in a generation. A proposal fixed before a generation's draws from statistics of earlier generations is exact for any history that produced it, so the step may use the node's statistics instead of its own. The node saves the listed attributes at each synchronization point (\texttt{RMC\_SHARE\_SAVE}) and the step loads them at the same point (\texttt{RMC\_SHARE\_LOAD}). With identical proposals and seeds the two runs draw the same add-back states and the same ray origins, so the injection differs only through the integrands evaluated at those samples.
+
+\subsection{Lineage keys}
+The bank was sampled by position. A flight's random numbers came from its index in the bank and the comb was systematic over the cumulative absolute weight, so that any change of an earlier weight moved every later particle to another stream. With \texttt{RMC\_KEYED=1} every particle carries a 64-bit key, the injected particles $\kappa=h(n,i,1)$ by generation $n$ and ordinal $i$, the children $h(\kappa_p,j,2)$ by the parent's key and the child's ordinal. A flight is seeded by its parent's key, the comb gives particle $i$ the integer $\lfloor |w_i|/u+U_i\rfloor$ of copies with $U_i=\mathrm{unit}(h(\kappa_i,n,3))$, which has expectation $|w_i|/u$, and the copies receive keys $h(\kappa_i,j,4)$. The two-collision reweighting and the cancellation groups are cut by count in an order of strata and key hash, so a particle's group depends on its key and stratum instead of its position. Each change keeps every expectation and leaves the node's eigenvalue at $1.31901\pm32$ (keyed) against $1.31888\pm29$ (unkeyed) at seed 70\,000.
+
+\subsection{Twin weights}
+The twin run carries the step's composition as a second weight on the node's population. Particle $i$ has a node weight $w_i$ and a twin weight $\tilde w_i$ and is flown once, under the node's cross sections, with the magnitude $m_i=|w_i|+|\tilde w_i|$. With $\Delta\Sigma_t=\Delta N\,\sigma_{t,\mathrm{U235}}$ in the fuel and $\Delta\tau=\int\Delta\Sigma_t\,ds$ along the flight to its collision, the probability density of colliding with nuclide $\nu$ at the end of the flight is $\Sigma_\nu e^{-\tau}$ for the node and $\tilde\Sigma_\nu e^{-\tau-\Delta\tau}$ for the twin, and the reaction kernel of nuclide $\nu$ is the same in both compositions. The twin's likelihood ratio of a collision is therefore
+\begin{equation}
+\lambda=\rho_\nu\,e^{-\Delta\tau},\qquad \rho_\nu=\tilde N_\nu/N_\nu,
+\end{equation}
+which is 1.02 for a U-235 collision and 1 otherwise, and a child born with analog weight factor $c$ receives
+\begin{equation}
+w_c=c\,m_i\,\frac{w_i}{m_i},\qquad \tilde w_c=c\,m_i\,\frac{\tilde w_i}{m_i}\,\lambda .
+\end{equation}
+The collision estimates that enter the balance eigenvalue are booked per flight from records of the first collision, $P=\sum_i w_i\,\nu\Sigma_f/\Sigma_t$ and $\tilde P=\sum_i \tilde w_i e^{-\Delta\tau}\,\nu\tilde\Sigma_f/\Sigma_t$ for production, and for the net loss $A=\sum_i w_i(\Sigma_a/\Sigma_t+x)$ and $\tilde A=\sum_i\tilde w_i e^{-\Delta\tau}(\tilde\Sigma_a/\Sigma_t+\rho_\nu x)$, where $x$ is the collision outcome's loss beyond $\Sigma_a/\Sigma_t$, the weight killed below the energy cutoff less the gain $c-1$ of a multiplying scattering. The expected-value regional tally of the pins is accumulated with the same ratio. The comb acts on the mixture magnitude with lineage keys and keeps the two weights in proportion, so a copy of particle $i$ carries $(u\,w_i/m_i,\;u\,\tilde w_i/m_i)$ and both weights are preserved in expectation. The two-collision reweighting replaces a candidate's weights by $w'=m_c N/D$ and $\tilde w'=m_c\tilde N/D$, where $D$ is the two-collision density of the mixture over the group's records, $N$ and $\tilde N$ the same density with the records weighted by $w$ and by $\tilde w\lambda$ under the twin's cross sections, and $m_c$ the candidate's mixture weight. Each iteration keeps its own amplitudes, balance window and fixed constants, the twin's field amplitude being $b_f=k_\mathrm{field}/\tilde k$.
+
+The residual of the twin is computed in-process after the node's, with the fuel's atom densities switched, the long-ray state restored to its value before the node's residual, the same seeds and the node's tally-energy proposal. In the first implementation the twin's residual particles were appended to the population with $w=0$ and their own keys. The second implementation pairs the two residuals. A twin site whose position, direction, energy, tag and emission record equal those of a node site becomes the twin weight of that site, and an unmatched twin site keeps its own particle. Both residuals are exact for their composition and the pairing only joins weights at identical phase-space points, so every estimator keeps its expectation. About 70\% of the twin's absolute injected weight is paired (Table~\ref{tab:twin}). The rest comes from sites whose sampling density depends on the cross sections, so the two runs draw different points from the same random numbers.
+
+\section{Results}
+Table~\ref{tab:main} compares the methods. The run-level CRN column repeats the previous report, and the independent controls combine a node and a step of different seeds and should give a gain of one.
+
+\begin{table}[h]\centering\footnotesize\setlength{\tabcolsep}{3pt}
+\caption{Differences between the step (U-235 $\times1.02$) and the node at seeds 70\,000/72\,000 (independent controls: node 70\,000 with step 72\,000, and node 72\,000 with step 70\,000). Gains are variance ratios of two independent runs of the same length to the method. Efficiency divides the gain by the cost relative to two runs.}\label{tab:main}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.3cm} C C C C C C}
+\toprule
+quantity & run-level CRN (0091) & keys & shared proposals + keys & independent controls & twin, separate residual & twin, paired residual\\
+\midrule
+$\Delta k$ (pcm, final ratio) & $+563$/$+508$ & --/$+555$ & $+543$/$+520$ & $+589$/$+474$ & $+458$/-- & $+535$/$+527$\\
+error of $\Delta k$ (pcm) & 16/39 & --/40 & 18/17 & 39/42 & 24/-- & 9/28\\
+per-generation correlation of $k$ & 0.47/0.08 & --/0.25 & 0.50/0.73 & 0.27/0.05 & 0.36/-- & 0.94/0.82\\
+autocorrelation time of $\Delta k$ & 1.0/2.6 & --/3.1 & 1.3/1.5 & 3.4/3.1 & 1.6/-- & 2.1/7.7\\
+per-generation variance ratio, $k$ & 1.9/1.1 & --/1.3 & 2.0/3.7 & 1.4/1.1 & 1.6/-- & 14.7/5.4\\
+gain on $k$ & 4.8/1.06 & --/1.85 & 4.4/10.3 & 1.42/1.26 & 1.93/-- & 11.4/1.83\\
+error of $\Delta$ pin shape (\%, RMS) & 0.127/0.129 & --/0.126 & 0.096/0.096 & 0.149/0.159 & 0.157/-- & 0.029/0.027\\
+per-generation variance ratio, pins & 1.40/1.49 & --/1.40 & 2.64/2.57 & 1.03/0.98 & 1.83/-- & 39.2/37.9\\
+gain on the pin shape & 1.32/1.40 & --/1.43 & 2.54/2.60 & 1.04/0.93 & 1.85/-- & 38.1/38.8\\
+correlation of the bank's pin part & 0.11/0.09 & --/0.04 & 0.55/0.49 & 0.07/0.07 & $-0.01$/-- & 0.42/0.51\\
+correlation of the add-back's net injection & 0.09/0.31 & --/0.10 & 0.27/0.31 & 0.21/0.35 & -- & 0.98/0.99\\
+cost relative to two runs & 1 & 1 & 1 & 1 & 1.19 & 1.25/1.18\\
+efficiency, pin shape & 1.32/1.40 & --/1.43 & 2.54/2.60 & -- & 1.55/-- & 30.4/32.9\\
+efficiency, $k$ & 4.8/1.06 & --/1.85 & 4.4/10.3 & -- & 1.63/-- & 9.1/1.55\\
+efficiency against analog, pins & 0.8/0.8 & --/0.8 & 1.45/1.44 & -- & -- & 14.1/17.3\\
+efficiency against analog, $k$ & 5.6/1.0 & --/1.0 & 4.9/5.7 & -- & -- & 16.9/1.9\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Shared proposals with lineage keys double the gain on the pin-shape difference at both seeds, from 1.3--1.4 to 2.5--2.6, at no cost, and the per-generation variance ratio agrees with the autocorrelation-corrected gain to within 4\%, so the doubling does not depend on the estimate of $\tau$. The bank's pin part, which carries about 90\% of the pin variance in water, is now correlated at about 0.5 instead of 0.1. The eigenvalue gains of 4.4 and 10.3 are less certain. The per-generation ratios are 2.0 and 3.7, and the independent controls, which should give one, give 1.4 and 1.3 by the same estimate, so the eigenvalue gain of this method lies between about 2 and 10. Keys without shared proposals give 1.4 on the pins and leave the bank's pin correlation at 0.04, because the two runs inject at different sites from the second generation on and the keyed bank then follows different particles.
+
+The twin with a separate residual gains 1.9 on $k$ and 1.8 on the pins, for 1.19 times the cost of two runs, an efficiency of about 1.6. Its bank's pin part is uncorrelated ($-0.01$), since the twin's residual particles carry only the twin weight and fly, are combed and are reweighted with streams of their own. Pairing the residual sites changes the result by an order of magnitude. The pin-shape gain is 38 at both seeds, with per-generation ratios of 39 and 38, and the error of the pin-shape difference from one run is 0.027--0.029\%, a fifth of what two independent runs of the same length give. Against analog power iteration at equal cost, the pin-shape difference is 14--17 times more efficient. The eigenvalue difference has per-generation ratios of 15 and 5.4, and after the autocorrelation of the difference the gains are 11.4 and 1.8. At seed 70\,000 the difference $+535\pm9$\,pcm is 17 times more efficient than analog, at seed 72\,000 the slow drift discussed next leaves it at 1.9 times.
+
+\section{Where correlation is lost}
+Table~\ref{tab:twin} breaks the paired twin's difference into its parts. The rays' difference term is correlated at 0.996, as in every method that shares seeds, and the paired injection at 0.985, which shows that the pairing makes the add-back's net injection a smooth function of the composition. The per-generation eigenvalue is correlated at 0.94 and 0.82, yet the bank's net production and loss, $P$ and $A$, differ between the two weights by a slowly varying amount with an autocorrelation time of about 15 generations and a standard deviation five to six times that of the node's $P$. The bank carries a persistent net weight that relaxes over many generations, and it integrates the unpaired third of the twin's injection into a drift of the difference. The drifts of production and loss are perfectly correlated, as a change of the net weight changes both, and in $\tilde k=\tilde F/\tilde L$ they cancel to the extent that the drifting component's production-to-loss ratio equals $k$. At seed 70\,000 the cancellation leaves $\Delta k$ with an autocorrelation time of 2.1. At seed 72\,000 it leaves $\Delta k$ with an autocorrelation time of 7.7, which consumes most of its per-generation gain of 5.4. The pin shape is normalized, so the part of the persistent net weight that has the fundamental shape cancels in it, and the pin-shape difference keeps its per-generation gain.
+
+\begin{table}[h]\centering\small
+\caption{Per-generation correlation of the node's and the twin's parts in the twin runs (active generations).}\label{tab:twin}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{6.4cm} C C C}
+\toprule
+quantity & separate residual, 70\,000 & paired, 72\,000 & paired, 70\,000\\
+\midrule
+share of the twin's injected weight paired & 0 & 0.70 & 0.70\\
+balance eigenvalue & 0.36 & 0.82 & 0.94\\
+bank absolute weight & 0.96 & 0.94 & 0.93\\
+add-back net injection & -- & 0.985 & 0.981\\
+pins: rays' difference term $D$ & 0.997 & 0.996 & 0.997\\
+pins: bank part $B$ & $-0.01$ & 0.51 & 0.42\\
+bank net production $P$ & -- & 0.38 & $-0.08$\\
+s.d.\ of $\tilde P-P$ over s.d.\ of $P$ & -- & 5.0 & 6.3\\
+autocorrelation time of $\tilde P-P$ & -- & 15.6 & 15.4\\
+correlation of $\tilde P-P$ with $\tilde A-A$ & -- & 0.999 & 1.000\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Cost}
+A twin generation costs 73--77\,s against 31\,s for one composition in the same configuration, 2.36--2.50 times one run or 1.18--1.25 times two. The residual is computed twice (15.5--16.6\,s each), the flights once, and the two-collision reweighting, which evaluates the mixture's, the node's and the twin's densities in three kernel calls, takes 74--77\,s in every second generation against 24\,s without the twin. The reweighting's kernel is the only part whose cost tripled, and evaluating the node's and twin's numerators in the same pass as the mixture's denominator would bring the twin to about 1.6 runs.
+
+\section{Exactness}
+Every method is exact by construction, and the measured differences agree. The $\Delta k$ of the two-run methods range from $+517$ to $+563$\,pcm with errors of 17--40\,pcm, the paired twins give $+535\pm9$ and $+527\pm28$\,pcm, and analog power iteration gave $+478\pm65$\,pcm. The two-collision reweighting's change of the node's total weight, which has expectation zero, averages $(-2.4\pm5.9)\times10^{-4}$ over 20 reweighting generations. The node's eigenvalue in the paired twin runs is $1.31981\pm19$ and $1.31968\pm28$ against $1.31948\pm38$ for the base run and $1.31970\pm42$ for the keyed production run.
+
+\begin{correction}
+\begin{enumerate}
+\item The first twin run booked the bank's net loss from the flights' records of $\Sigma_a/\Sigma_t$ only, while the unpaired flights book the cutoff kills in their absorption and subtract the gain of multiplying scatterings. The omission raised the loss and lowered the node's $k$ in that run to $1.31763\pm29$ against $1.31948\pm38$. Both weights carried the same omission, so its $\Delta k$ of $+458\pm24$\,pcm is affected less, but that run's absolute eigenvalues are biased. The records now carry the outcome term $x$ and the collision nuclide.
+\item The previous report proposed combing on the node's weight with the twin's ratio carried along. A twin site with no node counterpart has $w=0$ and would never be selected, so the comb acts on the mixture magnitude $|w|+|\tilde w|$ instead.
+\item The previous report expected lineage keys to keep the bank's selection unchanged under small weight changes. They do, but the keyed bank stays correlated only if the injected sites coincide, which requires the shared proposals. Keys alone gave a pin-shape gain of 1.43.
+\item The previous report estimated the twin at about twice the cost of a generation. It costs 2.36 times, because the two-collision kernel is evaluated three times.
+\end{enumerate}
+\end{correction}
+
+\section{Conclusions}
+Correlation between two compositions survives in residual Monte Carlo exactly where the two estimators evaluate different integrands at the same samples, and the three remedies differ in how many of the estimator's samples they make common. Shared proposals and lineage keys make the add-back's states and the bank's streams common between two runs, which doubles the gain on the pin shape at no cost, but each run still selects its own residual sites and its own bank, and their weights diverge. Carrying the second composition as a second weight on one population makes the bank common by construction, and the gain then depends almost entirely on how much of the residual is evaluated at common points, rising from about 2 with separate residual particles to about 38 on the pin shape when 70\% of the injected weight is paired. Persistent components of the iteration, such as the bank's net weight, integrate whatever remains unpaired over many generations, so the eigenvalue, which sees them directly, needs a residual evaluated entirely at common points before it gains as much as the normalized shape. For algorithm development this ranks the work clearly: the residual samplers should draw their sites from a composition-independent density and weight them by the ratio of each composition's source to that density, the two-collision kernel should evaluate both numerators in one pass, and every likelihood-ratio estimator should be derived from the complete collision outcome rather than from a subset of reaction rates.
+\end{document}

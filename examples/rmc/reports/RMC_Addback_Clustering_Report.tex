@@ -1,0 +1,161 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{adjustbox}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: the add-back's records and clustering}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+\newcommand{\wh}{\widehat}
+\newcommand{\wt}{\widetilde}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo on the graphite pincell}\\[4pt]
+{\Large Records for the add-back, its heavy states and a surface-shell proposal}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0062}\\[2pt]
+{\normalsize November 2026}
+\end{center}
+
+\begin{abstract}
+\noindent The previous round halved the bank's absolute weight with the traced hybrid and found that the per-generation variance fell by only a quarter, with a slow component that seemed to follow the add-back's clustering. This round first derived the records that the lane kernel would need to cancel the add-back's children. An add-back particle is placed at its outgoing state rather than emitted along its backward lines, so its record is a point whose children have a non-zero density only when their implied parent energy falls in the state's energy cell, and each evaluation needs a fresh sweep of all lines, which leaves nothing to cancel at a prohibitive cost. The iteration with twice the add-back states then showed that the excursions of the pin rates and of the eigenvalue are single generations, each preceded by one add-back state five times heavier than the 95th percentile (correlation 0.78), located within 0.03 cm of the pin surface. A second batch of states drawn uniformly in that surface shell, weighted by the summed density of both batches, is exact by a known-integrand gate (totals equal to 0.3\%), lowers the add-back's clustering by a quarter, caps the heaviest state at 0.008 against 0.021, and removes the excursions. With it the fast, generation-to-generation noise falls by a factor of 3.3--3.4 in variance against the carved baseline for both $k$ and the pins' bank part, and the pins' run error by 2.2, but the 512{,}000 add-back lines cost 2.5 times the baseline's time per generation, so the figures of merit stay between 0.7 and 1.0, and a slow component of 100--190 pcm that is the same in every configuration now dominates the eigenvalue's noise. For the development of the method these results mean that the injection is no longer limited by its weight or by heavy states, that the add-back's cost per line and the persistence of the bank's net weight across one-collision generations are now the two limits, and that a proposal built from where the integrand is large, here a thin surface layer that no region-level proposal can see, removes a tail exactly at the cost of evaluating one extra density per state.
+\end{abstract}
+
+\begin{keypoints}
+\begin{enumerate}
+\item \textbf{Records.} The add-back's lines are not an emission record. The point record has children only in the state's 0.045\% energy cell and costs a sweep of all lines per pair, so no grouped cancellation is possible at useful cost.
+\item \textbf{Heavy states.} Pin and eigenvalue excursions follow single heavy add-back states at the pin surface (correlation 0.78 with the previous generation's add-back $\sum w^2$).
+\item \textbf{Surface shell.} An exact second batch in the 0.03 cm surface layer ($\gamma=0.15$): known-integrand gate equal to 0.3\%, clustering $-24\%$, heaviest state $0.021\to0.008$, no excursions.
+\item \textbf{Iteration} (3 seeds, $4000\times128$ with the shell). Fast noise $\div3.3$ ($k$) and $\div3.4$ (pins' bank part), pins' run error $\div2.2$ in variance, time $\times2.5$, FOM 0.7--1.0. The slow component, 100--190 pcm, is unchanged and now dominant.
+\item \textbf{Eigenvalue.} $+46\pm9$ pcm (seed spread) against $0.71134\pm0.00016$, with $+26\pm21$ and $+31\pm46$ for the baseline and the $2000\times128$ shadow configuration. All nine runs lie at $+35\pm15$ pcm, which a fresh reference should check.
+\end{enumerate}
+\end{keypoints}
+
+\paragraph{Scope.} The previous round left the traced hybrid with half the baseline's bank weight and a per-generation variance only 27\% lower, and traced the difference to a slow component of the noise that follows the add-back's clustering. This round derived the records that the lane kernel would need to cancel the add-back's children, measured the noise of an add-back with twice as many states, located the heaviest states in the iteration, and built and gated an exact proposal for them. The configuration is the previous report's traced hybrid ($d=16$, no carve-out, the shadow proposal with $\beta=0.3$, the adaptive add-back proposal, the fast tracer, the consistent field) unless stated.
+
+\section{Records for the add-back}\label{sec:records}
+
+The lane kernel cancels the children of the ray points because each point is emitted at a site on its ray with a known density per unit length. A lane chunk $j$ emits, per unit length $t$ along its line $x_j(t)$, the signed density $f_j(t)$ of particles whose outgoing direction and energy follow the collision law, and the signed density of their children at a state $c=(y,\Omega'',E'')$,
+\[
+N_j(c)=\int f_j(t)\,k(c\mid x_j(t))\,dt ,
+\]
+is a one-dimensional integral over the line in which the parent's position, direction and energy all remain free. This makes $N_j$ smooth in $c$ and lets children of different chunks of a group overlap.
+
+An add-back particle is not emitted along its backward lines. It is placed at its outgoing state $z=(x,\Omega',E')$, drawn from the state proposal $q$ with weight $\wh A(z)/q(z)$, where
+\[
+\wh A(x,\Omega',E')=\frac{4\pi}{M}\sum_{m=1}^{M}\sum_n\kappa_n(\Omega_m\!\cdot\Omega';E')\Big[\wt\psi_d\big(x,\Omega_m,E_n(\Omega_m\!\cdot\Omega',E')\big)-{\rm ref}\Big]
+\]
+is the $M$-line estimate (all images summed), so the lines are part of the estimator at the point $x$ and carry no emission of their own. The natural record is therefore the state's position $x$, its energy cell $\mathcal C$ and its $M$ traced lines $\mathcal L$, given which $\wh A$ is a deterministic function of $(\Omega',E')$ and the particle's law is $q(\Omega',E'\mid x)$, isotropic in $\Omega'$ and uniform over $\mathcal C$ in $E'$. A child at $c$ is reached by the flight $x\to y$ and an elastic collision with nuclide $n'$ at $y$, so $\Omega'=\Omega_{xy}$ is fixed by the positions and the parent's energy by the kinematics, $E'=E'_{n'}(E'',\Omega_{xy}\!\cdot\Omega'')$, and
+\[
+N_{(x,\mathcal C,\mathcal L)}(c)=\sum_{n'}\mathbb 1\big[E'_{n'}\in\mathcal C\big]\;\frac{\wh A\big(x,\Omega_{xy},E'_{n'}\big)}{q\big(x,\Omega_{xy},E'_{n'}\big)}\,q\big(\Omega_{xy},E'_{n'}\mid x\big)\,\frac{e^{-\tau(x,y;E'_{n'})}}{|y-x|^2}\,\Sigma_{{\rm el},n'}(y,E'_{n'})\,\rho_{n'}\,J_{n'} ,
+\]
+with $\rho_{n'}$ the elastic angular density and $J_{n'}$ the Jacobian of the image map. Two properties make this record unusable in a grouped reweighting. The indicator confines $N$ to children whose implied parent energy falls in the state's cell, a lethargy width of $4.5\times10^{-4}$, so a child of one state has a non-zero density under another state's record only if the two share a cell, which among 4000 states in $4\times10^6$ cells almost never happens and leaves nothing to cancel. Each evaluation also needs $\wh A$ at a new outgoing direction and image energy, which is a fresh sweep of all $M$ lines at new energies, about $M\times190$ segment updates per pair against the lane kernel's 5 $\mu$s. Clustering the states $K$ to a cell would restore the overlap but not the cost, so records for the add-back are not pursued, and the remaining levers act on the add-back's heaviest states directly.
+
+\section{Heavy states in the iteration}\label{sec:heavy}
+
+The traced configuration with $4000\times128$ lines (seed 61000) lowered the add-back's median clustering per generation from $4.3\times10^{-4}$ to $2.1\times10^{-4}$ but left the eigenvalue's and pins' total noise where they were. Its pin rates show two isolated excursions, at generations 44 and 61, with deviations of 1.45\% and 2.83\% per region against a median of 0.31\%, each decaying over three or four generations. Both are preceded by a generation whose heaviest add-back state carried 0.021 of weight, five times the 95th percentile of 0.004 (Table~\ref{tab:heavy}), and over the run the add-back's $\sum w^2$ of one generation correlates with the next generation's pin deviation at 0.78 while the same generation's correlation is $-0.01$. The excursions are therefore single heavy add-back states whose children carry their weight into the following generations. In the laboratory the heaviest add-back states at this size lie within 0.02 cm of the pin surface at 100 eV--3 keV, and the 8\% of states beyond $r=0.38$ cm hold 41\% of the clustering.
+
+\begin{table}[ht]\centering\small
+\caption{The two largest pin excursions of the $4000\times128$ run and the add-back of the generation before.}\label{tab:heavy}
+\begin{tabular}{lcc}
+\toprule
+quantity & generation 44 & generation 61\\
+\midrule
+pin deviation per region (\%, median 0.31) & 1.45 & 2.83\\
+add-back $\sum w^2$ of the previous generation ($10^{-4}$, median 2.1) & 6.50 & 6.11\\
+heaviest add-back state of the previous generation (95th percentile 0.004) & 0.0205 & 0.0213\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{A surface-shell batch}\label{sec:rim}
+
+In the laboratory with $4000\times128$ lines, 41\% of the add-back's $\sum w^2$ sits in the 8\% of states between 0.38 cm and the pin surface at 0.4096 cm, and the heaviest states lie within 0.02 cm of the surface at 100 eV--3 keV. The field's regions in the fuel are cells of the $12\times12$ mesh, 0.105 cm wide, so a region-level proposal cannot concentrate states in that layer. A second batch of $N_s=\gamma N_z$ states is drawn uniformly in the shell $R-\delta<r<R$ of the fuel cylinder, with energies from the fuel marginal of the cell proposal $q_1$ and isotropic directions, and every state of both batches is weighted by the summed expected density
+\[
+w(z)=\frac{\wh A(z)}{n_1\,q_1(c(z))/(V_{r}\,\Delta E\,4\pi)+N_s\,p_E(j(z))\,\mathbb 1[z\in{\rm shell}]/(\Delta E\,V_{\rm shell}\,4\pi)} ,
+\]
+with $n_1=(N_z-N_s)/\sum q_1$ the first batch's expected count per unit proposal mass, $V_{\rm shell}=\pi\big(R^2-(R-\delta)^2\big)H$ exact, and $p_E$ the batch's energy distribution over the sub-bins. The estimate $\sum_iw_i$ is unbiased for $\int\wh A$ because each state's weight divides by the total density from which states arrive at its point. The absorbed $T_3+T_4$ is estimated from the first batch's cell counts alone, with its own density, so it is unchanged.
+
+\paragraph{Gate.} The proposal mechanics were gated by replacing the add-back integrand with a smooth known function, $(1+4r^2)$ times the base proposal's density, which every proposal covers with bounded weights, so that any error in a density appears without the heavy tails that make the add-back's own gate hard to read. Over eight paired replicas the totals of the plain proposal, the shadow mixture and the shadow mixture with the shell batch agree to 0.3\% (Table~\ref{tab:gate}), with region-wise statistics at their expectation.
+
+\begin{table}[ht]\centering\small
+\caption{Known-integrand gate of the state proposals (8 paired replicas, 8000 states).}\label{tab:gate}
+\begin{tabular}{lccc}
+\toprule
+quantity & shadow $-$ plain & shell $-$ plain & shell $-$ shadow\\
+\midrule
+net difference ($10^{-3}$) & $-4.8\pm6.7$ & $-4.0\pm9.2$ & $0.9\pm3.2$\\
+fuel ($10^{-3}$) & $2.6\pm3.4$ & $4.3\pm4.6$ & $1.7\pm2.1$\\
+moderator ($10^{-3}$) & $-7.4\pm5.0$ & $-8.3\pm6.3$ & $-0.9\pm2.3$\\
+mean $z^2$ over regions (1.40 expected) & 1.23 & 1.38 & 1.45\\
+mean $z^2$ over energy bins & 1.14 & 1.27 & 1.01\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Laboratory.} With $\gamma=0.15$ and $\delta=0.03$ cm the add-back's $\sum w^2$ falls from $2.55\times10^{-4}$ to $1.95\times10^{-4}$ at unchanged weight (0.491 against 0.500), and the replica spread of $W_s$ from 0.010 to 0.001. A thinner shell with a larger share ($\gamma=0.3$, $\delta=0.02$) gives $2.47\times10^{-4}$, so the layer that matters is about 0.03 cm deep.
+
+\section{Iteration}\label{sec:iter}
+
+Three seeds of 40 inactive and 60 active generations ran the traced configuration with $4000\times128$ lines, the shadow proposal and the surface shell ($\gamma=0.15$, $\delta=0.03$ cm), against the carved baseline and the previous round's $2000\times128$ shadow configuration (Table~\ref{tab:iter}). The noise is split into a fast component, the standard deviation of first differences divided by $\sqrt2$, which is the part renewed each generation, and the total. Times are quiet 15-generation timings for the baseline (8.7 s) and the shell configuration (21.6 s), and the previous round's runs for the $2000\times128$ configuration.
+
+\begin{table}[ht]\centering\small
+\caption{Exact iteration, three seeds of 60 active generations (means over seeds). Pin noise per region, relative, rms over the 60 fuel regions. $^\dagger$Recorded in the runs started after the diagnostic was added: two baseline seeds, one seed of the $2000\times128$ configuration, all three shell seeds.}\label{tab:iter}
+\begin{adjustbox}{max width=\textwidth}\begin{tabular}{lccc}
+\toprule
+quantity & table $d=4$, carved & traced, shadow, $2000\times128$ & traced, shadow, shell, $4000\times128$\\
+\midrule
+$k-k_{\rm ref}$ per seed (pcm) & $-13$, $+31$, $+60$ & $-61$, $+71$, $+84$ & $+40$, $+35$, $+64$\\
+bank weight $W_B$ & 8.57 & 3.85 & 3.76\\
+heaviest add-back state per generation (95th pct., max)$^\dagger$ & 0.002, 0.004 & 0.011, 0.016 & 0.004, 0.008\\
+$k_{\rm bal}$ per generation, total (pcm) & 259 & 221 & 175\\
+\quad fast component (pcm) & 197 & 151 & 108\\
+pins' bank part per generation, total (\%) & 0.512 & 0.433 & 0.350\\
+\quad fast component (\%) & 0.421 & 0.313 & 0.229\\
+pins total per generation (\%) & 0.578 & 0.494 & 0.431\\
+pins' run error per region (\%) & 0.068 & 0.051 & 0.045\\
+time per generation (s) & 8.7 & 13.9 & 21.6\\
+pin FOM ratio (per generation, run error) & 1, 1 & 0.86, 1.11 & 0.73, 0.91\\
+$k$ FOM ratio (per generation) & 1 & 0.86 & 0.89\\
+\bottomrule
+\end{tabular}\end{adjustbox}
+\end{table}
+
+The shell removes the excursions. The heaviest add-back state per generation falls to 0.008 at most, the heaviest states of each generation move away from the pin surface (one to two generations in 60 have it within 0.03 cm of the surface) and toward the fast range, and the fast components fall to 108 pcm for $k$ and 0.229\% for the pins' bank part, variance ratios of 0.30 for both against the baseline, below the bank weight's ratio of 0.44 because the clustered children are gone as well. The totals fall less, because a slow component that persists over 4--15 generations is about the same in all three configurations, $\sqrt{259^2-197^2}=168$ pcm in the baseline and $\sqrt{175^2-108^2}=138$ pcm with the shell for $k$, and it is now the larger part. The cost of 512{,}000 lines leaves the figures of merit at 0.7--0.9 of the baseline's, below the $2000\times128$ configuration's 0.86--1.11.
+
+The eigenvalues of the shell runs lie at $+46\pm9$ pcm by their seed spread, against $+26\pm21$ and $+31\pm46$ for the other two configurations. The difference from the baseline, $20\pm23$ pcm, is not significant, and all nine runs together lie at $+35\pm15$ pcm, which with the reference's own $\pm16$ pcm is $1.6\sigma$, a common offset that a fresh analog reference at matched physics should check before it is attributed to any configuration.
+
+\section{Further methods}\label{sec:methods}
+
+\paragraph{The slow component.} The remaining eigenvalue and pin noise is a slow drift of the bank's net weight, visible in the net scattering sum, that lasts 4--15 generations in every configuration. Each generation is one collision, and in graphite a neutron's history spans more than a hundred collisions, so a net weight injected at high energy persists for as many generations as it takes to slow down and be absorbed. Its size follows the variance of the injection's net in the slowly decaying modes, which the weight and the heavy states do not set. The levers are an estimator of the pins and of $k$ that is not a ratio of single-generation sums, such as an importance-weighted or multi-generation expected-value score of the injection, and a measurement of which part of the injection (rays, add-back, absorbed $T_3+T_4$, fission parts) feeds the slow modes.
+
+\paragraph{The cost of the lines.} At 512{,}000 lines the add-back takes 60\% of the generation. Its remaining cost per line is the sweep over about 190 segments of 16 cm, with two exponentials per segment. Merging consecutive segments of the same region and material, which the regular mesh makes frequent in the moderator, and evaluating the tangent-linear correction only where the band and point cross sections differ, are exact reductions of that sweep. A depth that follows the band optical depth instead of a fixed 16 cm shortens the fuel's resonance lines.
+
+\paragraph{States against lines.} The shell gives the clustering its largest reduction where the heavy states were, and the $2000\times128$ configuration with the shell is the cheapest candidate that keeps the excursions away, at the previous round's cost.
+
+\section{Conclusions}\label{sec:concl}
+
+\paragraph{Records require an emission density.} A grouped reweighting needs, for every record, a density of its particles' children that other records' children can share. The lane kernel works because ray points are emitted along a line with a known density per unit length. A particle placed at a point after combining many incident directions has a record whose children live on a set as narrow as its energy cell, and every evaluation repeats the combination. Estimators that combine before weighting and estimators that cancel after weighting therefore pull in opposite directions, and their combination needs the combined particles to be emitted with a spatial or energy spread that the record can describe.
+
+\paragraph{Heavy states announce themselves.} Recording the heaviest particle of each generation's injection, with its position and energy, located the excursions within one run, and the remedy, a proposal component in the 0.03 cm layer where the integrand peaks, follows directly. A mixture weighted by the summed density of its components stays exact for any such component, and a gate with a smooth known integrand checks its densities without the heavy tails that obscure the real estimator's gate.
+
+\paragraph{The next limit.} With the weight halved and the heavy states removed, the generation-to-generation noise of the eigenvalue and the pins is a third of the baseline's variance, and what remains is the slow drift of the bank's net weight through one-collision generations, together with the cost of the add-back's lines. Neither depends on the size of the injection, so further reductions of the injected weight will not show in the figure of merit until the slow drift and the line cost are addressed.
+\end{document}

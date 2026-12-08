@@ -1,0 +1,158 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: pairing of fission sources}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Pairing of fission sources}\\[4pt]
+{\Large Births as smooth parents in the one-collision kernel, and the completion region's entries}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0080}\\[2pt]
+{\normalsize December 2026}
+\end{center}
+
+\begin{abstract}
+\noindent The previous report identified two opposite flows of fission neutrons as the obstacle of the analog completion region, the completion's fission births and the field's placed fission deficit, and proposed an exact pairing of the two at the first collision. This report implements that pairing and tests it. A fission birth is given its exact emission law $\chi(E\mid E_{\rm in})$ of the fissioning nuclide as a smooth parent of the one-collision kernel, and the field's fission deficit is placed with independent energy bins per region so that it too has a smooth, signed table law. Both extensions pass unit gates on the 3.0\,cm graphite lattice, and building them exposed a rule that every smooth-parent kernel has to respect, namely that the grouping must not use a parent's own sampled energy, since the law the kernel assumes is then the law conditioned on the group and not the emission law. On the 3.0\,cm lattice the pairing removes 64\% of the absolute weight of the first-collision candidates it reaches (66\% for the births' candidates), but the bank's weight falls only from 15.6 to 13.2 and the per-generation pin noise only from 3.37\% to 3.16\%, against 1.44\% for the production configuration at the same settings, so the completion region remains five times worse than the production configuration on this lattice. The run diagnostics locate the reason in the analog part itself. The completion region's pin noise follows the number of its thermal histories, 3.2\% at 60\,000 histories per generation and 12.9\% at 3\,800, and at equal numbers its histories are five times less informative than analog histories, presumably because they start from signed entries of the residual and share the generation with the noise of its fast part. Reaching the production configuration's pin noise would take about 300\,000 thermal histories per generation, which is the analog calculation's own count at that cost. In the production configuration the births are 1\% of the bank's weight and the pairing changes nothing. For the development of the method the practical consequences are that handing the thermal range to analog transport cannot beat analog in thermal lattices, since the analog part then costs what the analog calculation costs and is noisier per history, and that a smooth-law kernel must group by quantities fixed before the parents' energies were drawn. Separately, the memory growth that ended every long run on this lattice was heap fragmentation, which a single-arena allocator setting removes.
+\end{abstract}
+
+\begin{keypoints}
+\begin{itemize}
+\item \textbf{Births as smooth parents.} Fixed site, isotropic, energy law $\chi(E\mid E_{\rm in})$ (table $-2$ of \texttt{rmc.ock\_sums}). Gate: $\overline{z^2}=1.43$ (1.40 expected), total $181\pm145$ of $-23\,120$.
+\item \textbf{Signed table placement.} The fission deficit with independent bins per region (\texttt{--f-iid}, pk 2). Gate: $\overline{z^2}=1.53$, total $-57\pm186$ of $-28\,792$.
+\item \textbf{Conditioning rule.} Grouping births by their own energy assigns them 0.28 of their weight. Keys drawn independently restore the identity (57\,552 against 57\,436).
+\item \textbf{3.0\,cm lattice.} Paired candidates' weight $1.12\to0.39$. Bank weight $15.6\to13.2$, pin noise $3.37\to3.16\%$, production 1.44\%.
+\item \textbf{Analog part.} Pin noise 3.2\% with 60\,000 thermal histories per generation, 12.9\% with 3\,800. Per history five times less informative than analog.
+\end{itemize}
+\end{keypoints}
+
+\section{Scope}
+The analog completion region follows every neutron below $E_c$ through its whole history and leaves the residual iteration unchanged above it. The previous report found it exact but found the bank's weight nine times larger than in the production configuration on the 3.0\,cm graphite lattice, and attributed this to the field's thermal fission deficit, placed as negative fission neutrons in the fuel, and the completion's fission births, which return the same amount as positive fission neutrons at their fission sites. Since both are fission neutrons in the same fuel regions, a mixture reweighting at their first collision can cancel them to their net. Section~\ref{sec:kernel} extends the one-collision kernel so that both kinds of particle are smooth parents, Section~\ref{sec:gate} gates the extension, Section~\ref{sec:runs} measures its effect, and Section~\ref{sec:entries} identifies what limits the completion region instead.
+
+\section{Kernel}\label{sec:kernel}
+\subsection{Smooth parents}
+The one-collision kernel (\texttt{rmc::one\_collision\_density}) reweights an elastic child at its state $y=(\bm r,E_2,\bm\Omega_2)$ by
+$$w'_c=|w_c|\,\frac{\sum_j w_j\,g_j(y)}{\sum_j |w_j|\,g_j(y)},$$
+with the sums over the members of its parent's group and $g_j(y)$ the density with which member $j$, from its fixed site $\bm r_j$ with an isotropic direction and an energy drawn from its law $p_j(E)$, produces a stationary-target elastic child at $y$ within $d_{\max}$,
+$$g_j(y)=\frac{1}{4\pi}\,p_j(E_{\rm in})\,e^{-\tau(\bm r_j\to\bm r,\,E_{\rm in})}\,\frac{\Sigma_{{\rm el},n}(E_{\rm in},\bm r)}{d^2}\,\frac{p_{\rm lab}(\mu\mid E_{\rm in})}{2\pi\,\gamma(\mu)},\qquad E_{\rm in}=\frac{E_2}{\gamma(\mu)},$$
+where $\mu$ is the cosine between the arrival direction and $\bm\Omega_2$ and $\gamma(\mu)=E_2/E_{\rm in}$ the elastic energy ratio. The estimator is exact in expectation provided every member's flights are drawn with expected number proportional to $|w_j|$ and every member's energy, conditional on everything that fixes the groups and the other members, has the law $p_j$. Placed particles already had flat laws in their energy bin. A fission birth in the bank has the law
+$$p_j(E)=\chi_{n_j}(E\mid E_{{\rm in},j}),$$
+the emission density of the fissioning nuclide $n_j$ at the incident energy $E_{{\rm in},j}$ of the collision that produced it, prompt and delayed products weighted as OpenMC samples them (\texttt{fission\_chi}, the density the grouped fission kernel already uses). Both quantities are part of the birth's emission record (\texttt{rn}, \texttt{rE}), and the kernel evaluates $\chi$ at the implied incident energy of each image. A birth qualifies only while its weight is analog, because a birth reweighted by the grouped fission kernel at its creation carries a weight that depends on its own energy, which changes its flight-selection law. A new column of the bank (\texttt{xan}) marks the children whose weight no kernel changed.
+
+\subsection{Signed table law}
+The field's fission deficit is placed by \texttt{LongRayResidual.\_place} with counts per (region, bin) cell, which gives each particle the narrow law of its bin. A narrow law and the broad law of a birth overlap only where the implied incident energy falls in the bin, which is rare, and a first trial with the bins as placed reduced the births' candidate weight by 24\% only. The alternative placement (\texttt{--f-iid}) draws $N_r$ particles per region by stochastic rounding of $n|c_r|/\sum|c|$ and gives each an independent bin $j$ with probability $|c_{rj}|/|c_r|$, uniform energy in the bin and weight ${\rm sgn}(c_{rj})\sum|c|/n$. Conditional on its region, such a particle has the table law $|c_{rj}|/(|c_r|\,\Delta E_j)$ and a sign that follows its bin, which the kernel handles as a signed table: the numerator uses the signed density and the denominator its absolute value, both on the placement grid passed to \texttt{rmc.ock\_sums}. All particles of the term carry the same $|w|$, so their selection does not depend on their energy.
+
+\subsection{Conditioning}
+The first gate of the births failed by a large margin. Its groups were formed by sorting the members by region and by the tenth-decade of their sampled energy, the key the placed particles use. A placed particle's key is its bin, fixed before its energy is drawn, but a birth's key is its own energy, so a birth's energy conditional on its group lies in one tenth-decade, and the kernel's $\chi$ is the wrong law for it. Table~\ref{tab:cond} shows the effect on the identity that every unbiased mixture satisfies, the expected weight the reweighting assigns to a member class equals that class's own candidate weight.
+
+\begin{table}[h]
+\centering\small
+\caption{Weight assigned by the mixture to the first member class against that class's own candidates, one replica of about 33\,000 members per class, groups of 8, $d_{\max}=9$\,cm, 3.0\,cm lattice. ``Explicit pairs'' are groups of two members at one site.}
+\label{tab:cond}
+\begin{tabularx}{\textwidth}{L C C C}
+\toprule
+classes and grouping & assigned & actual & ratio\\
+\midrule
+births with flat bins, keyed by the births' energy & 16\,056 & 57\,436 & 0.28\\
+flat over two decades with flat bins, keyed by own energy & 22\,606 & 51\,872 & 0.44\\
+flat over two decades with flat bins, explicit pairs & 52\,114 & 52\,002 & 1.00\\
+births alone, keyed by own energy (split in two halves) & 28\,782 & 28\,667 & 1.00\\
+births with flat bins, births keyed by an independent draw & 57\,552 & 57\,436 & 1.00\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The rule is general. A kernel that assumes a parent's emission law for some sampled variable must form its groups, and choose its other members, from quantities that do not depend on that variable. Grouping births alone by their own energy passes the identity only because all members then share the same truncation. In the production code births are keyed by an independent lognormal draw about 1.5\,MeV, and placed table-law particles likewise, so that both mix in each region's groups.
+
+\section{Gates}\label{sec:gate}
+The gate (\texttt{gates/birth\_gate.py}) produces about 33\,000 fission births per replica by one flight of thermal neutrons in the fuel, gives them random signs, adds as many placed particles of the opposite mean sign, flies both, reweights the elastic children over groups of 8 that mix both classes, and compares the binned reweighted and analog children over 8 replicas.
+
+\begin{table}[h]
+\centering\small
+\caption{Unit gates, 3.0\,cm lattice, 8 replicas, groups of 8, $d_{\max}=9$\,cm. Bins: field region times 40 energy bins; expected $\overline{z^2}=(R-1)/(R-3)=1.40$.}
+\label{tab:gate}
+\begin{tabularx}{\textwidth}{L C C}
+\toprule
+quantity & births and flat bins & births and signed table\\
+\midrule
+candidates per replica & 52\,902 & 52\,700\\
+absolute candidate weight, before and after & 114\,482 / 58\,598 & 114\,180 / 64\,237\\
+total difference (reweighted minus analog) & $181\pm145$ & $-57\pm186$\\
+analog total & $-23\,120$ & $-28\,792$\\
+live bins, $\overline{z^2}$, largest $|z|$ & 2025, 1.43, 7.96 & 2140, 1.53, 8.25\\
+candidates without a density & 1.4 & 0\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Both gates pass. The largest $|z|$ is what a Student distribution with seven degrees of freedom gives over two thousand bins, and the mean $z^2$ of the signed table is 1.6 standard deviations of its own scatter above the expectation.
+
+\section{Results}\label{sec:runs}
+\subsection{Production configuration}
+In the production configuration the births are a small part of the bank. On the 3.0\,cm lattice (seed 83\,000, generations 8--19) the bank holds about 2\,700 births of absolute weight 0.037 against a bank weight of 4.1, the paired candidates' weight falls from 0.030 to 0.011, and the bank weight and the eigenvalue sequence are unchanged within their noise. The correction's fission births mostly cancel already in the grouped fission kernel, and the bank's weight is in the slowing-down lineages that the two-collision kernel treats. The pairing is therefore specific to the completion region.
+
+\subsection{Completion region}
+Water and the 3.0\,cm lattice were run with $E_c=0.625$\,eV. In water (8 inactive and 14 active generations, importance 20) the paired candidates' weight falls from 1.16 to 1.00 per active generation, and the births' from 0.66 to 0.51, because the first collision of a fission neutron in water is mostly with hydrogen, for which the stationary elastic density is not implemented ($A<1$), and the pin noise falls from 1.58\% to 1.54\% with a pin $\chi^2$ per region of 0.63 and $k-k_{\rm an}=+236\pm168$\,pcm. Table~\ref{tab:runs} compares four configurations on the 3.0\,cm lattice at the same reduced settings (cone and lattice controls off, $N_B=200\,000$, 10 inactive and 30 active generations), which the memory limit required (Section~\ref{sec:mem}).
+
+\begin{table}[h]
+\centering\small
+\caption{Graphite at 3.0\,cm pitch with the floor cutoff, seed 83\,000, cone and lattice controls off, $N_B=N_\delta=200\,000$, 10 inactive and 30 active generations. Analog: 6 replicas, $k=1.12616\pm0.00016$, pin noise 0.243\% per replica of 240\,s. Means over the active generations.}
+\label{tab:runs}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{5.4cm} C C C C}
+\toprule
+quantity & production & completion & completion, paired & completion, paired, one flight per entry\\
+\midrule
+$k-k_{\rm an}$ (pcm) & $-44\pm98$ & $-511\pm355$ & $-456\pm400$ & $-523\pm474$\\
+pin $\chi^2$ per region & 1.59 & 0.51 & 1.00 & 0.83\\
+bank weight $W$ & 6.13 & 15.56 & 13.22 & 14.28\\
+spread of $k_{\rm bal}$ per generation (pcm) & 224 & 926 & 872 & 1132\\
+per-generation pin noise (\%) & 1.44 & 3.37 & 3.16 & 12.9\\
+distinct completion entries per generation & -- & 5\,660 & 6\,670 & 3\,890\\
+thermal histories per generation & -- & 51\,000 & 60\,000 & 3\,800\\
+paired candidates' weight, before / after & -- & -- & 1.12 / 0.39 & 1.13 / 0.39\\
+\quad of which births' candidates & -- & -- & 0.60 / 0.21 & 0.61 / 0.21\\
+two-collision candidates' weight, before / after & 3.74 / 1.14 & 9.03 / 2.55 & 7.55 / 2.20 & 8.34 / 2.38\\
+time per generation (s) & 28.0 & 30.1 & 30.9 & 31.2\\
+pin FOM against analog & 0.16 & 0.03 & 0.03 & $<0.01$\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+All runs agree with the analog eigenvalue and shape within their errors. The pairing does what it was built for, removing two thirds of the absolute weight of the fission neutrons' first-collision children, but the paired weight is about 0.6 per generation (every other generation, since the kernel alternates with the two-collision kernel) against a bank weight of 13--16, and the bank weight and the pin noise move by 15\% and 6\%. The completion region on this lattice stays at a pin figure of merit of 0.03, five times below the production configuration at the same settings.
+
+\section{The analog part}\label{sec:entries}
+Below 0.625\,eV the thermal histories carry 72\% of the analog fission, and in the completion region they start from the bank's entries below $E_c$, of which there are 4\,000--7\,000 per generation, drawn from the hybrid add-back and from bank lineages that scatter below $E_c$. The last column of Table~\ref{tab:runs} resamples these entries separately and flies each about once (\texttt{--comp-entries}, with the importance set each generation so that every entry's $|w|g$ is equal), while the two other completion runs fly each about nine times. The pin noise rises from 3.2\% to 12.9\% as the number of thermal histories falls from 60\,000 to 3\,800 per generation, close to the ratio $\sqrt{60\,000/3\,800}=4.0$, so the noise is set by the number of thermal histories and not by the number of distinct entries.
+
+Compared history for history, the completion region is less efficient than analog. Sixty thousand analog histories give a pin noise of $0.243\%\times\sqrt{2\times10^6/6\times10^4}=1.40\%$, against 3.2\% for sixty thousand completion histories, so each completion history carries about a fifth of the information of an analog history. Its histories start from signed entries of the residual rather than from the fission source, and they share the generation with the noise of the fast part, which we take to be the two reasons for the higher variance per history, although the runs do not separate them. To reach the production configuration's 1.44\% the region would need about 300\,000 thermal histories per generation, which is what an analog calculation runs in the generation's 30\,s, and the region's ceiling estimated in the previous report, five to eight times analog from the cost share of the thermal collisions, assumed analog efficiency per history and a negligible fast part, neither of which holds.
+
+\section{Memory}\label{sec:mem}
+The resident memory of every long run on the 3.0\,cm lattice grew by about 50\,MB per generation, from 4.7\,GB after the set-up to the container's limit of 6.27\,GB near generation 14, and the earlier reports' production runs on this lattice ended the same way. With \texttt{MALLOC\_ARENA\_MAX=1}, \texttt{MALLOC\_MMAP\_THRESHOLD\_=131072} and \texttt{MALLOC\_TRIM\_THRESHOLD\_=131072} the same run stays between 5.2 and 5.7\,GB for 40 generations and reproduces the eigenvalue sequence bit for bit, so the growth was fragmentation of the heap by the per-generation arrays and not a leak.
+
+\section{Implications}
+Pairing the two fission flows at their first collision works as an exact kernel and removes most of their weight where it acts, so the obstacle named in the previous report was real but not decisive. The completion region's efficiency is limited by its analog part, whose pin noise follows the number of its thermal histories and is higher per history than analog because the histories start from signed entries of the residual. For the method this closes the route of handing the immediate-response part of phase space to analog transport in thermal lattices. Where that part carries most of the fission, the analog part has to run as many histories as the analog calculation does, at least, and the residual part above it adds cost and noise on top, so no formulation of this kind can beat analog there, however well its fast flows cancel. The completion region therefore does not offer a route to a thermal-lattice speed-up beyond what the production configuration reaches, and the effort is better spent on reducing the production configuration's add-back injection, which the earlier reports showed carries its pin variance.
+
+Two results carry over to every smooth-parent kernel of the method. A parent's emission law can be any exactly known density, including the fission spectrum of the collision that produced it and a signed table, which lets births and placed particles join the same groups. And the groups must be formed from quantities fixed before the parents' own sampled variables, since a key that uses them conditions the law the kernel assumes, which the identity test of Table~\ref{tab:cond} detects in one replica.
+
+\end{document}

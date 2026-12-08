@@ -1,0 +1,166 @@
+\section{Exact cancellation}\label{sec:cancel}
+
+\subsection{Why cancellation is needed}
+The transport kernel is positive, so a signed particle's children carry its sign, and with the eigenvalue normalization the bank's absolute weight is conserved from one generation to the next. Without a mechanism that removes opposite-sign weight the bank would grow by the injection every generation without bound. Netting signed weight by bins would remove it but is biased, because the netted weight's law is no longer the law of any particle the kernel produced. Exact cancellation removes opposite-sign weight by recomputing a candidate's weight from the mixture density of a group of records that could all have produced it.
+
+\subsection{Mixture reweighting}
+A grouped reweighting replaces the weight of every eligible candidate $c$ of a group $\mathcal G$ of records by
+\[
+w_c\ \longleftarrow\ |w_c|\,\frac{N(z_c)}{D(z_c)},\qquad N(z)=\sum_{j\in\mathcal G}\nu_j(z),\quad D(z)=\sum_{j\in\mathcal G}\delta_j(z),
+\]
+and it is exact when $\nu_j$ and $\delta_j$ are the signed and absolute densities with which record $j$ produces eligible candidates, since then for every test function $g$
+\[
+\mathbb E\Big[\sum_c|w_c|\frac{N(z_c)}{D(z_c)}g(z_c)\Big]=\int D\,\frac ND\,g=\int N\,g=\mathbb E\Big[\sum_cw_c\,g(z_c)\Big].
+\]
+Where records of opposite sign overlap in phase space, $|N|<D$ and the candidates' absolute weight falls. The removed fraction is therefore set by how many opposite-sign records of similar energy and position a group holds, which is why the record order decides the efficiency.
+
+\subsection{Two-collision kernel}
+The records of the two-collision kernel are the flights of the previous generation. A record $j$ with weight $w_j$ starts at $\bm x_j$ with direction $\bm\Omega_j$ and energy $E_j$, and its eligible candidates are its grandchildren born by two elastic collisions, the first within $s_{\max}=6$\,cm of its start and the second within $d_{\max}=9$\,cm of the first. The density with which record $j$ produces a candidate $z=(\bm y,E_2,\bm\Omega_2)$ is
+\[
+k_j(z)=\sum_{\text{roots }s}e^{-\tau_1(s)}\,\Sigma_{{\rm el},n_1}(E_j)\,p_{n_1}(\mu_1)\,\frac{e^{-\tau_2}}{|\bm y-\bm x_j(s)|^2}\,\Sigma_{{\rm el},n_2}(E')\,p_{n_2}(\mu_2)\,\Big|\frac{dE_2}{ds}\Big|^{-1},
+\]
+where $\bm x_j(s)$ is the point at distance $s$ along the record's path (reflected at the cell's faces), $\mu_1$ the cosine between $\bm\Omega_j$ and the direction to $\bm y$, $E'=E_j\gamma_{n_1}(\mu_1)^2$ the intermediate energy, $\mu_2$ the cosine between that direction and $\bm\Omega_2$, and the roots $s$ solve $E_j\gamma_{n_1}(\mu_1)^2\gamma_{n_2}(\mu_2)^2=E_2$. Then $\nu_j=w_jk_j$ and $\delta_j=|w_j|k_j$. The candidates' own image label (the reflection image of the second flight) is carried so that the densities refer to one measure (\texttt{--x2-label}).
+
+Patches 0073--0076 rebuilt the kernel without changing what it computes. The record paths and the second flight's optical depth are traced analytically in the reflective pin cell, the collinear runs of each record path, its first-collision cross sections and its bounding data are computed once per record instead of once per pair, the roots are refined by a safeguarded Newton iteration with the analytic derivative, and the run tests of every candidate--record pair run four at a time in AVX2 with the scalar arithmetic reproduced operation by operation. The root search also became complete. The former grid of 32 cells and a bisection to 1/256 of a segment missed close pairs of roots about a tangency of the energy condition, whose densities are large because $|dE_2/ds|$ vanishes there, and the new search halves every interval that an exact range bound cannot exclude. It found 0.1\% more roots and changed one candidate's group density in 40\,000 by a factor of 300. Together these made the kernel 1.35 and then 1.24 times faster with identical decisions on 8.7 million run tests, and an instruction profile showed that a third of the remaining work is the evaluation of nuclear data at every root's intermediate energy.
+
+\subsection{Grouping}
+Records are ordered by an energy key of 40 bins per decade, then by FSR, and cut into groups of $G=32$ (\texttt{--x2 6 9 32 --x2-per-decade 40 --x2-order fsr}). A laboratory on a dumped production generation of 182\,425 candidates and 5.8 million candidate--record pairs found this order within 4\% of the best order tried, with energy resolution the decisive key, and the removed fraction of the candidates' weight growing from 0.25 to 0.61 between groups of 8 and 128 at nearly proportional cost. Groups of 32 became optimal once the kernel was 1.35 times faster and remain so up to a kernel twice as fast as the present one.
+
+\subsection{Fission births}
+Fission children of the bank's flights whose parent has an evaluable emission law are reweighted in groups by the parents' fission emission law $\chi(E\mid E_{\rm in})$, isotropic in direction and placed at the parent's collision site (grouped birth reweighting). Patch 0080 extended the parents to fission births of the completion region and to signed table laws, and found the rule that a smooth-parent kernel must group by quantities fixed before the parents' own sampled variables, since grouping births by their own energy makes the kernel's assumed law the law conditioned on the group. In production the eligible births are a small share of the fission children (Table~\ref{tab:x2stats}), and the pairing removes about half of their weight.
+
+\subsection{Chained reweighting and alternation}\label{sec:chain}
+The kernel takes for record $j$ the analog law of the chain $j\to p\to c$, which assumes that the intermediate particle $p$ carries the weight $w_j$ of its parent through to its own collision. In the iteration every intermediate born within $s_{\max}$ of a record's start was itself a candidate of the generation before, and it left that generation with the weight $|w_j|\,r(z_p)$, $r=N'/D'$ of its own group. The true densities are then
+\[
+\nu^{\rm true}_j(z)=|w_j|\int r(z_p)\,k_1^{(j)}(z_p)\,k_2(z\mid z_p)\,dz_p,\qquad
+\delta^{\rm true}_j(z)=|w_j|\int|r(z_p)|\,k_1^{(j)}(z_p)\,k_2(z\mid z_p)\,dz_p,
+\]
+and the reweighting is exact only if $r$ is constant with the sign of $w_j$ over the intermediates that reach $z$.
+
+\begin{proposition}[Chained reweighting]\label{prop:chain}
+A mixture reweighting of candidates over a group of records is unbiased when every intermediate particle between a record and a candidate carries the weight with which it was drawn from the record's law. If the intermediate was itself reweighted, the mixture's density is misstated by the intermediate's ratio $r$, with a bias in the candidates' net weight of $\int g\,(\delta^{\rm true}N/D-N^{\rm true})$. Running every reweighting on alternate generations makes every intermediate the child of an unreweighted generation and restores the condition exactly.
+\end{proposition}
+
+The bias grows with how strongly the previous generation cancelled, and therefore with the residual's size. Fields built to be poor amplified it to 28--35\% of the field's own eigenvalue error, $-557\pm136$\,pcm for a field 1995\,pcm low and $+272\pm81$ and $+534\pm55$\,pcm at two seeds for one 770\,pcm high, and the consistent field read $-45$\,pcm over five runs. An in-situ gate that records the net weight each reweighting adds per generation, $\sum_c(w_c^{\rm new}-w_c)$, failed at seven to eight standard deviations in those runs and passes with alternation, which removed the bias on all three fields ($-32\pm96$, $+19\pm50$ and $+42\pm49$\,pcm, patch 0059). The price was half the cancellation, a bank 55--70\% heavier, and a pin FOM that fell from 1.2--1.5 to about 0.6--0.7 on graphite 1.26\,cm. A per-lineage phase bit that reweights every generation the candidates whose intermediates are analog was also exact (in-situ gate $0.0009\pm0.0008$ per generation) but removed 0.63 of the candidates' weight per generation against 1.70 for the alternation, because the records whose children it has just reweighted must leave the next sums (patch 0064). Algorithm~\ref{alg:x2} gives the production procedure.
+
+\begin{algorithm}[h]
+\caption{Exact reweighting on a reweighting generation (\texttt{Stage8Backend.cancel}, \texttt{two\_collision\_group\_sums})}\label{alg:x2}
+\begin{algorithmic}[1]
+\Require candidates $\mathcal C$ with parents' records from the previous generation's flights; that generation was not reweighted
+\State grouped fission-birth reweighting of eligible fission children by the parents' emission laws
+\State order records by energy key (40 per decade) and FSR; cut into groups of 32
+\For{each group $\mathcal G$, in parallel}
+\State trace each record's path to $s_{\max}=6$\,cm once; precompute runs, cross sections and bounds
+\For{each eligible grandchild $c$ of a record of $\mathcal G$}
+\For{each record $j\in\mathcal G$}
+\State run tests (AVX2): skip if no root can exist within $s_{\max}$, $d_{\max}$
+\State find all roots $s$ of the energy condition by interval halving with exact range bounds; refine by Newton
+\State accumulate $N\mathrel{+}=w_jk_j(z_c)$ and $D\mathrel{+}=|w_j|k_j(z_c)$
+\EndFor
+\State $w_c\gets|w_c|\,N/D$
+\EndFor
+\EndFor
+\State record the in-situ gate $\sum_c(w_c^{\rm new}-w_c)$ \Comment{mean must vanish}
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Bank weight under alternation}\label{sec:wmodel}
+Because the kernel is positive and the normalization conserves the bank's absolute weight, the weight changes only by the injection and the reweighting. Let $f$ be the fraction of the flown children's absolute weight that one reweighting removes. On a generation without reweighting the bank grows by the injection, $W'=W+I$, and on a reweighting generation the flown children lose $f$ of their weight before the fresh injection joins them, $W''=(1-f)W'+I$. The steady state of the two-generation cycle is
+\begin{equation}\label{eq:wmodel}
+W_{\rm after\ reweighting}=\frac{I(2-f)}{f},\qquad W_{\rm after\ skip}=\frac{2I}{f}.
+\end{equation}
+The model of the Unit Cost round fitted graphite 1.26\,cm to within 5\% at groups of 8 and 32 ($f=0.19$ and 0.285, $I=0.59$). Table~\ref{tab:x2stats} checks it on the present production runs with $I$ the measured absolute injection of both tags and $f$ the measured removed fraction, and it reproduces the thermal lattices' bank to 1--2\% and the fast lattice's to 8\%, where the absorbed $T_3+T_4$ of tag $s$, which the injection column does not separate, is a larger share. The weight therefore follows the injection linearly and the cancellation hyperbolically, and since $f$ falls with the record groups' opposite-sign overlap, a smaller injection also lowers $f$ somewhat, which is why the fast lattice's tenfold smaller injection gives only a fourfold lighter bank.
+
+\begin{table}[h]
+\centering\small
+\caption{Cancellation and bank weight in production (last half of each run). Removed shares are of the eligible candidates' weight and of all flown children's weight on reweighting generations, and the fission-birth row is from the last reweighting generation. The model is Eq.~\eqref{eq:wmodel}.}
+\label{tab:x2stats}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{5.4cm} C C C C}
+\toprule
+quantity & water & water, current field & graphite 3.0\,cm & fast\\
+\midrule
+flown children per generation & 293\,000 & 294\,000 & 99\,300 & 99\,000\\
+two-collision candidates & 197\,000 & 199\,000 & 63\,600 & 35\,500\\
+record groups & 9375 & 9375 & 3125 & 3125\\
+candidates' weight before, after & 1.89, 1.04 & 1.78, 0.97 & 2.74, 1.60 & 0.33, 0.17\\
+removed share of candidates & 0.45 & 0.46 & 0.42 & 0.47\\
+removed share of children $f$ & 0.296 & 0.303 & 0.265 & 0.167\\
+minority-sign share in groups & 0.41 & 0.41 & 0.36 & 0.40\\
+eligible fission births, removed share & 750, 0.50 & 716, 0.51 & 78, 0.50 & 938, 0.56\\
+injection $I$ (both tags) & 0.423 & 0.404 & 0.577 & 0.071\\
+$W$ after reweighting, measured / model & 2.45 / 2.43 & 2.27 / 2.26 & 3.75 / 3.78 & 0.85 / 0.78\\
+$W$ after skip, measured / model & 2.88 / 2.85 & 2.68 / 2.67 & 4.32 / 4.36 & 0.93 / 0.85\\
+reweighting time (s, per application) & 22.4 & 23.5 & 6.1 & 3.4\\
+in-situ gate (net per generation) & $0.000$ & $-0.001$ & $+0.001$ & $0.000$\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Figure~\ref{fig:cancel} shows the cancellation's history in the three production runs. The share of children that are candidates is set by the reach and the spectrum, about two thirds in the thermal lattices and a third in the fast lattice, whose flights are longer than $s_{\max}$ more often, and the removed share settles within ten generations and stays flat.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.95\textwidth]{cancellation.pdf}
+\caption{Two-collision cancellation on reweighting generations of the production runs (water with the current-carrying field, graphite 3.0\,cm with the first moment, fast lattice). Left: candidates over flown children by absolute weight. Right: share of the candidates' weight removed by the reweighting.}
+\label{fig:cancel}
+\end{figure}
+
+\section{Field constants}\label{sec:constants}
+
+\subsection{What is fixed and what is lagged}
+Every quantity that shapes a generation's draws must be fixed before them, and every quantity that only scores may use the current generation. Table~\ref{tab:running} lists the running and fixed quantities of the production iteration.
+
+\begin{table}[h]
+\centering\small
+\caption{Quantities that are fixed per problem, lagged across generations, or estimated within the generation.}
+\label{tab:running}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{5.2cm}>{\raggedright\arraybackslash}p{2.8cm}L}
+\toprule
+quantity & status & role\\
+\midrule
+field $\QF$, control $\tilde\phi$, current $\bm J$, $\bm q_1$ & fixed per problem & field and correction slot\\
+importance table, shadow table, cone tables & fixed per problem & proposals, correction slot\\
+first-flight constants $\bm X$, $\bm L$ of the field & fixed per problem & balance\\
+slot constants $X_C$, $L_C$ and regional rates & per generation & balance, pins (score only)\\
+lane-energy density, site allocation, adaptive state proposal & lagged & proposals (shape draws)\\
+tally-energy importance of $D_j$ & lagged & pins (shapes draws)\\
+amplitudes $\bm a$, $\bm b$ & set before the draws & residual\\
+bank's $P_B$, $A_B$, $B_j$ & within the generation & balance, pins (score only)\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Fixed first-flight constants}
+The field's first-flight production $X_u$ and net loss $L_u$ per tag depend on the field alone, yet until patch 0083 they were re-estimated in every generation from fresh first-flight samples allocated by a load balancer. Table~\ref{tab:kerr} separates the eigenvalue's error of one production run per lattice into the bank's part and the constants' part. On the thermal lattices the constants dominated by a factor of three to four, although they took 2--6\% of the run's time, because one draw of the constants carries 500--550\,pcm of noise there.
+
+\begin{table}[h]
+\centering\small
+\caption{Parts of the eigenvalue error of one production run per problem (pcm) before and after fixing the constants (Spectrum Range round). ``Fixed'' uses constants estimated once from 1000 draws.}
+\label{tab:kerr}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.6cm} C C C C}
+\toprule
+quantity & graphite 1.26\,cm & graphite 3.0\,cm & water & fast\\
+\midrule
+active generations & 30 & 24 & 40 & 40\\
+bank's part & 14 & 24 & 24 & 43\\
+constants' part, as run & 20 & 88 & 76 & 36\\
+total, as run & 24 & 91 & 80 & 57\\
+one draw of the constants & 124 & 511 & 550 & 262\\
+constants' part, fixed & 4 & 16 & 17 & 8\\
+total, fixed & 14 & 29 & 30 & 44\\
+eigenvalue FOM gain & 2.9 & 10.0 & 7.6 & 1.8\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+With \texttt{--const-fixed FILE} the constants are drawn once, if the file is missing, by the estimators the run would use, from seeds that no run uses, and reused by every run on that field. The iteration stays exact, since the constants enter only the scoring of the balance, and the constants' error becomes a common error of all runs on the field, 4--17\,pcm, which the eigenvalue's stated error must include. The 1000 draws take 19 minutes for graphite at 3.0\,cm and 37 for water. An independent backward and forward estimate of the constants on the fast lattice agreed with them to within 5\,pcm in their net effect, and a 16-million-point backward estimate shifted the fast eigenvalue by $+13\pm10$\,pcm (Eigenvalue Audit rounds).
+
+\subsection{Eigenvalue as run}
+Figure~\ref{fig:kseries} shows the per-generation balance estimate and the cumulative eigenvalue of the three production runs. After the inactive generations the per-generation values scatter with a standard deviation of 104\,pcm in water, 177\,pcm on graphite at 3.0\,cm and 37\,pcm on the fast lattice, and the start-up transient is visible on graphite at 3.0\,cm over the first 30 generations.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.95\textwidth]{k_series.pdf}
+\caption{Eigenvalue against analog in the production runs: per-generation balance estimate (thin) and cumulative iteration eigenvalue (thick), in pcm. Water uses the current-carrying field (16 inactive generations), graphite 3.0\,cm the first-moment run (30 inactive) and the fast lattice the production field \texttt{cc} (30 inactive), whose cumulative value settles near $-50$\,pcm.}
+\label{fig:kseries}
+\end{figure}

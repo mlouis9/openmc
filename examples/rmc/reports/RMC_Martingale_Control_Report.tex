@@ -1,0 +1,174 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: tally-only ray energies and a martingale control}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo on the graphite pincell}\\[4pt]
+{\Large Tally-only ray energies and an exact martingale control of analog histories}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0068}\\[2pt]
+{\normalsize November 2026}
+\end{center}
+
+\begin{abstract}
+\noindent This round pursued two routes to a figure of merit well above analog on the no-inelastic graphite UO$_2$ pincell, both exact. The first completes the pin estimator of the residual iteration. Drawing the energies at which the long rays tally the pin difference term separately from the energies that carry the residual, 32 per ray, lowers that term's per-generation noise from 0.18--0.21\% to 0.046\% per fuel region for about 2.4\,s per generation, so that the pin rates now rest entirely on the bank and the amplitudes. The second route leaves the signed bank altogether. Analog CE histories are scored with a martingale control, in which every transition subtracts $V(Y_{j+1})-\mathbb E[V(Y_{j+1})\mid Y_j]$ for a tabulated value function $V$, with the flight expectation integrated exactly along the straight path and the collision expectation estimated from extra scattering outcomes drawn by OpenMC's own routine, so that every term has zero mean for any table. For the eigenvalue this removes 70\% of the per-history variance of the collision estimator at 1.7 times the analog cost, and the remainder is shared between the birth term, about 0.23 of the 0.42 left, and the post-collision flight, which a direction-resolved value lowers only to 0.38. For the pin shape the control does no better than an expected-value estimator along the flight, which is twice as efficient as a track-length tally per history and ten times as costly, so analog histories cannot carry the pins at a gain. In 30- and 120-generation runs the residual iteration with tally-only energies gives a pin-shape figure of merit of 1.4--2.0 against analog and an eigenvalue figure of merit of 0.4--3, with the spread set by the eigenvalue's autocorrelation. A cross-validated regression of both quantities of interest on the add-back's net injected weight per material and group explains none of their variance, which confirms that the floor is the within-cell sign structure of the injection rather than its cell totals. For the development of the method this means that every exact estimator built so far, forward or backward, reaches analog efficiency and stops there, because its noise is set by a quantity that no estimator acts on, the stored field's defect for the residual iteration and the value function's pointwise error for the martingale control, and that a decisive gain on this benchmark needs either a control evaluated without storage or a benchmark in which analog's own weakness, the autocorrelation of loosely coupled systems, is present.
+\end{abstract}
+
+\begin{keypoints}
+\begin{itemize}
+\item \textbf{Pin difference term.} 32 tally-only energies per ray: $D$ from 0.18--0.21\% to 0.046\% per generation and region, $+2.4$\,s. The local part of $D$ is positively correlated with the rest and is no control.
+\item \textbf{Martingale control (analog).} $k$: per-history sd 0.77 to 0.42 at 1.7$\times$ cost. Flight expectations add nothing for $k$, energy resolution and table noise are not the limit, and the birth term carries 0.23. Pin shape: no better than the expected value along the flight.
+\item \textbf{Residual iteration.} Pin shape FOM 1.4--2.0, $k$ FOM 0.4--3 (30--120 active generations, three seeds). The injection's cell nets predict nothing (cross-validated $R^2<0$).
+\end{itemize}
+\end{keypoints}
+
+\section{Scope}
+The previous report located the floor of the residual iteration in the defect $D=K\tilde\psi[Q_F]-Q_F$ of the stored field and listed three options for a control without that defect. Before building any of them, this round asked two narrower questions. The first is whether the pin rates, the decisive quantity, were limited by the field's difference term rather than by the bank, since the difference term is an estimator choice and can be changed without touching the field. The second is whether an exact method that carries no signed bank at all, and therefore no injected weight, can beat analog when it uses an approximate value function as a control. Both questions are answered by measurement below, and the residual iteration's best configuration is then rerun on three seeds and one long run to fix its figures of merit.
+
+\section{The pin difference term}
+\subsection{Tally-only energies}
+The regional rates are $R_r=\big(\sum_n(L_r+D_r+B_r)\big)/\sum_nf_n$, with $L_r$ the multigroup low part from the tandem sweeps, $B_r$ the bank's expected first-flight response and $D_r$ the rays' CE-minus-lifted-multigroup first-flight difference (Pins and RESOLVE report). In the configuration of the previous rounds $D_r$ was tallied at the energies that also carry the rays' residual, four per ray, which are placed for the residual and not for the tally. The new option \texttt{--lr-qoi-k K} draws $K$ further energies per ray from the same proposal on their own random stream, stratified, and tallies the difference term from them alone (records with lane $-2$). They enter no injection, so the iteration is unchanged, and the difference term stays exact because $L+D$ is exact for any fixed lift whatever energies $D$ is evaluated at.
+
+\begin{table}[h]
+\centering
+\caption{Per-generation noise per fuel region of the pin components (\%), RMS over the 60 regions, 4000 add-back states by 64 lines, seed base 63000, 30 active generations.}
+\label{tab:qoi}
+\small
+\begin{tabular}{lcccc}
+\toprule
+ & 4 energies & 1000 rays & 32 tally-only & 32 tally-only, $\beta_d=0$\\
+\midrule
+Difference term $D$ & 0.208 & 0.152 & 0.046 & 0.096 \\
+Low part $L$ & 0.210 & 0.219 & 0.195 & 0.217 \\
+Bank part $B$ & 0.282 & 0.278 & 0.265 & 0.308 \\
+Total & 0.338 & 0.287 & 0.247 & 0.263 \\
+Time per generation (s) & 11.2 & 13.0 & 13.6 & 13.7 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Doubling the rays lowers $D$ as $N^{-1/2}$, as expected for energy sampling noise, while 32 tally-only energies lower it 4.5 times for less cost. The lagged $D$-importance of the ray energies, $\beta_d=0.3$, now computed from the tally-only records, halves it again. With $D$ at 0.046\% the total is $L+B$, which the amplitude coupling makes partly anticorrelated ($\rho\approx-0.47$).
+
+\subsection{The local part as a control}
+The local part of each segment integral, the flat source over the cross section times the segment length, has a known expectation over uniformly placed rays. Its removal would turn $D$ into a known mean plus a transport part. The diagnostic of the tally-only records gives the transport part's noise as 0.139--0.143\%, three times $D$ itself, so the local part is strongly and positively correlated with the rest and is no control. It was therefore not built.
+
+\section{A martingale control of analog histories}
+\subsection{Estimator}
+For a Markov chain $Y_0,Y_1,\dots$ absorbed at a random time, with expected score $s(Y_j)$ per state and total $S=\sum_js(Y_j)$, any bounded function $V$ with $V=0$ on absorption gives zero-mean increments
+\begin{equation}
+\Delta_j=V(Y_{j+1})-\mathbb E\big[V(Y_{j+1})\mid Y_j\big],\qquad \hat S=S-\sum_j\Delta_j,\qquad \mathbb E[\hat S\mid Y_0]=\mathbb E[S\mid Y_0],
+\end{equation}
+and if $V$ solves $V=s+PV$ the estimator equals $V(Y_0)$ with no variance given the source (Henderson and Glynn's approximating martingales applied to the transport walk). The chain alternates pre-flight states $F=(x,\Omega,E)$ and pre-collision states $C=(x',E)$. The implementation (\texttt{FlightPropagator::bellman}, \texttt{gates/bellman\_lab.py}) uses
+\begin{align}
+V_c(x',E)&=s(x',E)+p_s(x',E)\,U\big(r(x'),e(E)\big), & V_f(x,E)&=\text{table}\big(r(x),e(E)\big),
+\end{align}
+with $s=\nu\Sigma_f/\Sigma_t$ and $p_s=(\Sigma_t-\Sigma_a)/\Sigma_t$ pointwise and $U,V_f$ tabulated per field region and logarithmic energy bin, learned between generations from every-visit returns of earlier generations only. The flight expectation $\mathbb E[V_c\,\mathbf 1\{\tau<\tau_{\max}\}\mid F]=\sum_{\rm seg}V_c\,(e^{-\tau_a}-e^{-\tau_b})$ is exact along the straight path, since $E$ is fixed during a flight. The collision expectation is $p_s$ times the mean of $V_f$ over $m$ further scattering outcomes drawn by OpenMC's \texttt{scatter()} at the collision's state (nuclide by its scattering cross section), which are exchangeable with the realized outcome, so that $\mathbb E[\Delta_j\mid Y_j]=0$ holds exactly for any tables. In the direction-resolved mode $V_f(F)$ is itself the exact flight expectation, which requires one trace per extra outcome, and the flight terms then telescope against the collision terms except for the birth flight.
+
+\subsection{Eigenvalue}
+Table~\ref{tab:bk} gives the per-history standard deviation of the production per source neutron on the same histories, with tables learned from three to ten million histories.
+
+\begin{table}[h]
+\centering
+\caption{Per-history sd of the production estimate (raw collision estimator 0.75--0.78, mean 0.71), two generations of 4000 histories each from a converged source. Cost relative to the uncontrolled propagator (0.1\,ms per history).}
+\label{tab:bk}
+\small
+\begin{tabular}{lccccc}
+\toprule
+ & Collision only & Flight only & Both & Direction-resolved & EV only\\
+\midrule
+sd, 20 bins per decade & 0.41--0.44 & 0.75--0.77 & 0.41--0.44 & -- & 0.75--0.78\\
+sd, 300 bins per decade & 0.42--0.44 & -- & -- & 0.37--0.40 & --\\
+Relative cost & 1.7 & 12 & 13 & 24 & 12\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The flight expectation does nothing for the eigenvalue, because in this tight lattice the value of a collision site hardly depends on whether it lies in the fuel or the graphite once the collision's own score and survival are taken pointwise. The collision control removes 70\% of the variance, and gating it to energy bands shows where: 35\% between 10\,eV and 10\,keV, 22\% above 10\,keV, 8\% between 0.625 and 10\,eV and 7\% in the thermal range. Neither finer energy bins (100 and 300 per decade) nor four times more extra outcomes move the remainder, so table noise and energy resolution are not its cause. The direction-resolved value lowers it from 0.44 to 0.38, and the birth term $V(Y_0)$ alone has an sd of 0.23, a real spread of the production value of fission neutrons across birth energies in a library without inelastic scattering, where neutrons born above 1\,MeV fission U-238 at a much higher rate. An adjoint-weighted ratio estimator could cancel the birth term, but the transition part left, about 0.30--0.37, bounds the eigenvalue's gain over a track-length/collision analog estimator near three at the cheapest control.
+
+\subsection{Pin shape}
+The pin shape is the normalized fission rate of the 60 fuel regions, the quantity the analog reference reports. Its per-history noise is measured by the influence function $(S_r-\rho_rS)/\bar S$ of the ratio.
+
+\begin{table}[h]
+\centering
+\caption{Per-history relative sd of the pin shape (RMS over regions). The analog track-length value is inferred from the reference's 0.74\% per batch of 20\,000 histories.}
+\label{tab:pins}
+\small
+\begin{tabular}{lcccccc}
+\toprule
+ & Collision & Track length & EV along flight & Learned $V$ & Coarse shape & Global shape\\
+\midrule
+Shape sd & 5.2--5.5 & $\approx1.05$ & 0.72--0.77 & 1.44--1.45 & 0.80--0.84 & 0.73--0.77\\
+Relative cost & 1 & 1 & 12 & 13 & 13 & 13\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The expected value along each flight is twice as efficient per history as a track-length tally, and a value function adds nothing to it. Learned per region it adds the table noise of 60 quantities, and smoothed to coarse groups or to one global shape it falls back to the expected value. What remains is the direction in which thermal neutrons cross the fuel, which an isotropic value cannot represent and a direction-resolved value would need one trace per outcome to follow. At twelve times the analog cost the pin shape cannot gain this way.
+
+\section{The residual iteration with tally-only energies}
+Table~\ref{tab:runs} collects the runs of the iteration's best configuration (cc3 field, 4000 add-back states by 64 lines at $d=16$\,cm, two-collision cancellation, tally-only energies). The pin figure of merit uses the normalized shape, as the analog reference does, which lowers the per-generation noise by about 10\%.
+
+\begin{table}[h]
+\centering
+\caption{Residual iteration: per-generation noise and figures of merit against analog (pins 0.0743\%, $k$ 43\,pcm in 344\,s). Pins per fuel region in \%.}
+\label{tab:runs}
+\small
+\begin{tabular}{lcccccc}
+\toprule
+ & Base & Base, seed 2 & Q32, $\beta_d$\,0.3 & Q32, $\beta_d$\,0 & Q32, $\beta_d$\,0, seed 2 & Q32, 120 gen.\\
+\midrule
+Active generations & 30 & 30 & 30 & 30 & 30 & 120 \\
+Pin shape sd & 0.262 & 0.268 & 0.223 & 0.236 & 0.241 & 0.256 \\
+Pin $\tau$ & 1.25 & 1.17 & 1.16 & 1.20 & 1.26 & 1.16 \\
+$k$ sd (pcm) & 102 & 131 & 198 & 141 & 125 & 146 \\
+$k$ $\tau$ & 1.5 & 2.0 & 6.6 & 2.9 & 1.2 & 4.1 \\
+Bank weight $W_B$ & 4.19 & 4.20 & 4.18 & 4.23 & 4.25 & 4.34 \\
+Time per generation (s) & 11.2 & 10.9 & 13.6 & 13.7 & 13.7 & 15.2 \\
+FOM, pin shape & 1.64 & 1.72 & 2.02 & 1.72 & 1.57 & 1.37 \\
+FOM, $k$ & 2.99 & 1.43 & 0.15 & 0.67 & 2.10 & 0.40 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The long run's time is inflated by a concurrent job during its first half, and at 13.6\,s its pin figure of merit is 1.53. Its eigenvalue, $0.71170\pm0.00026$ by batch means, agrees with the reference $0.71134\pm0.00016$ to $1.2\sigma$. The eigenvalue's figure of merit is dominated by its autocorrelation time, which ranges from 1.2 to 6.6 between seeds of equal length and makes 30-generation estimates of it uninformative.
+
+\subsection{What the injection's cell totals explain}
+If the add-back's noise acted through its net injected weight per material and group, a control on those totals, whose means the rays could supply, would remove it. The 120-generation run records the net and absolute injected weight per (fuel or graphite, field group). In graphite between 5.5\,keV and 0.8\,MeV the per-generation net has an sd of 0.059 against a mean absolute weight of 0.089, so the injection is clustered at that scale, but a block cross-validated regression of $k^{\rm bal}$ and of every region's pin shape on these totals, summed over windows of 1 to 32 generations, has a negative $R^2$ in every case. The noise is carried by the sign structure within cells, which is the defect's structure, and not by the totals.
+
+\section{Implications}
+The two estimators studied this round reach analog efficiency by different routes and stop there for the same reason. The residual iteration's noise is set by the absolute weight of a bank that must carry the stored field's defect, about 0.32 of the 0.36 per unit scattering source that it injects, and with the difference term now negligible the pin rates rest on that bank alone. The martingale control carries no bank, and its noise is set by the pointwise error of its value function at the decisive transitions, where in this lattice the value depends on the direction and energy of each scattered neutron at a resolution that neither a table nor an affordable number of traces follows. In both cases the quantity that limits the method is a property of the low-order information (the field, the value table), not of any estimator built on it, which is why the long sequence of estimator refinements of the previous rounds, and the two of this round, each moved the figure of merit by tens of percent.
+
+The pincell is also the benchmark least favourable to either method. Analog Monte Carlo has an autocorrelation time near one here, so its error estimate is honest and its efficiency is at its best, while a field-based method pays a fixed overhead for its deterministic parts. In loosely coupled systems, where analog's pin powers suffer inter-generation correlation, the comparison changes, provided the field's amplitudes absorb the low spatial modes of the bank's net weight (one amplitude per assembly rather than two global ones), since the bank's correction would otherwise inherit the same dominance ratio.
+
+\section{Options}
+\begin{itemize}
+\item \textbf{A control evaluated without storage.} The defect report's third option remains the only one whose ceiling is above a factor of three on this benchmark. Its requirement is a low-order emission evaluable at any phase-space point with the low-order solution's own angular and fine-energy structure, which in the fuel's resonance range is the cone average of the incident angular flux at the resonance energy (an analytic function of the chord lengths to the fuel surface and of the resonance's cross section).
+\item \textbf{A benchmark with analog's weakness present.} A finite row or small core of pins with vacuum boundaries, with per-assembly amplitudes in the field, would test whether the residual iteration's advantage appears where full-core calculations need it. It reuses the whole pipeline except the fast pincell tracer.
+\item \textbf{The martingale control for the eigenvalue.} As an independent addition to analog transport it is exact, needs one value table, and gains a factor near two to three for $k$. It is worth keeping as a diagnostic of where analog variance originates, but it is not a route to the pins.
+\end{itemize}
+
+\section{Conclusions}
+Tallying the pin difference term on its own energies removed it from the pin noise at a modest cost, and it should be the default of every regional tally of the field, since an estimator's tally energies need not be the energies that carry its residual. An exact control of analog histories by an approximate value function is easy to make exact, by integrating flights along their paths and averaging collisions over exchangeable outcomes, and it removes most of the collision-outcome variance of the eigenvalue cheaply, but its gain is bounded by the value function's pointwise accuracy in direction and energy at the transitions that decide a neutron's fate, which in a heterogeneous lattice is as hard to represent as the residual iteration's defect. The general lesson for both forward and backward variance reduction is that the low-order information, not the estimator, sets the floor, and that the next effort should go into low-order information that is evaluated on the fly rather than stored, or into the loosely coupled problems where analog's own inefficiency leaves room for a field-based method.
+\end{document}

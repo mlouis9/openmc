@@ -1,0 +1,115 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: the field's current and the fast eigenvalue}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}\setlength{\emergencystretch}{2em}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries The field's current and the fast eigenvalue}\\[4pt]
+{\Large Residual Monte Carlo, validation of an anisotropic field}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0085}\\[2pt]
+{\normalsize December 2026}
+\end{center}
+
+\begin{abstract}
+\noindent This round tested the two open points of the previous report, the structural lever for the thermal end and the fast lattice's eigenvalue. The field's first angular moment can be computed from its own transport without fitting. The RESOLVE lane sweep that defines the control now also tallies the current, and a first-moment elastic table, the band field's elastic table with each outgoing bin weighted by the stationary-target lab cosine, turns that current into an anisotropic emission per region and fine bin. On the water lattice's add-back states this deterministic emission removes 41\% of the defect's $L^1$ and 69\% of its second moment, against 40\% and 67\% for a least-squares fit of the same states, with a fitted scale of 0.96, a direction cosine of 0.95 and a magnitude ratio of 1.03. A current-carrying field therefore needs no learning and should lower the dominant noise in water about threefold, which would bring that lattice to analog efficiency or better for the pins. The fast lattice's eigenvalue reads 60--120\,pcm below analog in every configuration tried, including long runs with and without the defensive proposals ($-81$ and $-117\pm20$\,pcm over 150 generations), without the cone correction, with a six-point quadrature of the data term and with the full-size generation, so the offset is neither a heavy-tail effect nor caused by the new proposals. A direct OpenMC run reads 29\,pcm below the stage-8 analog reference, which leaves an unexplained offset near $-60$ to $-90$\,pcm. The pins agree with analog throughout, and over 150 generations the defensive proposals raise their figure of merit from 0.99 to 3.3 at the cheap generation, and the full generation with them reaches 4.4--4.6. For the development of the method this means that the next field should carry its current, computed as shown here, and that the eigenvalue estimator needs a component-by-component exactness audit on the fast lattice before eigenvalues on fast systems are reported.
+\end{abstract}
+
+\begin{keypoints}
+\begin{itemize}
+\item \textbf{Field current.} Deterministic first moment from the lane sweep's current: water add-back defect $L^1$ 0.59 left (fit 0.60), second moment 0.31 (fit 0.33), scale 0.96, cosine 0.95.
+\item \textbf{Fast eigenvalue.} $-60$ to $-120$\,pcm in all configurations, long runs $-81\pm19$ (defensive proposals) and $-117\pm20$ (without). Not the proposals, cone, data term or bank size.
+\item \textbf{Fast pins.} 150 generations: FOM 3.3 with the defensive proposals against 0.99 without, full generation 4.4--4.6.
+\item \textbf{Next.} A current-carrying field through every consumer of the field and the control, and an audit of the fast eigenvalue.
+\end{itemize}
+\end{keypoints}
+
+\section{The field's current}
+\subsection{Construction}
+The add-back's defect at an outgoing state is $D(z)=K\tilde\psi[Q^F](z)-Q^F(z)$, where $\tilde\psi$ is the RESOLVE lane transport of the field's source. Its first angular moment per region is the first-moment kernel applied to the current of $\tilde\psi$, $\bm J=\int\bm\Omega\,\tilde\psi\,d\Omega$. The lane sweep (\texttt{resolve\_sweep}) now tallies $\bm J$ per region and lane beside the scalar flux when \texttt{resolve\_current\_on} is set, from the same track integrals weighted by the segment's direction (reflections included). The local part of each segment integral, which the sweep replaces by its isotropic expectation, carries no current. The current is decoded onto the long rays' bands with the flux's own decoding, and a first-moment elastic table per material and group,
+\begin{equation}
+K_1[k,j]=\frac{1}{m_k}\sum_{i\in k}\sum_{\rm nuc}N\sigma_{\rm el}(E_i)\,\Delta u_i\int_{\mu_{\rm cm}\in j}\mu_{\rm lab}(\mu_{\rm cm})\,f(\mu_{\rm cm}\mid E_i)\,d\mu_{\rm cm},\qquad \mu_{\rm lab}=\frac{1+A\mu_{\rm cm}}{\sqrt{1+A^2+2A\mu_{\rm cm}}},
+\end{equation}
+is built like the band field's elastic table with each outgoing fine bin weighted by the lab cosine at its centre-of-mass midpoint. The field's first-moment emission is then $\bm Q_1=K_1\bm J$ per region and fine bin, and its angular emission $Q^F(\bm\Omega)=[Q_0+3\bm\Omega\cdot\bm Q_1]/4\pi$. Nothing is fitted, and the cost is one more tally in the sweep that already builds the control and one more table.
+
+\subsection{Validation}
+The gate \texttt{gates/p1\_field\_lab.py} computes $\bm Q_1$ for the water field and evaluates $A(x,\bm\Omega,E)=\tfrac{3}{4\pi}\bm\Omega\cdot\bm Q_1/(V\Delta E)$ at the 150 states of the earlier defect laboratory, each with 48 positions and directions and 1024 lines per evaluation (Table~\ref{tab:p1}).
+
+\begin{table}[h]
+\centering\small
+\caption{Water lattice, add-back defect left after subtracting a first angular moment per region, as a fraction of the defect, weighted by the proposal factor.}
+\label{tab:p1}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{5.6cm} C C}
+\toprule
+quantity & least-squares fit per state & field current\\
+\midrule
+$L^1$ left, all states & 0.602 & 0.593\\
+second moment left, all states & 0.330 & 0.308\\
+$L^1$ left, below 1\,eV & -- & 0.534\\
+$L^1$ left, 1\,eV--1\,keV & -- & 0.589\\
+$L^1$ left, above 1\,keV & -- & 0.722\\
+scale of the best fit & -- & 0.961\\
+direction cosine with the fit & -- & 0.950\\
+magnitude over the fit (median) & -- & 1.029\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The deterministic moment does slightly better than the per-state fit, which has to estimate its coefficients from 48 noisy points, and needs no rescaling. On the graphite and fast lattices the same comparison of fits (previous report) gives smaller shares for the current alone, 17--20\% of the $L^1$, because there the field's scalar emission per region and fine bin is off by a further quarter, which is the field's own lag behind its low-order fixed point rather than an angular effect. Water's add-back dominates its pin noise (the bank carries 0.73 of 0.77\% per generation), so a field with the current should lower that noise by about the second-moment ratio, a factor near three, and bring the water lattice from a pin figure of merit of 0.4--0.5 to about 1.2--1.5.
+
+\subsection{Consumers}
+Every term must use the same field for the iteration to stay exact. Where the field's source is transported along a straight path of known direction (the long rays in continuous energy and in bands, the add-back's lines, the field particles of the first-flight constants), the source gains $3\bm\Omega\cdot\bm Q_1/4\pi$ at the path's direction. Where the control is subtracted (the rays' $T_2$ and the add-back's lines) it becomes $\psi_c(\bm\Omega)=[\phi_c+3\bm\Omega\cdot\bm J_c]/4\pi$ at the incident direction. With $\bm Q_1$ defined as $K_1\bm J_c$ from the control's own current and the control's amplitude set to the field's ($\lambda=b$), the first moment of the deterministic terms $T_3+T_4$ vanishes as their zeroth moment already does. The band lanes need $\bm Q_1$ projected onto the lane basis like the scalar source. The code has about 25 control and 25 source evaluations on these paths, so the change is a direction argument threaded through them, with the known-integrand and eigenvalue gates of earlier rounds as its checks. \texttt{resolve\_cc.py -{}-p1} already writes the control's current and the field's first-moment emission.
+
+\section{Fast eigenvalue}
+Table~\ref{tab:kfast} lists the eigenvalue offsets of the fast lattice from the stage-8 analog reference ($1.66205\pm0.00010$, nine replicas), all with the same fixed field constants (12\,pcm). Over 150 active generations the balance has an integrated autocorrelation time of about 26 generations, so the errors below are batch means over five to ten batches.
+
+\begin{table}[h]
+\centering\small
+\caption{Fast-lattice eigenvalue offsets (pcm). Defensive: tally-energy mixture and both floors. Cheap generation: 6000 add-back states, 100\,000 bank particles.}
+\label{tab:kfast}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{6.2cm} C C}
+\toprule
+configuration & seed 62\,000 & seed 64\,000\\
+\midrule
+cheap, defensive, 24 generations & $-71$ & $-119$\\
+cheap, defensive, no cone correction & $-68$ & $-39$\\
+cheap, defensive, six-point data term & $-70$ & $-60$\\
+full generation, defensive & $-81$ & $-63$\\
+cheap, ray floor only & $-48$ & $-145$\\
+cheap, add-back floor only & $-284$ & $-19$\\
+cheap, no defensive proposals & $+65$ & $-336$\\
+\midrule
+150 generations, seed 70\,000, defensive & \multicolumn{2}{c}{$-81\pm19$}\\
+150 generations, seed 70\,000, none & \multicolumn{2}{c}{$-117\pm20$}\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The ray floor removes the large single-generation production jumps (largest 21--36 against 67--88 parts in $10^4$ without it), so those came from the rays' energy proposal, but no configuration removes the offset, and the two long runs agree with each other within their errors. A direct OpenMC run of the same model with 100\,000 neutrons per batch gives $1.66176\pm0.00035$, 29\,pcm below the reference, so part of the offset may sit in the reference and the remainder, $-50$ to $-90$\,pcm, remains. The terms not yet switched one at a time on this lattice are the two-collision reweighting, the lattice control variate of the add-back lines, the add-back's shadow and rim proposals and the fission-birth cancellation. Each is exact by construction, but each also carries the most code, and an audit in long runs, one term at a time against an analog reference with ten times its present statistics, is the way to locate the offset. The thermal lattices' offsets of $-48\pm32$ (water) and $-57\pm25$\,pcm (graphite at 3.0\,cm) may share its cause, while graphite at 1.26\,cm agrees to $-11\pm18$\,pcm.
+
+\section{Conclusions}
+The field's angular structure, which every earlier round found in the defect, can be produced by the field itself: the current of the lane sweep that already defines the control, passed through the exact elastic kinematics, reproduces the defect's first moment as well as a fit to the defect and removes two thirds of the add-back's second moment in water. This turns the thermal end's limit into an implementation task, a direction argument through the field's and the control's evaluations, with a predicted water figure of merit above one. On the fast lattice the defensive proposals of the previous round hold over 150 generations and the full-size generation reaches a pin figure of merit of 4.4--4.6, while the eigenvalue carries an offset of $-60$ to $-90$\,pcm that none of the proposals, the cone correction, the data term's quadrature or the generation size explains, so an exactness audit of the remaining terms comes before any further eigenvalue result on fast systems.
+
+\end{document}

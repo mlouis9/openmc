@@ -1,0 +1,1368 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm,bm}
+\usepackage{booktabs,tabularx,array,longtable,multirow}
+\usepackage{enumitem}
+\usepackage{graphicx}
+\usepackage{adjustbox}
+\usepackage{caption}
+\usepackage{float}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{figs/}}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\titleformat{\subsubsection}{\normalsize\itshape}{\thesubsubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo after forty rounds: algorithms, theory and measurements}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}\setlength{\emergencystretch}{2em}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newtheorem{proposition}{Proposition}
+\theoremstyle{remark}\newtheorem*{remark}{Remark}
+\newcommand{\QF}{Q^{F}}
+\newcommand{\wt}{\widetilde}
+\newcommand{\nrm}[1]{\lVert #1\rVert}
+\renewcommand{\algorithmicrequire}{\textbf{Input:}}
+\renewcommand{\algorithmicensure}{\textbf{Output:}}
+\algrenewcommand\algorithmiccomment[1]{\hfill{\footnotesize$\triangleright$ #1}}
+\newtcolorbox{keypoints}[1][Summary of findings]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+\newtcolorbox{correction}[1][Correction to an earlier statement]{colback=orange!4,colframe=orange!50!black,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=orange!12}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo after Forty Rounds}\\[4pt]
+{\Large Algorithms, theory and measurements of the exact residual iteration on four lattices}\\[8pt]
+{\normalsize Matthew Louis \textbullet{} 7 December 2026 \textbullet{} patches 0051--0090 on \texttt{rmc-continuous-forward} \textbullet{} follows \emph{Residual Monte Carlo on the Graphite Pincell: Algorithms, diagnostics, and the gap between the residual's size and the eigenvalue's noise} (patch 0050)}
+\end{center}
+
+\begin{abstract}
+\noindent This report documents the exactly unbiased residual Monte Carlo (RMC) iteration as it stands after forty rounds of development, and explains with one theory why its efficiency against analog Monte Carlo ranges from a factor of two below to a factor of five above on four single-pin lattices with the same nuclear data. The iteration samples only the residual of a frozen, consistent RESOLVE low-order field, carries the correction to the field's flux in a signed bank advanced one collision per generation, removes opposite-sign weight by exact mixture reweighting on alternate generations, and estimates the eigenvalue from the cumulative balance of production and loss with fixed first-flight constants of the field and the pin $\nu$-fission rates from the sum of the field's low-order flux, a first-flight difference term along long rays and an expected-value tally of the bank. Every algorithm is given step by step with its parameters and the reason for each choice, including the RESOLVE lane library and the consistent field, the four-term split of the residual, the long rays with tally-only energies, the traced hybrid add-back with its lattice-model control variate, the correction slot through which the cone and first-moment corrections of the field reach every consumer including the fission births of their flux, the state proposal with its importance, shadow, rim and defensive components, the two-collision and fission-birth reweighting kernels and the fixed constants. Measured with interleaved analog references from hashed seeds, the pin figure of merit is about five on graphite at 1.26\,cm pitch and on a fast-spectrum lattice, 1.4--2.0 on graphite at 3.0\,cm and 0.43--0.47 on light water, with eigenvalues consistent with analog on three lattices and a field-specific deviation of $-52\pm16$\,pcm on the fourth. Lineage splits, unit-cost profiles, defect laboratories at fixed states and a closed model of the bank's weight show that on the thermal lattices 90--100\% of the per-generation pin variance is the first flight of freshly injected add-back states, that its size is the importance-weighted second moment of the field's defect at those states plus the noise of the backward lines that estimate it, that the defect's angular part from the flux's current scales with the lab-frame mean scattering cosine, and that the bank's weight $W=I(2-f)/f$ matters only where lineages are long. For practical work these results mean that the method is a constant-factor, exactly unbiased variance reduction at Monte Carlo's convergence rate, competitive where analog histories are long and costly per unit of pin information and still below analog in light water, that any new device can be judged before a production run by its effect on the importance-weighted second moment of the fresh states in a fixed-state laboratory, and that the remaining factors lie in the field's defect where the pins are sensitive, in the line noise of its estimate, in the cost of a generation, and, for realistic light-water cores, in kernels for thermal scattering laws and inelastic channels that the present elastic add-back does not carry.
+\end{abstract}
+
+\begin{keypoints}
+\begin{enumerate}
+\item \textbf{Efficiency.} Pin figure of merit (FOM) per core against analog, asymptotic: graphite 1.26\,cm 3.3--5.1, fast lattice 4.9--5.4, graphite 3.0\,cm 1.41--1.92, water 0.43--0.47 with the current-carrying field (0.31--0.33 without, same session). Eigenvalue FOM 0.3--3 depending on lattice and constants, with fixed constants worth a factor of 2--10 on the eigenvalue at no cost to the pins.
+\item \textbf{Exactness.} With hashed-seed analog references and at least 30 inactive generations on the thermal lattices, the eigenvalues of graphite 1.26\,cm ($+10\pm15$\,pcm), graphite 3.0\,cm ($+25\pm41$) and water ($-20\pm18$) agree with analog. The fast lattice's production field reads $-52\pm16$\,pcm over five seeds and a sixth RESOLVE iterate of the same lattice $-17\pm18$, so the deviation is tied to that field. Pin $\chi^2$ per region against analog is 1.4--1.5, where a known factor of two underestimation of the run error in the eight cut pin-surface regions accounts for the excess.
+\item \textbf{Where the noise is.} The fresh add-back states' first flight carries 0.91, 1.02 and 0.97 of the per-generation pin variance of the bank part on graphite 1.26\,cm, water and graphite 3.0\,cm, and the aged bank adds 0.3--0.7 with a correlation of $-0.17$ to $-0.34$ that cancels most of it. In thermal lattices a handful of states below 10\,meV next to the pin carry 70--88\% of a region's absolute contribution.
+\item \textbf{Information per state.} One add-back state carries the pin information of about 51 analog histories on graphite 1.26\,cm and of 2.4--2.8 on the thermal lattices, at the cost of 11--44 histories. The ratio of these numbers is the FOM.
+\item \textbf{Defect.} About 90\% of the add-back's injection is the defect $K\tilde\psi[\QF]-\QF$ of the stored field with respect to its own low-order transport, and its rough within-region part enters the residual undamped. Coefficients per region and group remove none of it. A first angular moment computed from the field's own current removes 41\% of the water defect's $L^1$ and 69\% of its second moment, and only 4\% of the graphite 3.0\,cm injection, as the scaling with the lab mean cosine $2/(3A)$ predicts.
+\item \textbf{Bank weight.} Because the transport kernel is positive, the bank keeps its absolute weight, and with an injection $I$ and a removed fraction $f$ per reweighting on alternate generations it settles at $W=I(2-f)/f$, to within 5\% of the measured values. Lowering $W$ without lowering the fresh states' second moment leaves the thermal pins unchanged.
+\item \textbf{Exactness rules.} Every component of the field must reach every consumer, including the fission births of its own flux. Every mixture reweighting must see analog intermediates, which forces alternation. Smooth-parent kernels must group by quantities fixed before the parents' draws. Analog and residual problems must share their physics domain.
+\item \textbf{Cost.} A water generation costs about 32--36\,s on one core, of which the residual (rays and add-back) takes 15--18\,s, the two-collision reweighting 11--12\,s averaged over the alternation (87\% of it the density's integral along each record's first flight), and the flights 3.5--3.8\,s. At the plateau the FOM is bounded by $(\sqrt{V_zc_z}+\sqrt{\beta W^2c_\delta})^{-2}$, about 5.5 on graphite 1.26\,cm with the present kernels.
+\item \textbf{Next.} Quieter defect estimates at the important states, a scalar correction of the field through the correction slot, a self-consistent current, a cheaper first-flight density integral in the cancellation, a zero-emission gate for the fast-lattice deviation, and kernels for thermal scattering laws and inelastic scattering.
+\end{enumerate}
+\end{keypoints}
+
+\paragraph{How to read this report.} Section~\ref{sec:notation} defines every term used later, and several terms are used more narrowly than in the round reports. Sections~\ref{sec:problem}--\ref{sec:constants} describe the problems, the low-order field and every algorithm of the iteration with its parameters. Section~\ref{sec:observed} shows what the estimators inject and what the bank looks like on each lattice, Section~\ref{sec:runtime} where the time goes, and Section~\ref{sec:noise} where the noise comes from. Section~\ref{sec:theory} states the general theory that ties the measurements together, Section~\ref{sec:accounting} accounts for the figure of merit lattice by lattice, and Section~\ref{sec:comparison} compares the lattices. Sections~\ref{sec:exactness}--\ref{sec:corrections} give the exactness record, the levers tried, the chronology and the corrections to earlier statements, and Sections~\ref{sec:implications}--\ref{sec:conclusions} the implications, the recommended next steps and the conclusions. Corrections are also marked in boxes where they arise. The companion document \texttt{RMC\_Agent\_Guide.md} describes the code, the data and the procedures in operational detail.
+
+\tableofcontents
+\newpage
+
+\section{Notation and definitions}\label{sec:notation}
+This section fixes the vocabulary of the report. Terms introduced in the patch-0050 report keep their meaning, and the terms added since (consistent field, correction slot, defect, fresh state, information per state) are defined here once.
+
+\paragraph{States and operators.} A state is $z=(\bm x,\bm\Omega,E)$. The emission density $Q(z)$ is the rate per unit phase-space volume at which neutrons leave a collision or a fission at $z$. The uncollided angular flux of an emission density along a characteristic is
+\[
+\psi[Q](\bm x,\bm\Omega,E)=\int_0^\infty Q(\bm x-s\bm\Omega,\bm\Omega,E)\,e^{-\tau_E(\bm x,\bm x-s\bm\Omega)}\,ds ,
+\]
+with $\tau_E$ the continuous-energy (CE) optical depth. The collision kernel maps an angular flux to the emission it causes,
+\[
+(K\psi)(\bm x,\bm\Omega',E')=\int dE\int d\Omega\;\Sigma(\bm x;E,\bm\Omega\to E',\bm\Omega')\,\psi(\bm x,\bm\Omega,E),
+\]
+where $\Sigma(\cdot\to\cdot)$ is the double-differential elastic scattering cross section plus $\chi(E')\nu\Sigma_f(E)/(4\pi k)$ for fission. $K_s$ and $K_f$ denote its scattering and fission parts, and $K_\ell$ its $\ell$-th Legendre moment in the outgoing direction about the incident one. The transport-collision operator is $\mathcal B=K\psi[\,\cdot\,]$, so that the eigenvalue problem reads $Q=\mathcal BQ$. All CE quantities come from OpenMC's own data and routines.
+
+\paragraph{Tags.} Emission is split into tag $s$ (scattering) and tag $f$ (fission divided by $k$). Each tag carries its own amplitude and its own residual. A tag never refers to the reaction channel of a sampled particle's next collision.
+
+\paragraph{Field.} The field $\QF=\QF_s+\QF_f$ is a frozen, precomputed emission density that approximates the fundamental mode. It is stored per flat-source region (FSR) and energy group and refined within each group by a lift on fine bins. In this report the field is always the consistent RESOLVE field of Section~\ref{sec:cc}, $\QF=K\tilde\phi/4\pi$ evaluated on sub-bins.
+
+\paragraph{Control.} The control $\tilde\phi$ is a band flux per region, isotropic and flat within the region, decoded from the RESOLVE lane sweep. It is fixed for the run (\texttt{control.npy}), with amplitude $\lambda$. Its angular sweep over the last $d$ centimetres of a characteristic, starting from $\tilde\phi/4\pi$ at depth $d$, is $\tilde\psi_d$, and $\delta\psi_d$ is the tangent-linear CE correction of that sweep at the characteristic's energy.
+
+\paragraph{Correction slot.} The correction $C(z)$ is everything added to the control's isotropic scattering emission that the band lanes do not carry. It holds the in-fuel cone correction of the resonance range and, on water, the first angular moment $C_1(z)=3\,\bm\Omega\cdot\bm q_1(\bm x,E)/(4\pi V_r\Delta E_i)$ with $\bm q_1=K_1\bm J$. The field's full scattering emission is $\QF_s+C$.
+
+\paragraph{Amplitudes.} The source of generation $n$ is $a_{s,n}\QF_s+a_{f,n}\QF_f$ plus the bank. The amplitudes $\bm a=(a_s,a_f)$ multiply the field in the current source and the emitted amplitudes $\bm b=(b_s,b_f)$ multiply the field in the emission subtracted from the residual. The rule that sets $\bm b$ from $\bm a$ is given in Section~\ref{sec:amp}.
+
+\paragraph{Residual, defect and injection.} The residual is $r=\mathcal B(\bm a\cdot\QF)-\bm b\cdot\QF$, a signed density whose $L^1$ norm $\nrm r$ is the true residual size. The defect of the field at an outgoing state is $D(z)=K\tilde\psi[\QF](z)-\QF(z)$, the residual of the stored field with respect to its own low-order transport, which is the part the add-back samples. The injection of a generation is the set of signed particles drawn to represent $r$, and its absolute weight is $I=\sum_i|w_i|$. The ratio $I/\nrm r$ is the injection excess.
+
+\paragraph{Bank, generation, flight.} The bank is the population of signed particles that carries the correction to the field's flux. One generation is one collision: every bank particle is flown to its next collision, the children join the new injection as candidates, cancellation acts on the candidates, and a systematic comb resamples them to $N_B$ particles. $N_\delta$ is the number of flights drawn from the bank per generation (equal to $N_B$ in production). The bank's absolute weight is $W=\sum|w|$ after the comb.
+
+\paragraph{Records, candidates, groups.} A record is a particle whose birth law is evaluable, so that the density of its children and grandchildren can be computed. A candidate is a child eligible for exact reweighting, and a group is a set of records (32 for the two-collision kernel) over whose mixture density the candidate's weight is recomputed. The removed fraction $f$ is the share of the children's absolute weight that one reweighting removes.
+
+\paragraph{Lineage, age and fresh states.} Every bank particle carries its lineage (the term that injected its ancestor) and its age (flights since injection). A fresh state is an add-back state of the current generation, flown for the first time (age 0). The aged bank is everything else.
+
+\paragraph{Pin estimate.} The pin $\nu$-fission rate of fuel region $j$ is $R_j=L_j+D_j+B_j$, with $L_j$ the low-order rate of the field from the lane sweep, $D_j$ the CE-minus-low-order first-flight difference along the long rays and $B_j$ the expected-value tally of the bank's flights. The quantity scored is the normalized pin shape $S_j=R_j/\sum_iR_i$ over the fuel regions. The difference term $D_j$ always carries a region index and the defect $D(z)$ a state, so the two uses of the letter, both inherited from the round reports, do not collide.
+
+\paragraph{Figures of merit.} With $s$ the per-generation relative standard deviation of the pin shape (RMS over fuel regions), $\tau$ its integrated autocorrelation time and $t$ the time per generation on one core, the asymptotic pin FOM against analog is $\mathrm{FOM}=\sigma_A^2T_A/(s^2\tau t)$, with $\sigma_A$ the relative pin noise of one analog replica of time $T_A$ on one core, timed in the same session where possible. The run FOM uses the whole wall time including inactive generations. A ratio of 1 means equal efficiency. Forty active generations determine the FOM to about $\pm35\%$.
+
+\paragraph{Information per state.} $N_{\rm eq}=\sigma_{A,1}^2/(s^2\tau)$ is the number of analog histories whose pin variance equals that of one generation, with $\sigma_{A,1}$ the relative pin noise of one analog history, and $N_c=t/c_A$ the number of analog histories that cost as much as one generation, with $c_A$ the analog cost per history. Divided by the number of add-back states $N_z$, $N_{\rm eq}/N_z$ is the information per state.
+
+\paragraph{Units.} Weights are normalized so that the field's fission production is one per generation. A pcm is $10^{-5}$ in $k$. Times are wall-clock seconds on one core with \texttt{OMP\_NUM\_THREADS=1} unless stated. Times from different environment sessions are not compared, because machine speed varied by 15--25\% between sessions.
+
+\begin{table}[h]
+\centering\small
+\caption{Symbols used repeatedly.}
+\label{tab:symbols}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.6cm}L}
+\toprule
+symbol & meaning\\
+\midrule
+$\QF_s,\QF_f$ & the field's scattering and fission emission (frozen shape)\\
+$\tilde\phi,\lambda$ & control band flux per region and its amplitude\\
+$C$, $C_1$, $\bm q_1$ & correction slot, its first-moment part, first-moment emission $K_1\bm J$\\
+$\bm a,\bm b$ & field amplitudes in the source and in the subtracted emission\\
+$T_1,\dots,T_4$ & four terms of the residual's split (Section~\ref{sec:split})\\
+$D(z)$ & defect of the field at an outgoing state\\
+$d$, $N_z$, $M$ & hybrid depth (16\,cm), add-back states, backward lines per state (16)\\
+$M_g$, $\tau_{\rm cv}$ & directions of the lattice control variate's stratified mean (128), its optical-depth cut\\
+$K_\ell$ (lanes) & lane energies per long ray (4); not the kernel $K$\\
+$I$, $W$, $f$ & injection, bank's absolute weight, removed fraction per reweighting\\
+$N_B$, $N_\delta$ & bank size, flights per generation\\
+$s_{\max},d_{\max},G$ & two-collision reach of the first and second flight (6, 9\,cm) and group size (32)\\
+$\bm X,\bm L$ & fixed first-flight production and net loss of the field per tag\\
+$L_j,D_j,B_j$ & low-order, difference and bank parts of pin $j$'s rate\\
+$h_j(z)$ & first-flight response of pin $j$ to a unit particle at $z$\\
+$\sigma_\ell^2(z)$ & conditional variance of the line estimate of $D(z)$\\
+$s,\tau,t$ & per-generation pin noise, autocorrelation time, time per generation\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Problems and low-order field}\label{sec:problem}
+
+\subsection{Four lattices}
+Every benchmark is a single square cell with a UO$_2$ pin of radius 0.4096\,cm, height 2\,cm and reflective conditions on all six faces, so that the problems are two-dimensional in effect and infinite lattices of identical pins. The pin's FSRs are cells of a square mesh over its bounding square clipped by the pin surface, and the moderator's are cells of the same mesh outside it (Figure~\ref{fig:geometry}). The graphite pincell at 1.26\,cm pitch was the only benchmark until patch 0066. The water pincell (patch 0066) replaces graphite by stationary-target light water with hydrogen processed from ENDF/B-VIII.0, the graphite lattice at 3.0\,cm (patch 0077) widens the pitch until three quarters of the fission is thermal, and the fast lattice (patch 0083) replaces the moderator by O-16 at 0.0227\,atoms/b-cm, the atom density of liquid sodium, whose slowing-down power it nearly matches, around UO$_2$ at 20\,wt\% U-235, which leaves no flux below 100\,eV.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.8\textwidth]{geometry.pdf}
+\caption{Flat-source regions of the 1.26\,cm cell (water, graphite and fast lattice, $12\times12$ mesh, 172 regions with 60 in the fuel) and of the 3.0\,cm cell ($28\times28$ mesh). The fuel cells at the pin surface are clipped squares of varying volume, and the eight smallest of them carry the run-error underestimation noted in Section~\ref{sec:exactness}.}
+\label{fig:geometry}
+\end{figure}
+
+Table~\ref{tab:problems} lists the properties that the theory of Section~\ref{sec:theory} uses. Two numbers decide most of what follows. The first is the analog variance per unit time of the pin shape, which spans a factor of forty between the fast lattice, where analog is expensive per unit of pin information because a fast neutron's fission is spread thinly over the pin, and graphite at 3.0\,cm, where a thermal neutron near the pin fissions within a few centimetres. The second is the share of thermal fission, which decides how much of an injected particle's response is realized at its first flight (Section~\ref{sec:spectrum}).
+
+\begin{table}[h]
+\centering\small
+\caption{The four lattices. Analog values are from hashed-seed runs (100\,000 neutrons per batch, 50 inactive and 150 active batches) for $k$, and from timed single-core replicas for the pin noise. Collisions per source neutron and fission shares by incident energy (thermal $<1$\,eV, epithermal 1\,eV--1\,keV, intermediate 1--100\,keV, fast) are from the Spectrum Dependence round.}
+\label{tab:problems}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.6cm} C C C C}
+\toprule
+quantity & graphite 1.26\,cm & graphite 3.0\,cm & water 1.26\,cm & fast lattice\\
+\midrule
+moderator or coolant & graphite 1.7\,g/cm$^3$ & graphite & H$_2$O & O-16, 0.0227\,b$^{-1}$cm$^{-1}$\\
+fuel enrichment (wt\% U-235) & 3.1 & 3.1 & 3.1 & 20\\
+mesh, regions (fuel) & $12\times12$, 172 (60) & $28\times28$ & $12\times12$, 172 (60) & $12\times12$, 172 (60)\\
+energy groups of the field & CASMO-8 & CASMO-8 & CASMO-8 & FAST-8\\
+analog $k$ (hashed seeds) & 0.71134(16) & 1.12675(14) & 1.31958(13) & 1.66178(9)\\
+collisions per source neutron & 57.7 & 91.1 & 23.0 & --\\
+fission shares th/epi/int/fast & .04/.43/.15/.38 & .75/.18/.02/.05 & .81/.08/.01/.10 & 0/--/--/--\\
+analog cost per history ($\mu$s) & 155 & 100 & 42 & --\\
+analog pin noise per replica (\%) & 0.069 & 0.255 & 0.309 & 0.032\\
+analog time per replica (s) & 367 & 240 & 123 & 400\\
+analog variance $\times$ time (\%$^2$s) & 1.76 & 15.6 & 11.7 & 0.40\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Physics domain}
+Three physics settings are shared by every analog reference and every residual run, and the add-back's backward kinematics depend on all three. The cross-section library has no inelastic scattering, built by removing those reactions from the standard library. Elastic scattering uses a stationary target at all energies, which OpenMC does when its free-gas threshold is set very low, so that every nuclide's elastic kinematics are a one-to-one map between incident and outgoing energy at a fixed lab scattering cosine and no $S(\alpha,\beta)$ data are used. Neutrons below the cross-section data floor of $10^{-5}$\,eV are killed and booked as a loss in both calculations (patch 0079).
+
+The last rule was learned twice. In water, stationary hydrogen keeps slowing neutrons below the floor where the field ends, so 1.0\% of the analog $\nu$-fission and 1.9\% of the absorption occurred in a range whose emission every binned term of the residual dropped, and the first water iteration read $+1450\pm68$\,pcm against analog, with $+1250$ predicted from the ratio of the two missing parts (patch 0066). In graphite at 3.0\,cm the region below the floor is worth 2430\,pcm in $k$ (1.15049 without a cutoff against 1.12616 with it), because stationary carbon keeps slowing neutrons down there and OpenMC returns them to thermal energies below $2.5\times10^{-8}$\,eV. The RMC field ended at the floor while its flights followed OpenMC below it, so the iteration converged between the two problems at $-875\pm78$\,pcm, and runs started 2500\,pcm low and above the analog value reached the same stationary eigenvalue, which identified the offset as a property of the problem solved and not of the estimators (Floor and Completion round).
+
+\subsection{Energy grids}
+The field is stored on eight groups. CASMO-8 has edges at $10^{-5}$, 0.058, 0.14, 0.28, 0.625, 4\,eV, 5.53\,keV, 821\,keV and 20\,MeV, and its lifts refine each group to 200 fine bins, except 4000 in the resonance group (4\,eV--5.53\,keV) and 800 in 5.53--821\,keV, 6000 in all. FAST-8 (patch 0083) places its edges at 0, 300\,eV, 2.25, 10, 25 and 100\,keV, 0.4, 1.4 and 20\,MeV, with 1600 fine bins in each of the three groups that hold the resolved resonances of U-235 and U-238, 400 in each group above 25\,keV where oxygen's resonances lie, and 200 in the outer groups, again 6000 in all. CASMO-8 cannot be used for the fast lattice, since five of its groups lie below 4\,eV where that lattice has no flux and their group constants would be undefined. A sub-bin is a quarter of a fine bin, 24\,000 per region, and carries the consistent field's emission, the data term $T_3$ and the state proposal's energy cells.
+
+\subsection{The RESOLVE low order}\label{sec:resolve}
+The low order is RESOLVE (patch 0057), a lane library on a common orthonormal basis per group with exact material crossings, an eigenvalue solve in lane space and a decoded band flux per region that serves as the control.
+
+\paragraph{Library.} Per group, on the union energy grid of the band library with lethargy widths $w_i$, a starting block holds flux-per-lethargy columns: the constant, the field's emission and flux lifts reduced to their leading singular shapes, narrow-resonance fluxes $1/(\Sigma_{t,m}+\Sigma_b)$ for nine background cross sections and the matching elastic emissions of each material $m$, and the lift shapes attenuated through several lengths of each material and of fuel-then-moderator paths. The span of the constant and of the lift shapes is kept exactly, which conserves every spectrum's integral and represents the field's source without error, and the rest is compressed to width $b$. A block Krylov recursion of depth $m$ against the total cross sections of all materials together,
+\[
+B_{j+1}=\mathrm{orth}\big[\Sigma_{t,1}B_j,\ \Sigma_{t,2}B_j\big]\quad\text{(against }B_1,\dots,B_j\text{, compressed to width }b),
+\]
+gives one basis $Q$ that all materials share. Within material $m$ the projected total cross section is diagonalized, $Q^\top\Sigma_{t,m}Q=S_mD_mS_m^\top$, so that the lanes $U_m=QS_m$ attenuate independently as $e^{-D_{m,k}\ell}$, and the crossing matrix from material $a$ to $c$ is the orthogonal $S_c^\top S_a$. Because both bases span the same space, a crossing loses nothing, which is what the earlier per-material bases could not achieve. The production builds use $b=12$ and $m=3$ per group with wider blocks in the resonance groups. On graphite 1.26\,cm, 400 lanes reproduce the reference eigenvalue to $+30$\,pcm at 26 times fewer unknowns and 33 times less time per ray than the $128\times16$ band field (10\,408 bands), and attenuate a fuel region's flux lift through 0.3\,cm of fuel to 0.1\% against a floor of 4\% for the bands, whose flat shape within a band misplaces the source before any attenuation.
+
+\paragraph{Emission tables.} Per material and group, tables map lane coefficients to the 6000 fine bins. The elastic table $K_{\rm el}[k,j]=\sum_iw_iU[i,k]\,N\sigma_{\rm el}(E_i)\Pr\{E'\in j\mid E_i\}$ is the exact stationary-target transfer, the fission table integrates $N\nu\sigma_f$ over 32 lethargy windows times $\chi$ at each window's mid energy. The first-moment elastic table $K^{(1)}_{\rm el}$ of patch 0085 weights each outgoing bin with the stationary-target lab cosine, $\Pr\{E'\in j\mid E_i\}\,\bar\mu_{\rm lab}(E_i\to j)$, and is the table that turns the lane sweep's current into the first-moment emission of Section~\ref{sec:slot}.
+
+\paragraph{Lane sweep and solve.} The emission per unit volume on fine bins is projected onto each region's material lanes, one lane sweep of long random rays (40\,cm dead length, 200\,cm active, flat source per region) gives region-integrated lane fluxes, the tables give the next emission, and a group rebalance sets $k$. Forty iterations are run and the flux is averaged over the last twenty. Since patch 0085 the sweep can also tally the current $\bm J_{r,k}$ per region and lane (\texttt{resolve\_current\_on}) and, with patch 0089, the traceless second moment.
+
+\subsection{Consistent field}\label{sec:cc}
+The control enters the residual's split twice, as the angular sweep $\tilde\psi_d$ on the rays and lines and through the deterministic terms $T_3+T_4=\lambda K\tilde\phi/4\pi-b\QF$ (Section~\ref{sec:split}). With a field computed independently of the control, those terms are placed every generation as two large populations of nearly equal law and opposite sign. Patch 0058 removes them by defining the field as the control's own collision on the sub-bins,
+\[
+\QF_s=K_s\tilde\phi/4\pi,\qquad \QF_f=K_f\tilde\phi/(4\pi k),
+\]
+written with lifts on the sub-bin grid (\texttt{resolve\_cc.py}). Then $T_3+T_4=(\lambda-b)K\tilde\phi/4\pi$, which vanishes up to the difference between the tags' amplitudes. The construction is exact for any fixed control, and RESOLVE is what makes the control accurate enough for its collision to serve as the field. On graphite 1.26\,cm the consistent field lowered the injection from 1.77 to 1.45 and the bank from 6.55 to 5.50 at an unchanged per-generation variance, because the two placed populations had been almost perfectly anticorrelated. The field's own eigenvalue is 0.71264 there ($+130$\,pcm), and on the fast lattice the production field \texttt{cc} is 260\,pcm low.
+
+\subsection{The correction slot}\label{sec:slot}
+The control is isotropic and flat in each region. Two corrections of its scattering emission are evaluated on the fly instead of being stored in the field, and both live in one slot $C(z)$ that every consumer of the field must see (Section~\ref{sec:births}).
+
+\paragraph{Cone correction (patch 0069).} In the fuel's resonance range the flux at a resonance energy depends on direction near the pin surface, because a neutron that has just entered the fuel has not been depleted while one that crossed the pin has. The cone correction is an analytic emission correction in the fuel, tabulated per region and fine bin on 4000 energies of the resonance group and in a cone of directions, built from a flat-source transport model of the pin in its lattice (\texttt{cone\_setup.py}). In the fixed-state laboratory it removed 78\% of the second moment of the fuel's resonance-range defect. It is centred within each fuel region and energy, so its own fission image is $10^{-5}$ of the source.
+
+\paragraph{First angular moment (patches 0085, 0089).} The collided emission of an anisotropic flux has the first Legendre moment $\bm q_1=K_1\bm J$, where $K_1$ carries the lab-frame mean cosine of elastic scattering. With the lane sweep's current $\bm J_{r,k}$ per region and lane and the first-moment elastic table, $\bm q_1$ is available per region and fine bin without fitting, and the emission
+\[
+C_1(\bm x,\bm\Omega,E)=\frac{3\,\bm\Omega\cdot\bm q_{1,r,i}}{4\pi\,V_r\,\Delta E_i},\qquad \bm x\in r,\ E\in i,
+\]
+integrates to zero over directions, so it changes no scalar quantity of the field. In water it is about 1\% of the scalar scattering emission below 40\,keV and in graphite and the fast lattice about 0.1\% (Figure~\ref{fig:moment}), which is the ratio of the lab mean cosines $2/3$ for hydrogen and $2/(3A)$ for heavier targets. Production restricts it to $E<40$\,keV (\texttt{--field-p1-emax}), because the add-back carries elastic scattering only and the correction must vanish wherever another scattering channel would act on its flux. A second, traceless moment was implemented with the same machinery (\texttt{--field-p2}) and rejected (Section~\ref{sec:levers}).
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.95\textwidth]{field_moment.pdf}
+\caption{Left: the field's scalar scattering emission per unit lethargy, summed over regions and normalized, for water, graphite at 3.0\,cm and the fast lattice. Right: the ratio of the first-moment emission $|\bm q_1|$ to the scalar emission, from the lane sweep's current and the first-moment elastic tables. The dashed line marks the 40\,keV cut of the production correction. Water's ratio is an order of magnitude above the heavy moderators' at all energies below the cut.}
+\label{fig:moment}
+\end{figure}
+
+\subsection{Precompute pipeline}
+Table~\ref{tab:pipeline} lists the stages that build a lattice's field, run once per problem by \texttt{production/build\_lattice.sh} in 30--60 minutes on two cores. The fixed constants (Section~\ref{sec:constants}), the importance table (Section~\ref{sec:proposal}) and the cone tables are built on first use and must be rebuilt whenever the field changes, since a stale constants file biases $k$ silently.
+
+\begin{table}[h]
+\centering\small
+\caption{Precompute stages of one lattice.}
+\label{tab:pipeline}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.6cm}>{\raggedright\arraybackslash}p{3.6cm}L}
+\toprule
+stage & script & output and purpose\\
+\midrule
+CE model and MG & \texttt{e2e\_precompute.py} & model, mesh with exact volumes, multigroup random ray, base lifts, band tables\\
+relift & \texttt{mg\_consistent}, \texttt{relift\_region.py} & collision-matched multigroup lifts per region (pin tally's low part)\\
+RESOLVE & \texttt{resolve\_build.py} & lane library, tables, lane-space eigen solve\\
+consistent field & \texttt{resolve\_cc.py [--p1 --p2]} & control, $\QF$ on sub-bins, current $\bm J$, $\bm q_1$ (and $q_2$)\\
+shadow table & \texttt{gates/make\_shadow.py} & fuel elastic-resonance shadow proposal of the add-back\\
+on first use & \texttt{shape\_importance.py}, \texttt{stage8.const\_fixed}, \texttt{cone\_setup.py} & importance table (11--26\,s), fixed constants (19--37\,min), cone tables\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{The iteration}\label{sec:iteration}
+
+\subsection{What is iterated}
+The angular flux of the eigenvalue problem is written as the field's flux at the current amplitudes plus a correction carried by the bank, $\psi=\psi[\bm a\cdot\QF]+\psi_B$. The emission balance $Q=\mathcal BQ$ becomes a fixed-point iteration on the bank alone: in each generation the bank's particles make one flight and collide, which advances $\psi_B$ by one collision, and the field contributes its residual $r$, the part of its emission that it does not claim. If the field were exact the bank would stay empty. A neutron's life spans many generations, 23 collisions per source neutron in water and 91 in graphite at 3.0\,cm, and the correction carried by a particle persists for as many generations as its signed weight survives collisions and cancellation.
+
+\subsection{One generation}
+Algorithm~\ref{alg:gen} gives one generation as the driver runs it (\texttt{driver.generation}, \texttt{Stage8Backend}). The amplitudes are set before any sample of the generation, the residual of both tags is drawn by the long rays, the add-back and the placed terms, the bank is flown, the children are reweighted on every second generation, and the balance updates the eigenvalue from fixed constants and the bank's collision estimates.
+
+\begin{algorithm}[h]
+\caption{One generation $n$ of the residual iteration (\texttt{examples/rmc/driver.py}, \texttt{stage8.py})}\label{alg:gen}
+\begin{algorithmic}[1]
+\Require bank $\mathcal B_n$ ($N_B$ signed particles), amplitudes $\bm a_n$, eigenvalue $k_n$, balance sums since generation $n_0$
+\State $\bm b_n\gets$ amplitude rule$(\bm a_n,k_n)$ \Comment{fixed rule, Section~\ref{sec:amp}}
+\State $\mathcal C\gets$ residual particles of tags $s$ and $f$ from rays, add-back and placed terms \Comment{Algorithms~\ref{alg:rays}--\ref{alg:addback}}
+\State append the fission births of the correction slot's first flight to tag $f$ \Comment{Algorithm~\ref{alg:births}}
+\State fly $N_\delta$ particles drawn systematically from $\mathcal B_n$; score $P_B$, $A_B$ by collision and $B_j$ by expected value; append children to $\mathcal C$
+\If{$n$ is a reweighting generation} \Comment{alternation, Section~\ref{sec:chain}}
+\State grouped fission-birth reweighting and two-collision reweighting on $\mathcal C$ \Comment{Algorithm~\ref{alg:x2}}
+\EndIf
+\State $f_n\gets \bm a_n\cdot\bm X+X_C+P_B$,\quad $\mathcal L_n\gets\bm a_n\cdot\bm L+L_C+A_B$ \Comment{fixed constants, Section~\ref{sec:constants}}
+\State $k_{n+1}\gets\sum_{m\ge n_0}f_m/\sum_{m\ge n_0}\mathcal L_m$
+\State scale tag $s$ of $\mathcal C$ by $1/f_n$ and tag $f$ by $k_n/(k_{n+1}f_n)$; $\bm a_{n+1}\gets(b_s/f_n,\;b_fk_n/(k_{n+1}f_n))$
+\State $\mathcal B_{n+1}\gets$ systematic comb of $\mathcal C$ to $N_B$ particles of weight $\pm W_c/N_B$
+\State score the pin shape from $L_j+D_j+B_j$ \Comment{Section~\ref{sec:pins}}
+\end{algorithmic}
+\end{algorithm}
+
+Line 10 normalizes field and bank together to unit fission production, so the amplitudes absorb the normalization, and the fission tag is rescaled by $k_n/k_{n+1}$ because its emission was divided by $k_n$ when it was drawn. Line 11 is the only place outside the reweighting where particles are copied or removed.
+
+\subsection{Amplitude rules}\label{sec:amp}
+Any $\bm b$ chosen before the generation's samples gives an unbiased iteration, because $\bm b\cdot\QF$ is subtracted from the residual and returned as the field's part of the next source. The choice controls how much weight the residual carries and how the split between field and bank evolves. The matched rule of patch 0050 sets $\bm b$ so that each tag's field emission has the mass its first-flight flux causes,
+\[
+b_s=\frac{a_s(M_s-\Lambda_s)+a_f(M_f-\Lambda_f)}{M_s},\qquad b_f=\frac{a_sX_s+a_fX_f}{k_nM_f},
+\]
+with $M_u$ the field's masses and $X_u,\Lambda_u$ its first-flight production and net loss, so that each tag's residual has zero net mass. Patch 0063 showed that this rule makes $\bm b$ follow $\bm a$, so that the normalization of line 10 moves the field amplitude with a Perron root of one, the bank's net weight takes up the difference, and the split relaxes only as fast as the bank's share of production pulls it back. The field amplitude then performed a random walk with an autocorrelation time of 4--14 generations, which appeared as the slow noise component of the eigenvalue and the pins in every configuration of the time. A rule fixed independently of $\bm a$ has no memory, and the blended family $\bm b=\gamma\,\bm b^{\rm matched}+(1-\gamma)\,\bm b^{\rm fixed}$ is exact for every $\gamma$. Production uses $\gamma=0$ (\texttt{--amplitudes blend --amp-gamma 0}), which lowered the field amplitude's autocorrelation time to 1, the pins' per-generation noise from 0.578\% to 0.397\% and the eigenvalue's from 259 to 178\,pcm on graphite 1.26\,cm at 4\% more bank weight. The lesson is that once the bank is small the amplitude rule must be chosen for the persistence it gives the field--bank split and not for the bank's weight.
+
+\subsection{Balance eigenvalue}
+The eigenvalue is the cumulative balance of production over net loss from generation $n_0$ on (\texttt{--k-update balance --balance-reset}). The field's part of each sum is the amplitude times its first-flight production $\bm X$ and net loss $\bm L$ per tag, together with the correction slot's constants $X_C$, $L_C$ from \texttt{cone\_XL} (the cone's and the first moment's first-flight production and loss). The bank's part is the collision estimate of its flights' production $P_B$ and absorption $A_B$. Patch 0050 showed that the per-generation noise of $k$ is the bank's one-collision balance $P_B-kA_B$, and patch 0083 showed that on the thermal lattices the eigenvalue's error was dominated by the per-generation re-estimation of $\bm X$ and $\bm L$, which Section~\ref{sec:constants} replaces by fixed values.
+
+\subsection{Pin estimator}\label{sec:pins}
+The pin $\nu$-fission rate of region $j$ splits into the field part and the bank part,
+\[
+R_j=\underbrace{L_j+D_j}_{\langle\sigma_j,\psi[\bm a\cdot\QF+C]\rangle}+\underbrace{\langle\sigma_j,\psi_B\rangle}_{B_j},
+\]
+with $\sigma_j=\bm 1_j\,\nu\Sigma_f$. $L_j=\sum_g\bar\sigma_{j,g}\Phi^{\rm LO}_{j,g}$ is the low-order rate from the multigroup relift (\texttt{--mg-stride} sets how often it is refreshed), and $D_j$ is the CE-minus-low-order first-flight difference sampled along the long rays at tally-only energies (Section~\ref{sec:tally}). The correction slot's first-flight fission per region is added to the field part (\texttt{RayQoi}, cone and P1 regional rates). The bank part is the expected-value tally of patch 0057, which integrates the uncollided attenuation of every flight along its straight path, reflected at the boundaries, with roulette every 2 optical depths beyond the sampled collision at survival $1/2$ (\texttt{--bank-path-tally 2 0.5 --bank-tally ev}). It has the conditional expectation of the collision estimate and removes the sampling of the flight distance, which made up 97.6\% of the collision estimate's variance in the small fuel regions. Since the analog references score the same normalized shape, $S_j$ and not $R_j$ is compared.
+
+\subsection{Start-up and inactive generations}
+The balance eigenvalue approaches its stationary value from the field's eigenvalue error with a transient $e^{-n/\tau_{\rm s}}$, where $\tau_{\rm s}$ grows with the collisions per neutron. On graphite at 3.0\,cm the eigenvalue starts about 250\,pcm low and needs 30--40 generations, and earlier runs that averaged generations 10--34 read about $-73$\,pcm, which two long runs with 30 inactive generations corrected to $+21$ and $+31$\,pcm (Eigenvalue Audit Addendum). The fast lattice's transient lasts about 15 generations. Production therefore uses 30 inactive generations on graphite and the fast lattice, while the water pin studies used 16, which suffices for the pin shape. Table~\ref{tab:prodcfg} collects the production settings of the three lattices that were run in the last rounds.
+
+\begin{table}[h]
+\centering\small
+\caption{Production settings of the last rounds (\texttt{production/run\_*.sh}). Options shared by all three are listed once in the text of each section.}
+\label{tab:prodcfg}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{5.2cm} C C C}
+\toprule
+setting & water & graphite 3.0\,cm & fast lattice\\
+\midrule
+add-back states $N_z$, lines $M$, depth $d$ & 16\,000, 16, 16\,cm & 6000, 16, 16\,cm & 6000, 16, 16\,cm\\
+bank $N_B$ and flights $N_\delta$ & 300\,000 & 100\,000 & 100\,000\\
+long rays per generation, lanes per ray & 250, 4 & 250, 4 & 250, 4\\
+tally-only energies per ray & 32 & 32 (fissile records) & 32, defensive mix 0.5\\
+two-collision reach and group & 6/9\,cm, 32 & 6/9\,cm, 32 & 6/9\,cm, 32\\
+record order & 40 bins per decade, FSR & 40 bins per decade, FSR & 40 bins per decade, FSR\\
+state importance table & yes & yes, 10 radial classes & no\\
+defensive state and ray floors & no & no & 0.1, 0.1\\
+correction slot & cone, first moment & cone & cone\\
+fission-tag current control & yes & no & no\\
+inactive, active generations & 16, 40 & 30, 120 & 30, 150\\
+time per generation (s) & 32--36 & 15--16 & 11--12\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{The residual and its four terms}\label{sec:split}
+
+\subsection{The split}
+For tag $t$ the residual is written with the CE angular flux $\psi_{\rm CE}$ of the field's emission along a characteristic, its band-lane counterpart $\psi_b$, the depth-$d$ control sweep $\tilde\psi_d$ and its tangent-linear correction $\delta\psi_d$,
+\begin{equation}\label{eq:split}
+\begin{split}
+r_t={}&\underbrace{K(\psi_{\rm CE}-\psi_b-\delta\psi_d)}_{T_1}+\underbrace{K(\psi_b-\tilde\psi_d)}_{T_2}+\underbrace{K(\tilde\psi_d+\delta\psi_d)-\lambda K\tilde\phi/4\pi}_{\text{add-back}}\\
+&+\underbrace{\lambda K\tilde\phi/4\pi-\lambda K_b\tilde\phi/4\pi}_{T_3}+\underbrace{\lambda K_b\tilde\phi/4\pi-b\QF}_{T_4},
+\end{split}
+\end{equation}
+where $K_b$ is the band collision of the control and $K$ the CE collision tabulated on sub-bins. The first two terms are far-field terms, sampled at sites of long forward rays with outgoing states from OpenMC's own collision routines. The add-back is the near-field term, which subtracts the control's own collision at common outgoing states and is estimated from backward lines. $T_3$ (the data term) and $T_4$ are deterministic and known in closed form on sub-bins. With the consistent field $T_3+T_4=(\lambda-b)K\tilde\phi/4\pi$, which for tag $s$ is absorbed into the add-back's states (\texttt{--hybrid-t34 0.5}: half the state proposal follows $|T_3+T_4|$ of the previous generation's control, and the term's value is added to each state's weight), and for tag $f$ is placed as particles of known law. The correction slot $C$ adds its uncollided flux $\psi[C]$ to the field's flux, and its terms are booked by the add-back, the births and the constants as Section~\ref{sec:births} lists.
+
+\subsection{Which estimator carries which term}
+Table~\ref{tab:terms} lists the terms, their estimators and their absolute weight per generation in the production runs of each lattice. The add-back dominates the scattering injection on the thermal lattices, and the fission tag's rays ($T_1+T_2$ of tag $f$, about 0.14 in water) are the second component there. The fast lattice injects ten times less in all.
+
+\begin{table}[h]
+\centering\small
+\caption{Terms of the residual, their estimators and their mean absolute weight per generation (production runs: water \texttt{wfc2\_70000} and \texttt{wfpb\_70000}, graphite 3.0\,cm \texttt{gb\_93}, fast \texttt{f\_long96}; last half of each run). $T_3$, $T_4$ of tag $s$ are the values before absorption into the add-back.}
+\label{tab:terms}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.4cm}>{\raggedright\arraybackslash}p{2.9cm} C C C C}
+\toprule
+term & estimator & water & water, current field & graphite 3.0\,cm & fast\\
+\midrule
+add-back, tag $s$ & backward lines at states & 0.270 & 0.223 & 0.379 & 0.042\\
+rays $T_1+T_2$, tag $s$ & long rays & 0.010 & 0.011 & 0.048 & 0.017\\
+rays $T_1+T_2$, tag $f$ & long rays & 0.142 & 0.142 & 0.150 & 0.012\\
+$T_3$, $T_4$ of tag $s$ & absorbed & 0.005, 0.007 & 0.005, 0.007 & 0.010, 0.012 & 0.051, 0.051\\
+$T_3$, $T_4$ of tag $f$ & placed & $<10^{-3}$ & $<10^{-3}$ & $<10^{-3}$ & $<10^{-4}$\\
+first-moment births & Algorithm~\ref{alg:births} & -- & 0.029 & -- & --\\
+net injection & & 0.023 & 0.037 & 0.123 & 0.008\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Long rays}\label{sec:rays}
+
+\subsection{Algorithm}
+The long rays carry the far-field terms $T_1$ and $T_2$ of both tags and, separately, the pins' difference term $D_j$ (Algorithm~\ref{alg:rays}, \texttt{long\_ray\_residual} in \texttt{forward.cpp}). A ray is a random characteristic of the lattice, traced with the exact fast pin tracer of patch 0061 (steps analytically between mesh lines, the cylinder and the reflective faces, reproduces the CSG tracer's segments to $10^{-12}$\,cm and cut the add-back's time by 41\%). It carries $K_\ell=4$ lane energies, and along it the CE flux $\psi_{\rm CE}$ of the field's emission, the band flux $\psi_b$ of the lane and the depth-$d$ control are swept together.
+
+\begin{algorithm}[h]
+\caption{Long rays of one generation (\texttt{LongRayResidual.generation}, \texttt{rmc.long\_ray\_residual})}\label{alg:rays}
+\begin{algorithmic}[1]
+\Require field amplitudes $\bm a,\bm b$, control $\tilde\phi$, correction slot, $N_r$ rays, $K_\ell$ lanes, $n_s$ sites per lane
+\For{each ray $\rho=1,\dots,N_r$}
+\State draw origin uniform in the cell and direction isotropic; trace 40\,cm dead length and the active length
+\State draw $K_\ell$ lane energies from the adaptive lane density $p_E$ (lagged), with defensive floor
+\For{each lane energy $E_\ell$}
+\State sweep $\psi_{\rm CE}$, $\psi_b$, and on the last $d$\,cm before each site $\tilde\psi_d$, $\delta\psi_d$
+\State draw $n_s$ sites along the ray from the site density (allocation by mass, residual share, Section~\ref{sec:sites})
+\State at each site, sample the outgoing state $(E',\bm\Omega')$ by OpenMC's collision routine of tag $t$
+\State emit $w_1=C_\rho S(\psi_{\rm CE}-\psi_b-\delta\psi_d)/p$ and $w_2=C_\rho S(\psi_b-\tilde\psi_d)/p$ \Comment{$T_1$, $T_2$}
+\EndFor
+\State at 32 tally-only energies drawn independently, score $D_j$ of every fuel region crossed \Comment{Section~\ref{sec:tally}}
+\EndFor
+\end{algorithmic}
+\end{algorithm}
+
+Here $S$ is the scattering or production probability of the site's collision, $C_\rho$ the ray's normalization and $p$ the site density. The fission tag's $T_2$ subtracts in addition the first-moment term $3\bm\Omega\cdot\bm J/4\pi$ of the control's current (\texttt{--lr-fcur}, patch 0088). That term has a vanishing image because fission emission integrates over incident directions, so it is an exact control, and it lowered the fission tag's ray weight by 38\% and the bank's weight by 16\% at no cost in water, with the pin variance unchanged within 2\%.
+
+\subsection{Sites and lane energies}\label{sec:sites}
+The site density along a lane is a mixture of three parts, each fixed before the ray's draws. A share proportional to the material's mass along the ray, a share of 0.25 allocated by the lagged residual per material and group (\texttt{--site-alloc 0.25}), and a share of 0.05 proportional to the magnitude of the residual integrand along the ray itself (\texttt{--site-res 0.05}). The lane energies follow a lagged adaptive density over fine bins built from the previous generations' absolute residual per bin (\texttt{--lane-adapt 0.9}), and on the fast lattice a tenth of them is drawn uniform in lethargy (\texttt{--ray-floor 0.1}, patch 0084), which removed the heavy tail of generations in which a rare high-response energy had been drawn with a tiny density.
+
+\subsection{Tally-only energies}\label{sec:tally}
+Until patch 0068 the pins' difference term was scored at the four lane energies that carry the residual, whose density follows the residual and not the pins' first-flight fission. Since then 32 energies per ray are drawn separately for the tally (\texttt{--lr-qoi-k 32}) from a lagged importance that mixes the term's own RMS contribution per fine bin with a share of the low part's fission rate per group (\texttt{--d-beta 0.3}, \texttt{--qoi-mix 0.5} on the fast lattice), and each tally energy scores the CE-minus-low-order first-flight fission of the field's flux in every fuel region the ray crosses. This lowered the difference term's per-generation noise on graphite 1.26\,cm from 0.18--0.21\% to 0.046\% per region for 2.4\,s per generation. Two later findings set its present form. Its noise is ray noise and not energy noise, since four times the energies lowered it by 10\% and four times the rays by half (patch 0082), and its memory was held by per-ray records in moderator regions, which contribute nothing, so records are kept only in regions with fission (\texttt{--lr-qoi-fissile}). The rays' count is allocated by the rule that a fixed-cost component is optimal where its share of the variance equals its share of the time (Unit Cost round), which put production at 250 rays.
+
+\begin{table}[h]
+\centering\small
+\caption{Parameters of the long rays.}
+\label{tab:rayparams}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.2cm}>{\raggedright\arraybackslash}p{2.4cm}L}
+\toprule
+parameter & value & reason\\
+\midrule
+rays per generation $N_r$ & 250 & variance share equal to time share of the difference term\\
+lane energies per ray $K_\ell$ & 4 & four energies share one trace\\
+sites per lane & 16 & more sites leave the rays' clustering unchanged at $\pm11\%$ (patch 0057)\\
+dead length, active length & 40, 200\,cm & flux of the field's emission converged at the first site\\
+hybrid depth $d$ & 16\,cm & rays' weight $1.11\to0.04$ (Section~\ref{sec:addback})\\
+tally-only energies & 32 & difference term $\div4$ in variance (patch 0068)\\
+site allocation, residual share & 0.25, 0.05 & lagged allocation by residual, exact\\
+ray energy floor (fast) & 0.1 & tail coverage (patch 0084)\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Hybrid add-back}\label{sec:addback}
+
+\subsection{The depth-limited control}
+The rays' weight is set by the angular variation of the CE flux about the control. A ray site samples one incident direction, and the absolute weight of a single-direction sample is about 2.1 per unit of scattering source for every scalar control tried (Injected Weight round). The hybrid replaces the isotropic control on the last $d$\,cm before a site by the angular sweep $\tilde\psi_d$ of the control, so that the rays carry only the far part, which decays with $d$, and the near part, $K(\tilde\psi_d+\delta\psi_d)-\lambda K\tilde\phi/4\pi$, is returned at common outgoing states where many incident directions are combined. Before patch 0060 the backward lines were drawn from a table of ordered paths, the nearest tabulated path drifted from the true backward line, and the far part stopped decaying. Tracing the lines in the true geometry lets it decay, and with $d=16$\,cm and no fuel carve-out the rays inject 0.04 against 1.11 on graphite 1.26\,cm, so that the injection falls from 1.39 to 0.46--0.57 in the laboratory and the bank's weight from 8.3 to 3.7 in the iteration.
+
+\subsection{Image energies}
+With stationary targets, an outgoing state $(E',\bm\Omega')$ and an incident direction $\bm\Omega$ fix the scattering cosine $\mu=\bm\Omega\cdot\bm\Omega'$, and for each nuclide $n$ with mass ratio $A_n$ the incident energy is the image
+\[
+E_n=E'\Big/\gamma_n(\mu)^2,\qquad \gamma_n(\mu)=\frac{\mu+\sqrt{A_n^2-1+\mu^2}}{A_n+1},
+\]
+valid for $\mu$ above the kinematic limit. The emission density at the state is then a sum over nuclides of the incident flux at the image energy times the double-differential cross section and the Jacobian of the map. Hydrogen ($A=1$) scatters only forward in the lab, so its images exist only for $\mu>0$. The add-back integrates over incident directions by $M$ backward lines per state, each evaluating every nuclide's image (\texttt{--hybrid-allimg} sums all images explicitly, which left the floor unchanged).
+
+\subsection{Algorithm}
+Algorithm~\ref{alg:addback} gives the add-back at one state (\texttt{backward\_residual\_s} in \texttt{forward.cpp}).
+
+\begin{algorithm}[h]
+\caption{Add-back estimate at one outgoing state $z=(\bm x,\bm\Omega',E')$}\label{alg:addback}
+\begin{algorithmic}[1]
+\Require state $z$ from the proposal $q$ (Algorithm~\ref{alg:proposal}), $M$ lines, depth $d$, lattice model, correction slot
+\State draw $M$ incident directions $\bm\Omega_m$ on the sphere
+\For{each line $m$}
+\State trace backward from $\bm x$ along $-\bm\Omega_m$ for $d$\,cm with the fast pin tracer
+\For{each nuclide image $E_{n}$ of $(E',\mu_m)$}
+\State sweep $\tilde\psi_d(E_n)$ from $\tilde\phi/4\pi$ at depth $d$ toward $\bm x$, with tangent-linear CE correction $\delta\psi_d$
+\State add the correction slot's uncollided flux $\int_0^d C(\bm x-s\bm\Omega_m,\bm\Omega_m,E_n)e^{-\tau}ds$ \Comment{Algorithm~\ref{alg:coneline}}
+\State subtract the lattice model's flux $\psi^{\rm LM}(\bm x,\bm\Omega_m,E_n)$ \Comment{control variate}
+\State accumulate $v_m\mathrel{+}=\Sigma_{{\rm el},n}(E_n)\,p_n(\mu_m)\,J_n\,[\cdots]$
+\EndFor
+\EndFor
+\State $\hat D(z)\gets\frac{4\pi}{M}\sum_mv_m+\overline{K\psi^{\rm LM}}(z)-\lambda K\tilde\phi(z)/4\pi-a_sC(z)+(T_3+T_4)(z)$
+\State emit a particle at $z$ with weight $w=\hat D(z)/(N_z\,q(z))$ and \texttt{pk}$=0$
+\end{algorithmic}
+\end{algorithm}
+
+The term $\overline{K\psi^{\rm LM}}(z)$ is an independent stratified mean of the lattice model's collided emission over $M_g=128$ directions, which restores the expectation of the subtracted control variate. The state term $-a_sC(z)$ subtracts the correction slot's emission at the state, so that the slot's own defect $K_s\psi[C]-C$ is what the add-back carries for it. The weight's sign follows $\hat D(z)$, and the particle is placed at its state without a record, which is why the add-back's children are not two-collision candidates in their first generation (Addback Clustering round).
+
+\subsection{Lattice-model control variate}
+Every backward line subtracts the scattering kernel applied to a CE flat-source transport model of the unfolded lattice (\texttt{LatticeModel::kpsi}), and the stratified mean over 128 directions returns its expectation (patch 0069). The model reproduces the line integrand closely enough to remove 90\% of its angular variance in the fuel and 97\% in the graphite, an exactness gate over 16 repetitions at 4005 fixed states found the difference of the two estimators consistent with zero in every band, and in production on graphite 1.26\,cm the net injected weight fell by 23\% and the per-generation pin noise from 0.258\% to 0.206\%. Contributions beyond 2 optical depths are cut from the model (\texttt{--lattice-cv-tau 2}), which keeps it cheap where it would remove little. With the control variate the lines' angular noise is cheap enough that 16 lines per state replaced 64, which made states four times cheaper and opened the flight-count gain of Section~\ref{sec:runtime}.
+
+\subsection{The correction slot along a line}
+The slot's uncollided flux at the state's image energy is integrated per segment of the backward line in closed form, because $C$ is constant on each segment's region and fine bin and the CE total cross section is constant at fixed energy within a material (Algorithm~\ref{alg:coneline}, \texttt{cone\_line}).
+
+\begin{algorithm}[h]
+\caption{Correction slot along one backward line at incident energy $E$ (\texttt{cone\_line})}\label{alg:coneline}
+\begin{algorithmic}[1]
+\Require line segments $(r_q,\ell_q,\Sigma_{t,q})$ from the state backward, direction $\bm\Omega$, energy $E$
+\State find the fine bin $i$ of $E$ once; return 0 if $E$ is above the slot's cut (40\,keV for $C_1$)
+\State $\tau\gets0$, $\Psi\gets0$, $w_1\gets1$
+\For{each segment $q$ up to depth $d$}
+\State $c_q\gets C_{\rm cone}(r_q,\bm\Omega,E)+w_1\,3\bm\Omega\cdot\bm q_{1,r_q,i}/(4\pi V_{r_q}\Delta E_i)$
+\State $\Psi\mathrel{+}=c_q\,e^{-\tau}\,(1-e^{-\Sigma_{t,q}\ell_q})/\Sigma_{t,q}$;\quad $\tau\mathrel{+}=\Sigma_{t,q}\ell_q$
+\If{$\tau>8$} roulette the first-moment part: survive with $1/4$ and $w_1\gets4w_1$, else $w_1\gets0$ \EndIf
+\EndFor
+\State \Return $\Psi$
+\end{algorithmic}
+\end{algorithm}
+
+The roulette beyond 8 optical depths is exact and bounds the cost in water, where the thermal lines cross many optical depths of hydrogen. With it the first moment costs 3--11\% more time per water generation.
+
+\subsection{Parameters}
+Table~\ref{tab:addparams} lists the add-back's parameters. The depth, line and state counts were rescanned after the defect fix of the Current Controls round and every variant lay within the 35\% resolution of 40-generation runs, so the values are at a plateau rather than at a sharp optimum.
+
+\begin{table}[h]
+\centering\small
+\caption{Parameters of the hybrid add-back.}
+\label{tab:addparams}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.2cm}>{\raggedright\arraybackslash}p{2.6cm}L}
+\toprule
+parameter & value & reason\\
+\midrule
+depth $d$ & 16\,cm & far part decays with traced lines; depth 6 within noise in water\\
+lines per state $M$ & 16 & lattice CV makes lines cheap; $M=64$ costs four times more per state\\
+states $N_z$ & 16\,000 water, 6000 graphite/fast & variance model allocation; 32\,000 within noise\\
+tangent-linear correction & on & exact CE near sweep changes nothing (patch 0058)\\
+lattice CV directions $M_g$, cut & 128, 2 optical depths & 90--97\% of angular variance removed\\
+$T_3+T_4$ absorption share & 0.5 & places tag-$s$ deterministic terms into the states\\
+first-moment cut, roulette & 40\,keV, 8 optical depths & elastic-only add-back, bounded cost\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{State proposal}\label{sec:proposal}
+
+\subsection{Mixture}
+The add-back's states are drawn from a mixture on cells, one cell per region and sub-bin, uniform in volume and energy within the cell and isotropic in direction, with a separate surface-shell batch. Every component is fixed before the generation's draws, and a state's weight uses the density of the whole mixture, so the estimator is exact for any choice of components (Algorithm~\ref{alg:proposal}).
+
+\begin{algorithm}[h]
+\caption{Drawing the add-back states of one generation (\texttt{long\_ray.py}, hybrid block)}\label{alg:proposal}
+\begin{algorithmic}[1]
+\Require field emission $|\QF_s|$ per sub-bin, previous generation's $|T_3+T_4|$, shadow table, importance table $I(c)$, lagged statistics
+\State $P\gets|\QF_s|/\sum|\QF_s|$ on cells \Comment{follows the emission}
+\State $P\gets0.5\,P+0.5\,|T_3+T_4|/\sum|T_3+T_4|$ \Comment{absorbed deterministic terms}
+\State $P\gets0.7\,P+0.3\,P_{\rm shadow}$ \Comment{fuel elastic-resonance shadow}
+\State $P\gets P\cdot I(c)$ \Comment{pin-shape importance, Section~\ref{sec:imp}}
+\State $P\gets$ adaptive mixture of $P$ with the lagged $|\hat D|\,I$ per cell \Comment{\texttt{--adapt-proposal}}
+\State optionally $P\gets(1-\beta)P+\beta\,U$ with $U$ uniform in volume and lethargy \Comment{defensive floor, fast: $\beta=0.1$}
+\State draw $(1-\gamma)N_z$ states from $P$ and $\gamma N_z$ uniform in the shell $r\in[R-\delta,R+\delta]$ \Comment{rim, $\gamma=0.15$, $\delta=0.03$\,cm}
+\State weight every state by the summed density of both batches
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Components}
+\paragraph{Shadow (patch 0060).} The add-back's clustering concentrated at outgoing energies just below U-238 resonances, where elastic images from the resonance peaks land. The shadow component is the in-scatter density of a flat flux into each fuel sub-bin, $V_r\int S(E)\,dE/E$, precomputed once (\texttt{shadow\_fuel.npz}). It lowered $\sum w^2$ by 2.9 at equal weight and stabilized the eigenvalue.
+
+\paragraph{Rim (patch 0062).} The excursions of the pins and the eigenvalue were single generations, each preceded by one add-back state five times heavier than the 95th percentile and located within 0.03\,cm of the pin surface (correlation 0.78), where the angular self-shielding changes over a distance that no region-level proposal resolves. A second batch of 15\% of the states uniform in that shell, weighted by the summed density, capped the heaviest state at 0.008 against 0.021 and removed the excursions, with totals equal to 0.3\% in a known-integrand gate.
+
+\paragraph{Importance (patches 0072, 0081, 0082).} See Section~\ref{sec:imp}.
+
+\paragraph{Defensive floor (patch 0084).} On the fast lattice the proposal, adapted to the residual's magnitude, left thin coverage in the fission spectrum's tail above 10\,MeV, where the defect is not small relative to the emission, and one generation in 20--40 deviated by 0.5--1.5\% against a median of 0.06--0.07\%. A tenth of the states uniform in volume and lethargy over every cell with a material bounds every state's weight and removed the tail, raising the fast pin FOM from 0.24--0.31 to 3.0--5.6 together with the matching ray and tally floors.
+
+\subsection{Importance table}\label{sec:imp}
+The Proposition of Section~\ref{sec:fresh} shows that the variance of the fresh states is minimized by a proposal proportional to $|h_j|\sqrt{D^2+\sigma_\ell^2}$, where $h_j(z)$ is the first-flight response of the pins to a particle at $z$. The table approximates $|h|$ by the root mean square, over the fuel regions, of the sensitivity of the normalized pin shape to a unit particle at $z$ followed through one fission generation, tabulated per radial class and quarter decade of energy (Algorithm~\ref{alg:imp}, \texttt{shape\_importance.py}).
+
+\begin{algorithm}[h]
+\caption{Building the pin-shape importance table (\texttt{shape\_importance.build}, \texttt{smooth})}\label{alg:imp}
+\begin{algorithmic}[1]
+\Require radial class edges (default 0, 0.2, 0.3, 0.37, 0.4096, 0.5, 0.6, 0.7\,cm; graphite 3.0\,cm: 0, 0.2, 0.3, 0.37, 0.4096, 0.5, 0.6, 0.8, 1.1, 1.5\,cm), four energy cells per decade, regional rates $Y_i$ and shape $S_i$
+\For{each cell $c=(\text{radial class},\text{energy cell})$}
+\For{48 states $z$ uniform in position and direction within $c$}
+\State run two independent half-batches of 4 histories from $z$ to capture, fission or leakage
+\State per half-batch $h$, $d^{(h)}_i=(v^{(h)}_i-S_i\sum_jv^{(h)}_j)/Y_i$ with $v_i$ the $\nu$-fission in region $i$
+\State $m^2(z)\gets\mathrm{mean}_i\,d^{(1)}_id^{(2)}_i$ \Comment{unbiased for the square}
+\EndFor
+\State $T(c)\gets$ mean of $m^2(z)$
+\EndFor
+\State smooth: average over $\pm2$ energy cells per class, pool classes above 1\,eV, floor $m$ at 0.2 times its median \Comment{patch 0082}
+\State on the proposal's cells use $m=\sqrt{T}$, floored at 0.02 of its mean, as the factor multiplying $|\QF_s|$
+\end{algorithmic}
+\end{algorithm}
+
+The table costs 11--26\,s and about three minutes with smoothing. On graphite 3.0\,cm it lowered the per-generation pin noise from 0.83--1.11\% to 0.63--0.69\% and on water from 1.85--2.19\% to 0.78--0.80\%, raising the pin FOM from 0.30--0.45 to 0.71--0.84 and from 0.05--0.07 to 0.34--0.42 at unchanged cost. The raw table failed on graphite 1.26\,cm, where noisy zeros above 1\,eV starved cells and the FOM fell from 4.8 to 1.5, and the smoothed table gives 5.1 there. A defensive mixture with the unweighted proposal also prevents the loss but gives away half of the thermal gain (0.76 against 1.46 on graphite 3.0\,cm), so production smooths the table instead.
+
+\section{Correction components and fission births}\label{sec:births}
+
+\subsection{What every component must reach}
+A correction added to the field's emission changes the residual through every term that is linear in the field. The following proposition states the bookkeeping that keeps the iteration exact, and it is the rule that the first implementation of the current-carrying field violated.
+
+\begin{proposition}[Correction components]\label{prop:corr}
+Let the field's emission be $\QF+C$ with $C$ fixed before a generation's draws. The iteration remains exact if and only if, in addition to the terms for $\QF$, the following are booked for $C$:
+(i) the scattering part of its defect, $K_s\psi[C]-C$, through the add-back's line integrals and the state term $-a_sC$;
+(ii) the fission part, $K_f\psi[C]/k$, as fission births of tag $f$;
+(iii) the first-flight production and loss of $\psi[C]$ in the balance;
+(iv) its first-flight fission per region in the pin tally;
+(v) any further channel of $K\psi[C]$ (inelastic scattering, thermal scattering laws), which the elastic add-back does not carry, so that $C$ must vanish where such channels exist.
+\end{proposition}
+
+The residual is linear in the field's emission, so omitting any image of $C$ leaves a term with a nonzero expectation. The cone correction's fission image is $10^{-5}$ of the source, which is why booking it through the constants alone did no visible harm. The first moment's fission image is 1.26\% of the source in water. Without its births the eigenvalue still balanced, because the constants carry the integral, but the fission source took the field's own shape for that share, and the pin $\chi^2$ per region against analog rose from 1.44 to 1.85 (Table~\ref{tab:p1runs}).
+
+\subsection{Fission births of the slot's flux}
+Algorithm~\ref{alg:births} draws the fission births of the slot's first flight (\texttt{p1\_fission\_births} in \texttt{cone.cpp}, 5000 sources per generation, \texttt{--field-p1-births}).
+
+\begin{algorithm}[h]
+\caption{Fission births of the correction slot's first flight}\label{alg:births}
+\begin{algorithmic}[1]
+\Require first-moment table $\bm q_{1,r,i}$, eigenvalue $k$, $n$ sources, roulette depth $\tau_{\max}=4$
+\State build the energy profile $\pi_i\propto\sum_rV_r\Delta E_i|\bm q_{1,r,i}|+10^{-4}\max$ \Comment{defensive}
+\For{$j=1,\dots,n$}
+\State draw $\bm x$ uniform in the cell's box, $\bm\Omega$ isotropic, $E$ from $\pi$ uniform within its bin
+\State $w\gets C_1(\bm x,\bm\Omega,E)\,V_{\rm box}\,4\pi/p(E)$
+\State trace forward; on each segment with fission, $a_q\gets w\,e^{-\tau}\,\frac{\nu\Sigma_f}{k}\,\frac{1-e^{-\Sigma_t\ell_q}}{\Sigma_t}$, $P\mathrel{+}=a_q$
+\State every 4 optical depths: survive with $1/4$ and $w\gets4w$, else stop
+\State pick a segment with probability $\propto|a_q|$ and a site in it with density $\propto e^{-\Sigma_ts}$
+\State sample the outgoing fission state by OpenMC's routine; emit one birth with weight $P/n$
+\EndFor
+\end{algorithmic}
+\end{algorithm}
+
+Each source carries its whole flight's fission production in one birth, which keeps the births' count fixed and their weight an expected value along the path. In water they inject 0.029 per generation in absolute weight, 13\% of the add-back's 0.223.
+
+\subsection{Constants and pin rates of the slot}
+The slot's first-flight production $X_C$, loss $L_C$ and regional fission rates are estimated by independent first-flight samples of the same source law (\texttt{p1\_first\_flight}, \texttt{cone\_first\_flight}, \texttt{--field-p1-ff 5000}) and added to the balance and to the pins' field part (\texttt{cone\_XL}, \texttt{RayQoi}). The final eigenvalue omitted the cone's constants until patch 0083, a $-10$ to $-20$\,pcm offset that every generation's balance had included and the reported $k$ had not.
+
+\subsection{Current-carrying field in production}
+Table~\ref{tab:p1runs} collects the same-session comparisons of patch 0089. The first moment lowered water's thermal moderator injection by 37\% and the per-generation pin variance by 24--31\% at up to 11\% more time, which raised the pin FOM from 0.31 to 0.47 at one seed and from 0.33 to 0.43 at a second. A scale of 1.5 on the moment and an additional second moment both did worse.
+
+\begin{table}[h]
+\centering\small
+\caption{Current-carrying field in water (seed 70\,000; second seed 72\,000 in the last two columns), 16 inactive and 40 active generations, fission-tag current on, pairs run in one environment session.}
+\label{tab:p1runs}
+\begin{adjustbox}{max width=\textwidth}
+\begin{tabular}{lccccccc}
+\toprule
+quantity & baseline & P1, no births & P1 & P1, scale 1.5 & P1 + P2 & baseline (72k) & P1 (72k)\\
+\midrule
+add-back injection & 0.270 & 0.224 & 0.223 & 0.240 & 0.225 & 0.274 & 0.223\\
+moderator below 0.058\,eV & 0.089 & 0.056 & 0.056 & 0.067 & 0.058 & 0.089 & 0.056\\
+fission births, absolute & -- & -- & 0.029 & -- & 0.029 & -- & --\\
+bank $W$ & 2.67 & 2.36 & 2.47 & 2.51 & 2.50 & 2.69 & 2.48\\
+pin $s$ per generation (\%) & 0.757 & 0.638 & 0.629 & 0.702 & 0.691 & 0.752 & 0.655\\
+autocorrelation $\tau$ & 1.37 & 1.28 & 1.18 & 1.24 & 1.25 & 1.22 & 1.21\\
+time per generation (s) & 32.3 & 34.9 & 36.0 & 35.8 & 38.2 & 35.2 & 35.6\\
+$k-k_{\rm ref}$ (pcm) & $-48$ & $-10$ & $-70$ & $+59$ & $-96$ & $-6$ & $+16$\\
+pin $\chi^2$ per region & 1.44 & 1.85 & 1.48 & 2.15 & 2.40 & 2.00 & 1.44\\
+pin FOM & 0.31 & 0.44 & 0.47 & 0.36 & 0.35 & 0.33 & 0.43\\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\end{table}
+
+On graphite at 3.0\,cm the same device removed 4\% of the add-back's injection, mostly in the moderator's resonance range, and moved the pin FOM from 1.41 to 1.49 at 10\% more time per generation, within the resolution of 80 generations. Figure~\ref{fig:pinsigma} shows how the gain is distributed over the water pin: the per-region noise rises toward the pin surface in both runs, where the thermal flux streams in from the moderator, and the current-carrying field lowers it by a nearly uniform factor of 0.83 in the standard deviation.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.9\textwidth]{pin_sigma_water.pdf}
+\caption{Water, seed 70\,000. Left: per-generation relative noise of each fuel region's pin shape against the distance of its mesh cell's centre from the pin axis, for the baseline and the current-carrying field. Right: the same per region, current-carrying field against baseline, with the least-squares slope 0.829 (dashed) and the identity.}
+\label{fig:pinsigma}
+\end{figure}
+
+\section{Exact cancellation}\label{sec:cancel}
+
+\subsection{Why cancellation is needed}
+The transport kernel is positive, so a signed particle's children carry its sign, and with the eigenvalue normalization the bank's absolute weight is conserved from one generation to the next. Without a mechanism that removes opposite-sign weight the bank would grow by the injection every generation without bound. Netting signed weight by bins would remove it but is biased, because the netted weight's law is no longer the law of any particle the kernel produced. Exact cancellation removes opposite-sign weight by recomputing a candidate's weight from the mixture density of a group of records that could all have produced it.
+
+\subsection{Mixture reweighting}
+A grouped reweighting replaces the weight of every eligible candidate $c$ of a group $\mathcal G$ of records by
+\[
+w_c\ \longleftarrow\ |w_c|\,\frac{N(z_c)}{D(z_c)},\qquad N(z)=\sum_{j\in\mathcal G}\nu_j(z),\quad D(z)=\sum_{j\in\mathcal G}\delta_j(z),
+\]
+and it is exact when $\nu_j$ and $\delta_j$ are the signed and absolute densities with which record $j$ produces eligible candidates, since then for every test function $g$
+\[
+\mathbb E\Big[\sum_c|w_c|\frac{N(z_c)}{D(z_c)}g(z_c)\Big]=\int D\,\frac ND\,g=\int N\,g=\mathbb E\Big[\sum_cw_c\,g(z_c)\Big].
+\]
+Where records of opposite sign overlap in phase space, $|N|<D$ and the candidates' absolute weight falls. The removed fraction is therefore set by how many opposite-sign records of similar energy and position a group holds, which is why the record order decides the efficiency.
+
+\subsection{Two-collision kernel}
+The records of the two-collision kernel are the flights of the previous generation. A record $j$ with weight $w_j$ starts at $\bm x_j$ with direction $\bm\Omega_j$ and energy $E_j$, and its eligible candidates are its grandchildren born by two elastic collisions, the first within $s_{\max}=6$\,cm of its start and the second within $d_{\max}=9$\,cm of the first. The density with which record $j$ produces a candidate $z=(\bm y,E_2,\bm\Omega_2)$ is
+\[
+k_j(z)=\sum_{\text{roots }s}e^{-\tau_1(s)}\,\Sigma_{{\rm el},n_1}(E_j)\,p_{n_1}(\mu_1)\,\frac{e^{-\tau_2}}{|\bm y-\bm x_j(s)|^2}\,\Sigma_{{\rm el},n_2}(E')\,p_{n_2}(\mu_2)\,\Big|\frac{dE_2}{ds}\Big|^{-1},
+\]
+where $\bm x_j(s)$ is the point at distance $s$ along the record's path (reflected at the cell's faces), $\mu_1$ the cosine between $\bm\Omega_j$ and the direction to $\bm y$, $E'=E_j\gamma_{n_1}(\mu_1)^2$ the intermediate energy, $\mu_2$ the cosine between that direction and $\bm\Omega_2$, and the roots $s$ solve $E_j\gamma_{n_1}(\mu_1)^2\gamma_{n_2}(\mu_2)^2=E_2$. Then $\nu_j=w_jk_j$ and $\delta_j=|w_j|k_j$. The candidates' own image label (the reflection image of the second flight) is carried so that the densities refer to one measure (\texttt{--x2-label}).
+
+Patches 0073--0076 rebuilt the kernel without changing what it computes. The record paths and the second flight's optical depth are traced analytically in the reflective pin cell, the collinear runs of each record path, its first-collision cross sections and its bounding data are computed once per record instead of once per pair, the roots are refined by a safeguarded Newton iteration with the analytic derivative, and the run tests of every candidate--record pair run four at a time in AVX2 with the scalar arithmetic reproduced operation by operation. The root search also became complete. The former grid of 32 cells and a bisection to 1/256 of a segment missed close pairs of roots about a tangency of the energy condition, whose densities are large because $|dE_2/ds|$ vanishes there, and the new search halves every interval that an exact range bound cannot exclude. It found 0.1\% more roots and changed one candidate's group density in 40\,000 by a factor of 300. Together these made the kernel 1.35 and then 1.24 times faster with identical decisions on 8.7 million run tests, and an instruction profile showed that a third of the remaining work is the evaluation of nuclear data at every root's intermediate energy.
+
+\subsection{Grouping}
+Records are ordered by an energy key of 40 bins per decade, then by FSR, and cut into groups of $G=32$ (\texttt{--x2 6 9 32 --x2-per-decade 40 --x2-order fsr}). A laboratory on a dumped production generation of 182\,425 candidates and 5.8 million candidate--record pairs found this order within 4\% of the best order tried, with energy resolution the decisive key, and the removed fraction of the candidates' weight growing from 0.25 to 0.61 between groups of 8 and 128 at nearly proportional cost. Groups of 32 became optimal once the kernel was 1.35 times faster and remain so up to a kernel twice as fast as the present one.
+
+\subsection{Fission births}
+Fission children of the bank's flights whose parent has an evaluable emission law are reweighted in groups by the parents' fission emission law $\chi(E\mid E_{\rm in})$, isotropic in direction and placed at the parent's collision site (grouped birth reweighting). Patch 0080 extended the parents to fission births of the completion region and to signed table laws, and found the rule that a smooth-parent kernel must group by quantities fixed before the parents' own sampled variables, since grouping births by their own energy makes the kernel's assumed law the law conditioned on the group. In production the eligible births are a small share of the fission children (Table~\ref{tab:x2stats}), and the pairing removes about half of their weight.
+
+\subsection{Chained reweighting and alternation}\label{sec:chain}
+The kernel takes for record $j$ the analog law of the chain $j\to p\to c$, which assumes that the intermediate particle $p$ carries the weight $w_j$ of its parent through to its own collision. In the iteration every intermediate born within $s_{\max}$ of a record's start was itself a candidate of the generation before, and it left that generation with the weight $|w_j|\,r(z_p)$, $r=N'/D'$ of its own group. The true densities are then
+\[
+\nu^{\rm true}_j(z)=|w_j|\int r(z_p)\,k_1^{(j)}(z_p)\,k_2(z\mid z_p)\,dz_p,\qquad
+\delta^{\rm true}_j(z)=|w_j|\int|r(z_p)|\,k_1^{(j)}(z_p)\,k_2(z\mid z_p)\,dz_p,
+\]
+and the reweighting is exact only if $r$ is constant with the sign of $w_j$ over the intermediates that reach $z$.
+
+\begin{proposition}[Chained reweighting]\label{prop:chain}
+A mixture reweighting of candidates over a group of records is unbiased when every intermediate particle between a record and a candidate carries the weight with which it was drawn from the record's law. If the intermediate was itself reweighted, the mixture's density is misstated by the intermediate's ratio $r$, with a bias in the candidates' net weight of $\int g\,(\delta^{\rm true}N/D-N^{\rm true})$. Running every reweighting on alternate generations makes every intermediate the child of an unreweighted generation and restores the condition exactly.
+\end{proposition}
+
+The bias grows with how strongly the previous generation cancelled, and therefore with the residual's size. Fields built to be poor amplified it to 28--35\% of the field's own eigenvalue error, $-557\pm136$\,pcm for a field 1995\,pcm low and $+272\pm81$ and $+534\pm55$\,pcm at two seeds for one 770\,pcm high, and the consistent field read $-45$\,pcm over five runs. An in-situ gate that records the net weight each reweighting adds per generation, $\sum_c(w_c^{\rm new}-w_c)$, failed at seven to eight standard deviations in those runs and passes with alternation, which removed the bias on all three fields ($-32\pm96$, $+19\pm50$ and $+42\pm49$\,pcm, patch 0059). The price was half the cancellation, a bank 55--70\% heavier, and a pin FOM that fell from 1.2--1.5 to about 0.6--0.7 on graphite 1.26\,cm. A per-lineage phase bit that reweights every generation the candidates whose intermediates are analog was also exact (in-situ gate $0.0009\pm0.0008$ per generation) but removed 0.63 of the candidates' weight per generation against 1.70 for the alternation, because the records whose children it has just reweighted must leave the next sums (patch 0064). Algorithm~\ref{alg:x2} gives the production procedure.
+
+\begin{algorithm}[h]
+\caption{Exact reweighting on a reweighting generation (\texttt{Stage8Backend.cancel}, \texttt{two\_collision\_group\_sums})}\label{alg:x2}
+\begin{algorithmic}[1]
+\Require candidates $\mathcal C$ with parents' records from the previous generation's flights; that generation was not reweighted
+\State grouped fission-birth reweighting of eligible fission children by the parents' emission laws
+\State order records by energy key (40 per decade) and FSR; cut into groups of 32
+\For{each group $\mathcal G$, in parallel}
+\State trace each record's path to $s_{\max}=6$\,cm once; precompute runs, cross sections and bounds
+\For{each eligible grandchild $c$ of a record of $\mathcal G$}
+\For{each record $j\in\mathcal G$}
+\State run tests (AVX2): skip if no root can exist within $s_{\max}$, $d_{\max}$
+\State find all roots $s$ of the energy condition by interval halving with exact range bounds; refine by Newton
+\State accumulate $N\mathrel{+}=w_jk_j(z_c)$ and $D\mathrel{+}=|w_j|k_j(z_c)$
+\EndFor
+\State $w_c\gets|w_c|\,N/D$
+\EndFor
+\EndFor
+\State record the in-situ gate $\sum_c(w_c^{\rm new}-w_c)$ \Comment{mean must vanish}
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Bank weight under alternation}\label{sec:wmodel}
+Because the kernel is positive and the normalization conserves the bank's absolute weight, the weight changes only by the injection and the reweighting. Let $f$ be the fraction of the flown children's absolute weight that one reweighting removes. On a generation without reweighting the bank grows by the injection, $W'=W+I$, and on a reweighting generation the flown children lose $f$ of their weight before the fresh injection joins them, $W''=(1-f)W'+I$. The steady state of the two-generation cycle is
+\begin{equation}\label{eq:wmodel}
+W_{\rm after\ reweighting}=\frac{I(2-f)}{f},\qquad W_{\rm after\ skip}=\frac{2I}{f}.
+\end{equation}
+The model of the Unit Cost round fitted graphite 1.26\,cm to within 5\% at groups of 8 and 32 ($f=0.19$ and 0.285, $I=0.59$). Table~\ref{tab:x2stats} checks it on the present production runs with $I$ the measured absolute injection of both tags and $f$ the measured removed fraction, and it reproduces the thermal lattices' bank to 1--2\% and the fast lattice's to 8\%, where the absorbed $T_3+T_4$ of tag $s$, which the injection column does not separate, is a larger share. The weight therefore follows the injection linearly and the cancellation hyperbolically, and since $f$ falls with the record groups' opposite-sign overlap, a smaller injection also lowers $f$ somewhat, which is why the fast lattice's tenfold smaller injection gives only a fourfold lighter bank.
+
+\begin{table}[h]
+\centering\small
+\caption{Cancellation and bank weight in production (last half of each run). Removed shares are of the eligible candidates' weight and of all flown children's weight on reweighting generations, and the fission-birth row is from the last reweighting generation. The model is Eq.~\eqref{eq:wmodel}.}
+\label{tab:x2stats}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{5.4cm} C C C C}
+\toprule
+quantity & water & water, current field & graphite 3.0\,cm & fast\\
+\midrule
+flown children per generation & 293\,000 & 294\,000 & 99\,300 & 99\,000\\
+two-collision candidates & 197\,000 & 199\,000 & 63\,600 & 35\,500\\
+record groups & 9375 & 9375 & 3125 & 3125\\
+candidates' weight before, after & 1.89, 1.04 & 1.78, 0.97 & 2.74, 1.60 & 0.33, 0.17\\
+removed share of candidates & 0.45 & 0.46 & 0.42 & 0.47\\
+removed share of children $f$ & 0.296 & 0.303 & 0.265 & 0.167\\
+minority-sign share in groups & 0.41 & 0.41 & 0.36 & 0.40\\
+eligible fission births, removed share & 750, 0.50 & 716, 0.51 & 78, 0.50 & 938, 0.56\\
+injection $I$ (both tags) & 0.423 & 0.404 & 0.577 & 0.071\\
+$W$ after reweighting, measured / model & 2.45 / 2.43 & 2.27 / 2.26 & 3.75 / 3.78 & 0.85 / 0.78\\
+$W$ after skip, measured / model & 2.88 / 2.85 & 2.68 / 2.67 & 4.32 / 4.36 & 0.93 / 0.85\\
+reweighting time (s, per application) & 22.4 & 23.5 & 6.1 & 3.4\\
+in-situ gate (net per generation) & $0.000$ & $-0.001$ & $+0.001$ & $0.000$\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Figure~\ref{fig:cancel} shows the cancellation's history in the three production runs. The share of children that are candidates is set by the reach and the spectrum, about two thirds in the thermal lattices and a third in the fast lattice, whose flights are longer than $s_{\max}$ more often, and the removed share settles within ten generations and stays flat.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.95\textwidth]{cancellation.pdf}
+\caption{Two-collision cancellation on reweighting generations of the production runs (water with the current-carrying field, graphite 3.0\,cm with the first moment, fast lattice). Left: candidates over flown children by absolute weight. Right: share of the candidates' weight removed by the reweighting.}
+\label{fig:cancel}
+\end{figure}
+
+\section{Field constants}\label{sec:constants}
+
+\subsection{What is fixed and what is lagged}
+Every quantity that shapes a generation's draws must be fixed before them, and every quantity that only scores may use the current generation. Table~\ref{tab:running} lists the running and fixed quantities of the production iteration.
+
+\begin{table}[h]
+\centering\small
+\caption{Quantities that are fixed per problem, lagged across generations, or estimated within the generation.}
+\label{tab:running}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{5.2cm}>{\raggedright\arraybackslash}p{2.8cm}L}
+\toprule
+quantity & status & role\\
+\midrule
+field $\QF$, control $\tilde\phi$, current $\bm J$, $\bm q_1$ & fixed per problem & field and correction slot\\
+importance table, shadow table, cone tables & fixed per problem & proposals, correction slot\\
+first-flight constants $\bm X$, $\bm L$ of the field & fixed per problem & balance\\
+slot constants $X_C$, $L_C$ and regional rates & per generation & balance, pins (score only)\\
+lane-energy density, site allocation, adaptive state proposal & lagged & proposals (shape draws)\\
+tally-energy importance of $D_j$ & lagged & pins (shapes draws)\\
+amplitudes $\bm a$, $\bm b$ & set before the draws & residual\\
+bank's $P_B$, $A_B$, $B_j$ & within the generation & balance, pins (score only)\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Fixed first-flight constants}
+The field's first-flight production $X_u$ and net loss $L_u$ per tag depend on the field alone, yet until patch 0083 they were re-estimated in every generation from fresh first-flight samples allocated by a load balancer. Table~\ref{tab:kerr} separates the eigenvalue's error of one production run per lattice into the bank's part and the constants' part. On the thermal lattices the constants dominated by a factor of three to four, although they took 2--6\% of the run's time, because one draw of the constants carries 500--550\,pcm of noise there.
+
+\begin{table}[h]
+\centering\small
+\caption{Parts of the eigenvalue error of one production run per problem (pcm) before and after fixing the constants (Spectrum Range round). ``Fixed'' uses constants estimated once from 1000 draws.}
+\label{tab:kerr}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.6cm} C C C C}
+\toprule
+quantity & graphite 1.26\,cm & graphite 3.0\,cm & water & fast\\
+\midrule
+active generations & 30 & 24 & 40 & 40\\
+bank's part & 14 & 24 & 24 & 43\\
+constants' part, as run & 20 & 88 & 76 & 36\\
+total, as run & 24 & 91 & 80 & 57\\
+one draw of the constants & 124 & 511 & 550 & 262\\
+constants' part, fixed & 4 & 16 & 17 & 8\\
+total, fixed & 14 & 29 & 30 & 44\\
+eigenvalue FOM gain & 2.9 & 10.0 & 7.6 & 1.8\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+With \texttt{--const-fixed FILE} the constants are drawn once, if the file is missing, by the estimators the run would use, from seeds that no run uses, and reused by every run on that field. The iteration stays exact, since the constants enter only the scoring of the balance, and the constants' error becomes a common error of all runs on the field, 4--17\,pcm, which the eigenvalue's stated error must include. The 1000 draws take 19 minutes for graphite at 3.0\,cm and 37 for water. An independent backward and forward estimate of the constants on the fast lattice agreed with them to within 5\,pcm in their net effect, and a 16-million-point backward estimate shifted the fast eigenvalue by $+13\pm10$\,pcm (Eigenvalue Audit rounds).
+
+\subsection{Eigenvalue as run}
+Figure~\ref{fig:kseries} shows the per-generation balance estimate and the cumulative eigenvalue of the three production runs. After the inactive generations the per-generation values scatter with a standard deviation of 104\,pcm in water, 177\,pcm on graphite at 3.0\,cm and 37\,pcm on the fast lattice, and the start-up transient is visible on graphite at 3.0\,cm over the first 30 generations.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.95\textwidth]{k_series.pdf}
+\caption{Eigenvalue against analog in the production runs: per-generation balance estimate (thin) and cumulative iteration eigenvalue (thick), in pcm. Water uses the current-carrying field (16 inactive generations), graphite 3.0\,cm the first-moment run (30 inactive) and the fast lattice the production field \texttt{cc} (30 inactive), whose cumulative value settles near $-50$\,pcm.}
+\label{fig:kseries}
+\end{figure}
+
+\section{The residual and the bank as observed}\label{sec:observed}
+
+\subsection{Where the injection is}
+Figure~\ref{fig:injgroups} resolves the add-back's absolute injection by material and outgoing energy group on each lattice. The thermal lattices inject most of their weight in the moderator, in the lowest group and in the resonance and fast groups, while the fuel's share is small everywhere except in the resonance group. The current-carrying field removes 37\% of water's injection below 0.058\,eV and leaves the other groups nearly unchanged, which places the thermal moderator defect in the streaming of the thermal flux toward the pin. Graphite at 3.0\,cm injects more than water in the moderator's resonance and fast groups, where the heavy scatterer's narrow elastic window keeps the energy structure of the incident flux in the emission (Section~\ref{sec:defect}). The fast lattice injects an order of magnitude less in every group.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.95\textwidth]{injection_groups.pdf}
+\caption{Absolute add-back injection per generation by material and outgoing group (CASMO-8 for the thermal lattices, FAST-8 for the fast lattice, plotted on the same eight slots), mean over the last half of each production run.}
+\label{fig:injgroups}
+\end{figure}
+
+Table~\ref{tab:waterinj} gives the water numbers by energy range. The first-moment control of the add-back that patch 0088 tested (subtracting the anisotropic part at every state and booking it back as dipoles) removed 22\% of the states' weight but added dipoles worth 60\% of it, which illustrates the general point of Proposition~\ref{prop:corr} that a correction only pays when its image is carried by an exact term whose own noise is small.
+
+\begin{table}[h]
+\centering\small
+\caption{Water add-back injection by region and outgoing energy (absolute weight per generation, last 20 generations) for production with the isotropic field and with the add-back dipole control of patch 0088, and the current-carrying field's values for comparison.}
+\label{tab:waterinj}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{5.2cm} C C C}
+\toprule
+quantity & isotropic field & dipole control (rejected) & current-carrying field\\
+\midrule
+fuel, 4\,eV--5.5\,keV & 0.022 & 0.026 & --\\
+fuel, other energies & 0.025 & 0.023 & --\\
+moderator, below 0.058\,eV & 0.088 & 0.053 & 0.056\\
+moderator, 0.058--4\,eV & 0.026 & 0.017 & --\\
+moderator, 4\,eV--5.5\,keV & 0.056 & 0.049 & --\\
+moderator, above 5.5\,keV & 0.051 & 0.042 & --\\
+states, total & 0.269 & 0.210 & 0.223\\
+dipoles & -- & 0.162 & --\\
+injection, total & 0.269 & 0.374 & 0.223\\
+pin $s$ per generation (\%) & 0.757 & 0.866 & 0.629\\
+pin FOM & 0.37 & 0.30 & 0.47\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{The add-back's states}
+The states' weights are far from uniform. Their effective sample fraction $(\sum|w|)^2/(N_z\sum w^2)$ is 0.23 in water (0.18 with the current-carrying field, whose removal of smooth defect leaves the remaining weight more concentrated), 0.18 on graphite at 3.0\,cm and 0.32 on the fast lattice, and the heaviest state of a generation carries about $10^{-3}$ of the injection in water and $5\times10^{-3}$ on graphite at 3.0\,cm. On the thermal lattices the variance is concentrated further than the weight. A dump of the fresh states on graphite at 3.0\,cm showed a handful of states per generation below 10\,meV, in the fuel and in the moderator next to it, each contributing up to 3.6\% of a region's rate in one generation and together 70--88\% of that region's absolute contribution (Importance Add-back round). Their first-flight response is two orders of magnitude larger than that of the epithermal states that dominate a proposal following $|D|$, which is the observation behind the importance table.
+
+\subsection{The bank in equilibrium}
+Figure~\ref{fig:weights} shows the bank's absolute weight and the injection per generation. The weight settles within 10--20 generations, alternates between the values after a reweighting and after a skip, and follows Eq.~\eqref{eq:wmodel}. The water bank of 2.5--2.9 carries 6--7 times its injection, the graphite 3.0\,cm bank of 3.8--4.3 about 7 times and the fast bank of 0.9 about 12 times, because the fast lattice's removed fraction is the smallest.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.95\textwidth]{weights.pdf}
+\caption{Bank absolute weight $W$ (after the comb) and absolute injection (add-back and rays of both tags) per generation in the three production runs.}
+\label{fig:weights}
+\end{figure}
+
+\section{Runtime}\label{sec:runtime}
+
+\subsection{Where the time goes}
+Figure~\ref{fig:time} splits the time per generation of the production runs into the residual (rays, add-back with its lattice control variate and correction slot, placed terms), the flights with the expected-value tally, the two-collision reweighting averaged over the alternation, and the rest (constants, tallies, comb and Python bookkeeping). Water is the most expensive lattice, mainly because it uses 16\,000 states and 300\,000 flights against 6000 and 100\,000 for the others, and its reweighting costs 22--24\,s per application for 197\,000 candidates.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.62\textwidth]{time.pdf}
+\caption{Time per generation (one core) of the production runs: water baseline and current-carrying field (same session), graphite 3.0\,cm, fast lattice. The reweighting is averaged over the alternation.}
+\label{fig:time}
+\end{figure}
+
+\begin{table}[h]
+\centering\small
+\caption{Time per generation (s) by component. Water and graphite 1.26\,cm from profiled runs (\texttt{RMC\_PROF}, 22 and 8 generations; the water profile ran in a faster session than the production runs of Figure~\ref{fig:time}), the others from the production rows. Graphite 1.26\,cm is the Unit Cost round's configuration with 500 rays and groups of 8.}
+\label{tab:budget}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{5.6cm} C C C C}
+\toprule
+component & graphite 1.26\,cm & water & graphite 3.0\,cm & fast\\
+\midrule
+add-back (trace, images, sweep, cone) & 7.3 & 9.2 & \multirow{3}{*}{10.5} & \multirow{3}{*}{6.3}\\
+lattice control variate & 3.7 & 2.8 & & \\
+long rays & 6.4 & 2.5 & & \\
+flights with expected-value tally & 3.0 & 2.6 & 1.1 & 2.5\\
+two-collision reweighting (average) & 3.4 & 9.0 & 3.1 & 1.7\\
+\quad per application & 10.8 & 19.8 & 6.1 & 3.4\\
+constants, bookkeeping & 4.7 & 1.6 & 0.1 & 0.3\\
+total & 28.5 & 27.7 & 14.9 & 11.0\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Unit costs}
+The variance model of Section~\ref{sec:model} makes two unit costs decisive, that of an add-back state, $c_z$, and that of a flight with its share of the cancellation and the comb, $c_\delta$. On graphite 1.26\,cm the profile gave $c_z=0.84$\,ms (sweep 0.34, trace 0.17, control variate 0.25, images 0.05\,ms, with the cone's lines inside the sweep) and $c_\delta=33\,\mu$s (flight with the expected-value tally 17, cancellation 16\,$\mu$s). In water $c_z$ is 0.75\,ms per state including the control variate and the slot, and the reweighting's share of $c_\delta$ is 30\,$\mu$s, of which 87\% is the integration of each record's first-flight density along its path (\texttt{X2T on\_path}), so a cheaper cancellation must bound or tabulate that integral rather than reduce the number of pairs. The long rays are a fixed cost of about 10\,ms per ray.
+
+\subsection{Scaling and the plateau}
+With $t=t_0+c_zN_z+c_\delta N_\delta$ and the variance model, minimizing $s^2t$ over $N_z$ and $N_\delta$ at large scale gives by the Cauchy--Schwarz inequality
+\begin{equation}\label{eq:plateau}
+\min s^2t\to\big(\sqrt{V_zc_z}+\sqrt{\beta W^2c_\delta}\big)^2,\qquad\frac{N_\delta}{N_z}=\sqrt{\frac{\beta W^2c_z}{V_zc_\delta}},
+\end{equation}
+the same argument as the injection floor's. On graphite 1.26\,cm $\sqrt{V_zc_z}=0.229$ and $\sqrt{\beta W^2c_\delta}=0.280$ at $W=5.7$, the bound is 0.26\,\%$^2$s against 0.40 for the best run of that round, and doubling every count halved the variance and doubled the time (pin FOM 3.56 and 3.75), so the iteration is at the plateau where its FOM is set by unit costs. The bound is about 5.5 times analog there with the present kernels and 11 at half of both unit costs. The ratio $N_\delta/N_z\approx19$ that Eq.~\eqref{eq:plateau} prescribes is the reason the bank's flights were raised from 40\,000, fixed by a separate parameter in every earlier run, to 300\,000, which halved the pin noise per generation and doubled the FOM (Flight Count round).
+
+\section{Noise}\label{sec:noise}
+
+\subsection{What fluctuates}
+The pin shape's per-generation variance is the variance of $L_j+D_j+B_j$ normalized. $L_j$ is the field's low-order rate at fixed amplitudes and fluctuates only through them, so the variance is shared between the difference term $D_j$ and the bank part $B_j$. Figure~\ref{fig:varparts} shows their shares in the production runs. The bank part carries 0.85--0.92 of the variance in water and on the fast lattice and 0.54 on graphite at 3.0\,cm, where the difference term still carries 0.46 with 250 rays. The shares sum to more than one because the normalization correlates the parts negatively.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.6\textwidth]{var_parts.pdf}
+\caption{Shares of the per-generation pin-shape variance carried by the bank part $B$ and the difference term $D$ (each part's variance over the total's), production runs.}
+\label{fig:varparts}
+\end{figure}
+
+\subsection{Lineage split}
+The bank part is a sum over the bank's lineage classes, and flying each class separately (\texttt{RMC\_B\_SPLIT}, patch 0071) gives each class's variance share and its covariance with the rest. Table~\ref{tab:split} is the central measurement of this period. In every lattice the fresh add-back states' first flight alone accounts for the whole variance of $B$, the aged bank contributes a share of 0.29--0.67 that is anticorrelated with it, and the long rays' fresh points contribute almost nothing.
+
+\begin{table}[h]
+\centering\small
+\caption{Share of the per-generation variance of the bank's pin tally carried by each lineage class (variance of the class over the variance of the total, mean over fuel regions) and the class's absolute weight (Spectrum Dependence round, production configurations of that round).}
+\label{tab:split}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{6.0cm} C C C}
+\toprule
+quantity & graphite 1.26\,cm & water & graphite 3.0\,cm\\
+\midrule
+fresh add-back states, variance share & 0.905 & 1.024 & 0.965\\
+fresh add-back states, $|W|$ & 0.467 & 0.289 & 0.371\\
+fresh long-ray points, variance share & 0.063 & 0.003 & 0.009\\
+age 1, variance share & 0.564 & 0.317 & 0.250\\
+ages 2--7, variance share & 1.450 & 0.417 & 0.359\\
+ages 8 and above, variance share & 0.209 & 0.026 & 0.074\\
+all but the fresh add-back, variance share & 0.672 & 0.291 & 0.375\\
+correlation of fresh add-back with the rest & $-0.34$ & $-0.21$ & $-0.17$\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The anticorrelation has a simple origin. A fresh state of positive weight in the fuel produces a positive first-flight contribution to its pin, and its descendants, combed and reweighted, carry part of that sign into the next generations while the field's amplitude, normalized to unit production, absorbs the excess of the current one. On graphite 1.26\,cm, where histories are long and the aged classes' shares are large, the bank's weight matters through the term $\beta W^2/N_\delta$ of the variance model. On the thermal lattices the aged bank contributes little, and the fission-tag current demonstrated that directly, removing 16\% of the water bank's weight with no change in the pin variance.
+
+\subsection{Fresh-state variance}\label{sec:fresh}
+Let a state $z$ be drawn from a proposal $q$ and carry the weight $w(z)=\hat D(z)/(N_zq(z))$, where $\hat D(z)$ estimates the defect $D(z)$ with conditional variance $\sigma^2_\ell(z)$ from the lines, and let $h_j(z)$ be the expected first-flight contribution of a unit particle at $z$ to the rate of pin $j$.
+
+\begin{proposition}[Fresh-state variance]\label{prop:fresh}
+The fresh states' contribution to the variance of pin $j$'s bank part is
+\begin{equation}\label{eq:vz}
+N_z\,\mathrm{Var}\Big[\sum_{i=1}^{N_z}w(z_i)h_j(z_i)\Big]=V_z=\int\frac{h_j(z)^2\big(D(z)^2+\sigma^2_\ell(z)\big)}{q(z)}\,dz-\Big(\int h_jD\,dz\Big)^2,
+\end{equation}
+which over proposals is minimized by $q^\ast\propto|h_j|\sqrt{D^2+\sigma^2_\ell}$, with the minimum $V_z^\ast=\big(\int|h_j|\sqrt{D^2+\sigma^2_\ell}\,dz\big)^2-\big(\int h_jD\,dz\big)^2$.
+\end{proposition}
+
+\emph{Derivation.} For one state, $\mathbb E[w^2h_j^2]=N_z^{-2}\int q\,h_j^2\,\mathbb E[\hat D^2\mid z]/q^2\,dz$ with $\mathbb E[\hat D^2\mid z]=D^2+\sigma^2_\ell$, and the mean is $N_z^{-1}\int h_jD$. Summing $N_z$ independent states gives Eq.~\eqref{eq:vz}. The minimization of $\int g^2/q$ subject to $\int q=1$ gives $q\propto|g|$ by the Cauchy--Schwarz inequality, with $g=h_j\sqrt{D^2+\sigma^2_\ell}$.
+
+The proposition explains several measured facts at once. A proposal that follows $|D|$ alone, as the add-back did before patch 0072, wastes states where $|h_j|$ is small, and in thermal lattices $|h_j|$ varies by two orders of magnitude between epithermal states and states below 10\,meV next to the pin, so the importance factor raised the thermal pin FOM two- to sixfold. Tripling the states without the importance left the pin noise unchanged at 15\,s more per generation, as Eq.~\eqref{eq:vz} predicts when the extra states go where $h_j$ is small. For several pins the bound holds for the RMS over pins with $|h|$ replaced by the RMS response, which is what the importance table approximates (Algorithm~\ref{alg:imp}). The two remaining levers are $D$ itself, which only a better field reduces, and $\sigma_\ell$, the noise of the lines, which was 38--41\% of the second moment in water before the current-carrying field (Table~\ref{tab:pn}) and is a larger share now.
+
+\subsection{Variance model}\label{sec:model}
+The lineage split and the flight-count round established a model that predicts every configuration measured since to within its sampling error,
+\begin{equation}\label{eq:model}
+s^2\approx\frac{V_z}{N_z}+\frac{\beta\,W^2}{N_\delta}+\frac{V_D}{N_r}+s_0^2,
+\end{equation}
+with $N_z$ states, $N_\delta$ flights of a bank of weight $W$, $N_r$ rays and a small floor $s_0^2$ from the amplitudes and constants. On graphite 1.26\,cm eleven runs fitted $V_z=62.5$, $\beta=72$ and $s_0^2+V_D/N_r=0.0014$ in per-cent squared (Table~\ref{tab:fit}). On the thermal lattices the first term dominates and the second is small, as the lineage split requires.
+
+\begin{table}[h]
+\centering\small
+\caption{Measured and modelled pin-shape variance per generation (\%$^2$) on graphite 1.26\,cm (Flight Count round). The configurations vary $N_z$ (12\,000--32\,000 states of 16 lines), $N_\delta$ (40\,000--600\,000) and the record group (8--32).}
+\label{tab:fit}
+\begin{tabularx}{\textwidth}{l C C C C C C C}
+\toprule
+quantity & cheap states & flights 100k & flights 300k & group 8 & group 16 & best, long & doubled\\
+\midrule
+measured & 0.0331 & 0.0174 & 0.0098 & 0.0132 & 0.0125 & 0.0128 & 0.0064\\
+model & 0.0330 & 0.0170 & 0.0101 & 0.0144 & 0.0101 & 0.0132 & 0.0070\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Heavy tails}
+A variance estimated from 40--150 generations is trustworthy only if the generations are not heavy-tailed. On the fast lattice before patch 0084 a median generation deviated from the mean shape by 0.06--0.07\% and one generation in 20--40 by 0.5--1.5\%, and those few set the variance. The outliers came from proposals adapted to the residual that left thin coverage where the integrand was not small, the tally-only energies in the starved lowest group and the add-back states in the fission spectrum's tail above 10\,MeV. Defensive mixtures fixed before the draws remove such tails at a cost bounded by the mixture weight, and the general lesson is that every adaptive proposal needs a floor wherever the integrand's ratio to the proposal can be large, since the second moment, not the mean, decides the efficiency. On the thermal lattices the generations are Gaussian with the present proposals.
+
+\subsection{Line noise}
+The noise of the $M$ lines at a state enters Eq.~\eqref{eq:vz} through $\sigma^2_\ell$. In water with 16 lines and the lattice control variate it was 41\% of the fresh states' second moment over all states and 38\% in the thermal moderator (Table~\ref{tab:pn}). The current-carrying field removes defect and leaves the line noise, so its share has grown, and since more lines per state cost proportionally, a state-dependent line count on the important thermal states, or a deterministic quadrature of the slot's contribution, which is a known table, are the levers that act on it directly (Section~\ref{sec:next}).
+
+\subsection{Eigenvalue noise}
+The per-generation noise of $k$ is the bank's one-collision balance $P_B-kA_B$ (correlation 1.00 in every run of patch 0050), with fixed constants removing the common noise that the running constants added. Its integrated autocorrelation time is 4--7 generations on graphite 1.26\,cm in the bank part itself, which short runs underestimate, and its FOM with fixed constants is 2.9 on that lattice and 0.71 on graphite at 3.0\,cm (both applied after the fact to finished runs), 0.31 in water and 0.12 on the fast lattice. Unlike the pins, the balance has an offsetting absorption term, so the aged bank's persistent net weight, which the cancellation acts on, matters more for $k$ than for the pins. An importance-scored eigenvalue estimator, which scores the injection with an approximate balance importance (Improvements round), had a variance ratio between 0.64 by the autocorrelation sum and 1.10 by batch means, so it was not adopted.
+
+\subsection{Pins against analog}
+Figure~\ref{fig:pinz} shows the per-region deviations of the RMC pin shape from the analog reference in units of the combined standard error. They are consistent with a unit normal in the bulk, with $\chi^2$ per degree of freedom of 1.44--1.57 on the thermal lattices and 1.38 on the fast lattice. The excess was traced to the eight small fuel regions cut by the pin surface, whose within-run error is underestimated by about a factor of two because their noise is dominated by rare heavy rim states (Importance Add-back round), so independent runs agree with each other and with analog there although each run's own error is too small. Two runs had a larger $\chi^2$ for identified reasons, the current-carrying field without its births (1.85, a real bias) and the graphite 3.0\,cm baseline at one seed (2.13, the cut regions).
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.62\textwidth]{pin_z.pdf}
+\caption{Histogram of per-region deviations of the RMC pin shape from analog, divided by the combined standard error (RMC error from the run's autocorrelation-corrected per-generation noise, analog error from the reference replicas), for the production runs, with the unit normal.}
+\label{fig:pinz}
+\end{figure}
+
+\section{General theory}\label{sec:theory}
+This section collects the results that explain the measurements of the previous sections and hold for any residual iteration of this family, independent of the lattice. Each is stated with the measurement that tests it.
+
+\subsection{Information per unit of work}
+Let one generation produce a pin estimate with relative variance $s^2$ per region, autocorrelation time $\tau$ and cost $t$, and let one analog history cost $c_A$ with relative pin variance $\sigma^2_{A,1}$. With $N_{\rm eq}=\sigma^2_{A,1}/(s^2\tau)$ and $N_c=t/c_A$ as in Section~\ref{sec:notation},
+\begin{equation}\label{eq:fomid}
+\frac{\mathrm{FOM}_{\rm RMC}}{\mathrm{FOM}_{\rm analog}}=\frac{N_{\rm eq}}{N_c}=\frac{N_{\rm eq}/N_z}{N_c/N_z}.
+\end{equation}
+The identity is trivial, but it changes what is optimized. The numerator is the pin information that one add-back state carries, measured in analog histories, and the denominator the cost of one state with its share of the generation, measured in the same unit. A device pays if and only if it raises the information per state more than the cost per state. Table~\ref{tab:info} gives both factors for the configurations of the Spectrum Dependence round, measured with analog timed in the same session, and estimates for the present production runs from their FOM and time per generation with the analog cost per history of that round, which carries the 15--25\% uncertainty of comparing sessions.
+
+\begin{table}[h]
+\centering\small
+\caption{Information per state and cost per state, in analog histories. ``Then'' is the Spectrum Dependence round (16\,000 states on every lattice, before the importance table), ``now'' the production runs of this report, with $N_c$ from the run's time per generation and the analog cost per history of Table~\ref{tab:problems}, and $N_{\rm eq}=\mathrm{FOM}\cdot N_c$.}
+\label{tab:info}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{5.0cm} C C C}
+\toprule
+quantity & graphite 1.26\,cm & water & graphite 3.0\,cm\\
+\midrule
+then: $N_c$ per generation & 181\,000 & 710\,000 & 273\,000\\
+then: $N_{\rm eq}$ per generation & 818\,000 & 44\,000 & 39\,000\\
+then: information per state $N_{\rm eq}/N_z$ & 51 & 2.8 & 2.4\\
+then: cost per state $N_c/N_z$ & 11 & 44 & 17\\
+then: pin FOM & 4.5 & 0.062 & 0.14\\
+\midrule
+now: states $N_z$ & 16\,000 & 16\,000 & 6000\\
+now: $N_c$ per generation & 203\,000 & 857\,000 & 149\,000\\
+now: information per state & 65 & 25 & 35\\
+now: cost per state & 13 & 54 & 25\\
+now: pin FOM & 5.1 & 0.47 & 1.41\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The thermal lattices lost an order of magnitude in information per state, and that, not the bank's weight, was why they lagged. The importance table and, in water, the current-carrying field raised it about tenfold, which is the whole of their gain, while the cost per state rose with the 300\,000 flights in water and fell with the cheaper generation on graphite at 3.0\,cm. The identity also explains why analog water histories are hard to beat. They are short and cheap ($c_A=42\,\mu$s) and carry moderate pin variance each, so $N_c$ is large for any fixed cost of a generation.
+
+\subsection{The injection floor}
+The fresh-state proposition is a case of a general bound for any estimator that injects pointwise samples of a signed residual (Efficiency Theory round).
+
+\begin{proposition}[Injection floor]\label{prop:floor}
+Let $Z_1,\dots,Z_N$ be drawn independently from $p$, and let $\hat R_i$ and $\hat S_i$ be conditionally independent given $Z_i$ with $\mathbb E[\hat R_i\mid Z_i]=r(Z_i)$ and $\mathbb E[\hat S_i\mid Z_i]=\psi^\dagger(Z_i)$. The estimator $\hat J_r=N^{-1}\sum_i\hat R_i\hat S_i/p(Z_i)$ of $J_r=\langle\psi^\dagger,r\rangle$ is unbiased, and with $\rho_2=\mathbb E[\hat R^2\mid z]$, $m_2=\mathbb E[\hat S^2\mid z]$,
+\[
+N\,\mathrm{Var}\,\hat J_r=\int\frac{\rho_2m_2}{p}\,dz-J_r^2\;\ge\;\Big(\int\sqrt{\rho_2m_2}\,dz\Big)^2-J_r^2\;\ge\;\Big(\int|r|\,|\psi^\dagger|\,dz\Big)^2-J_r^2 .
+\]
+The first inequality is an equality if and only if $p\propto\sqrt{\rho_2m_2}$, the second if and only if $\hat R$ and $\hat S$ have no conditional variance.
+\end{proposition}
+
+The analog estimator is the case $r\ge0$, for which the last member vanishes and the variance is entirely the transport noise of the histories. The residual estimator has the opposite structure. Its signal $J_r$ is small because $r$ changes sign on fine scales, while its floor is the importance-weighted $L^1$ norm of $r$, in which nothing cancels. A residual method therefore gains over analog by the ratio of analog's per-history second moment to the square of that norm, and the two inequalities name the two ways of losing against the bound, a proposal that does not follow $\sqrt{\rho_2m_2}$ and evaluation noise in $\hat R$ (the lines) or $\hat S$ (the first flight). If $\hat R$ is a mean of $M$ lines of variance $\sigma^2_\ell$ each, $\rho_2=r^2+\sigma^2_\ell/M$, and for a cost per state $c_0+Mc_\ell$ the product of floor and cost is at least $(\int\sigma_\ell\sqrt{m_2})^2c_\ell$ for every $M$, which is independent of $M$ to first order where $|r|\ll\sigma_\ell/\sqrt M$. Trading lines for states at fixed cost could not lower the noise while line noise dominated, and the lattice control variate helped because it lowers $\sigma_\ell$ itself.
+
+\subsection{Defect structure}\label{sec:defect}
+About 90\% of the add-back's injection on graphite 1.26\,cm is the defect of the stored field with respect to its own low-order operator: with 512 lines per state the angle-combined residual is 0.357 per unit scattering source with the CE correction and 0.317 without it (Field Defect round). Let $\Pi$ project an emission onto the field's representation, a scalar per region and fine bin, possibly with angular moments. A field that is the fixed point of the projected transport-collision operator satisfies $\Pi D\approx0$, so to leading order
+\begin{equation}\label{eq:defect}
+D\approx(I-\Pi)\,K\tilde\psi[\QF],
+\end{equation}
+the part of the collided emission that the representation cannot hold. The Roughness Retention theorem of the Efficiency Theory round makes this precise. For any bounded $P$ that annihilates the control space, with $\eta=\nrm{PKT}$ and $c=\nrm{KT}<1$,
+\[
+Pr=PQ^\ast-PKT(Q^\ast-\tilde Q),\qquad\nrm r\ge\frac{\nrm{PQ^\ast}}{\nrm P+\eta/(1-c)},
+\]
+so with $P=I-\Pi$ the within-cell part of the residual is the within-cell part of the true emission, less a term that one flight and collision regenerate from the control's error. Where the kernel smooths, as in graphite, where a collision moves the lethargy by 0.16 on average and randomizes the direction, $\eta$ is small and the true emission's rough structure enters the residual at full strength, whatever the control does at coarse scales. Three components of $(I-\Pi)K\tilde\psi$ have been measured.
+
+\paragraph{Within-region spatial and resonance structure.} Elastic scattering off heavy nuclides transfers energy over a narrow window, so the collided emission keeps the resonance structure of the incident flux. Coefficients per region and group remove none of it, and a P$_1$ or P$_2$ emission per region and group increases the defect, because the anisotropy of the low-order emission changes sign within each group on the scale of the elastic kinematics and the resonances (Field Defect round). Averaged over 172 regions and 60 energy bins the mean injection retains 0.11 of the add-back's 0.50, so a scalar correction per region and energy bin can lower the injection by at most about a fifth on graphite 1.26\,cm (Kernel Floor round).
+
+\paragraph{Angular structure from the current.} The first Legendre moment of the collided emission is $\bm q_1=K_1\bm J$. For elastic scattering isotropic in the centre of mass off a target of mass ratio $A$ at rest, the lab mean cosine is $\bar\mu_{\rm lab}=2/(3A)$, which is $2/3$ for hydrogen, $0.056$ for carbon, $0.042$ for oxygen and $0.0028$ for U-238. Since $K_1$ is $K_0$ weighted by the outgoing lab cosine, $|\bm q_1|/q_0\approx\bar\mu_{\rm lab}\,|\bm J|/\phi$, and with comparable current-to-flux ratios near the pin the first moment is an order of magnitude larger in water than in graphite or oxygen (Figure~\ref{fig:moment}). The measured removal follows that scaling: 41\% of the water defect's $L^1$ and 69\% of its second moment at the add-back's states with no fitting (a least-squares fit of the same states removed 40\% and 67\%, with a fitted scale of 0.96, a direction cosine of 0.95 and a magnitude ratio of 1.03), and 4\% of the graphite 3.0\,cm injection in production.
+
+\paragraph{Angle--energy coupling.} With stationary targets the outgoing angle and energy are tied by the image relation, so a defect at fixed outgoing energy varies with direction through the energy structure of the incident flux even when that flux is isotropic. A first moment fitted to the defect per region and fine bin removes 41--44\% of its $L^1$ on all three lattices, while the current alone removes only 17--20\% on graphite and the fast lattice (Tail Coverage and Field Current rounds). Most of the heavy-moderator angular defect is therefore this coupling, which no current-based field can represent, and in water the current carries most of it.
+
+Table~\ref{tab:pn} gives the water decomposition with oracle fits per region and fine bin. The scalar emission per region and fine bin is already matched, so the thermal defect is within-region structure, and a second-order angular representation removes three quarters of it in the thermal moderator, the forward-peaked hydrogen kernel acting on the streaming flux.
+
+\begin{table}[h]
+\centering\small
+\caption{Fraction of the add-back defect's $L^1$ left by oracle projections per region and fine bin (leave-one-out fits), and the line noise share of the fresh states' second moment (Spectrum Dependence round).}
+\label{tab:pn}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{5.4cm} C C C}
+\toprule
+quantity & water, all states & water, moderator $<1$\,eV & graphite 1.26\,cm, all\\
+\midrule
+share of the defect's $L^1$ & 1 & 0.40 & 1\\
+scalar per region and fine bin & 0.98 & 1.01 & 0.80\\
+P$_1$ per region and fine bin & 0.59 & 0.42 & 0.56\\
+P$_2$ per region and fine bin & 0.46 & 0.26 & 0.49\\
+line noise share of the second moment & 0.41 & 0.38 & --\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Exactness of composite estimators}
+Every exactness defect found in this period was a term that one consumer of the field saw and another did not, or a reweighting whose assumption about its inputs no longer held. Propositions~\ref{prop:corr} and~\ref{prop:chain} state the two general rules. Three further rules complete the list.
+\begin{enumerate}
+\item \emph{Physics domain.} Analog and residual calculations must define the same transport operator. A field that ends at an energy floor while the flights continue below it solves a mixture of two problems (water $+1250$\,pcm, graphite 3.0\,cm $-875$\,pcm).
+\item \emph{Smooth parents.} A smooth-parent kernel must group by quantities fixed before the parents' own sampled variables, otherwise the law it assumes is the law conditioned on the group.
+\item \emph{Lagging.} A control or proposal that shapes a generation's draws must be built from earlier generations only, while a constant used only to score may include the current generation. The placed particles' flag (\texttt{pk}$=1$) may be used only for particles whose law is uniform in the region, flat in the cell, isotropic and of constant weight.
+\end{enumerate}
+The amplitude rule adds a dynamical rule of a different kind. Any rule fixed before the draws is exact, but its memory sets the persistence of the field--bank split, and a rule with a unit Perron root produces a random walk of the amplitude that the bank must absorb.
+
+\subsection{Bank weight and its relevance}
+Eq.~\eqref{eq:wmodel} gives the bank's weight under alternation. Its effect on the pins follows from the lineage split: the aged bank's variance share is $\beta W^2/N_\delta$ in the variance model, large on graphite 1.26\,cm where lineages persist through about 58 collisions per history, and small on the thermal lattices where the fresh states realize most of their response in their first flight. The weight is therefore the right figure to minimize only for independently signed weight on long-history lattices. Three exact devices lowered it without lowering the thermal pin variance, the consistent field's removal of two anticorrelated placed populations ($-16\%$), the fission-tag current ($-16\%$) and larger reweighting groups, and one device raised the variance while lowering the weight of the states, the add-back dipoles.
+
+\subsection{Spectrum dependence}\label{sec:spectrum}
+The FOM varies by two orders of magnitude between the lattices for reasons that the identity~\eqref{eq:fomid} separates.
+\begin{itemize}
+\item \emph{Analog's cost of information.} Analog pin variance per unit time is 0.40\,\%$^2$s on the fast lattice against 1.76 on graphite 1.26\,cm and 11.7--15.6 on the thermal lattices (Table~\ref{tab:problems}), so analog is expensive for fast pins and cheap for thermal ones.
+\item \emph{Response at the first flight.} Where fission is intermediate or fast (4\% thermal on graphite 1.26\,cm), an injected particle's response is spread over many later collisions, during which cancellation and slowing down average its sign, and one state carries the information of about 50 histories. Where fission is thermal (75--81\%), a thermal particle injected near the fuel realizes most of its response in its first flight, before any cancellation, so its information is low unless the proposal concentrates on the few states that matter.
+\item \emph{Defect smoothness.} The fast lattice's defect is small and smooth (0.87 against 3.2--4.0 per unit source on the thermal lattices) but thinly covered by any adapted proposal, which produced heavy tails until defensive proposals were mixed in.
+\end{itemize}
+The method is therefore strongest where analog histories are long and expensive per unit of pin information and the defect is smooth, and weakest in light water. The water loss is not a property of hydrogen alone, since graphite at 3.0\,cm lost by the same mechanism (pin FOM 0.14) before the importance table, and the moderator enters through the defect's structure and analog's cost per history.
+
+\subsection{Rate of convergence}
+The residual iteration with exact cancellation is an unbiased variance-reduction scheme whose error falls as $N^{-1/2}$. The fresh injection is resampled in every generation and its noise does not contract, which is the open-loop floor that an earlier analysis of this project anticipated, and the fixed-point iteration contracts only the bank's correction, not the injection's sampling error. What the low-order field buys is a constant factor, the ratio of information per unit of work to analog's, between 0.45 and 5 on the present benchmarks. Geometric convergence would require that the injection's second moment fall with the generation count, which in turn would require a field that improves from the iteration's own samples. Such a field stays exact if every update is lagged and booked through all consumers, but its improvement must outpace the noise it inherits from the samples it learns from, and the one device of this kind tried, a learned anisotropic control of the add-back (Spectrum Dependence round), removed only 15\% of the injected weight.
+
+\section{Accounting for the figure of merit}\label{sec:accounting}
+
+\subsection{Graphite at 1.26\,cm}
+Table~\ref{tab:waterfall} follows the pin FOM on the original benchmark from the patch-0050 report to the present, with the device of each step and the factor it contributed. The steps compound to about 3000 from a starting point that combined an inexact collision tally of the bank with an inexact chained cancellation, and three steps account for most of it, the expected-value tally of the bank (a factor of 30 on the pins, by removing flight sampling in small regions), the flight count (a factor of two, by realizing that 40\,000 flights per generation had been fixed in every earlier run) and the kernel and grouping work that made groups of 32 pay.
+
+\begin{table}[h]
+\centering\small
+\caption{Pin FOM on graphite 1.26\,cm at successive stages. Each entry is the best configuration of its round; the steps before patch 0059 rested in part on the inexact chained cancellation, and the honest figure of the Exactness round includes interleaved analog timings and the seed-to-seed spread.}
+\label{tab:waterfall}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{5.6cm} C >{\raggedright\arraybackslash}p{6.2cm}}
+\toprule
+stage (patch or round) & pin FOM & device and mechanism\\
+\midrule
+methods and limits (0050) & 0.002 & collision tally of the bank part\\
+expected-value bank tally (0057) & 1.30 & flight sampling removed in small regions\\
+consistent field (0058) & 1.10--1.57 & placed $T_3,T_4$ cancel (no variance change)\\
+alternation (0059) & 0.6--0.7 & exactness restored at half the cancellation\\
+traced hybrid, fast tracer, rim, fixed amplitude rule (0060--0063) & 0.6--0.8 & bank weight $8.3\to3.7$, excursions and amplitude random walk removed\\
+tally-only energies (0068) & 1.4--2.0 & difference term's noise $\div4$ in variance\\
+cone and lattice CV (0069) & 1.46--1.54 & line noise removed, defect $-23\%$\\
+300\,000 flights, 16 lines (Flight Count) & 3.56 & plateau allocation of states and flights\\
+unit costs (Unit Cost) & 3.81 & cached path tally, transposed lifts, 500 rays\\
+kernel, groups of 32 (0073--0076) & 4.58 & $f$ $0.19\to0.285$, kernel $\times1.35\times1.24$\\
+interleaved timing, seed spread (Exactness) & $3.3\pm0.5$ & correction of the accounting\\
+1000 rays for $D$, smoothed importance (0082) & 5.1 & difference term, importance without starvation\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{The thermal lattices and the fast lattice}
+Table~\ref{tab:waterfall2} gives the same accounting for the other lattices. Their trajectories share one step, the importance-weighted proposal, which raised the thermal FOM five- to sixfold, and differ in the rest. Graphite at 3.0\,cm needed the data-floor cutoff to become exact and 1000 rays for its difference term, the fast lattice needed the defensive proposals and a cheaper generation, and water the current-carrying field.
+
+\begin{table}[h]
+\centering\small
+\caption{Pin FOM at successive stages on the other lattices (best of round, one to three seeds). Entries of the same row are not same-session comparisons except where noted in Section~\ref{sec:births}.}
+\label{tab:waterfall2}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{6.2cm} C C C}
+\toprule
+stage (patch or round) & water & graphite 3.0\,cm & fast\\
+\midrule
+first exact run (0066, Spectrum Dependence, 0083) & 0.02 & 0.14 (biased) & 0.24--0.31\\
+interleaved timing (Exactness) & 0.06 & -- & --\\
+data-floor cutoff (0079) & -- & 0.27--0.44 & --\\
+importance-weighted add-back (0081) & 0.34--0.42 & 0.71--0.84 & --\\
+1000 rays, smoothed table (0082) & -- & 1.46 & --\\
+defensive proposals, cheap generation (0084) & 0.47 & 1.9 & 3.0--5.6\\
+full generation with defensive proposals (Field Current) & -- & -- & 4.4--4.6\\
+current controls and scans (0088) & 0.32--0.41 & 1.0--1.9 & 4.9--5.4\\
+same-session baseline (0089) & 0.31--0.33 & 1.41 & --\\
+current-carrying field (0089) & 0.43--0.47 & 1.49 & --\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.85\textwidth]{fom_history.pdf}
+\caption{Pin FOM against analog at successive stages on the four lattices (logarithmic scale), from Tables~\ref{tab:waterfall} and~\ref{tab:waterfall2}. The dashed line is analog.}
+\label{fig:fomhist}
+\end{figure}
+
+\subsection{Projections}
+With the measured factors the theory bounds what each remaining lever can give. On graphite 1.26\,cm the plateau of Eq.~\eqref{eq:plateau} is about 5.5 with the present kernels and 11 at half of both unit costs, and a scalar correction per region and energy bin or a linear-anisotropic emission can each lower the injection by at most a fifth, about 14\% in the FOM each and 30\% together. In water the current-carrying field realized a factor of 1.3--1.5 against the 1.7 predicted from 69\% of the defect's second moment with the line noise's share of 0.41 left in place, so the line noise and the defect above the first moment are now comparable, and the remaining defect after P$_2$ in the thermal moderator (0.26 of its $L^1$) bounds what a richer angular field could add. Bringing water to analog efficiency therefore needs a factor of about two from the line noise and the remaining defect together, or a cheaper generation.
+
+\section{Comparison of the lattices}\label{sec:comparison}
+Table~\ref{tab:compare} collects the production runs' quantities side by side.
+
+\begin{table}[h]
+\centering\small
+\caption{Production runs compared. Water: \texttt{wfc2\_70000} (baseline) and \texttt{wfpb\_70000} (current-carrying field), same session; graphite 3.0\,cm: \texttt{gb\_93}; fast: \texttt{f\_long96}. $k$ offsets of single runs carry 40--70\,pcm (thermal) and 20--40\,pcm (fast) of error.}
+\label{tab:compare}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{5.0cm} C C C C}
+\toprule
+quantity & water & water, current field & graphite 3.0\,cm & fast\\
+\midrule
+active generations & 40 & 40 & 80 & 150\\
+add-back states, flights & 16k, 300k & 16k, 300k & 6k, 100k & 6k, 100k\\
+injection $I$ (both tags) & 0.423 & 0.404 & 0.577 & 0.071\\
+\quad add-back share & 0.64 & 0.55 & 0.66 & 0.59\\
+add-back effective sample fraction & 0.23 & 0.18 & 0.18 & 0.32\\
+removed fraction $f$ & 0.296 & 0.303 & 0.265 & 0.167\\
+bank weight $W$ (mean) & 2.67 & 2.47 & 4.03 & 0.89\\
+pin noise per generation $s$ (\%) & 0.757 & 0.629 & 0.780 & 0.075\\
+\quad bank part's share of variance & 0.92 & 0.89 & 0.54 & 0.85\\
+\quad difference term's share & 0.15 & 0.25 & 0.46 & 0.29\\
+autocorrelation $\tau$ & 1.37 & 1.18 & 1.15 & 1.10\\
+time per generation (s) & 32.3 & 36.0 & 14.9 & 11.0\\
+pin FOM, asymptotic / run & 0.31 / 0.27 & 0.47 / 0.40 & 1.41 / 1.26 & 4.92 / 4.90\\
+pin $\chi^2$ per region & 1.44 & 1.48 & 2.13 & 1.38\\
+per-generation sd of $k$ (pcm) & -- & 104 & 177$^a$ & 37\\
+$k-k_{\rm ref}$ (pcm), this run & $-48$ & $-70$ & $+29$ & $-50$\\
+\bottomrule
+\end{tabularx}
+\raggedright\footnotesize $^a$ From the first-moment run \texttt{gp1\_93} of the same session (pin FOM 1.49, $\chi^2$ 1.57).
+\end{table}
+
+The table shows the three regimes of the theory. The fast lattice has the smallest injection, the smallest pin noise by an order of magnitude and the cheapest generation, and wins because analog is expensive there. Graphite at 3.0\,cm has the largest injection and a difference term that still carries half the variance, and wins modestly because analog's thermal pins are cheap but its histories long. Water has a moderate injection and a bank part that carries nearly all the variance, through the fresh states, at the highest cost per generation, against the cheapest analog histories.
+
+\section{Exactness record}\label{sec:exactness}
+
+\subsection{References}
+Two corrections to the analog side preceded the final comparison. The fast lattice's first reference used nine replicas with consecutive OpenMC seeds, which scattered by only 31\,pcm against their own 53\,pcm standard deviations, and was 27\,pcm high, so every reference is now built from hashed seeds (Eigenvalue Audit round). The graphite 3.0\,cm reference moved up by 25\,pcm with hashed seeds, while water's was confirmed ($1.31958\pm0.00013$ against $1.31963\pm0.00023$). On the residual side, run errors from 24 generations were understated by about a factor of three and per-run pin errors underestimate the spread between seeds by a factor of 1.33 in variance, because part of the noise is fixed within a run, so eigenvalue errors now come from batch means over long runs and pin efficiency claims from seed-to-seed spreads where available.
+
+\subsection{Eigenvalues}
+Table~\ref{tab:kaudit} lists the eigenvalue offsets after the audits. Three lattices are consistent with zero. The fast lattice's production field \texttt{cc} reads $-52\pm16$\,pcm over five seeds, while a sixth RESOLVE iterate of the same lattice reads $-17\pm18$\,pcm over two, so the deviation is tied to the field. The audits excluded every sampled part of the estimator. A run at a quarter of every sample size read the same offset, which excludes the $1/N$ biases of the population, the normalization and the ratio. Switching off the fission-birth cancellation, the two-collision reweighting, the lattice control variate, the shadow and rim proposals or the cone correction moved the eigenvalue by $-27$ to $+7$\,pcm, within each test's noise. A six-point data-term quadrature, placed instead of absorbed $T_3+T_4$ with every adaptive proposal off, running instead of fixed constants and a fifth seed all left it in place. A field whose own error is $-590$\,pcm instead of $-260$ reads $-17\pm18$, which rules out the chained-reweighting signature, a bias proportional to the field's error. What remains untested are the deterministic, field-dependent parts of the residual, in particular the consistency of the control used in the rays' $T_2$ with the control behind the placed terms.
+
+\begin{table}[h]
+\centering\small
+\caption{Eigenvalue offsets from hashed-seed analog references after the audits (pcm). Errors include the common errors of the fixed constants and of the reference.}
+\label{tab:kaudit}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{5.2cm} C C C C}
+\toprule
+quantity & graphite 1.26\,cm & graphite 3.0\,cm & water & fast\\
+\midrule
+analog $k$ & 0.71134(16) & 1.12675(14) & 1.31958(13) & 1.66178(9)\\
+runs & 4 seeds, 16 analog replicas & 2 long runs & short runs & 5 seeds (\texttt{cc}), 2 (r6)\\
+offset & $+10\pm15$ & $+25\pm41$ & $-20\pm18$ & $-52\pm16$ / $-17\pm18$\\
+inactive generations & 40 & 30 & 16 & 30\\
+start-up transient & short & 30--40 generations from $-250$ & short & about 15 generations\\
+pin $\chi^2$ per region & 1.16 (4 seeds) & 1.57--2.13 & 1.44--1.48 & 1.18--1.38\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Gates}
+Every new kernel passed a binned gate before production, and the gates in use are listed in the agent guide. Three kinds were decisive. Known-integrand gates of the add-back with its proposals and corrections (\texttt{hybrid\_gate}, \texttt{cone\_addback\_gate}) compare totals against an integral computed independently. Binned gates of the reweighting kernels (\texttt{tc2\_lab\_gate}, \texttt{x2\_group\_lab}, \texttt{birth\_gate}) compare reweighted and plain children over many repetitions, for example 60 repetitions of a 100\,000-record bank with a mean $z^2$ of 1.002 against 1.035 expected and a net difference of $+0.5\pm0.4\%$ of the candidates' weight. The in-situ gate records the net weight each reweighting adds in every production generation and is the only gate that sees chained effects. Each exactness defect of this period passed the gates of its ingredients and appeared only as a shift of the eigenvalue or a rise of the pin $\chi^2$ against analog, which is why every change ends with an analog comparison.
+
+\section{Levers tested}\label{sec:levers}
+Table~\ref{tab:levers} lists the levers of the period with their outcome. Gains are pin FOMs relative to the configuration of the same round unless stated.
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{4.6cm}>{\raggedright\arraybackslash}p{2.3cm}>{\raggedright\arraybackslash}p{7.6cm}}
+\caption{Levers tested since patch 0050.}\label{tab:levers}\\
+\toprule
+lever (patch) & outcome & measurement and reason\\
+\midrule
+\endfirsthead
+\toprule
+lever (patch) & outcome & measurement and reason\\
+\midrule
+\endhead
+MG field with relift, MG adjoint (0051) & superseded & scalable multigroup field, replaced by the consistent RESOLVE field\\
+field lab, per-region control splits (0052) & diagnostic & injection by term, binned residual norm\\
+paired bidirectional rays (0054) & no gain & equal-kernel bound 40\%, realized 20\% at twice the band sweeps\\
+incident-first near part, symmetrization (0055) & superseded & replaced by the traced add-back\\
+$T_3+T_4$ absorbed into the add-back (0056) & adopted & tag-$s$ deterministic terms join the states' common estimate\\
+expected-value bank tally (0057) & adopted & pin noise per generation $2.25\to0.35\%$, pin FOM $0.044\to1.30$\\
+RESOLVE low order (0057) & adopted & true residual $\div2.5$ at 26 times fewer unknowns than bands\\
+consistent field (0058) & adopted & $T_3+T_4\to(\lambda-b)K\tilde\phi$, injection $1.77\to1.45$, variance unchanged\\
+first-generation lane cancellation (0058) & break-even & 35\% removal of ray children, $+40\%$ time\\
+union groups of lanes and flights (0058) & rejected & in-situ gate fails\\
+exact CE near sweep (0058) & no change & tangent-linear remainder not measurable\\
+alternate-generation reweighting (0059) & required & chained-reweighting bias removed, half the cancellation\\
+traced hybrid $d=16$\,cm, shadow (0060) & adopted & rays $1.11\to0.04$, $W$ $8.3\to3.7$, eigenvalue FOM $\times1.2$--1.6\\
+fast pin tracer (0061) & adopted & exact to $10^{-12}$\,cm, add-back time $-41\%$\\
+surface-shell batch (0062) & adopted & heaviest state $0.021\to0.008$, excursions removed\\
+records for add-back children (Addback Clustering) & rejected & a placed state's record has measure-zero children, each evaluation needs fresh sweeps\\
+fixed amplitude rule (0063) & adopted & amplitude random walk removed ($\tau$ 4--14 $\to$ 1)\\
+per-lineage phase bit (0064) & rejected & exact, removes 0.63 against 1.70 per generation\\
+larger bank, splitting heavy points & rejected & bank $\times4$ changes nothing; splitting leaves the site correlation\\
+energy fan, antithetic directions, systematic placement (0065) & rejected & within the seed spread\\
+tally-only ray energies (0068) & adopted & difference term $0.18$--$0.21\to0.046\%$ per region\\
+martingale control of analog histories (0068) & rejected for pins & $k$ per-history noise $-70\%$ at 1.7 times the cost, pins no gain\\
+cone correction, lattice CV (0069) & adopted & line variance $-90$--97\%, pin FOM $1.36\to1.46$ in long runs\\
+richer cone, neighbouring-pin model, exact CE lines (Path 1) & no change & remaining fuel defect not representable by flat-emission models\\
+pin-shape importance proposal (0072, 0081) & adopted & thermal pin FOM $\times2$--6\\
+precomputed importance at the time of 0072 & rejected then & raw table raised noise fourfold (later smoothed, 0082)\\
+two-collision kernel rewrite (0073--0076) & adopted & complete root search, analytic paths, AVX2, groups of 32 pay\\
+split add-back line (Unit Cost) & rejected & exact, but the far part carries most information ($3.56\to2.73$)\\
+Rao--Blackwellized bank tally (Unit Cost) & rejected & direction sampling is a fifth of the bank's tally noise\\
+analog completion region (0078) & rejected & exact, but $W$ $3.2\to9.8$ in water and $3.8\to34$ on graphite 3.0\,cm\\
+births as smooth parents (0080) & neutral & exact, paired weight $1.12\to0.39$, pin noise $-6\%$\\
+telescoped fresh-state tally (0081) & rejected & needs about $10^9$ particles for 0.1\% per region\\
+importance-scored eigenvalue (Improvements) & neutral & variance ratio 0.64 (autocorrelation sum) to 1.10 (batch means)\\
+1000 rays, fissile records, smoothed table (0082) & adopted & graphite 3.0\,cm FOM 1.46, graphite 1.26\,cm 5.1\\
+fixed field constants (0083) & adopted & eigenvalue error $90\to29$\,pcm (graphite 3.0), $80\to32$ (water)\\
+defensive proposals (0084) & adopted & fast pin FOM $0.3\to3.0$--5.6\\
+learned anisotropic add-back control (Spectrum Dependence) & rejected & 15\% of injected weight\\
+fission-tag current control (0088) & kept, neutral & bank weight $-16\%$, pin variance unchanged\\
+add-back first-moment dipoles (0088) & rejected & dipoles return 0.162 against 0.059 removed\\
+cancellation and add-back scans (0088) & no change & all within the 35\% resolution of 40-generation runs\\
+current-carrying field with births (0089) & adopted for water & pin FOM $\times1.3$--1.5; graphite 3.0\,cm $1.41\to1.49$ (within noise)\\
+first moment at scale 1.5 (0089) & rejected & FOM 0.36 against 0.47\\
+second angular moment (0089) & rejected & no injection change, $\chi^2$ 2.40 untraced\\
+\bottomrule
+\end{longtable}
+
+\section{Chronology}\label{sec:chronology}
+\begin{longtable}{>{\raggedright\arraybackslash}p{2.4cm}>{\raggedright\arraybackslash}p{5.6cm}>{\raggedright\arraybackslash}p{6.7cm}}
+\caption{Rounds since the patch-0050 report.}\label{tab:chron}\\
+\toprule
+patch & content & finding\\
+\midrule
+\endfirsthead
+\toprule
+patch & content & finding\\
+\midrule
+\endhead
+0051--0053 & MG field, field lab, production tallies & multigroup field scalable but its control splits leave $T_3+T_4$ large\\
+0054--0056 & paired rays, incident-first near part, absorbed $T_3+T_4$ & pairing pays half its bound; absorption adopted\\
+0057 & expected-value bank tally, RESOLVE & pins above analog for the first time; RESOLVE accurate and cheap\\
+0058 & consistent field, lane kernel & placed terms cancel; anticorrelated weight is not noise\\
+0059 & alternation & earlier gains rested on inexact chained reweighting; honest FOM 0.6--0.7\\
+0060--0062 & traced hybrid, fast tracer, rim & weight halved, clustering at the pin surface removed\\
+0063 & blended amplitude rule & slow noise component was an amplitude random walk\\
+0064--0065 & phase bit, noise diagnostics & sign noise above 80\% of the weight, noise in fresh lineages\\
+0066 & water benchmark, cutoff & domain mismatch biased water by $+1250$\,pcm; water FOM 0.02\\
+0067 & field defect diagnostics & 90\% of the add-back floor is the stored field's defect\\
+0068 & tally-only energies, martingale control & pins rest on the bank; analog histories cannot carry the pins at a gain\\
+0069--0070 & cone, lattice CV, lattice model & line noise removable exactly; defect remains\\
+Path 1 & long runs, defect laboratories & 30-generation comparisons overstated gains threefold\\
+0071 & lineage split & fresh states and their descendants carry the pin variance\\
+Efficiency Theory & FOM identity, floor theorems & importance-weighted effective sample fraction 0.14\\
+Flight Count & 300\,000 flights, 16 lines & FOM 3.56; variance model and plateau\\
+Unit Cost & profile, $W=I(2-f)/f$ & bank weight model; FOM 3.81\\
+0073--0076 & kernel rewrite & groups of 32 pay; FOM 4.58\\
+Exactness & interleaved timing, seed spread & honest FOM $3.3\pm0.5$; water 0.06\\
+0077 & pitch and mesh by environment & graphite 3.0\,cm lattice\\
+Spectrum Dependence & three lattices, lineage split & information per state 51 against 2.4--2.8\\
+0078--0079 & completion region, cutoff for every problem & $-875$\,pcm explained; completion cannot beat analog in thermal lattices\\
+0080 & births as smooth parents & grouping rule for smooth-parent kernels\\
+0081 & importance-weighted add-back & thermal FOM $\times2$--6\\
+0082 & fissile records, smoothed table & graphite 3.0\,cm beats analog (1.46)\\
+0083 & fixed constants, fast lattice & eigenvalue FOM $\times2$--10; fast pins 0.24--0.31\\
+0084 & defensive proposals & fast pins 3.0--5.6\\
+0085 & current tally, first-moment tables & deterministic first moment matches the fit\\
+0086--0087 & eigenvalue audit & hashed seeds; fast offset field-specific\\
+0088 & current controls, scans & settings exhausted; fission-tag current neutral\\
+0089 & current-carrying field & water $\times1.3$--1.5 with births\\
+0090 & agent guide, production wrappers & --\\
+\bottomrule
+\end{longtable}
+
+\section{Corrections to earlier statements}\label{sec:corrections}
+Several claims of the period were withdrawn or corrected by later rounds. They are listed together because some of them shaped decisions.
+
+\begin{correction}[Corrections]
+\begin{itemize}
+\item The gains over analog reported before patch 0059 rested in part on chained reweighting, which was inexact. The honest pin FOMs after alternation were 0.6--0.7 on graphite 1.26\,cm.
+\item FOMs of 0.56--0.80 in one round mixed timings of shared and unshared cores (Noise Sources round), and the FOM of 4.58 used an analog pin noise of 0.0743\% per replica where 0.0707\% is correct and per-run errors that understate the seed spread, which gave $3.3\pm0.5$ (Exactness round).
+\item The 30-generation comparison of the cone and the lattice control variate overstated their gain by a factor of three through the statistical error of a 30-sample standard deviation (Path 1 assessment).
+\item The projection of a fourfold lower injection from a scalable richer field (Field Defect round) was withdrawn when coefficients per region and group removed none of the defect.
+\item The variance model with bank noise proportional to $W$ does not hold for placed anticorrelated populations or for aged weight in thermal lattices (Consistent Lane round, patch 0088).
+\item The graphite 3.0\,cm offsets of $-875$ and $-57$\,pcm were a missing data-floor cutoff and a start-up transient, not defects of the cancellation, and a possible thermal systematic of about 50\,pcm flagged in the Spectrum Range round did not survive the hashed-seed references and longer runs.
+\item The fast lattice's apparent offset of $-60$ to $-120$\,pcm was reduced by a reference 27\,pcm too high and by pooling two fields, and the remaining $-52\pm16$\,pcm belongs to one field.
+\item The draft of the scans report bounded a current-carrying field at a factor of 1.5 from the bank's weight. The fresh-state attribution gives the right basis, and the measured gain is 1.3--1.5.
+\item The Field Current round projected about a threefold lower water noise from the first moment's 69\% removal of the defect's second moment. With the line noise left in place the prediction is 1.7, and the realized factor is 1.3--1.5.
+\item The Current Field round stated that the first moment is not a lever in graphite and the fast lattice because $|\bm q_1|$ is 0.1\% of the scalar emission. Relative to the defect, which is itself small there, that ratio is not decisive. The same-session test on graphite 3.0\,cm removed 4\% of the injection and moved the FOM from 1.41 to 1.49 within noise, so the lever is small there, as the scaling with the lab mean cosine predicts, but the reason given was incomplete.
+\end{itemize}
+\end{correction}
+
+\section{Implications}\label{sec:implications}
+
+\subsection{What kind of method this is}
+The residual iteration with exact cancellation is an unbiased variance-reduction scheme at Monte Carlo's convergence rate. What the low-order field buys is a constant factor, the ratio of information per unit of work to analog's, and that factor is set by the importance-weighted second moment of the field's defect at the states where the injection is evaluated, together with the noise of that evaluation and the cost of a generation. The paper-level claim it supports is an exactly unbiased residual estimator whose efficiency is governed by the importance-weighted defect of the low-order field, with a factor of about five on long-history lattices.
+
+\subsection{Where it is competitive}
+The theory predicts the regime map that the four lattices show. The method wins where analog pays many collisions per unit of pin information and the defect is smooth: graphite-moderated and fast lattices, and by extension problems with long migration, many collisions per history, or quantities that need fine spatial resolution where analog's tallies are thin. It loses where analog histories are short and an injected state's response is immediate, as in light water, where the deficit is now a factor of about two.
+
+\subsection{What the realistic problem adds}
+Three features of a realistic light-water core are absent from the benchmarks. Thermal scattering laws ($S(\alpha,\beta)$) and inelastic scattering break the elastic two-body kinematics on which the add-back's image construction and the two-collision kernel rest, so both need kernels for tabulated non-elastic laws, and the correction slot must vanish in any energy range where such channels act on its flux. Full-core scale requires the importance table, the cone tables and the first-moment tables per material and lattice position rather than per region, which the current-carrying construction already permits because $\bm q_1=K_1\bm J$ comes from one tally of the lane sweep and one table per material. Depletion requires rebuilding the field and its fixed constants per step, 30--60 minutes per lattice on two cores today, and loosely coupled cores add a dominance ratio that inflates analog's error and the residual's in ways the single pin cannot show.
+
+\section{Recommended next steps}\label{sec:next}
+The steps are ordered by the gain per unit of effort that the theory assigns them, and each comes with the measurement that decides it.
+
+\begin{enumerate}
+\item \textbf{Quieter defect estimates at the important states.} With $q^\ast\propto|h|\sqrt{D^2+\sigma_\ell^2}$, the line noise is the largest controllable term in water. Two exact devices act on it. A state-dependent line count, more lines on the importance-heavy thermal states and fewer elsewhere, fixed before the draws from the lagged statistics, lowers $\sigma_\ell$ where $|h|$ is large. A deterministic quadrature of the correction slot's contribution over a few directions, since the slot is a known table, removes the slot's share of the line noise. \emph{Decision test:} the fresh states' importance-weighted second moment in the water defect laboratory, then a same-session pair.
+\item \textbf{A scalar correction of the field through the correction slot.} On graphite and the fast lattice the field's scalar emission per region and fine bin lags its low-order fixed point by about a quarter of the defect, and the Kernel Floor round bounds a per-region, per-bin correction at a fifth of the injection. A correction learned from the inactive generations' states, frozen before the active ones and booked through all five consumers of Proposition~\ref{prop:corr}, would remove that part exactly. \emph{Decision test:} injection per unit source on graphite 3.0\,cm in the laboratory, then the pin $\chi^2$ with births.
+\item \textbf{A self-consistent current.} The lane sweep's current is that of the scalar field, so $\bm q_1$ is the first moment of the first collision only. A lane sweep with anisotropic sources iterated to its own fixed point gives the converged first moment and might close part of the remaining gap to the fitted removal. \emph{Decision test:} defect removal at the water states against the fit's 40\% and 67\%.
+\item \textbf{Cheaper cancellation.} The density's integral along each record's first flight is 87\% of the two-collision cost in water. A tabulated or bounded form of that integral would make every-generation reweighting with chain-aware ratios affordable and lower $W$, which matters for the eigenvalue and for long-history lattices. \emph{Decision test:} kernel time on the dumped generation with identical sums.
+\item \textbf{The fast-lattice deviation.} A zero-emission gate with the field's amplitudes set to zero, in which $T_2$'s control part and $T_3+T_4$ have expectation zero, compares the control in the rays with the control behind the placed terms on the field \texttt{cc} and would locate the $-52$\,pcm. \emph{Decision test:} the gate's net, then a two-seed run.
+\item \textbf{Kernels for realistic scattering laws.} Backward images and two-collision densities for $S(\alpha,\beta)$ and inelastic scattering decide whether the method transfers to light-water cores at all. \emph{Decision test:} the add-back's known-integrand gate with a tabulated thermal law.
+\end{enumerate}
+
+\section{Conclusions}\label{sec:conclusions}
+Forty rounds have turned an unbiased but slow residual iteration into one that beats analog Monte Carlo by a factor of about five on long-history lattices and comes within a factor of about two of it in light water, and they did so mainly by learning where the noise is. The central lesson for residual methods is that the efficiency is decided by the information each freshly injected state carries about the quantities of interest, which is the importance-weighted defect of the low-order field plus the noise with which that defect is estimated, and not by the weight the bank accumulates. Devices that reduce weight without reducing that quantity, such as larger banks, more cancellation of aged particles or controls that book their image back as particles, leave the efficiency unchanged, while devices that move states to where the response is large, or remove defect where the response is large, pay in proportion, and a fixed-state laboratory that measures the importance-weighted second moment ranks them before any production run.
+
+A second lesson concerns the field. The defect that sets the injection is the part of the collided emission that the field's representation cannot hold, and its rough within-region structure passes into the residual undamped by any improvement at coarse scales. A better field therefore pays only when it adds structure where the pins are sensitive, which is why a first angular moment computed from the field's own current pays in water and hardly in graphite, as the lab mean cosine predicts, and why coefficients per region and group pay nowhere.
+
+A third lesson concerns exactness. In a composite estimator exactness is a bookkeeping property: every component of the field must reach every consumer, including the fission births of its own flux, every reweighting must see the law it assumes, and analog and residual must solve the same problem. Each defect found in this period passed every local gate and appeared only as a shift of the eigenvalue or a rise of the pin $\chi^2$, so every change must end with a comparison against an independent hashed-seed reference.
+
+For the method's further development these lessons point to the defect and its estimation at the important states as the place to work, to the regime of long, expensive analog histories as the place where the method already pays, and to non-elastic thermal scattering as the extension that will decide its relevance for light-water cores.
+
+\appendix
+\section{Production options}\label{app:options}
+{\raggedright\sloppy The production runs are made by \texttt{examples/rmc/production/run\_\{water,g30,fast\}.sh}, which source \texttt{base\_args.sh}. The options common to the three lattices, grouped by the section that describes them, are the following.
+\begin{itemize}
+\item \textbf{Iteration (Section~\ref{sec:iteration}).} \texttt{--variant band\_lr --k-update balance --balance-reset $n_0-1$ --loss-estimator forward --amplitudes blend --amp-gamma 0 --const-balance --const-fixed FILE}.
+\item \textbf{Field (Section~\ref{sec:problem}).} \texttt{--resolve-field \$LAT/cc --fixed-control \$LAT/cc/control.npy --mg-field --mg-match --mg-lifts ... --mg-split ...}, with \texttt{--field-p1 \$LAT/cc\_p1/q1\_sub.npz} (births on, 40\,keV cut) and \texttt{--lr-fcur \$LAT/cc\_p1/control\_J.npy} in water.
+\item \textbf{Rays (Section~\ref{sec:rays}).} \texttt{--lr-rays 250 --lr-K 4 --lr-sites 16 --site-alloc 0.25 --lane-adapt 0.9 --site-res 0.05 --lr-qoi-k 32 --lr-data-term 1\_2\_8 --d-beta 0.3}, with \texttt{--lr-qoi-fissile} on graphite 3.0\,cm and \texttt{--qoi-mix 0.5 --ray-floor 0.1} on the fast lattice.
+\item \textbf{Add-back (Sections~\ref{sec:addback}--\ref{sec:proposal}).} \texttt{--hybrid 16 1 $N_z$ 16 --hybrid-t34 0.5 --hybrid-shadow 0.3 shadow\_fuel.npz --hybrid-rim 0.15 0.03 0.4096 ... --adapt-proposal --cone 1.0 --lattice-cv 128 --lattice-cv-tau 2 --fast-pin ...}, with \texttt{--state-importance FILE} on the thermal lattices and \texttt{--hyb-floor 0.1} on the fast lattice.
+\item \textbf{Cancellation (Section~\ref{sec:cancel}).} \texttt{--exact-fission --exact-scatter --exact-general --x2 6 9 32 --x2-per-decade 40 --x2-label --x2-order fsr --x2-alternate}.
+\item \textbf{Bank and tallies (Section~\ref{sec:pins}).} \texttt{--N-B $N_B$ --N-delta $N_B$ --flight-systematic --ray-qoi --bank-path-tally 2 0.5 --bank-tally ev}.
+\end{itemize}
+\par}
+
+\end{document}

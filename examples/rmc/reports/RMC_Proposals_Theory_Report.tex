@@ -1,0 +1,386 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array,longtable}
+\usepackage{enumitem}
+\usepackage{graphicx}
+\usepackage{adjustbox}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\titleformat{\subsubsection}{\normalsize\itshape}{\thesubsubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: proposals, the forward--backward near part and pin rates}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+\newtcolorbox{correction}[1][Correction to an earlier statement]{colback=orange!4,colframe=orange!50!black,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=orange!12}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newcommand{\nrm}[1]{\lVert #1\rVert}
+\newcommand{\QF}{Q^{F}}
+\newcommand{\wt}{\widetilde}
+\newcommand{\PEND}[1]{\textcolor{red}{[pending: #1]}}
+\renewcommand{\algorithmicrequire}{\textbf{Input:}}
+\renewcommand{\algorithmicensure}{\textbf{Output:}}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo on the graphite pincell}\\[4pt]
+{\Large Proposals, the forward--backward near part and pin rates}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0055}\\[2pt]
+{\normalsize November 2026}
+\end{center}
+
+\begin{abstract}
+\noindent This report implements and measures the ideas raised after the pairing report for reducing the heavy weights of the residual's injection, and it places them in a common theory of residual estimators. Every sampled term is written as an integral over an incident and an outgoing state, and the estimators of the project differ only in which coordinates they draw from a designed density and which they take from the collision physics or a quadrature. A symmetrization theorem over finite groups acting on the incident direction makes a new incident-first near part exact: it draws incident states from the control's resonance-resolved collision density, takes the outgoing state from OpenMC's own law, and combines rotations of the incident direction about the outgoing one together with their reflections at the matched image energy. Component-resolved measurements locate the heavy weights in the ray sites at the fuel surface at U-238 resonances, where the site density follows the flux rather than the residual. Residual-proportional sites, adaptive lane energies and a new mass-proportional site count cut the rays' clustering by 6.3, and a larger outgoing-first add-back cuts the near part's by 4, so the injection's clustering falls to a fifth. The per-generation variance of $k$ falls by 2.3 and the eigenvalue's FOM rises from 0.52 to 0.64 of analog, with the gain limited by a correlated floor that does not depend on the bank's size and follows the bank's absolute weight. Pin rates are now tallied on the residual rays through an exact MG-consistent first-flight decomposition, with 0.34\% noise per generation and region in the field part, agreement with analog to within the stated 0.40\%, and a pin FOM of 0.023 of analog against $6\times10^{-4}$ for the previous point estimator, whose actual error was twice its stated one. For the development of the method these results mean that the heavy-weight problem of the injection is under control by proposal design and allocation alone, that further gains in both $k$ and pin rates now come from the bank's absolute weight, through the injected weight and the inflation, exactly as anticipated, that an estimator should combine as many incident states as it can before assigning a weight even at equal clustering, and that the fuel surface at resonance energies is the single region whose proposal, once solved, would let the hybrid control and its lower injected weight extend into the carved range.
+\end{abstract}
+
+\begin{keypoints}
+\begin{enumerate}
+\item \textbf{Where the tail was.} 62\% of the injection's $\sum w^2$ came from ray sites in the fuel at 30 eV--30 keV, within 0.05 cm of the pin surface at U-238 resonances, where the residual is close to the whole flux and the site density follows the flux. The lane-energy proposal was not the cause (its bound is uniform to a factor of 1.6).
+\item \textbf{Ray proposals.} Residual sites, adaptive lane energies and mass-proportional site counts cut the rays' clustering from $6.75\times10^{-4}$ to $1.08\times10^{-4}$ at unchanged injected weight.
+\item \textbf{Forward--backward near part.} The incident-first, rotation- and reflection-symmetrized estimator is exact (gate: 16 generations, $\chi^2$ per bin 0.64 and 0.86) and matches the outgoing-first add-back per unit cost outside the carve-out, but it injects 2.5 times more weight, and in the iteration that costs more than it saves. Inside the carve-out it fails at the pin surface like the rays did.
+\item \textbf{Iteration.} Per-generation variance down by 2.3, FOM 0.52 to 0.64 of analog. The remaining floor of about 200 pcm per generation does not change when the bank doubles and scales with the bank's absolute weight.
+\item \textbf{Pin rates.} Field part on the rays, MG-consistent: unbiased against analog, error 0.40\% (bank-limited), FOM 0.023 of analog. The MG-versus-CE first-flight difference is $-0.54\pm0.04\%$, and the earlier 1\% figure was noise.
+\end{enumerate}
+\end{keypoints}
+
+\paragraph{Scope.} The ideas implemented are the weight-equalizing allocation (Section~\ref{sec:rays}), the incident-first near part with rotation averaging and the matched reverse direction (Section~\ref{sec:near}), the MG-consistent pin-rate estimator (Section~\ref{sec:pins}) and the bank-size test (Section~\ref{sec:iter}). The energy-integrated $T_2$ and the shaped control are discussed in Section~\ref{sec:notdone}. All runs use the MG field (8 groups, fine lifts, swept per-material split, consistent relifts) with the band lanes as the rays' low-order transport.
+\section{Notation}\label{sec:notation}
+
+\paragraph{Operators.} The generation operator is $B=K\mathcal T$, with $\mathcal T$ the CE first-flight transport, which maps an emission density $Q(x,E,\Omega)$ to the uncollided angular flux $\psi=\mathcal TQ$, and $K$ the CE collision step, which maps an incident angular flux to the emission density of the next generation. The eigenvalue problem is $Q=BQ$ with fission scaled by $1/k$. The frozen field $\QF$ is a low-order representation of $Q$ (here the eight-group MG field with fine lifts). A low-order transport $\mathcal T_0$ and a low-order collision $K_0$ approximate $\mathcal T$ and $K$. In every run of this report $\mathcal T_0$ is the band transport: an energy $E$ in lane $\ell$ (one of 10{,}408 lethargy-window $\times$ $\Sigma_t$-band cells) is attenuated with the lane's band cross section $\Sigma_{b,\ell}$, and its flux has the lane's flat-lethargy shape $g_\ell(E)=1/(E\,m_\ell)$, with $m_\ell$ the lane's lethargy measure. The control $\wt\phi$ is a band flux per region and lane, $\wt\phi_{r\ell}=\lambda\,\phi^{\rm MG}_{r,g}\,\beta_{m,\ell}\,\mu_{m,g}$, with $\phi^{\rm MG}$ the tandem MG flux, $\beta$ the swept per-material split and $\mu$ the collision match.
+
+\paragraph{The residual and its terms.} With the field $\QF_n$ of generation $n$, a retained field $\QF_{n+1}$ and a control $\wt\phi_n$ fixed before the generation's samples, the injected source splits exactly as
+\begin{equation}\label{eq:split}
+K\mathcal T\QF_n-\QF_{n+1}
+=\underbrace{K(\mathcal T-\mathcal T_0)\QF_n}_{T_1}
++\underbrace{K\big(\mathcal T_0\QF_n-\wt\phi_n/4\pi\big)}_{T_2}
++\underbrace{(K-K_0)\,\wt\phi_n/4\pi}_{T_3}
++\underbrace{K_0\wt\phi_n/4\pi-\QF_{n+1}}_{T_4},
+\end{equation}
+with $\psi_{\rm CE}=\mathcal T\QF$ and $\psi_b=\mathcal T_0\QF$ along a characteristic. $T_1$ and $T_2$ are sampled, $T_3$ and $T_4$ are tabulated and placed as particles of known law.
+
+\paragraph{Near and far parts.} The hybrid control splits the incident difference at depth $d$. Let $\wt\psi_d(x,E,\Omega)$ be the band flux at $x$ obtained by sweeping the band source over the last $d$ cm upstream of $x$ along $-\Omega$, starting from the control value $\wt\phi/4\pi$ at the far end, and let $\delta\psi_d$ be the tangent-linear CE correction of that sweep. Then
+\begin{equation}\label{eq:nearfar}
+T_1+T_2=\underbrace{K\big(\psi_{\rm CE}-\psi_b-\delta\psi_d\big)+K\big(\psi_b-g\wt\psi_d\big)}_{\text{far part (rays)}}
++\underbrace{K\big(g\wt\psi_d+\delta\psi_d-g\wt\phi/4\pi\big)}_{\text{near part}},
+\end{equation}
+and the near part's incident integrand is
+\begin{equation}\label{eq:A}
+A(x,E,\Omega)=g_\ell(E)\,\wt\psi_d(x,E,\Omega)+\delta\psi_d(x,E,\Omega)-g_\ell(E)\,\wt\phi_{r\ell}/4\pi ,
+\end{equation}
+a deterministic function computable by one backward line of length $d$. In the fuel between 1 eV and 10 keV (the carve-out) the near part is switched off and the rays carry $T_1+T_2$ with the flat control.
+
+\paragraph{Injection statistics.} The injection of a generation is a set of signed particles $\{w_i\}$ grouped into components $c$ (ray sites, near-part states, placed $T_3$ and $T_4$ particles). For component $c$ with $N_c$ particles, $W_c=\sum_{i\in c}\lvert w_i\rvert$ is its injected weight, $\sum_{i\in c}w_i^2$ its clustering, and
+\begin{equation}\label{eq:ess}
+{\rm ESS}_c=\frac{W_c^2}{N_c\sum_{i\in c}w_i^2}\in(0,1]
+\end{equation}
+its effective sample fraction, so that $\sum_{i\in c}w_i^2=W_c^2/(N_c\,{\rm ESS}_c)$. A heavy tail is a small ${\rm ESS}_c$, and the \emph{heavy-weight problem} is a component whose ${\rm ESS}_c$ or $N_c$ is small for its $W_c$.
+
+\section{A theory of the injected weights}\label{sec:theory}
+
+\subsection{Every term as a two-state integral}
+
+Every sampled term of the residual has the form
+\begin{equation}\label{eq:J}
+J(\varphi)=\int\!dz\,\varphi(z)\int\!di\;h(i,z),\qquad h(i,z)=k(z\leftarrow i)\,A(i),
+\end{equation}
+with $i=(x,E,\Omega)$ an incident state, $z=(x,E',\Omega')$ an outgoing state at the same point, $k(z\leftarrow i)=\Sigma_s(x,E)\,f(E',\Omega'\mid E,\Omega)$ the collision kernel, $A$ an incident integrand ($\psi_{\rm CE}-\psi_b$, $\psi_b-\wt\phi g/4\pi$, or the near-part integrand \eqref{eq:A}), and $\varphi$ an arbitrary response of the next generation. An estimator draws pairs $(i,z)$ from a joint proposal $q(i,z)$, possibly integrating some coordinates by quadrature, and places a particle at $z$ with weight $w=h/q$. The three estimator families of this project differ only in how $q$ is factorized.
+
+\paragraph{Incident-first (forward).} $q(i,z)=q_I(i)\,\hat f(z\mid i)$, with $\hat f$ the analog collision law (OpenMC's own routines), so that
+\[
+w=\frac{\Sigma_s(i)\,A(i)}{q_I(i)} .
+\]
+The weight does not depend on $z$: the outgoing coordinates are matched to the physics exactly, and all of the variance comes from how well $q_I$ follows $\lvert\Sigma_sA\rvert$ over $(x,E,\Omega)$. The long rays are this family, with $q_I$ composed of the ray's uniform position and isotropic direction, the lane-energy density $p_E$, and the site density along the ray.
+
+\paragraph{Outgoing-first (backward).} $q(i,z)=q_O(z)\,q(i\mid z)$, with $q(i\mid z)$ a quadrature over $M$ incident directions at the image energies of $z$,
+\[
+w=\frac{\hat r(z)}{q_O(z)},\qquad\hat r(z)=\sum_{m=1}^{M}\frac{\kappa(\Omega_m;z)\,A(x,E_m,\Omega_m)}{M\,p(\Omega_m)},\qquad\kappa=N_j\sigma_{{\rm el},j}(E_j)\,\rho_j/2\pi .
+\]
+Contributions of all incident directions are combined before a weight is assigned, which removes the variance of the incident direction, but the proposal $q_O$ must be designed, and it is flat within cells of (region, sub-bin).
+
+\paragraph{Symmetrized incident-first.} Let $\mathcal G$ be a finite group of maps $i\mapsto gi$ that fix $z$ and preserve the measure $di\,dz$. If the proposal is drawn incident-first, the estimator
+\begin{equation}\label{eq:sym}
+w(i,z)=\frac{\sum_{g\in\mathcal G}h(gi,z)}{\sum_{g\in\mathcal G}q(gi,z)}
+\end{equation}
+is unbiased whenever $\sum_gq(gi,z)>0$ at every $(i,z)$ with $h\neq0$. The proof is one substitution: with $t=g s$ for each term,
+\[
+\mathbb E_q[w]=\int q(s)\frac{\sum_gh(gs)}{\sum_{g'}q(g's)}\,ds=\sum_g\int\frac{q(g^{-1}t)\,h(t)}{\sum_{g'}q(g'g^{-1}t)}\,dt=\int h(t)\,\frac{\sum_gq(g^{-1}t)}{\sum_{g''}q(g''t)}\,dt=J ,
+\]
+because $\{g'g^{-1}\}$ and $\{g^{-1}\}$ both run over $\mathcal G$. If $q$ is invariant under $\mathcal G$, \eqref{eq:sym} is the average of $h$ over the orbit, a conditional expectation that cannot increase the variance.
+
+Two groups act naturally on the incident direction at fixed $z$. The \emph{rotations} of $\Omega$ about $\Omega'$ by $2\pi m/M$ keep the scattering cosine $\mu_0=\Omega\cdot\Omega'$, hence the image energy $E$ and the kernel density, and they leave every proposal invariant whose incident density does not depend on $\Omega$. The \emph{reflection} $\Omega\mapsto\Omega_R=\Omega-2\mu_0\Omega'$ sends $\mu_0$ to $-\mu_0$, and for elastic scattering from nuclide $j$ it sends the incident energy to the image $E_2=E'/\gamma_{A_j}(-\mu_0)$. Its proposal density at the reflected member is known in closed form whenever $q_I$ is, so \eqref{eq:sym} with $\mathcal G=C_M\times\mathbb Z_2$ is exact. This is the reverse-direction cancellation of the previous discussion, with the reverse incident energy matched to the outgoing state rather than shared with the forward one.
+
+\subsection{From the injection to the noise of a generation}
+
+Each injected particle starts a cluster of correlated descendants, and the descendants of one site share its position and energy, so the variance a generation's eigenvalue inherits from the injection is, to first order,
+\begin{equation}\label{eq:varmodel}
+{\rm Var}(k_n)\approx A_0+B_0\sum_i\wt w_i^{\,2},
+\end{equation}
+with $\wt w$ the weights after the two-collision cancellation and the comb, $A_0$ the noise of the bank's own transport, and $B_0$ a per-unit-weight variance set by the physics of the first collisions. Splitting a site's outgoing draw into several independent draws leaves the site's weight in one place and does not reduce \eqref{eq:varmodel} (measured in the Methods and Limits report), while spreading the same weight over more sites does. The comb resamples the bank to $N_B$ particles of equal weight $W_{\rm bank}/N_B$, so
+\begin{equation}\label{eq:floor}
+\sum_i\wt w_i^{\,2}\ \ge\ \frac{W_{\rm bank}^2}{N_B},
+\end{equation}
+and an injection with many more sites than $N_B$ is combined back toward this floor. The injected weight $W$ enters \eqref{eq:varmodel} only through $W_{\rm bank}=\eta W$ in the floor and through $\sum w^2=W^2/(N\,{\rm ESS})$. Reducing $W$ at fixed $N$ and ESS therefore helps quadratically, but a reduction of $W$ that also reduces $N$ or ESS can leave the noise unchanged, which is what the deeper add-back did in the previous report.
+
+\subsection{Allocation}
+
+For components with per-particle costs $t_c$, the clustering $\sum_cW_c^2/(N_c\,{\rm ESS}_c)$ at a fixed total cost $\sum_cN_ct_c$ is smallest for
+\begin{equation}\label{eq:alloc}
+N_c\propto\frac{W_c}{\sqrt{{\rm ESS}_c\,t_c}},\qquad\text{mean weight }\frac{W_c}{N_c}\propto\sqrt{{\rm ESS}_c\,t_c},
+\end{equation}
+so equal mean weights across components are optimal only when their costs and effective fractions are equal. The same rule applied inside the ray component, where every site costs about the same, says that a lane record should receive sites in proportion to its weight bound $C_0M_\ell/p_E(E)$, with $M_\ell$ the lane's total site mass. This is the mass-proportional site count of Section~\ref{sec:rays}.
+
+\subsection{Regional rates}
+
+For a tally over a domain $D$ (a region's production, or the whole system's), the bank's contribution has variance $\sum_{i}\wt w_i^{\,2}v_{i,D}$, with $v_{i,D}$ the variance of particle $i$'s score in $D$, and mean $\sum_i\wt w_i\,m_{i,D}$. Signed particles of opposite sign whose descendants score in the same domain cancel in the mean but add in the variance, so the relative variance of a regional rate grows as the domain shrinks below the scale over which the injection's signs alternate. Analog Monte Carlo has no signed weights and no such scale. This is the mechanism by which the pin rates can lag the eigenvalue in FOM relative to analog, and it is tested in Section~\ref{sec:pins}.
+\section{The proposals in use}\label{sec:proposals}
+
+\begin{table}[ht]\centering\small
+\caption{The proposals of every component of the injection, in the configuration of the previous report (MG field, swept split, $d=4$ cm table hybrid with the fuel carve-out, 16 sites per lane).}\label{tab:proposals}
+\begin{tabularx}{\textwidth}{@{}l L L L@{}}
+\toprule
+coordinate & far part (rays) & near part, outgoing-first (add-back) & near part, incident-first (new)\\
+\midrule
+position & ray start uniform in the box, reflected; site along the active section with density $\propto(\Sigma_s+\nu\Sigma_f/k)(\psi_{\rm CE}+\psi_b+\wt\phi/4\pi)$, stratified, $n_s$ per lane record & uniform in the region of the drawn cell & uniform in the region drawn with $P(r,\ell)$\\
+energy & $K=4$ lane energies per ray from $p_E$: half the field's emission over the 6000 lift bins, half uniform in lethargy by group emission, flat within a lift bin & outgoing energy flat within a (region, sub-bin) cell drawn $\propto\lvert F_s\rvert$ & lane drawn $\propto V_r\wt\phi_{r\ell}\langle\Sigma_{\rm el}\rangle_\ell$ (90\%) or $\propto V_r\wt\phi_{r\ell}$ (10\%), energy within the lane $\propto\Sigma_{\rm el}/E$ on the union-grid bins\\
+direction & isotropic (ray) & outgoing isotropic; $M=64$ stratified incident directions, one image nuclide each by $\kappa_j$ & incident isotropic\\
+collision & OpenMC's analog law at $(E,\Omega)$ & given $z$ & OpenMC's analog law at $(E,\Omega)$\\
+combining & $T_1$ and $T_2$ share one draw when their signs differ & all $M$ directions at $z$ & $M$ rotations about $\Omega'$ and, optionally, their reflections at the image energy $E_2$\\
+weight & $C_0\Sigma_sA/(p_E\,n_s\,p_s)$ & $\hat r(z)\,\lvert{\rm cell}\rvert/\mathbb E[n_{\rm cell}]$ & eq.~\eqref{eq:sym} with $q_I=P(r,\ell)\,\Sigma_{\rm el}/(V_rW_{m\ell}E)/4\pi$\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+$T_3$ and $T_4$ are placed at the rays' mean weight, uniform within their cells, isotropic. Neither the lane-energy proposal of the rays nor the outgoing proposal of the add-back uses the band distributions, and the band-resolved proposal of the old point method (part 8) is unused by the long rays.
+
+\section{Where the weight sits}\label{sec:where}
+
+The field laboratory (fixed state, $a=b=1$, 12 generations per configuration) now records $\sum w^2$ by component and by material and outgoing energy.
+
+\begin{table}[ht]\centering\small
+\caption{Injection by component in the baseline (16 sites per lane, add-back with $N_z=1000$, $M=64$).}\label{tab:where}
+\begin{adjustbox}{max width=\textwidth}\begin{tabular}{lccc}
+\toprule
+quantity & ray sites & near part (add-back) & placed $T_3$, $T_4$\\
+\midrule
+particles $N_c$ & 47{,}862 & 991 & 13{,}570\\
+injected weight $W_c$ & 1.216 & 0.296 & 0.345\\
+mean $\lvert w\rvert$ ($10^{-5}$) & 2.54 & 29.8 & 2.54\\
+${\rm ESS}_c$ & 0.046 & 0.31 & $\approx1$\\
+$\sum w^2$ ($10^{-4}$) & 6.75 & 2.82 & 0.09\\
+share of $\sum w^2$ & 0.70 & 0.29 & 0.01\\
+\bottomrule
+\end{tabular}\end{adjustbox}
+\end{table}
+
+The heavy-weight problem is concentrated in one place. The ray sites in the fuel with outgoing energies between 30 eV and 30 keV carry $6.0\times10^{-4}$, which is 89\% of the rays' clustering and 62\% of the whole injection's. The heaviest ray particle weighs 277 times the mean, and the heaviest 1000 of 47{,}819 carry 91\% of the rays' $\sum w^2$. They sit within 0.05 cm of the pin surface at the U-238 resonances (102, 208 and 237 eV and similar), which is the carved range where the rays carry $T_1+T_2$ against the flat control.
+
+The lane bound $C_0M_\ell/p_E$ is nearly uniform over the lanes (largest over mean 1.56, the top 1\% of lanes carry 2\% of its square), so the lane-energy proposal is well matched to the lanes' flux masses. The tail comes from inside the lanes: the site density follows the flux bound $\psi_{\rm CE}+\psi_b+\wt\phi/4\pi$, while the residual $\psi_{\rm CE}-\wt\phi g/4\pi$ is a small fraction of it almost everywhere and close to all of it at the fuel surface at a resonance, where the incoming flux has not yet been shielded and the region-averaged control is low. A site's weight is the lane bound times the ratio of residual to flux bound at the site, so its distribution is the distribution of that ratio.
+
+\section{Ray proposals}\label{sec:rays}
+
+Three changes act on the ray component, all exact.
+\begin{itemize}
+\item \textbf{Residual sites} (\texttt{--site-res 0.05}): site density proportional to a bound on $\lvert\psi_{\rm CE}-\psi_b\rvert+\lvert\psi_b-\wt\phi g/4\pi\rvert$ plus 5\% of the flux bound, so that the ratio above is close to one everywhere.
+\item \textbf{Adaptive lane energies} (\texttt{--lane-adapt 0.9}): 90\% of $p_E$ is replaced by a lagged estimate of $\sqrt{\mathbb E[M^2\mid E]}$ per lift bin, the optimal energy density for the lanes' site masses, which with residual sites are residual masses.
+\item \textbf{Mass-proportional site counts} (\texttt{--site-alloc $f$}, new): a lane record whose bound $C_0M_\ell/(p_En_s)$ exceeds $f$ times the previous generation's mean bound receives $\lceil\text{bound}/(f\,\overline{\text{bound}})\rceil$ times $n_s$ sites (at most 16 times), and each site's weight uses its own count. The count is a deterministic function of the lane given the past, so the estimator stays exact.
+\end{itemize}
+
+\begin{table}[ht]\centering\small
+\caption{Ray component at the fixed state (16 sites per lane, add-back unchanged). Times per generation of the laboratory, including rays, add-back and placement.}\label{tab:rays}
+\begin{adjustbox}{max width=\textwidth}\begin{tabular}{lcccccc}
+\toprule
+quantity & baseline & residual sites + adaptive & site counts $f=0.25$ & both, $f=1$ & both, $f=0.25$ & $f=0.1$, cap 128\\
+\midrule
+ray particles & 47{,}862 & 47{,}927 & 203{,}529 & 69{,}660 & 200{,}471 & 467{,}508\\
+ray $W$ & 1.216 & 1.192 & 1.214 & 1.193 & 1.194 & 1.213\\
+ray ESS & 0.046 & 0.064 & 0.036 & 0.104 & 0.066 & 0.026\\
+ray $\sum w^2$ ($10^{-4}$) & 6.75 & 4.64 & 1.99 & 1.97 & 1.08 & 1.19\\
+total $\sum w^2$ ($10^{-4}$) & 9.65 & 7.54 & 4.83 & 4.84 & 3.93 & 4.02\\
+time (s) & 3.64 & 3.86 & 3.93 & 3.86 & 4.38 & 4.92\\
+\bottomrule
+\end{tabular}\end{adjustbox}
+\end{table}
+
+Residual sites with adaptive energies raise the rays' ESS from 0.046 to 0.064 (0.104 with site counts at $f=1$), and mass-proportional site counts spread the remaining weight over more sites. Together they cut the rays' clustering by a factor of 6.3 at 20\% more time in the laboratory, and the ray component falls from 70\% to 27\% of the injection's clustering. The injected weight does not change. The site counts multiply the injection's particles by four, which matters for the comb (Section~\ref{sec:iter}).
+
+\section{The near part}\label{sec:near}
+
+\subsection{Incident-first estimator}
+
+The new estimator (\texttt{rmc.incident\_nearpart}, \texttt{--hybrid-inc N M}, \texttt{--hybrid-reflect}) draws $N$ incident states from the control's collision density, one outgoing state each from OpenMC's law, and averages the near-part integrand \eqref{eq:A} over $M$ rotations of $\Omega$ about $\Omega'$ by backward lines of depth $d$ (through the tabulated paths). With reflection it also traces the $M$ rotations of $\Omega_R$ at the image energy $E_2$ of the sampled nuclide and combines both orbits with \eqref{eq:sym}. The proposal $q_I$ depends on $(x,E)$ only, so the rotation orbit is an exact conditional expectation, and its density at $E_2$ is evaluated from the same tables.
+
+\paragraph{Exactness gate.} At the fixed state the signed near-part emission was binned by material and outgoing-energy decade and compared over 16 generations between the outgoing-first add-back ($N_z=4000$, $M=64$) and the incident-first estimator ($N=8000$, $M=8$) without and with reflection. The totals agree ($0.0227\pm0.0021$, $0.0237\pm0.0053$, $0.0251\pm0.0042$) and the mean squared $z$ per bin is 0.64 and 0.86, so the estimators have the same expectation bin by bin.
+
+\subsection{Results}
+
+\begin{table}[ht]\centering\small
+\caption{Near part at the fixed state, outside the carve-out. Line counts are backward lines of depth 4 cm per generation. The time is the near part's own share of the laboratory's generation.}\label{tab:near}
+\begin{adjustbox}{max width=\textwidth}\begin{tabular}{lcccccc}
+\toprule
+quantity & add-back $N_z$=1000 & add-back $N_z$=4000 & inc.\ $N$=8000, $M$=8 & inc.+refl.\ 8000, 8 & inc.+refl.\ 16000, 4 & inc.+refl.\ 32000, 2\\
+\midrule
+states & 991 & 3987 & 7998 & 7999 & 15{,}998 & 31{,}994\\
+lines & 64{,}000 & 256{,}000 & 64{,}000 & 128{,}000 & 128{,}000 & 128{,}000\\
+$W$ & 0.296 & 0.298 & 0.810 & 0.641 & 0.733 & 0.905\\
+ESS & 0.31 & 0.32 & 0.21 & 0.26 & 0.26 & 0.25\\
+$\sum w^2$ ($10^{-4}$) & 2.82 & 0.70 & 3.94 & 1.99 & 1.27 & 1.01\\
+time (s) & 0.46 & 1.84 & 0.75 & 1.30 & 1.08 & 1.48\\
+$\sum w^2\times$ time ($10^{-4}$ s) & 1.30 & 1.28 & 2.96 & 2.59 & 1.37 & 1.49\\
+\bottomrule
+\end{tabular}\end{adjustbox}
+\end{table}
+
+Outside the carve-out the two families reach the same efficiency once the incident-first estimator spends its lines on many states with few rotations: the product of clustering and time is 1.3 for the add-back at either size and 1.4--1.5 for the incident-first estimator with reflection at 16{,}000--32{,}000 states, against 2.6--3.0 at 8000 states and eight rotations. The outgoing-first add-back combines all incident cosines at each state and injects the least weight (0.30), while the incident-first estimator combines one cone and its reflection and injects 2.5--3 times more weight in 16--32 times more, lighter states. The reflection halves the clustering at equal states for 1.7 times the near part's time, a gain of 1.14 per unit time.
+
+\paragraph{Inside the carve-out.} Extending the hybrid control into the fuel between 1 eV and 10 keV halves the rays' injected weight there (ray $W$ 1.216 to 0.621), but the incident-first near part then injects a clustering of $5.1\times10^{-3}$ with reflection and $1.2\times10^{-2}$ without, ten to forty times the whole baseline injection, and dropping the tangent-linear term leaves $5.0\times10^{-3}$. The near-part integrand at the fuel surface in a resonance lane is the band flux arriving from the moderator against a region-averaged control that self-shielding has made small, so a proposal uniform in the region misses the surface peak by the same mechanism that makes the rays' tail. The carve-out therefore stays, and the fuel surface at resonance energies is the region that every proposal of this project has yet to follow.
+\section{Iteration}\label{sec:iter}
+
+Five configurations were run for 40 inactive and 200 active generations with the seed base 71000, and timed alone on the machine in one batch (generations 4--12 of separate short runs). The run error is the batch-means standard error over 20 batches of 10 generations, combined with the constants' own error from the load-balanced constant sampling, which the per-generation noise does not see. FOM is relative to one analog replica (43.5 pcm in 398 s) over the whole run including the inactive generations.
+
+\begin{table}[ht]\centering\small
+\caption{Eigenvalue, 16 sites per lane, $d=4$ cm table hybrid with the fuel carve-out. ``Rays'' is residual sites, adaptive lane energies and mass-proportional site counts at $f=0.25$. Quiet times of one batch.}\label{tab:iter}
+\begin{adjustbox}{max width=\textwidth}\begin{tabular}{lcccccc}
+\toprule
+quantity & baseline & rays & rays, add-back $N_z$=4000 & rays, incident-first & rays, $N_B$=80{,}000 & 8 sites (ref.)\\
+\midrule
+injection $\sum w^2$, laboratory ($10^{-4}$) & 9.65 & 3.93 & 1.81 & 2.38 & 3.93 & 16.1\\
+injected $W$ & 1.91 & 1.92 & 1.92 & 2.34 & 1.91 & 1.91\\
+bank $W$ & 9.9 & 9.8 & 9.7 & 11.8 & 10.8 & 10.0\\
+bank before the comb & 123{,}000 & 430{,}000 & 435{,}000 & 448{,}000 & 432{,}000 & 81{,}000\\
+per-generation sd of $k$ (pcm) & 349 & 259 & 231 & 276 & 265 & 418\\
+autocorrelation time (batch means) & 1.70 & 2.26 & 2.36 & 2.83 & 2.00 & 1.51\\
+$\sigma_k$, batch means (pcm) & 32.1 & 27.6 & 25.1 & 32.8 & 26.5 & 36.3\\
+constants' error (pcm) & 12.8 & 11.8 & 10.3 & 10.9 & 11.1 & 11.6\\
+total $\sigma_k$ (pcm) & 34.6 & 30.0 & 27.2 & 34.6 & 28.7 & 38.1\\
+error relative to the reference (pcm) & $-1$ & $+6$ & $-46$ & $+7$ & $+42$ & $+28$\\
+quiet time per generation (s) & 5.06 & 5.96 & 6.65 & 6.39 & 5.84 & 4.78\\
+FOM relative to analog & 0.52 & 0.58 & 0.64 & 0.41 & 0.65 & 0.45\\
+\bottomrule
+\end{tabular}\end{adjustbox}
+\end{table}
+
+\paragraph{The injection is no longer the limit.} The ray proposals cut the per-generation variance by 1.8 and the larger add-back by another 1.26, so the configuration with both has 2.3 times less variance per generation than the baseline. The run error falls much less, from 34.6 to 27.2 pcm, because the autocorrelation time grows from 1.7 to 2.4 as the injection's mostly uncorrelated noise is removed and the bank's correlated noise remains. A two-parameter fit of the per-generation variance to the laboratory clustering, ${\rm Var}(k_n)=a+b\sum w^2$, through the baseline, the ray and the add-back configurations gives a floor $\sqrt a\approx204$ pcm per generation, which the add-back configuration (231 pcm) is close to. With the injection's clustering at a fifth of the baseline's, the remaining per-generation noise is mostly this floor.
+
+\paragraph{The floor does not depend on the bank size.} Doubling $N_B$ leaves the per-generation sd unchanged (265 against 259 pcm) and only shortens the autocorrelation time, at no measurable cost. The floor is therefore not the comb's resampling noise or the flights' sampling noise, both of which would halve. Its scale follows the bank's weight: the incident-first configuration, whose injection is as clustered as the others' but whose injected weight is 22\% larger, carries a 20\% heavier bank and the largest error of the set. A per-generation noise that scales with the bank's absolute weight and not with its particle count is what correlated lineages of signed particles produce, and it is the regime in which reducing the injected weight and the inflation pays directly, as anticipated.
+
+\paragraph{FOM.} The best configurations reach 0.64--0.65 of analog for the eigenvalue, against 0.52 for the baseline at 16 sites and 0.45 at 8 sites. With 20 batches the FOM of each run carries about 30\% uncertainty, so the three best configurations are not distinguished from one another. The constants' error (10--13 pcm) is now 15\% of the variance, and without it the best FOM would be 0.77.
+
+\paragraph{Incident-first in the iteration.} The incident-first near part matches the add-back's clustering per unit cost but injects 2.5 times the near part's weight, and its iteration is the worst of the set. Equal clustering is therefore not sufficient: once the injection's clustering is below the floor, the injected weight, through the bank weight, sets the noise, and the estimator that combines more of the incident states before assigning a weight is preferable even at equal clustering.
+\section{Pin reaction rates}\label{sec:pins}
+
+\subsection{The decomposition}
+
+Let $\sigma_r(x,E)=\mathbf 1_r(x)\,\nu\Sigma_f(x,E)$ be the CE production in fuel region $r$. With $Q=\QF+\delta Q$ the field plus the signed bank,
+\begin{equation}\label{eq:Rr}
+R_r=\langle\sigma_r,\mathcal TQ\rangle=\underbrace{\langle\sigma_r,\mathcal T\QF\rangle}_{R^F_r}+\underbrace{\langle\sigma_r,\mathcal T\,\delta Q\rangle}_{R^B_r},
+\end{equation}
+where $R^B_r$ is the bank's collision estimate and $R^F_r$ the field part. For any low-order transport $\mathcal T_0$ whose flux can be evaluated at a CE energy,
+\begin{equation}\label{eq:RF}
+R^F_r=\underbrace{\langle\sigma_r,\mathcal T_0\QF\rangle}_{L_r}+\underbrace{\langle\sigma_r,(\mathcal T-\mathcal T_0)\QF\rangle}_{D_r},
+\end{equation}
+and the decomposition is exact if and only if the same $\mathcal T_0$ appears in both terms. For the MG low order the group flux is reconstructed in energy with the region's flux lift $h_{r,g}(E)$ (unit integral over group $g$), $(\mathcal T_0^{\rm MG}\QF)(x,E,\Omega)=\psi_g(x,\Omega)\,h_{r,g}(E)$, so that
+\begin{equation}\label{eq:LMG}
+L_r=\sum_g\bar\sigma_{r,g}\,\Phi^{\rm MG}_{r,g},\qquad\bar\sigma_{r,g}=\int_g\nu\Sigma_f(E)\,h_{r,g}(E)\,dE ,
+\end{equation}
+with $\Phi^{\rm MG}$ the tandem MG sweeps' region-integrated flux, and the difference is tallied on every lane record of an MG ray as
+\begin{equation}\label{eq:DMG}
+\hat D_r=\frac{C_0}{p_E(E)}\sum_{{\rm seg}\subset r}\nu\Sigma_f(E)\Big[I_{\rm CE}(E)-h_{r,g}(E)\,I_g\Big],
+\end{equation}
+with $I_{\rm CE}$ and $I_g$ the CE and MG track integrals of the record's segments. The constants $\bar\sigma$ are integrated exactly (trapezoid on the union grid refined by the lift edges, on which the data are linear) from the code's own cross sections. With an MG stride $s$ only every $s$-th ray carries MG lanes, and $\hat D$ from those rays is multiplied by $s$. The previous report paired the MG low part with the band difference $\langle\sigma_r,(\mathcal T-\mathcal T_0^b)\QF\rangle$, which leaves $\langle\sigma_r,(\mathcal T_0^b-\mathcal T_0^{\rm MG})\QF\rangle$ uncorrected. That is the term that the MG-consistent difference \eqref{eq:DMG} includes at no extra cost.
+
+\subsection{Laboratory}
+
+\begin{table}[ht]\centering\small
+\caption{Field part of the fuel regions' production at the fixed state (48 generations, 500 rays, MG stride 1). Noise per generation and region relative to the mean CE rate, and the fuel total per generation relative to the mean CE total.}\label{tab:pinlab}
+\begin{adjustbox}{max width=\textwidth}\begin{tabular}{lccccc}
+\toprule
+quantity & plain CE & MG tally alone & $L$ (ratio) & $\hat D^{\rm MG}$ & $L+\hat D^{\rm MG}$\\
+\midrule
+noise per generation and region (\%) & 3.83 & 0.018 & 0.018 & 0.34 & 0.34\\
+fuel total, mean & $1.0000\pm0.0046$ & $1.0006\pm0.0000$ & $1.0000\pm0.0000$ & $-0.0054\pm0.0004$ & $0.9946\pm0.0004$\\
+fuel total, noise per generation (\%) & 3.15 & 0.01 & 0.01 & 0.29 & 0.29\\
+\bottomrule
+\end{tabular}\end{adjustbox}
+\end{table}
+
+The MG-consistent estimator agrees with the plain CE tally within the latter's own error ($-0.54\pm0.46\%$) at a noise per generation and region of 0.34\%, eleven times below the plain CE tally, and the difference term is measured to $\pm0.04\%$: the MG reconstruction's first-flight production exceeds the CE production by 0.54\%. The low part must use the ratio estimate of the MG flux (track integral over realized track length, accumulated over the run), because a box-normalized estimate carries the 1.7\% per generation noise of each region's realized track length, which the difference term cancels internally but the low part would not.
+
+\begin{correction}
+The previous report quoted the MG rate as 0.8--1.3\% below the CE first-flight production and attributed the gap to self-shielding within a group. Those figures came from 8--24 generations of the plain CE tally, whose fuel total fluctuates by 3\% per generation, so they were noise. The measured MG-versus-CE first-flight difference is $-0.54\pm0.04\%$, and the band-versus-CE difference is about $-0.05\%$. The band sweep per refresh that the previous report proposed for the low part is unnecessary.
+\end{correction}
+
+\subsection{Iteration}\label{sec:pinsiter}
+
+The ray-tallied rates (\texttt{--ray-qoi}, class \texttt{RayQoi}) were run alongside the point estimator of the previous reports in one iteration of the ray configuration (40 inactive and 60 active generations, MG stride 4), and both were compared with the fission-rate shape of three analog replicas, whose mean has a relative standard error of 0.04\% per region.
+
+\begin{table}[ht]\centering\small
+\caption{Fuel-region $\nu$-fission rates (60 regions), one iteration, 60 active generations. ``Stated'' is each estimator's own RMS relative error, ``against analog'' the RMS relative difference of its normalized shape from the analog mean.}\label{tab:pinsiter}
+\begin{adjustbox}{max width=\textwidth}\begin{tabular}{lcc}
+\toprule
+quantity & point estimator & ray tallies\\
+\midrule
+field part, stated (\%) & 0.95 & 0.046\\
+bank part, stated (\%) & 0.40 & 0.42\\
+total, stated (\%) & 1.03 & 0.40\\
+RMS difference from analog (\%) & 2.19 & 0.41\\
+mean difference from analog (\%) & $-0.10$ & $+0.01$\\
+cost of the field part & 72\% of generations sampled, 4.3 samples each & none measurable\\
+\bottomrule
+\end{tabular}\end{adjustbox}
+\end{table}
+
+The ray tallies agree with analog to within their stated error, and the point estimator's actual error is twice its stated one, so its sampled field part was both the dominant error and underestimated. With the field part from the rays, the pin rates' error is the bank's alone. At the quiet time of the ray configuration (5.96 s per generation, unchanged by the ray tallies) the pin-rate FOM is $(0.074^2\times398)/(0.40^2\times100\times5.96)=0.023$ of analog, against about $6\times10^{-4}$ for the point estimator at its actual error and its sampling time (2.2 s per generation).
+
+\paragraph{The bank part did not move.} The pin rates' bank part is 0.42\% in this run and was 0.42\% in the baseline of the previous report, while the eigenvalue's per-generation variance fell by 2.6 between the two. The pin rates therefore see the floor of Section~\ref{sec:iter} and nothing of the injection's clustering. The same bank gives 0.58--0.65 of analog for $k$ and 0.023 for the pin rates. The regional tallies lose a factor of about 25 in FOM against the eigenvalue through the locality of the signed bank's noise (Section~\ref{sec:theory}): a per-generation noise that scales with the bank's absolute weight is largely shared across the system in $k$, where positive and negative lineages in different regions offset, and fully present in each region's own tally. The production and loss estimators of $k$ are only half correlated (correlation 0.51--0.53 per generation in the 200-generation runs), so the balance score's cancellation, which the previous report invoked, does not explain the gap.
+
+\begin{correction}
+The previous report explained the pin rates' lag behind $k$ by the cancellation of production against absorption in the balance score. The per-generation production and loss of the 200-generation runs are correlated by only 0.51--0.53, so that explanation does not hold. The lag is consistent with the locality of the signed bank's noise, which reducing the bank's weight addresses directly.
+\end{correction}
+\section{Ideas not carried to the iteration}\label{sec:notdone}
+
+\paragraph{Energy-integrated $T_2$ with a decoded low order.} Within a band lane the band flux has the lane's fixed shape, $\psi_b(x,E,\Omega)=g_\ell(E)\,I_b(x,\Omega)$, and so does the control, so $T_2$'s energy dependence inside a lane is known exactly and could be integrated rather than sampled: the lane's $T_2$ emission is $(I_b-\wt\phi_{r\ell}/4\pi)\int_\ell\Sigma_s(E)g_\ell(E)\,k(\cdot\mid E)\,dE$, and its outgoing state can be drawn from $\Sigma_sg_\ell$ within the lane, independently of the lane energy that $T_1$ uses. This removes the factor $\Sigma_s(E)g_\ell(E)/p_E(E)$ from $T_2$'s weight. It was not implemented, for two reasons. The site density along the ray depends on the lane energy through $\Sigma_s(E)$ and $\psi_{\rm CE}(E)$, so the conditional expectation over the energy within the lane is exact only if $T_2$'s sites are drawn from a separate, energy-independent density, which gives up the shared $T_1+T_2$ draw (worth 0.48 of injected weight when it was introduced). And the measurements of Section~\ref{sec:where} place the heavy tail in the ratio of residual to site density at the pin surface, which residual sites address directly, rather than in the lane-energy density, whose bound is already uniform to a factor of 1.6. With a RESOLVE low order carried on every ray, the energy dependence of $\psi_{\mathcal T_0}-\wt\phi$ would be known at every energy of every ray, and the same construction would apply to all of $T_2$ and would also give a per-ray lane-energy proposal for $T_1$. That is the natural form of this idea, and it belongs with the transition to RESOLVE.
+
+\paragraph{Shaped control.} A control linear in space and P1 in angle within each region, with its add-back term sampled forward, was built and measured in Round 22 of the speedup study: it removed 12\% of $T_2$'s weight per site and its add-back cost more than that. Its relevance to pin rates is through the sign structure of the injection inside a region, which the shaped control did not change measurably. It was not repeated.
+
+\paragraph{Sensitivity to the low order.} Earlier measurements with the point estimators found the backward residual's noise unchanged across 8, 40 and 361 groups and the FOM unchanged across $4\times4$ to $24\times24$ meshes, while the band count changed the noise in proportion to the ray-wise mismatch. No such scan has been made with the current long-ray estimator. Section~\ref{sec:where} suggests what it would find: the heavy weights come from the pin surface at resonance energies, which neither the group count nor the FSR count addresses unless the mesh resolves the surface layer, so a radial refinement of the fuel's outer ring is the mesh change most likely to matter.
+\section{Synthesis}\label{sec:synth}
+
+The measurements of this and the previous reports fit one accounting of the eigenvalue's error per unit cost, in three nested factors.
+
+\paragraph{The injection's clustering.} $\sum w^2=\sum_cW_c^2/(N_c\,{\rm ESS}_c)$ per generation, which sets the uncorrelated part of the per-generation noise through \eqref{eq:varmodel}. Its levers are the proposal of each coordinate that a component samples (which sets ${\rm ESS}_c$), the number of distinct sites (which sets $N_c$ up to the comb), and the allocation between components \eqref{eq:alloc}. Every effective change of the last three reports acted here: the swept split and consistent lifts (fewer heavy $T_2$ sites), 16 sites per lane, and now residual sites, adaptive lane energies, mass-proportional site counts and a larger add-back. Pairing acted here too, but more expensively than more sites per lane.
+
+\paragraph{The bank's weight.} $W_{\rm bank}=\eta\,W$, the injected weight times the inflation from absorption and incomplete cancellation, which sets a correlated floor that is independent of the bank's particle count. Its levers are the injected weight $W$ (the field, the control, the combining of incident states before a weight is assigned) and the inflation $\eta$ (exact cancellation). The deeper add-back and the incident-first near part showed that $W$ cannot be bought with clustering: an estimator that combines fewer incident states injects more weight, and once the clustering is below the floor the bank's weight decides.
+
+\paragraph{The estimator's locality.} Regional tallies see the floor without the cancellation between regions that the eigenvalue enjoys, so their FOM relative to analog is lower by the ratio of the bank's local to global signed weight. The pin rates' only lever is therefore the bank's weight.
+
+\paragraph{Proposals.} Every component draws some coordinates from designed densities and lets the physics or a quadrature supply the rest. The forward rays get the outgoing state from the physics and the incident position, direction and energy from a design, and their tail came from the one place where the design ignored the residual (the site density along the ray at the pin surface in a resonance). The outgoing-first add-back gets the incident directions from a quadrature and the outgoing state from a design, and it holds no heavy tail outside the carve-out but its states are few. The incident-first near part draws the incident state from the control's resonance-resolved collision density and the outgoing state from the physics, and it is exact through the symmetrization over rotations and reflections, but a region-uniform position fails at the same pin surface. The carve-out exists because no proposal yet follows the incident flux's surface peak at resonance energies, and a proposal that does (a position density per (region, lane) that follows the band flux's attenuation from the surface, or a radially refined fuel mesh for the control) is what would let the hybrid control, and with it a lower injected weight, extend into the fuel's resonance range.
+\section{Conclusions}\label{sec:conclusions}
+
+\paragraph{Design the site density for the residual, and allocate sites by weight.} A forward estimator's weight is its record's bound times the ratio of the residual to the site density at the site, so the heavy tail lives wherever the site density follows the flux while the residual is concentrated. Drawing sites from a bound on the residual and giving each record sites in proportion to its bound turns a tail into many ordinary particles at little cost, and this is general to any ray-based residual estimator, whatever its low order.
+
+\paragraph{Symmetrize instead of designing outgoing proposals.} Rotations of the incident direction about the outgoing one, and its reflection at the matched image energy, form a group under which an incident-first proposal can be averaged exactly. This lets an estimator take its outgoing state from the physics, where no tabulated proposal can follow resonances, while still combining incident directions before a weight is assigned. It is the general form of the reverse-direction cancellation, and it reaches the add-back's efficiency where both apply.
+
+\paragraph{Combine before weighting, even at equal clustering.} Once the injection's clustering is below the bank's own floor, the injected weight decides through the bank's weight. Estimators should be compared by their injected weight at a clustering below the floor, not by clustering alone, which favours the outgoing-first add-back over the incident-first near part here.
+
+\paragraph{Tally every frozen-field quantity with a consistent low order.} A reaction rate's low part must be the expectation of the control its correction is paired with. With the MG flux reconstructed by its lift on both sides, the tandem sweeps and the lane records already on the rays give unbiased pin rates with a negligible field error, and no separate sampling or sweep is needed.
+
+\paragraph{What remains is the bank's weight.} The eigenvalue now sits near a floor that the bank's size does not move and its absolute weight does, and the pin rates sit entirely on it. The next gains come from lowering the injected weight (extending the hybrid control into the carved range once a proposal follows the pin surface, a RESOLVE low order with energy-integrated $T_2$) and the inflation (exact cancellation), and they should now show up in proportion to the bank's weight for the eigenvalue and the pin rates alike.
+\end{document}

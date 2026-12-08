@@ -1,0 +1,130 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: a current-carrying field}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}\setlength{\emergencystretch}{2em}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries A current-carrying field}\\[4pt]
+{\Large First-moment emission through the add-back, the constants and the fission births}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0089}\\[2pt]
+{\normalsize December 2026}
+\end{center}
+
+\begin{abstract}
+\noindent The field of the band residual iteration emits isotropically, while the water lattice's flux streams strongly into the fuel, and the first angular moment of the field's own transport accounts for a large part of the add-back defect that limits the pin figure of merit in water. This round gave the field's scattering emission the first moment $3\bm\Omega\cdot\bm q_1/4\pi$, with $\bm q_1=K_1\bm J$ computed from the current of the RESOLVE lane sweep and the lab-cosine elastic tables, and carried it exactly through every term that sees it. The anisotropic part is treated as a further component of the control's correction, so the add-back's backward lines integrate its uncollided flux exactly per segment and subtract it at the state, independent first-flight samples supply its production, loss and regional fission rates, and the fission births of its first flight enter the bank as part of the fission tag's defect. The last term was missing from the first implementation, which left 1.2\% of the fission source to the field's own shape and raised the pin $\chi^2$ against analog from 1.44 to 1.85. With the births the $\chi^2$ is 1.48. On water the thermal moderator injection falls by 37\% and the per-generation pin variance by 24--31\% at up to 11\% more time per generation, so the pin figure of merit against analog rises from 0.31 to 0.47 at one seed and from 0.33 to 0.43 at a second, each pair run in one environment session, a gain of 1.3 to 1.5. A scale of 1.5 on the first moment and an additional second moment both do worse. In graphite and in the fast lattice the first-moment emission is 0.1\% of the scalar emission against 1\% in water, because heavier scatterers scatter nearly isotropically in the lab, so the same device is not their lever. For practical use, a current-carrying field is now the default for light-water lattices, built from one extra tally of the lane sweep and one table, and its exactness rests on the rule that every component of the field must reach the fission source through its own births as well as through the constants.
+\end{abstract}
+
+\begin{keypoints}
+\begin{itemize}
+\item \textbf{Construction.} $C_1=3\bm u\cdot\bm q_1/(4\pi V\Delta E)$ per region and sub-bin, moderator only, below 40\,keV, consumed by the add-back's lines and state term, its own first-flight constants and its fission births.
+\item \textbf{Fission births.} Without them 1.2\% of the fission source is redistributed by the field's shape and the pin $\chi^2$ rises to 1.85. With them it is 1.48 (baseline 1.44).
+\item \textbf{Water.} Pin FOM $0.31\to0.47$ and $0.33\to0.43$ at two seeds, variance $-31\%$ and $-24\%$, time $+11\%$ and $+1\%$.
+\item \textbf{Variants.} Scale 1.5: 0.36. Second moment: 0.35, no injection reduction. Neither adopted.
+\item \textbf{Other lattices.} $|\bm q_1|$ is 0.1\% of the scalar emission in graphite and the fast lattice. No lever there.
+\end{itemize}
+\end{keypoints}
+
+\section{Scope}
+The previous round measured that the water add-back's first moment, subtracted at the states and booked back as dipoles, removed 40\% of the thermal moderator injection but returned more weight in the dipoles than it removed. The field-current round had shown that the first moment of the field's defect is predicted without fitting by the current of the lane sweep passed through the lab-cosine elastic tables. A field whose emission carries that moment needs no book-back, because the moment's transport becomes part of the field itself, and the question of this round was whether such a field can be made exact with the existing machinery and what it gains.
+
+\section{Construction}
+\subsection{The correction}
+The production iteration already carries one component of the field that the rays do not see, the analytic in-fuel cone correction $C$ of the control's scattering emission, whose transport the add-back's lines integrate and whose state term, first-flight constants and regional rates are booked separately, so that any $C$ keeps the method exact (patch 0069). The first moment is added as a second part of the same correction,
+\begin{equation}
+C_1(\mathbf x,\bm u,E)=\lambda_1\,\frac{3\,\bm u\cdot\bm q_1(r,i)}{4\pi\,V_r\,\Delta E_i},
+\end{equation}
+with $\bm q_1(r,i)$ the region-integrated first-moment emission of the control in sub-bin $i$ (\texttt{resolve\_cc.py -{}-p1}), $V_r$ the region volume and $\lambda_1$ a scale. The field's scattering emission is then $a_s(Q_s+C+C_1)$, and every term that consumes the correction consumes $C_1$ as well.
+\begin{itemize}
+\item \textbf{Lines.} On each backward line of the add-back, at the incident energy of each image, $C_1$ is flat along a segment, so its uncollided flux is integrated exactly, $\sum_k e^{-\tau_k}C_{1,k}(1-e^{-\Sigma_kl_k})/\Sigma_k$. Beyond 8 optical depths the sum is rouletted every 4 optical depths with survival 1/4, and the existing continuation beyond the hybrid depth carries it on.
+\item \textbf{State term.} $-a_sC_1(z)$ at every state.
+\item \textbf{Constants.} Independent first flights (5000 per generation, uniform in the box, isotropic, energy from the bins' $|\bm q_1|$ profile) give its $\nu$-fission $X$, its net loss $L$ with the definition of the field's own constants (absorption and cutoff kill below 1\,MeV), and its regional $\nu$-fission for the pins, accumulated over the run.
+\item \textbf{Fission births.} The same first flights, with independent seeds, concentrate each flight's fission production $\int\nu\Sigma_f\tilde\psi[C_1]/k$ in one site drawn in proportion to it along the flight, where a fission neutron is sampled through the sampler route. These births enter the fission tag's particles with amplitude $a_s$.
+\end{itemize}
+The add-back carries elastic scattering only, which is the whole scattering kernel of the moderator below the first inelastic thresholds, so $C_1$ is restricted to the moderator regions and to energies below 40\,keV. Within this range the field gains $\tilde\psi[C_1]$, its scattering through the lines, its fission through the births and its integrals through the constants, and nothing else changes.
+
+\subsection{Fission of the correction's flux}
+The cone correction is centred within each fuel region and energy, so the fission of its flux is negligible ($|X|\approx10^{-5}$), and the earlier design booked it through the constants alone. The first moment is not centred in that sense. Moderator emission biased toward the pin raises the thermal flux in the fuel, and the fission production of $\tilde\psi[C_1]$ is 1.26\% of the source per generation (absolute 2.89\%). Without the births the constants keep the eigenvalue's balance, but the fission neutrons of that flux are replaced by the field's own fission shape, which is a bias of the pin shape. The first implementation omitted them, and its pin $\chi^2$ against analog rose to 1.85 against 1.44 for the baseline, while its deviations from analog kept the baseline's size of 0.23\% and did not fall with its smaller error. With the births the $\chi^2$ is 1.48 and the deviation 0.19\%. The births cost 0.04\,s per generation.
+
+\section{Water results}
+\begin{table}[h]
+\centering\small
+\caption{Water lattice, seed 70\,000, 16 inactive and 40 active generations, fission-tag current on, all runs in one environment session. Injections are absolute add-back weight per generation (last 30 generations), and $\chi^2$ compares the pins with eight hashed-seed analog runs.}
+\label{tab:water}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.1cm} C C C C C}
+\toprule
+quantity & baseline & first moment, no births & first moment & first moment, scale 1.5$^{a}$ & first and second moment\\
+\midrule
+add-back injection & 0.270 & 0.224 & 0.223 & 0.240 & 0.225\\
+moderator below 0.058\,eV & 0.089 & 0.056 & 0.056 & 0.067 & 0.058\\
+fission births, absolute & -- & -- & 0.029 & -- & 0.029\\
+bank $W_{\mathrm{abs}}$ & 2.67 & 2.36 & 2.47 & 2.51 & 2.50\\
+pin $\sigma$ per generation (\%) & 0.757 & 0.638 & 0.629 & 0.702 & 0.691\\
+autocorrelation $\tau$ & 1.37 & 1.28 & 1.18 & 1.24 & 1.25\\
+time per generation (s) & 32.3 & 34.9 & 36.0 & 35.8 & 38.2\\
+$k_{\mathrm{final}}-k_{\mathrm{ref}}$ (pcm) & $-48$ & $-10$ & $-70$ & $+59$ & $-96$\\
+pin $\chi^2$ per region & 1.44 & 1.85 & 1.48 & 2.15 & 2.40\\
+pin figure of merit & 0.31 & 0.44 & 0.47 & 0.36 & 0.35\\
+\bottomrule
+\end{tabularx}
+
+\raggedright\footnotesize $^{a}$ Without the fission births. The eigenvalue errors are about 75\,pcm per run (constants and bank).
+\end{table}
+
+\begin{table}[h]
+\centering\small
+\caption{Water lattice, second seed (72\,000), same configuration, both runs in one session.}
+\label{tab:seed2}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{5.6cm} C C}
+\toprule
+quantity & baseline & first moment\\
+\midrule
+add-back injection & 0.274 & 0.223\\
+moderator below 0.058\,eV & 0.089 & 0.056\\
+bank $W_{\mathrm{abs}}$ & 2.69 & 2.48\\
+pin $\sigma$ per generation (\%) & 0.752 & 0.655\\
+autocorrelation $\tau$ & 1.22 & 1.21\\
+time per generation (s) & 35.2 & 35.6\\
+$k_{\mathrm{final}}-k_{\mathrm{ref}}$ (pcm) & $-6$ & $+16$\\
+pin $\chi^2$ per region & 2.00 & 1.44\\
+pin figure of merit & 0.33 & 0.43\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The second seed (Table~\ref{tab:seed2}) reproduces the injection's reduction to three digits and gives a variance reduction of 24\% against 31\%. The autocorrelation time, which fell at the first seed, does not change at the second, so its fall there was statistical. The pin figures of merit of single 40-generation runs carry about 35\% error, and the two pairs together give a gain of about 1.4. The eigenvalues of all four runs agree with the analog reference within their errors.
+
+The first moment removes 37\% of the thermal moderator injection and 17\% of the injection overall (Table~\ref{tab:water}), close to the 40\% that the subtraction alone removed in the previous round, so the collided part $K\tilde\psi[C_1]$ that the lines add back is small at the states. A scale of 1.5 overshoots, in agreement with the laboratory's fitted scale of 0.96. The second moment, built from a traceless second-moment tally of the lane sweep and $P_2(\mu_{\rm lab})$-weighted elastic tables, changes the injection by nothing measurable and raises the pin $\chi^2$ to 2.40, which has not been traced and is the reason it is neither adopted nor counted as validated. The variance falls more than the absolute injection, because the thermal states near the pin, which the importance proposal favours, carry most of the response-weighted second moment and lose the most weight.
+
+\section{Cost}
+The profile over 56 generations adds 1.7\,s per generation in the lines' integration of $C_1$ and leaves the other terms unchanged within the machine's variation. The time per generation of the same configuration varied by about 15\% between environment sessions in this round, so every comparison in this report is between runs of one session, and the earlier water figures of 0.37 come from a faster session in which the baseline ran at 27.7\,s per generation.
+
+\section{Other lattices}
+The same construction applied to graphite at 3.0\,cm and to the fast lattice gives first-moment emissions of 0.1\% of the scalar scattering emission below 40\,keV, against 1.0\% in water. The lab-frame mean cosine of elastic scattering, $2/(3A)$ for a heavy target, is 0.056 for carbon and smaller for the fast lattice's scatterers, against 2/3 for hydrogen, so the field's current produces almost no anisotropic emission there. The pin noise of those lattices comes from the scalar mismatch of the field's emission per region and fine bin and from the line noise, and the first moment does not reach it.
+
+\section{Conclusions}
+A field that carries the first angular moment of its own transport can be made exact by treating the moment as one more component of the control's correction, provided that every path by which the field reaches the next generation receives it, its scattering through the add-back's lines, its integrals through the first-flight constants and its fission through births of its own. The last of these was easy to overlook, because the constants alone keep the eigenvalue balanced while silently redistributing the fission source, and only the pin $\chi^2$ against analog revealed the omission. For water the device lowers the injection where hydrogen's forward scattering meets the streaming thermal flux at the pin and gains 30--50\% in pin figure of merit at a cost of at most a tenth, so light-water applications should use it by default. Its gain is limited by the line noise of the add-back and by the defect that remains above the first moment, and in moderators of heavier nuclides it has nothing to remove. The next improvements are therefore a reduction of the add-back's line noise, which in water now carries a larger share of the fresh injection's second moment, and, for the graphite and fast lattices, a correction of the field's scalar emission per region and fine bin, which can be added through the same correction slot with its own constants and births.
+
+\end{document}

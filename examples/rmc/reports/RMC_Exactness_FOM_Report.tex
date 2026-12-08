@@ -1,0 +1,146 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: exactness and figure of merit}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo after the cancellation-kernel rounds}\\[4pt]
+{\Large Exactness checks, the water pincell, and a timed figure of merit}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0076}\\[2pt]
+{\normalsize December 2026}
+\end{center}
+
+\begin{abstract}
+\noindent The kernel and grouping changes of the last rounds (analytic pin-cell paths, a complete interval root search, groups of 32 records, AVX2 run tests) are justified only if the iteration stays exact, and the figures of merit quoted along the way rested on an analog reference measured once, with three replicas, on a machine whose speed drifts by 10--15\% between sessions. This round checks both. The two-collision reweighting, run on the production code path over 60 repetitions of a 100\,000-record bank, changes no binned tally in expectation (mean $z^2$ of 1.002 against 1.035 expected, total difference $+0.5\pm0.4\%$ of the net candidate weight). Four independent seeds of the production configuration on graphite agree with 16 analog replicas to $+9.7\pm15.0$\,pcm in $k$, and their combined normalized pin shapes give $\chi^2=68.4$ on 59 degrees of freedom ($p=0.19$). The present configuration on the water pincell agrees with its analog to $+37\pm75$\,pcm with a pin $\chi^2$ per degree of freedom of 1.11. The timing used analog replicas interleaved with the RMC runs on the same machine, each timed alone (367--378\,s per analog replica, 2175--2228\,s per RMC run including setup and inactive generations). Two corrections to the earlier figures follow. The analog's pin noise per replica is 0.0707\%, not the 0.0743\% used so far, and the per-run pin errors of the RMC, computed from the within-run autocorrelation, underestimate the spread between seeds by a factor of 1.33 in variance, because part of the noise is fixed within a run. With both, the pin-shape figure of merit of the production configuration against analog is $3.3\pm0.5$ for whole runs including setup and inactive generations, against the 4.58 quoted in the previous report, and the eigenvalue's figure of merit is about 0.6. On water the same configuration reaches 0.06 for the pins, four times the earlier 0.016 and still sixteen times below analog. For the development of the method this means that the exact iteration is unbiased within statistics on both moderators after every change of the last rounds, that its efficiency claims must be stated against interleaved analog timings and seed-to-seed spreads, and that its advantage is confined to the normalized pin shape on the graphite lattice.
+\end{abstract}
+
+\begin{keypoints}
+\begin{itemize}
+\item Exactness holds at every level checked: the reweighting kernel on its production path, the graphite iteration over four seeds against 16 analog replicas, and the water iteration against its analog.
+\item The timed pin-shape figure of merit on graphite is $3.3\pm0.5$, lower than the 4.58 quoted before because of a smaller analog noise and an RMC run error that is fixed within a run.
+\item The eigenvalue's figure of merit is about 0.6, below analog.
+\item Water improved fourfold to 0.06 for the pins, which corrects the previous report's expectation that water would be the more favourable test.
+\end{itemize}
+\end{keypoints}
+
+\section{A correction}\label{sec:corr}
+
+The conclusion of the previous report named a water-moderated lattice as the test where the method might do better, on the argument that short histories weaken the persistence of sign noise. The project had already run that test (water benchmark report, November 2026). It found the opposite, a pin figure of merit of 0.02, because analog water histories are cheap and the bank's pin noise per unit of absolute weight is nineteen times that of graphite. The statement of the previous report is withdrawn, and the water run of Section~\ref{sec:water} updates that benchmark with the present configuration.
+
+\section{Exactness}\label{sec:exact}
+
+\subsection{The two-collision reweighting}
+
+The gate \texttt{gates/tc2\_lab\_gate.py} flies a fixed bank of grandparents twice, takes the elastic grandchildren within $s_{\max}=6$ and $d_{\max}=9$\,cm as candidates, reweights them in groups of 32 records ordered by 40 energy bins per decade, zone and position, and bins the difference between the reweighted and the original weights in the field's phase-space bins. It now runs the production path, with the candidates' second-flight labels, the analytic pin-cell tracer and the production field. A bank of 100\,000 records from a production generation was flown in 60 independent repetitions. The mean of $z^2$ over the occupied bins is 1.002 against the 1.035 expected for 60 repetitions, and the total difference is $+0.0010\pm0.0009$ against a net candidate weight of 0.195, while the reweighting removes 46\% of the candidates' absolute weight (1.90 to 1.03).
+
+\subsection{The graphite iteration}
+
+Four independent seeds of the production configuration (groups of 32, 250 long rays, $N_B=N_\delta=3\times10^5$), one of 110 active generations and three of 70, were compared with 16 analog replicas of 20\,000 particles and 100 active batches (Table~\ref{tab:exact}). For the pins, the analog's per-region variance is taken from a fit $\log\sigma_r^2=\log c+p\log S_r$ over the 60 regions (exponent 1.51), so that the reference error rests on all replicas rather than on 15 degrees of freedom per region, and the raw and fitted analog noise agree (0.0707\% and 0.0695\%).
+
+\begin{table}[!htbp]\centering\small
+\caption{RMC on graphite against 16 analog replicas ($k=0.71143\pm0.00011$). Pin $\chi^2$ per degree of freedom over the 60 normalized fuel-region nu-fission rates.}\label{tab:exact}
+\begin{tabularx}{\textwidth}{@{}L C C C C C@{}}
+\toprule
+quantity & seed 66\,000 (110 gen.) & seed 67\,000 & seed 68\,000 & seed 69\,000 & combined\\
+\midrule
+$k$ & 0.71146 & 0.71165 & 0.71158 & 0.71143 & 0.71153\\
+$\Delta k$ against analog (pcm) & $+3\pm20$ & $+23\pm21$ & $+16\pm38$ & $0\pm25$ & $+9.7\pm15.0$\\
+pin $\chi^2$/dof & 1.06 & 1.36 & 1.35 & 1.05 & 1.16 ($p=0.19$)\\
+largest $|z|$ over the regions & 2.46 & 2.73 & 2.51 & 2.51 & 2.69\\
+bank weight $W$ & 3.81 & 3.81 & 3.83 & 3.84 & --\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{The water iteration}\label{sec:water}
+
+The production configuration ran on the water pincell with the neutron cutoff of the water benchmark (16 inactive and 40 active generations, seed 62\,000). Against the four analog replicas of that problem ($k=1.31923\pm0.00018$) it gives $k=1.31959\pm0.00073$, a difference of $+37\pm75$\,pcm, and a pin $\chi^2$ per degree of freedom of 1.11 with a largest $|z|$ of 2.95.
+
+\section{Figure of merit}\label{sec:fom}
+
+\subsection{Procedure}
+
+The analog and RMC runs were interleaved on the otherwise idle machine (analog, RMC, analog, RMC, analog, RMC, analog), each alone and single-threaded, so that drifts of the machine's speed affect both. The figure of merit is $\sigma_{\rm an}^2T_{\rm an}/(\sigma^2T)$ in three forms.
+\begin{itemize}
+\item \emph{Whole run}: one RMC run (setup, 10 inactive and 70 active generations, wall time) against one analog replica (initialization, 20 inactive and 100 active batches, wall time), each with its own standard error.
+\item \emph{Asymptotic}: the RMC's per-generation noise and active time per generation in the analog's proportions of 100 active and 20 inactive generations, without setup.
+\item \emph{Seed spread}: the whole-run form with the RMC's pin error taken from the spread of the run means across the three timed seeds instead of the within-run estimate.
+\end{itemize}
+The within-run pin error is $s\sqrt{\tau/n}$ with the per-generation noise $s$ and the integrated autocorrelation time $\tau$.
+
+\subsection{Results}
+
+\begin{table}[!htbp]\centering\small
+\caption{Timed figure of merit against analog (graphite). Analog: 16 replicas, pin noise per replica 0.0707\%, $k$ standard deviation 43.6\,pcm, 369\,s per replica alone (366--378\,s).}\label{tab:fom}
+\begin{tabularx}{\textwidth}{@{}L C C C C@{}}
+\toprule
+quantity & seed 67\,000 & seed 68\,000 & seed 69\,000 & mean\\
+\midrule
+per-generation pin noise $s$ (\%) & 0.099 & 0.128 & 0.104 & --\\
+autocorrelation time $\tau$ & 1.14 & 1.12 & 1.13 & --\\
+active time per generation (s) & 27.7 & 27.4 & 28.0 & --\\
+wall time of the run (s), of which setup & 2220, 35 & 2175, 17 & 2228, 17 & --\\
+pin FOM, whole run (within-run error) & 5.23 & 3.22 & 4.72 & 4.39\\
+pin FOM, asymptotic (within-run error) & 4.98 & 3.05 & 4.47 & 4.17\\
+pin FOM, whole run (seed spread) & 2.88 & 2.94 & 2.87 & 2.90\\
+$k$ FOM, whole run & 0.97 & 0.25 & 0.66 & 0.62\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{The run error is partly fixed within a run.} The three timed seeds scatter by 0.0170\% in their mean pin shapes, against within-run errors of 0.0126--0.0162\%, and the four seeds together give a run-to-run pin $\chi^2$ per degree of freedom of 1.33 on 180 degrees of freedom when each run is scored with its own error. Part of the RMC's pin noise is therefore constant within a run (the field constants and the precomputed control are estimated once per run, and the bank's lineages correlate over longer spans than a run of 70 generations resolves), and the within-run autocorrelation time does not see it. Scaling the within-run figure of merit by $1/1.33$ gives $3.3\pm0.5$ for whole runs and $3.1$ asymptotically, consistent with the seed-spread value of 2.9 from three seeds. The eigenvalue's run-to-run $\chi^2$ per degree of freedom is 0.30 on three degrees of freedom, so the eigenvalue errors, which include a constants term, are if anything conservative, and its figure of merit is about 0.6.
+
+\paragraph{The earlier figure.} The previous report quoted 4.58 for the 110-generation run of seed 66\,000 against an analog noise of 0.0743\% in 344\,s. The analog noise from 16 replicas is 0.0707\% (a factor 0.905 in variance), the analog replica now takes 369\,s on the same machine (a factor 1.07), and the within-run error is 1.33 too optimistic in variance, which together bring 4.58 to 3.3.
+
+\subsection{Water}
+
+\begin{table}[!htbp]\centering\small
+\caption{The water pincell (cutoff problem) with the earlier and the present configuration, asymptotic figure of merit against the water analog (pin noise per replica 0.312\%, $k$ standard deviation 36.4\,pcm, 101.5\,s per replica). The present run shared the machine with analog replicas for part of its length, so its time per generation is an upper bound.}\label{tab:water}
+\begin{tabularx}{0.9\textwidth}{@{}L C C@{}}
+\toprule
+quantity & earlier configuration & present configuration\\
+\midrule
+per-generation pin noise (\%) & 5.47 & 1.85\\
+of which bank part $B$ / difference part $D$ (\%) & -- & 1.81 / 0.33\\
+time per generation (s) & 13.5 & 29.9\\
+bank weight $W$ & 3.61 & 3.21\\
+pin FOM & 0.016 & 0.062\\
+$k$ FOM & 0.01 & 0.017\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The flight count and the larger groups lower the water pin noise threefold, but an analog water batch costs 0.85\,s, and the bank's pin noise per unit of weight in water stays close to that of analog histories, so the method remains sixteen times less efficient than analog there.
+
+\section{Conclusions}\label{sec:concl}
+
+\paragraph{Exactness survives the optimizations.} Every change of the last rounds was either bit-identical or shown to agree with the previous result to rounding, and the system-level checks confirm it, with the reweighting kernel unbiased on its production path and the iteration unbiased in $k$ and in the pin shapes on both moderators within errors of 15 and 75\,pcm.
+
+\paragraph{State efficiency from seeds and interleaved timing.} A figure of merit against analog needs the analog's noise from many replicas, timing interleaved with the method on the same machine, and the method's error from the spread of independent runs. Within-run autocorrelation misses noise that is fixed within a run, here a third of the variance, and a single analog estimate and a timing from another session shifted the quoted figure by a further 10--20\%.
+
+\paragraph{Where the method stands.} On the graphite pincell the exact iteration is about three times as efficient as analog for the normalized pin shape and somewhat less efficient for the eigenvalue. On water it is an order of magnitude less efficient. The method's advantage is therefore specific to slowly migrating neutrons and to normalized local rates, and a method aimed at light-water cores needs a residual that is small where it is injected, which is a question for the control and the injection rather than for the cancellation after it.
+\end{document}

@@ -1,0 +1,159 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: dependence on the neutron spectrum}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo across lattices}\\[4pt]
+{\Large Dependence of the figure of merit on the neutron spectrum}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0077}\\[2pt]
+{\normalsize December 2026}
+\end{center}
+
+\begin{abstract}
+\noindent The exact residual iteration reaches a pin-shape figure of merit (FOM) of 3.3--4.5 against analog Monte Carlo on the graphite UO$_2$ pincell at 1.26\,cm pitch and 0.06 on the same pin in light water. This report decomposes the ratio into the number of analog histories that cost as much as one generation of the iteration and the number of analog histories that carry as much pin information, measures both on three lattices with the same nuclear data (graphite at 1.26\,cm, water at 1.26\,cm and graphite at 3.0\,cm pitch), and attributes the per-generation pin variance to its sources by flying the bank's lineage classes separately. In every lattice 90--100\% of that variance is the first flight of the freshly injected add-back states, so the efficiency is set by how much of an injected particle's fission response is realized before the bank's exact cancellation can act on it. Where fission is intermediate or fast (the graphite pincell at 1.26\,cm, 4\% thermal fission), an injected particle's response is spread over many later collisions and one add-back state carries the pin information of about 50 analog histories. Where fission is thermal (water, 81\%, and graphite at 3.0\,cm, 75\%), a thermal particle near the fuel realizes most of its response in its first flight, and one state carries the information of only 2--3 histories against a cost of 17--44. The water loss is therefore not a property of hydrogen alone, since the thermal graphite lattice loses by the same mechanism (pin FOM 0.14), and the moderator enters only through the defect's structure and the analog cost per history. In water the thermal-moderator defect is 59\% of the thermal emission, 74\% of it is removable by a second-order angular representation per region and fine bin, and 38\% of its second moment is line noise. A practical anisotropic control learned from the add-back's own samples removes only 15\% of the injected weight, and the measured ceilings of the remaining levers bring water to between a fifth and a half of analog at best. The 3.0\,cm graphite run is also biased ($-875\pm78$\,pcm in $k$, pin $\chi^2$ per region 18), with 60--180 candidates per reweighting generation whose own two-collision density is not found, against 0--1 on the validated lattices, so the exactness of the production configuration is established only on the two 1.26\,cm lattices. For the development of the method the conclusion is that the present structure (a collision-level residual of an isotropic field, injected and tallied at its first flight) is competitive only in intermediate-spectrum systems, and that thermal lattices, which include every light-water reactor, need either a low-order field whose defect near the fuel is several times smaller, computed from the field's own angular moments rather than learned, or a tally in which the fresh injection's first flight no longer carries the pin estimate. The bias at 3.0\,cm pitch has to be resolved before the method is applied to any new geometry.
+\end{abstract}
+
+\begin{keypoints}
+\begin{itemize}
+\item \textbf{Decomposition.} FOM $=N_{\rm eq}/N_c$: analog histories with the pin variance of one generation over analog histories with its cost. Graphite 1.26: 818\,k / 181\,k $=4.5$. Water: 44\,k / 710\,k $=0.062$. Graphite 3.0: 39\,k / 273\,k $=0.14$.
+\item \textbf{Attribution.} The fresh add-back injection's first flight carries 0.91, 1.02 and 0.97 of the pin variance per generation. The aged bank adds 0.3--0.7 with negative covariance.
+\item \textbf{Mechanism.} Thermal fission makes the injection's response immediate, before cancellation. Information per add-back state: 51, 2.8 and 2.4 analog histories.
+\item \textbf{Water defect.} Thermal moderator: $|$injection$|$/emission $=0.59$, P2 oracle leaves 0.26, line noise 38\% of the second moment. Learned P2 table: L1 $\times0.85$.
+\item \textbf{Exactness.} Graphite 3.0\,cm: $-875\pm78$\,pcm, pin $\chi^2/{\rm dof}=18$, 60--180 total misses per reweighting generation. Unresolved.
+\end{itemize}
+\end{keypoints}
+
+\section{Scope}
+The previous report fixed the figure of merit of the production configuration on the graphite pincell at 3.3 for the pin shape and 0.6 for $k$, and on the water pincell at 0.062 and 0.017. This round asked why the water lattice loses by a factor of fifty against graphite, whether the reason is particular to water, which systems with the same limited nuclear data (UO$_2$, graphite and stationary-target hydrogen, no inelastic scattering, no S($\alpha,\beta$)) should favour the method, and which changes could make it competitive across lattices. To answer the second and third questions a graphite pincell at 3.0\,cm pitch with a $28\times28$ source-region mesh (812 regions, the voxel size of the benchmark) was built with the full precompute pipeline and run in the production configuration, which required the pitch and mesh to be selectable (\texttt{RMC\_PITCH}, \texttt{RMC\_MESH\_N}), a compact storage of the multigroup control's band split, and a randomized decomposition of the region lifts in the RESOLVE build (patch 0077).
+
+\section{Efficiency decomposition}
+Let one generation of the iteration cost $c_R$ and give the pin shape a relative variance $v_R$ per region with integrated autocorrelation time $\tau_R$, and let one analog history cost $c_A$ (all-in, inactive batches and initialization included) and contribute a relative variance $v_A$ per history. The asymptotic ratio of figures of merit is
+$$\Phi=\frac{v_A\,c_A}{v_R\,\tau_R\,c_R}=\frac{N_{\rm eq}}{N_c},\qquad N_{\rm eq}=\frac{v_A}{v_R\tau_R},\qquad N_c=\frac{c_R}{c_A},$$
+where $N_{\rm eq}$ is the number of analog histories whose pin variance equals that of one generation and $N_c$ the number of analog histories that cost as much. The first factor measures information and the second cost, and the two respond to different physics. The analog cost per history is proportional to the number of collisions $C$ per source neutron, while the cost of a generation is nearly fixed (300\,000 flights with the two-collision kernel, 16\,000 add-back states of 16 lines, 250 long rays), so $N_c$ falls as $C$ grows. The information factor depends on how the injected defect maps into the tally.
+
+\section{Three lattices}
+Table~\ref{tab:sys} lists the physics of the three lattices from short analog tallies and the components of $\Phi$ from the timed analog replicas (16, 4 and 8 replicas of 120 batches of 20\,000) and the production runs (graphite seed 69, 70 active generations, water 40, graphite 3.0\,cm 40).
+
+\begin{table}[h]
+\centering\small
+\caption{Physics and efficiency of the three lattices. Fission shares by incident energy: thermal $<1$\,eV, epithermal 1\,eV--1\,keV, intermediate 1--100\,keV, fast. The graphite 3.0\,cm run is biased (Section~\ref{sec:bias}), so its figures characterize the noise and cost only.}
+\label{tab:sys}
+\setlength{\tabcolsep}{4pt}\footnotesize
+\begin{tabular}{lccc}
+\toprule
+ & graphite 1.26\,cm & water 1.26\,cm & graphite 3.0\,cm\\
+\midrule
+$k$ (analog) & 0.7113 & 1.3196 & 1.1505\\
+collisions per source neutron $C$ & 57.7 & 23.0 & 91.1\\
+fission shares (th / epi / int / fast) & 0.04 / 0.43 / 0.15 / 0.38 & 0.81 / 0.08 / 0.01 / 0.10 & 0.75 / 0.18 / 0.02 / 0.05\\
+$\nu$-fission per thermal collision & 0.149 & 0.234 & --\\
+analog cost per history (all-in, $\mu$s) & 155 & 42 & 100\\
+analog pin noise per replica (\%) & 0.0707 & 0.312 & 0.277\\
+generation time (s) & 28.0 & 29.9 & 27.3\\
+pin noise per generation (\%) & 0.104 & 1.846 & 1.870\\
+$\tau_R$ & 1.13 & 1.30 & 1.14\\
+$N_c$ (histories per generation) & 181\,000 & 710\,000 & 273\,000\\
+$N_{\rm eq}$ (histories per generation) & 818\,000 & 44\,000 & 39\,000\\
+pin FOM, asymptotic & 4.5 & 0.062 & 0.14\\
+$k$ FOM, asymptotic & $\approx0.6$ & 0.017 & 0.04\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The asymptotic figure for graphite at 1.26\,cm, 4.5, is higher than the 3.3 of the previous report, which included the setup time and the larger run-to-run spread of the seeds, and the same accounting lowers the other two lattices in proportion. The cost factor explains a factor of 3.9 between graphite and water, from the smaller $C$ and the cheaper collisions of water, and works in the method's favour at 3.0\,cm pitch, where $C=91$. The information factor explains the rest, a factor of 19 between graphite and water, and it is as poor in the thermal graphite lattice as in water. The pin-shape loss in water is therefore not a property of hydrogen alone. Both thermal lattices lose an order of magnitude in information against the intermediate-spectrum lattice.
+
+\section{Noise attribution}
+The bank of every generation was split into lineage classes by the origin of its fresh injection and its age (generations since injection), and each class was flown alone on its own stream with the expected-value tally of the production estimator (\texttt{RMC\_B\_SPLIT}, short runs on independent seeds). The classes partition the bank, so their tallies sum to the bank term $B$ of the pin estimator, which carries a noise of 1.88\% per generation in water against a total of 1.85\% (the low part and the difference term are partly anticorrelated with it) and most of the total in the other lattices.
+
+\begin{table}[h]
+\centering\small
+\caption{Share of the per-generation variance of the bank's pin tally carried by each lineage class (variance of the class over the variance of the total, mean over the fuel regions), and the class's absolute weight. Generations after the fourth of 17 (graphite, water) and 16 (graphite 3.0\,cm).}
+\label{tab:split}
+\begin{tabular}{lccc}
+\toprule
+ & graphite 1.26\,cm & water 1.26\,cm & graphite 3.0\,cm\\
+\midrule
+fresh add-back states, variance share & 0.905 & 1.024 & 0.965\\
+fresh add-back states, $|W|$ & 0.467 & 0.289 & 0.371\\
+fresh long-ray points, variance share & 0.063 & 0.003 & 0.009\\
+age 1, variance share & 0.564 & 0.317 & 0.250\\
+ages 2--7, variance share & 1.450 & 0.417 & 0.359\\
+ages 8 and above, variance share & 0.209 & 0.026 & 0.074\\
+all but the fresh add-back, variance share & 0.672 & 0.291 & 0.375\\
+correlation of fresh add-back with the rest & $-0.34$ & $-0.21$ & $-0.17$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+In every lattice the fresh add-back states' first flight alone accounts for the whole variance of $B$, and the aged bank contributes a smaller share that is partly anticorrelated with it. The persistence of signed weight over many generations, which the earlier reports treated as the bank's characteristic cost, is a secondary contribution here, and the two-collision cancellation, which acts on a particle's children, never reaches the variance that dominates.
+
+\section{Mechanism}\label{sec:mech}
+Let an add-back state $z_s$ be drawn from a proposal $p$ and carry the weight $D(z_s)/(N_sp(z_s))$, where $D=K\tilde\psi[Q_F]-Q_F$ is the field's defect, and let $r_j(z)$ be the expected first-flight fission in fuel region $j$ of a unit-weight particle at $z$. The fresh injection's contribution to the pin tally has the variance
+$$\operatorname{Var}\Big[\sum_s\frac{D(z_s)\,r_j(z_s)}{N_s\,p(z_s)}\Big]\ \ge\ \frac{1}{N_s}\Big[\Big(\int|D|\,r_j\Big)^2-\Big(\int D\,r_j\Big)^2\Big],$$
+with equality for $p\propto|D|r_j$. Relative to the region's rate $T_j=\int Q^\ast r_j^{\rm (all)}$, where $r_j^{\rm (all)}$ is the fission over the particle's whole history, the floor is governed by the ratio $\int|D|r_j/T_j$, which is small when the defect sits where the first-flight response is small compared with the response realized later, and of order one when a particle's fission is realized in its first flight. The $\nu$-fission per collision is 0.024 in the epithermal and 0.004--0.014 in the intermediate and fast ranges of the graphite pincell at 1.26\,cm, so an injected particle there realizes a small fraction of its response in the first flight and the rest after collisions in which its signed weight is reweighted and cancelled. In the thermal lattices a thermal particle near the fuel is absorbed within one flight with $\nu$-fission per collision 0.23 (water), and the sign structure of the defect passes into the tally unattenuated. The measured information per add-back state, $N_{\rm eq}/N_s$, is 51 analog histories in graphite at 1.26\,cm and 2.8 and 2.4 in the thermal lattices, against a cost per state of 11, 44 and 17 histories. The exact cancellation is the method's variance reduction, and it acts only on weight that survives at least two collisions before it responds.
+
+\section{Thermal defect structure in water}
+The water injection's thermal part is concentrated in the moderator next to the fuel. The fresh add-back weight below 1\,eV is 0.117 per generation against a physical thermal emission of 0.199 (in units of the emission per generation), so the defect there is 59\% of the emission it corrects, and below 1\,eV it supplies more than 95\% of the fresh injection's production noise. The defect-split laboratory of the earlier rounds (150 states, 48 positions and directions each, 1024 lines) gives its structure (Table~\ref{tab:pn}), and two independent evaluations of the same production states give its line noise.
+
+\begin{table}[h]
+\centering\small
+\caption{Water: fraction of the defect's $L^1$ left by projections onto richer emission representations per region and fine bin (oracle fits, leave-one-out), and the line noise of the production add-back (16 lines with the lattice control variate) as a share of the injection's second moment. Graphite 1.26\,cm for comparison.}
+\label{tab:pn}
+\begin{tabular}{lccc}
+\toprule
+ & water, all states & water, moderator $<1$\,eV & graphite 1.26\,cm, all\\
+\midrule
+share of the defect's $L^1$ & 1 & 0.40 & 1\\
+scalar per region and fine bin & 0.98 & 1.01 & 0.80\\
+P1 per region and fine bin & 0.59 & 0.42 & 0.56\\
+P2 per region and fine bin & 0.46 & 0.26 & 0.49\\
+linear in space $\times$ P1, fuel $<1$\,eV & \multicolumn{2}{c}{0.11 (of the fuel's thermal 0.10)} & --\\
+line noise share of the second moment & 0.41 & 0.38 & --\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The scalar emission per region and fine bin is already matched, so the thermal defect is almost entirely within-region structure. A second-order angular representation removes three quarters of it in the moderator, which is the forward-peaked hydrogen kernel ($\bar\mu_{\rm lab}=2/3$, energy and angle tied by $\mu=\sqrt{E/E'}$) acting on the strongly anisotropic thermal flux at the absorbing fuel, and a linear source with a current removes nine tenths of the fuel's thermal part, which is the flux depression inside the pin. An isotropic, flat field cannot represent either.
+
+\section{Levers}
+\subsection{Learned anisotropic control}
+A control $A(\mathbf x,E,\bm\Omega)$ subtracted from the defect at every add-back state and injected separately as directly sampled particles keeps the iteration exact for any $A$ fixed before the draws, and it moves the smooth part of the defect from expensive states (about 0.6\,ms each, effective sample size 0.2) to particles that cost one flight. The laboratory \texttt{gates/injection\_control\_lab.py} fitted $A=E^{-1}\sum_kc_k\,b_k(\bm\Omega')$ in the local cylindrical frame on cells of radius, azimuth class and lethargy, by weighted least squares on dumped production states (13 generations, 208\,000 states, \texttt{RMC\_HYB\_DUMP}), and scored it on the other half of the generations. The best table (P2, 4 bins per decade, 12 radial bins) leaves 0.85 of the injection's $L^1$ and 0.81 of its second moment, and the thermal moderator's share falls from 0.38 to 0.28. Finer energy resolution leaves too few samples per cell, and the oracle's gain rests on the per-state fine bin, so a control learned from the add-back's samples cannot approach the oracle. The control was not taken into production.
+
+\subsection{Field order}
+The oracle ceilings of Table~\ref{tab:pn} apply to a field whose emission carries P2 angular moments per region and fine bin and a linear spatial term in the fuel, computed from the field's own angular moments through the CE kernel's Legendre moments rather than learned. Since the fresh injection's variance scales with the square of its $L^1$ at a fixed effective sample size, removing three quarters of the thermal moderator's defect and nine tenths of the fuel's would lower the dominant variance by a factor of 6--10 in water, while the aged bank, the amplitude-coupled low part (0.46\%) and the difference term (0.34\%) would then share the floor. The resulting ceiling is a pin FOM of 0.2--0.5 in water and about two to three times the present one in graphite. The change touches every kernel that integrates the field along a direction (48 sites in \texttt{forward.cpp} alone) and the multigroup sweeps that give the low part, and every one of them must apply the same anisotropic emission for the identity to stay exact.
+
+\subsection{Allocation and lines}
+Line noise is 41\% of the water injection's second moment. Doubling the lines adds 9.4\,s to a 30\,s generation and removes about a fifth of the variance, and halving them does the reverse, so the production choice of 16 lines with the lattice control variate is within 10\% of the optimum. Doubling the add-back states halves the dominant variance at a 30\% higher cost, and halving the bank to 150\,000 saves a quarter of the time while doubling the aged bank's 0.29 share, so the allocation is also near its optimum in water. Neither lever exceeds a factor of 1.2.
+
+\section{Exactness at 3.0 cm pitch}\label{sec:bias}
+The graphite lattice at 3.0\,cm pitch gives $k=1.14174\pm0.00077$ over 40 active generations against $1.15049\pm0.00013$ from eight analog replicas, a difference of $-875\pm78$\,pcm, and its pin shape disagrees with the analog shape with $\chi^2/{\rm dof}=18.3$ over 60 regions. The run is biased. Its fields are poorer than on the benchmark (RESOLVE and the collision-matched field at $k=1.1221$, 2500\,pcm low, the random-ray MG field at 1.1467), but the field enters the iteration only through the defect, so that alone cannot bias the estimate. The two-collision reweighting reports 62--182 candidates per reweighting generation whose own two-collision density is not found ($\text{den}=0$), against none on graphite and one on water at 1.26\,cm. Such candidates keep their analog weight, which is unbiased on its own, but a total miss signals that partial misses, where a member's contribution is absent from the mixture density of a reweighted candidate, are frequent in this geometry, and a partial miss biases the reweighted weight. The analytic pin-cell path is not the cause, since a run with the CSG tracer reproduces the first twelve generations bit for bit. The candidates are restricted to graphite above 11\,eV with first and second flights below 6 and 9\,cm, so the larger moderator, in which more paths of this length stay inside one cell, is the likely trigger. Until the source is found the production configuration is exact only on the two validated lattices, and the scaling question cannot be settled on a new geometry without the unit gate of the two-collision kernel and the system check of \texttt{gates/check.py} passing there first.
+
+\section{Implications}
+The method's efficiency is decided by where in a particle's history its fission response is realized relative to where the exact cancellation acts. Cancellation reweights children after collisions, so it reduces the variance only of weight that survives at least two collisions before it reaches the tally. In intermediate-spectrum lattices with many collisions per neutron this holds for nearly all of the injected weight, and the method gains a factor of 3--5 over analog with large reserves in cost. In thermal lattices, the class that includes every light-water reactor and well-moderated graphite, most of the pin signal is realized in the first flight of thermal particles injected next to the fuel, so the defect's sign structure there passes into the tally before any cancellation, and the method falls an order of magnitude behind analog, whatever the moderator.
+
+The measured ceilings point to what a thermal-lattice method needs. A low-order field with an anisotropic (P2) emission and a linear source in the fuel, computed from the field's own angular moments, would shrink the decisive defect several times, but its ceiling in water is still below analog. A competitive method must also change where the fresh injection meets the tally, for example by estimating the pins from the field's response after several collisions together with an aged bank, so that the injection's first flight is no longer an unaveraged term of the estimate, and the exactness of any such estimator has to be gated on the geometry it is meant for, as the bias found here at 3.0\,cm pitch shows.
+
+\end{document}

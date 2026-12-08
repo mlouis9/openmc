@@ -1,0 +1,131 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{adjustbox}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: the slow component and the amplitude rule}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo on the graphite pincell}\\[4pt]
+{\Large The slow component of the noise and the amplitude rule}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0063}\\[2pt]
+{\normalsize November 2026}
+\end{center}
+
+\begin{abstract}
+\noindent The previous round left a slow component in the noise of the eigenvalue and the pin rates, persisting over 4--15 generations in every configuration, and attributed it tentatively to the bank's net weight lasting through one-collision generations. Recording the injection's signed net by origin, energy and material in every generation shows that it is not fed by the injection, since the scattering injection explains 0--15\% of the balance eigenvalue's variance. The slow component is a random walk of the field amplitude. The matched amplitude rule makes the field's subtracted amplitude follow its current amplitude, so the normalization by the production moves the field amplitude with a Perron root of one, the bank's net weight takes up the difference, and the split between field and bank relaxes only as fast as the bank's share of the production pulls it back. A rule fixed independently of the current amplitude has no memory, and a blend of the two is an exact family with an adjustable persistence. With the fixed rule, the traced configuration with the surface shell at $2000\times128$ lines loses its slow component, the field amplitude's autocorrelation time falls from 4--14 to 1, and over three seeds the pins' per-generation noise falls from 0.578\% to 0.397\% and the eigenvalue's from 259 to 178 pcm against the carved baseline, at 4\% more bank weight than the matched rule and 1.66 times the baseline's time per generation. Both figures of merit rise to 1.1--1.3 of the baseline's, the first configuration of this line of work to exceed it for the pins on every measure, with the eigenvalue at $-16\pm8$ pcm from the reference. The baseline itself gains nothing from the fixed rule, because its noise is dominated by the fast component that follows its larger bank. For the development of the method these results mean that the amplitude rule, chosen earlier to minimize the bank's weight, must be chosen for the persistence it gives the field--bank split once the bank is small, that the cost of the add-back's lines is now the leading limit, and that it sits in the fixed cost of each line rather than in the tracing.
+\end{abstract}
+
+\begin{keypoints}
+\begin{enumerate}
+\item \textbf{Injection.} The add-back carries the traced configuration's net noise (0.017 per generation, independent states), and the injection explains 0--15\% of the balance eigenvalue's variance in either configuration.
+\item \textbf{Amplitude random walk.} The matched rule gives the field amplitude a Perron root of one, so the field--bank split drifts (autocorrelation time 4--14). A rule fixed before the generation removes the memory exactly.
+\item \textbf{Iteration} (3 seeds each). Traced, shell, $2000\times128$, fixed rule: pins per generation $0.578\to0.397\%$, $k$ $259\to178$ pcm, $W_B$ $8.57\to4.08$, time $\times1.66$, FOM 1.1--1.3 for both, $k-k_{\rm ref}=-16\pm8$ pcm.
+\item \textbf{Baseline.} The fixed rule does not help the carved baseline (pins' run error 0.077\% against 0.068\%), whose noise is the fast component of its larger bank.
+\item \textbf{Line cost.} 21.6 $\mu$s per line, spread over tracing, sweeps, cross sections and images with no hotspot, and nearly independent of the line's length.
+\end{enumerate}
+\end{keypoints}
+
+\paragraph{Scope.} The previous round removed the add-back's heavy states and left a slow component of the eigenvalue's and the pins' noise, persisting over 4--15 generations, which it attributed provisionally to the bank's net weight lasting through one-collision generations. This round recorded the injection's signed net by component in every generation to find what feeds the slow component, ran the surface-shell configuration at $2000\times128$ lines, and profiled the add-back's line cost. The configuration is the traced hybrid ($d=16$, no carve-out, shadow proposal $\beta=0.3$, surface shell $\gamma=0.15$, $\delta=0.03$ cm, fast tracer, consistent field, exact alternate reweighting) unless stated.
+
+\section{The injection does not feed the slow component}\label{sec:inj}
+
+Every generation now records the signed net and the sum of squared weights of the injection per origin (scattering rays, add-back with absorbed $T_3+T_4$, fission rays, fission $T_3$ and $T_4$), energy band and material (\texttt{RMC\_INJ\_DIAG}). Table~\ref{tab:inj} lists the active generations of one seed for the baseline and the traced configuration. In the traced configuration the add-back's net carries almost all of the injection's net noise (0.017 per generation, close to $\sqrt{\sum w^2}=0.019$, so its states are nearly independent), while in the baseline the scattering rays' net fluctuates by 0.021 per generation, 3.3 times its independent-particle value because points of one ray share their record. The traced configuration's total net noise is therefore lower than the baseline's, and yet neither configuration's eigenvalue follows it. A regression of $k_{\rm bal}$ on exponentially filtered lagged nets (memory 3 or 8 generations) explains 21--36\% of its variance, and most of that is carried by the fission $T_3$ and $T_4$ terms, whose nets are deterministic functions of the amplitudes and so follow the eigenvalue rather than drive it. The scattering injection, rays or add-back, explains 0--15\%.
+
+\begin{table}[ht]\centering\small
+\caption{Injection net per generation by origin (seed 61000, 60 active generations). The ratio of the net's standard deviation to $\sqrt{\sum w^2}$ is one for independent particles.}\label{tab:inj}
+\begin{tabular}{lcccc}
+\toprule
+& \multicolumn{2}{c}{table $d=4$, carved} & \multicolumn{2}{c}{traced, shell, $2000\times128$}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+origin & sd of net & sd$/\sqrt{\sum w^2}$ & sd of net & sd$/\sqrt{\sum w^2}$\\
+\midrule
+scattering rays & 0.0206 & 3.25 & 0.0016 & 5.09\\
+add-back with $T_3+T_4$ & 0.0087 & 1.04 & 0.0173 & 0.90\\
+fission rays & 0.0032 & 4.61 & 0.0030 & 4.42\\
+fission $T_3$, $T_4$ & $<0.0001$ & -- & $<0.0001$ & --\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{The amplitude random walk}\label{sec:amp}
+
+The per-generation balance $k_{\rm bal}=f/L$ separates into the production $f$, which is normalized to one and has no memory, and the net loss $L=a\cdot L^F+L_B$, the field's loss at amplitudes $a$ plus the bank's. In the traced runs with the shell the loss carries the slow component (autocorrelation time 2.5--13, correlation with $k_{\rm bal}$ of $-0.6$ to $-0.8$), and so do the field amplitudes $a_s$ and $a_f$, with autocorrelation times of 4--14 generations. The slow component is the field amplitude drifting.
+
+The iteration normalizes the next generation by the production, $a_{n+1}=b_n/f_n$ per tag, with $b_n$ the field amplitude whose emission the residual subtracts. The matched rule of the earlier rounds sets
+\[
+b_s=\frac{a_s(M_s-L_s)+a_f(M_f-L_f)}{M_s},\qquad b_f=\frac{a_sX_s+a_fX_f}{kM_f},
+\]
+the masses the field's current flux emits, so that the residual carries no field-shaped term proportional to $a-b$. The map $a\mapsto b$ has a Perron root fixed at one by the normalization, so $\log a_{n+1}=\log a_n-\log f_n+O(\cdot)$ is a random walk whose only restoring force is the bank's share of the production. A fluctuation of $f$ moves the field's amplitude, the bank's net weight takes up the difference with the opposite sign, and the split between field and bank relaxes only as fast as the bank's share of the production pulls it back. Because the bank's estimate of its share is noisy and its shape differs from the field's, the balance eigenvalue and the field part of the pin tally move with the split. A rule fixed independently of $a$, the kratio rule $b=(1,k_F/k)$, gives $a_{n+1}=b_n/f_n$ without memory, at the price of the term $(a-b)Q^F$ that the residual then carries, a field-shaped correction of about $M_s|1/f-1|\approx0.15$ per generation of a single sign. The blend
+\[
+b=b^{\rm kratio}+\gamma\big(b^{\rm matched}-b^{\rm kratio}\big)
+\]
+is an autoregression of $\log a$ with coefficient about $\gamma$, so its persistence $(1+\gamma)/(1-\gamma)$ interpolates between the two (\texttt{driver.BlendedAmplitudes}, \texttt{--amplitudes blend --amp-gamma}). Every $\gamma\in[0,1]$ fixes $b$ before the generation's samples, so the iteration stays exact.
+
+\section{Results}\label{sec:res}
+
+Table~\ref{tab:iter} compares the carved baseline (matched rule), the traced configuration with the shell at $2000\times128$ lines with the matched rule (one seed) and with the fixed rule (three seeds), and the baseline with the fixed rule (two seeds), each over 60 active generations after 40 inactive. The run error of the pins is given by batch means, as in the earlier reports, and by the per-generation variance times the autocorrelation sum, which with 60 generations is the noisier of the two.
+
+\begin{table}[ht]\centering\small
+\caption{Exact iteration, 60 active generations per seed (means over seeds). Pin noise per region, relative, rms over the 60 fuel regions. FOM ratios against the baseline with the measured times per generation.}\label{tab:iter}
+\begin{adjustbox}{max width=\textwidth}\begin{tabular}{lcccc}
+\toprule
+quantity & baseline, matched & traced, shell, matched & traced, shell, fixed & baseline, fixed\\
+\midrule
+seeds & 3 & 1 & 3 & 2\\
+$k-k_{\rm ref}$ (pcm, seed spread) & $+26\pm21$ & $-26$ & $-16\pm8$ & $-2\pm10$\\
+bank weight $W_B$ & 8.57 & 3.94 & 4.08 & 8.97\\
+autocorrelation time of $a_s$ & 5--11 & 4.3 & 1.0 & 1.0\\
+$k_{\rm bal}$ per generation, total (pcm) & 259 & 205 & 178 & 266\\
+\quad fast component (pcm) & 197 & 160 & 147 & 208\\
+pins per generation, total (\%) & 0.578 & 0.470 & 0.397 & 0.610\\
+\quad fast component (\%) & 0.478 & 0.388 & 0.381 & 0.570\\
+pins' run error, batch means (\%) & 0.068 & 0.057 & 0.050 & 0.077\\
+pins' run error, autocorrelation sum (\%) & 0.139 & -- & 0.058 & --\\
+$k$ run uncertainty $\sigma_c$ (pcm) & 18.7 & 14.7 & 14.2 & 18.2\\
+time per generation (s) & 9.18 & 14.83 & 15.26 & 9.33\\
+pin FOM ratio (per generation, batch means) & 1, 1 & 0.94, 0.89 & 1.28, 1.11 & 0.88, 0.76\\
+$k$ FOM ratio (per generation, $\sigma_c$) & 1, 1 & 0.99, 1.00 & 1.27, 1.04 & 0.93, 1.03\\
+\bottomrule
+\end{tabular}\end{adjustbox}
+\end{table}
+
+With the fixed rule the traced configuration's field amplitude has no memory, and its total per-generation pin noise equals its fast component (0.397\% against 0.381\%), so the slow component is gone. The cost in bank weight is 4\% (4.08 against 3.94), the field-shaped term $(a-b)Q^F$ that the residual now carries, which has a single sign in each generation and adds little sign noise. A single seed with $\gamma=0.5$ gives intermediate persistence (autocorrelation time of $k_{\rm bal}$ 1.6) and the same noise within the seed scatter (160 pcm, 0.424\%). The baseline gains nothing from the fixed rule, since its per-generation noise is almost entirely the fast component of a bank twice as heavy, and its bank grows by 5\%.
+
+The fixed-rule runs lie at $-16\pm8$ pcm from the reference, with a seed spread of 5 pcm against run uncertainties of 14 pcm, while the previous round's shell runs at $4000\times128$ lay at $+46\pm9$ pcm. The two sets bracket the reference, which with its own $\pm16$ pcm suggests that three seeds understate the run-to-run scatter rather than that either configuration is biased.
+
+Over three seeds the fixed rule makes the traced configuration better than the baseline on every measure of the noise, by factors of 2.1 in the pins' per-generation variance, 1.85 in their run error by batch means, 5.7 by the autocorrelation sum, and 2.1 and 1.7 for the eigenvalue, at 1.66 times the time. The pins' figure of merit is therefore 1.1--1.3 of the baseline's by the two more conservative measures (3.4 by the autocorrelation sum, whose 60-sample estimate of the autocorrelation time is the least reliable), and the eigenvalue's 1.04--1.27.
+
+\section{Line cost}\label{sec:cost}
+
+Stack samples of a long add-back (3000 states of 1024 lines, 21.6 $\mu$s per line with the fast tracer) are spread over the fast tracer's steps and segment storage, the exponentials of the sweep, the cross-section and field evaluations at each line's image energy, and the image computation, with no part above a fifth. Lines of 8 cm cost nearly as much as lines of 16 cm, so a fixed cost per line (images, cross sections at the image energy, field lookups) is comparable with the cost per segment. Merging consecutive segments of the same region would remove only the $z$ and face reflections, about 3\% of the segments of a 16 cm line in the $12\times12$ mesh, and a cap on the band optical depth shortens only the fuel's resonance lines. These were therefore not built. A gain of two or more needs a restructured add-back kernel that evaluates images and cross sections once per state and energy group of its lines rather than once per line.
+
+\section{Conclusions}\label{sec:concl}
+
+\paragraph{The amplitude rule sets the persistence of the split.} A residual iteration that keeps a deterministic field and a signed bank has one degree of freedom that no estimator constrains, the split of the solution's mass between them, and the amplitude rule decides how that split moves. A rule that follows the current amplitude lets the normalization's noise accumulate in the split, which costs nothing while the bank's own noise dominates and becomes the leading noise once the bank is small. A rule fixed before the generation removes the memory exactly at the price of a field-shaped correction of a single sign, and the choice between them is a choice of persistence, not of weight.
+
+\paragraph{Measure where the noise lives before treating its source.} Recording the injection's net by origin showed that the injection did not drive the slow noise, and the decomposition of the balance eigenvalue into production and loss located it in the field amplitude within one run. Separating a generation's noise into its fast part, renewed every generation, and the persistent remainder distinguishes a weight problem from a memory problem, and each has its own remedy.
+
+\paragraph{Cost now leads.} With the slow component removed, the traced configuration's noise is its fast component, which follows the bank's weight, and its figure of merit is limited by the 15 s per generation of which the add-back's lines take most. Their cost lies in the fixed work per line, images, cross sections and field lookups at each line's image energy, so the next gain is a kernel that shares that work among the lines of a state.
+\end{document}

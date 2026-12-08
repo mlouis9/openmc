@@ -1,0 +1,268 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array,longtable}
+\usepackage{enumitem}
+\usepackage{graphicx}
+\usepackage{adjustbox}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\titleformat{\subsubsection}{\normalsize\itshape}{\thesubsubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: pin rates, the cancellation cost and RESOLVE}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+\newtcolorbox{correction}[1][Correction to an earlier statement]{colback=orange!4,colframe=orange!50!black,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=orange!12}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newcommand{\nrm}[1]{\lVert #1\rVert}
+\newcommand{\QF}{Q^{F}}
+\newcommand{\wt}{\widetilde}
+\newcommand{\PEND}[1]{\textcolor{red}{[pending: #1]}}
+\renewcommand{\algorithmicrequire}{\textbf{Input:}}
+\renewcommand{\algorithmicensure}{\textbf{Output:}}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo on the graphite pincell}\\[4pt]
+{\Large Pin rates, the cancellation cost and RESOLVE}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0057}\\[2pt]
+{\normalsize November 2026}
+\end{center}
+
+\begin{abstract}
+\noindent This round pursued the figure of merit of the pin-wise fission rates, which the previous reports left at 2--4\% of analog Monte Carlo, together with the eigenvalue's and a RESOLVE low order. The pin rates' error was almost entirely the sampling of the bank's flights in the collision estimator of their bank part. In small fuel regions a collision estimate depends on whether a flight collides there at all, and 97.6\% of its per-generation variance was that sampling. An expected-value estimator, which integrates the uncollided attenuation of every bank flight along its straight path with roulette beyond the sampled collision, has the same conditional expectation and removes it, leaving the bank's composition noise of 0.35\% per generation and region, which neither a larger bank, a region-stratified comb nor more ray sites reduces. With it and the field's difference term tallied on every ray, the pin rates reach 1.30 times analog's FOM (from 0.025 at the previous report's baseline) at 10\% more time per generation, and the eigenvalue reaches 1.15. Two exact changes to the two-collision kernel, reach tests before cross-section lookups and no image enumeration with labels, cut its time by 19\% with identical sums. RESOLVE was implemented as a lane library on a common Krylov basis shared by fuel and graphite, so that material crossings are exact orthogonal maps, with exact CE emission tables and an eigenvalue solve in lane space. With 400 lanes it reproduces the reference eigenvalue to 30 pcm at 26 times fewer unknowns and 33 times less time per ray than the 10{,}408-band field, and as the field and control of the residual it reduces the true residual by 2.5 while leaving the injected weight unchanged. For the development of the method the results mean that the pin-wise rates, which are the decisive quantity of interest, are now limited by the same composition noise of the signed bank as the eigenvalue, so further inflation and injection work pays for both, that every tally of the bank should integrate its flights in expectation rather than sample their collisions, and that a resonance-resolved low order such as RESOLVE is the right field for accuracy at low cost, while the injected weight it leaves is angular and spatial and must be reduced by the hybrid control and the cancellation rather than by the energy representation.
+\end{abstract}
+
+\begin{keypoints}
+\begin{enumerate}
+\item \textbf{Pin rates.} Bank part by expected value along each flight: per-generation noise per region 2.25\% $\to$ 0.35\%. Pin FOM 0.044 $\to$ 1.30 of analog, with the stated error confirmed against analog.
+\item \textbf{Composition noise.} The remaining bank noise does not depend on $N_B$, on a region-stratified comb or on the ray sites. It is the bank's signed composition, the floor of both QOIs.
+\item \textbf{Kernel.} $-19\%$ time with bitwise-identical sums. The bracketing grid and per-pair geometry are the rest.
+\item \textbf{RESOLVE.} Common-basis lanes, exact crossings, 400 lanes: $k$ within 30 pcm, 33 times cheaper per ray than the band field. As the field: true residual $\div2.5$, injected weight unchanged, $k$ error $+9$ pcm against $-32$ for the MG field at the same seeds.
+\end{enumerate}
+\end{keypoints}
+
+\paragraph{Scope.} The plan for this round listed the pin rates (estimators of the bank part, the bank size, a region-stratified comb, the field's difference term), the eigenvalue (the cost of the two-collision kernel, the weight-independent noise, the inflation's first-generation term), and RESOLVE as the low order (library, solve, integration as field and control). Section~\ref{sec:pins} treats the pin rates, Section~\ref{sec:keff} the eigenvalue's levers, Section~\ref{sec:resolve} RESOLVE, and Section~\ref{sec:iter} the 200-generation runs. The configuration is the previous report's best iteration (MG field with fine lifts, band lanes as the rays' low-order transport, 16 sites per lane with residual sites, adaptive lane energies and mass-proportional site counts, the $d=4$ cm tabulated hybrid with 4000 add-back states and the fuel carve-out, two-collision cancellation at 6/9 cm with 40 energy keys per decade, $T_3+T_4$ absorbed into the add-back) unless stated.
+\section{Pin reaction rates}\label{sec:pins}
+
+\subsection{Decomposition and the bank part}
+
+With $\sigma_r(x,E)=\mathbf 1_r(x)\,\nu\Sigma_f(x,E)$ the CE production in fuel region $r$, the regional rate splits into the field part and the bank part,
+\[
+R_r=\underbrace{L_r+D_r}_{\langle\sigma_r,\mathcal T\QF\rangle}+\underbrace{\langle\sigma_r,\mathcal T\,\delta Q\rangle}_{B_r},
+\]
+with $L_r=\sum_g\bar\sigma_{r,g}\Phi^{\rm MG}_{r,g}$ the MG low part, $D_r$ the rays' first-flight CE-minus-MG difference, and $\delta Q$ the signed bank of the generation (Proposals and Theory report, Section 7). The bank part is a first-flight response of the bank's particles. For a bank $\{(x_i,\Omega_i,E_i,w_i)\}$ flown by $N$ flights of unit absolute weight $u=W_B/N$, three estimators of $B_r$ have the same conditional expectation given the bank,
+\begin{align*}
+\hat B^{\rm c}_r&=\sum_{j}u\,s_j\,\frac{\nu\Sigma_f}{\Sigma_t}(x_j^{\rm c},E_j)\,\mathbf 1_r(x^{\rm c}_j),\\
+\hat B^{\rm tl}_r&=\sum_j u\,s_j\int_0^{\ell_j}\sigma_r(x_j+s\Omega_j,E_j)\,ds,\\
+\hat B^{\rm ev}_r&=\sum_j u\,s_j\int_0^{\infty}\rho_j(s)\,\sigma_r(x_j+s\Omega_j,E_j)\,e^{-\tau_j(s)}\,ds ,
+\end{align*}
+where flight $j$ starts from the selected parent with sign $s_j$, $x^{\rm c}_j$ is its sampled collision site at distance $\ell_j$, $\tau_j(s)$ the optical depth along its straight path (reflected at the boundaries), and $\rho_j(s)$ the roulette factor of the expected-value trace. The collision estimator is the one used so far. The track-length estimator scores the realized flight up to its collision. The expected-value estimator integrates the uncollided attenuation along the whole path, which removes the sampling of the flight distance completely, and the path is cut by roulette every $\tau_{\rm rr}$ optical depths beyond the realized collision with survival $p_{\rm rr}$ and weight $1/p_{\rm rr}$ (exact). All three are computed on the same flights (\texttt{--bank-path-tally}, \texttt{--bank-tally}) from a separate random stream, so the iteration itself is unchanged and the comparison is on identical banks.
+
+By the law of total variance, the per-generation variance of $\hat B_r$ is the variance of its conditional expectation over banks, which no estimator of the flights changes, plus the expected variance of the flights given the bank,
+\[
+{\rm Var}\,\hat B_r={\rm Var}\big(\mathbb E[\hat B_r\mid\delta Q]\big)+\mathbb E\big[{\rm Var}(\hat B_r\mid\delta Q)\big].
+\]
+The first term is the composition of the signed bank and the second the flight sampling. The expected-value estimator leaves only the first and the roulette.
+
+\subsection{Laboratory in the iteration}
+
+\begin{table}[ht]\centering\small
+\caption{Bank part of the fuel regions' $\nu$-fission (60 regions), best eigenvalue configuration of the previous report, 40 active generations from seed base 71000. Relative noise per generation and region, RMS over regions. The three estimators in the first three columns are on the same banks. The FOM uses this batch's time of 9.25 s per generation for all columns and the run's 80 generations, so it is indicative only.}\label{tab:pinest}
+\begin{adjustbox}{max width=\textwidth}\begin{tabular}{lccccccc}
+\toprule
+quantity & collision & track length & expected value & EV, MG stride 1 & EV, $N_B=80{,}000$ & EV, comb by region & EV, 32 sites\\
+\midrule
+bank part per generation (\%) & 2.25 & 0.45 & 0.35 & 0.40 & 0.40 & 0.36 & 0.38\\
+bank part, run (\%) & 0.352 & 0.073 & 0.062 & 0.076 & 0.071 & 0.065 & 0.072\\
+difference part, run (\%) & 0.067 & 0.067 & 0.067 & 0.038 & 0.063 & 0.086 & 0.077\\
+total, run (\%) & 0.351 & 0.092 & 0.082 & 0.069 & 0.094 & 0.097 & 0.095\\
+RMS difference from analog (\%) & 0.344 & 0.078 & 0.086 & 0.064 & 0.070 & 0.058 & 0.073\\
+pin FOM relative to analog (indicative) & 0.024 & 0.35 & 0.44 & 0.62 & 0.33 & 0.32 & 0.33\\
+\bottomrule
+\end{tabular}\end{adjustbox}
+\end{table}
+
+The collision estimator's per-generation noise of 2.25\% per region was almost entirely flight sampling (Table~\ref{tab:pinest}). The track-length estimator removes 96\% of its variance and the expected-value estimator 97.6\%, leaving a composition noise of 0.35\% per generation and region, so the pin rates' error falls by a factor of six to seven at the same bank. The 60 fuel regions are small (rings and sectors of a 0.41 cm pin), so far fewer flights collide in a region than cross it, and a collision estimate in a thin region is dominated by whether a collision happens there at all. The expected-value trace costs about 0.6 s per generation with roulette every 4 optical depths at survival $1/4$, and a cheaper roulette (every 2 optical depths at survival $1/2$) gives the same estimate to 0.5\% in the per-generation noise.
+
+With the bank part reduced, the field's difference term $D_r$ becomes comparable. It is tallied on the MG lanes of every fourth ray, and putting them on every ray (\texttt{--mg-stride 1}) halves its error at 0.3 s per generation. A larger bank does not reduce the expected-value bank part (0.40\% against 0.35\% at 80{,}000 particles), which confirms that the remaining noise is the bank's composition, the same quantity that set the eigenvalue's floor, which did not depend on $N_B$ either. Ordering the bank by region, sign and energy before the systematic selection, which makes the flights a stratified sample of each region's signed weight, does not change it (0.36\%) for the same reason, and neither do more ray sites.
+\section{Eigenvalue levers}\label{sec:keff}
+
+\subsection{Cost of the two-collision kernel}
+
+The two-collision cancellation took 3.6--3.8 s of a 9.3 s generation at the 6/9 cm reach. Its inputs for generation 45 of a run were saved (\texttt{RMC\_X2\_DUMP}) and the kernel was timed offline on them (\texttt{gates/x2\_bench.py}): 21{,}141 candidates and 676{,}512 record--candidate pairs, of which 641{,}327 reach a density evaluation, 4.4 million image--segment pairs survive the reach test, and 436{,}795 roots are found. The kernel's own timers split the 3.80 s into 0.16 s for tracing the records' paths (once per record), 0.89 s inside the root refinement and its optical depth, and 2.6 s in the per-pair setup and the bracketing grid along each segment.
+
+Two exact changes remove 19\% of the kernel's time with identical sums ($\max|\Delta N|/D=\max|\Delta D|/D=0$ over all candidates):
+\begin{itemize}
+\item the segment's reach test against the candidate's image is done before the record's elastic cross section on that segment is looked up, and the lookup is memoized per material within a pair, since the record's energy is fixed (7.8 million material cross-section evaluations become at most two per pair, 1.3 million);
+\item with image labels, the enumeration and sorting of all reflection images of the candidate within the reach is skipped, since only the labelled image is used.
+\end{itemize}
+The kernel then takes 3.09 s on the same inputs. The rest is the bracketing grid of 32 cells per segment (19 million evaluations of the kinematic function) and the per-pair geometry. A monotone-piece bracketing that replaces part of the grid (\texttt{RMC\_TC\_MONO}) halves the grid evaluations but finds one root more than the grid on these inputs and saves only 0.27 s, so the grid was kept. A coarser grid would miss roots and bias the reweighting, since the mixture identity of the cancellation requires the exact densities of every record.
+
+\subsection{Weight-independent noise}
+
+The variance fit of the previous report left $(126\ {\rm pcm})^2$ per generation that does not scale with the bank's weight. Twice the sites per lane (32), which halves the rays' clustering at 0.6 s per generation, gave a per-generation sd of 203 pcm against 167--211 pcm for four runs of the same configuration with 16 sites, and twice the bank gave 229 pcm at a 10\% heavier bank. Neither the injection's clustering nor the bank's sampling is therefore the weight-independent part at the resolution of 40-generation runs (about $\pm11\%$ on each sd), which points to the composition noise that the pins also see.
+
+\subsection{The injected particles' first generation}
+
+The leading 1 of $\eta=1+1/(eq)$ is the first generation of the injected particles, whose children have no grandparent record. The two-collision kernel needs a record that flies a straight line, so that the first collision's position along it supplies the degree of freedom the elastic kinematics consume. A ray site is such a record if the record is the ray itself, with the injected amplitude per unit length $A(t)$ along it in place of $e^{-\tau}$, which is the lane kernel (\texttt{lane\_group\_sums}) of the earlier rounds. With the hybrid, $A(t)$ at every root requires the depth-$d$ sweep and the tangent-linear correction at that point, which the lane kernel does not carry, and it was not implemented. If the injected children were cancelled at the efficiency of the others, the bank would fall from $W_0(1+1/(eq))$ to $W_0/(eq)$, by 27\% at the present $eq=0.37$, which makes it the largest remaining lever on the inflation.
+\section{RESOLVE as the low order}\label{sec:resolve}
+
+\subsection{Role in the residual}
+
+The low order enters the residual in three places. The field $\QF$ is its emission, the control $\wt\phi$ is its scalar flux decoded onto the rays' bands, and the bands' transport $\mathcal T_0$ supplies the depth-$d$ sweep $\wt\psi_d$ of the hybrid. In the far part the rays inject $K(\psi_{\rm CE}-g\wt\psi_d-\delta\psi_d)$, in which the full band flux $\psi_b$ cancels, so a better $\mathcal T_0$ reduces the rays' weight only through the control at depth $d$ and in the carve-out, where the rays inject $K(\psi_{\rm CE}-g\wt\phi/4\pi)$. RESOLVE was therefore implemented as the field and the control together: a lane library, an eigenvalue solve in lane space whose emission is written as the field, and the decoded lane flux of that field as the rays' control (\texttt{resolve\_lo.py}, \texttt{resolve\_build.py}, \texttt{rmc.resolve\_sweep}).
+
+\subsection{Library}
+
+Per group $g$, on the union grid of the band library (midpoints $E_i$, lethargy widths $w_i$; 188{,}491 points in group 5 and 82{,}292 in group 6), the starting block holds flux-per-lethargy columns: the constant, the field's emission and flux lifts reduced to their leading eight singular shapes, the narrow-resonance fluxes $1/(\Sigma_{t,m}+\Sigma_b)$ for nine $\Sigma_b$ and elastic emissions $\Sigma_{{\rm el},m}/(\Sigma_{t,m}+\Sigma_b)$ of each material $m$, and the lift shapes attenuated by $e^{-\ell\Sigma_{t,m}}$ for five lengths in each material and by two-segment fuel-then-material paths. In the $w$-weighted inner product the span of the constant and the lift shapes is kept exactly and the rest is compressed to width $b$. A block Krylov recursion of depth $m$ against the total cross sections of both materials together,
+\[
+B_{j+1}=\mathrm{orth}\big[\Sigma_{t,1}B_j,\ \Sigma_{t,2}B_j\big]\ \text{(against }B_1,\dots,B_j\text{, compressed to width }b),
+\]
+gives one orthonormal basis $Q$ of $L\le bm$ columns that both materials share. For each material the projected total cross section is diagonalized, $Q^{\top}\Sigma_{t,m}Q=S_mD_mS_m^{\top}$, so that within material $m$ the lanes $\hat U_m=QS_m$ attenuate independently as $e^{-D_{m,k}\ell}$, and the crossing matrix from material $a$ to $c$ is $S_c^{\top}S_a$. This is an exact orthogonal change of coordinates because both bases span the same space, unlike the per-material bases of the earlier partner study, whose crossing projections lost the part of the spectrum outside the receiving basis at every material boundary. The decoded flux per lethargy is $\phi_u(E_i)=\sum_kU_{m}[i,k]\,z_k$ with $U_m=\hat U_m/\sqrt w$, and a spectrum $s$ has the coefficients $z_k=\sum_iw_iU_m[i,k]\,s(E_i)$. Because the constant is in the span, the projection conserves every spectrum's integral.
+
+Emission tables per material and group map lane coefficients to the 6000 fine lift bins: elastic scattering by the exact stationary-target transfer $K_{\rm el}[k,j]=\sum_iw_iU[i,k]\,N\sigma_{\rm el}(E_i)\Pr\{E'\in j\mid E_i\}$ of the band field, fission by the lane integrals of $N\nu\sigma_f$ over 32 lethargy windows times $\chi$ at the window's mid energy, and non-elastic scattering by sampler draws per window.
+
+\begin{table}[ht]\centering\small
+\caption{$L^1$ error of the attenuated flux lift of a fuel region, $s(E)e^{-\ell\Sigma_t(E)}$, through fuel, relative to the spectrum's norm, group 5 (4 eV--5.53 keV). Bands: the long rays' 128 windows $\times$ 16 levels (flat per lethargy within a band).}\label{tab:atten}
+\begin{tabular}{lcccc}
+\toprule
+path length in fuel (cm) & one group & bands & RESOLVE, 64 lanes & RESOLVE, 120 lanes\\
+\midrule
+0 & 0 & 0.041 & 0 & 0\\
+0.1 & 0.018 & 0.039 & 0.0006 & 0.0001\\
+0.3 & 0.044 & 0.036 & 0.0046 & 0.0010\\
+1.0 & 0.088 & 0.028 & 0.019 & 0.0023\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+With the field's lifts in the span, the lanes represent the source exactly and attenuate it through 0.3 cm of fuel to 0.1\% with 120 lanes in the resonance group, against a floor of 4\% for the 2000-odd bands of that group, whose flat shape within a band misplaces the source before any attenuation (Table~\ref{tab:atten}). Through graphite the error is below $10^{-4}$, and the smooth groups need 36 lanes for errors below $10^{-4}$. A first library that compressed the lift shapes with the other columns left $\ell=0$ errors of 1.5--6.4\%, and its eigenvalue came out 2000 pcm low, which is why the lifts are now kept exactly.
+
+\subsection{Eigenvalue solve}
+
+The solve is the band field's iteration in lane space: the emission per unit volume on the fine bins is projected onto each region's material lanes, one lane sweep of 100 long random rays (40 cm dead, 200 cm active, flat source per region, the segments' local part replaced by its expectation) gives the region-integrated lane fluxes, the tables give the next emission, and a group rebalance sets $k$. Forty iterations are run and the flux is averaged over the last twenty.
+
+\begin{table}[ht]\centering\small
+\caption{Low orders of the graphite pincell (reference $k=0.71134$).}\label{tab:lo}
+\begin{adjustbox}{max width=\textwidth}\begin{tabular}{lccccc}
+\toprule
+quantity & MG field & band field $128\times16$ & RESOLVE, 202 lanes & RESOLVE, 328 lanes & RESOLVE, 400 lanes\\
+\midrule
+lanes in group 5 & 1 & 2048 & 48 & 64 & 120\\
+lanes in all groups & 8 & 10{,}408 & 202 & 328 & 400\\
+lift shapes kept exactly & --- & --- & no & yes & yes\\
+$k-k_{\rm ref}$ (pcm) & $+57$ & $+12$ & $-1995$ & $+770$ & $+30$\\
+iteration time per ray, with collisions (s) & --- & 0.43 & 0.0068 & 0.010 & 0.013\\
+library and tables (s) & --- & 98 & 95 & 101 & 100\\
+solve (s) & --- & 355 & 27 & 40 & 51\\
+\bottomrule
+\end{tabular}\end{adjustbox}
+\end{table}
+
+The eigenvalue converges with the resonance group's lanes, from $+770$ pcm at 64 lanes to $+30$ pcm at 120, close to the band field's $+12$ pcm with 26 times fewer unknowns, 33 times less time per ray of the iteration and seven times less solve time (Table~\ref{tab:lo}). The decoded emission is negative on $10^{-5}$ of its absolute weight (tag $s$) and is floored at zero in the written lifts. A RESOLVE lane sweep of 400 rays of the loaded field gives the control in 4 s.
+
+\subsection{Laboratory}
+
+\begin{table}[ht]\centering\small
+\caption{Injection at the fixed state (laboratory, 12 generations, configuration of the iteration with the $d=4$ tabulated hybrid and the carve-out).}\label{tab:reslab}
+\begin{tabular}{lcc}
+\toprule
+quantity & MG field, swept-split control & RESOLVE field and control\\
+\midrule
+injected $W_0$ & 1.835 & 1.818\\
+rays $T_1$ & 0.388 & 0.394\\
+rays $T_2$ & 1.037 & 0.924\\
+placed $T_3$ & 0.285 & 0.287\\
+placed $T_4$ & 0.059 & 0.149\\
+add-back & 0.298 & 0.273\\
+injection $\sum w^2$ ($10^{-4}$) & 1.81 & 1.85\\
+binned $L^1$ of the true residual & 0.266 & 0.105\\
+net injection & $0.021\pm0.025$ & $0.004\pm0.025$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The RESOLVE field is closer to the CE fixed point than the MG field: the binned $L^1$ norm of the true residual, the mean of the injection over generations, falls by a factor of 2.5 (Table~\ref{tab:reslab}). The injected weight does not move (1.82 against 1.84). $T_2$ falls by 11\%, since the decoded control matches the band lanes' expectation in each region rather than through a per-material split, and $T_4$ rises from 0.06 to 0.15, because the control's band collision, flat within each band, no longer reproduces an emission that was computed from the lane-decoded flux. The rest is unchanged. As anticipated in the plan, the injected weight is set by the angular and spatial structure of the CE flux about the control, which no energy representation removes, while the energy representation sets the true residual, which the iteration's bank must carry as its mean.
+\section{Iteration}\label{sec:iter}
+
+Four configurations were run for 40 inactive and 200 active generations from the seed base 71000: the previous report's baseline, its best configuration (6/9 cm reach, 40 energy keys per decade, $T_3+T_4$ absorbed into the add-back), the same with the expected-value bank tally and the MG lanes on every ray, and the latter on the RESOLVE field (400 lanes) with its decoded control. Quiet times are from one batch with nothing else on the machine, the baseline timed at its start and end (7.12 and 6.75 s). This batch ran 13\% faster than the previous report's, so its figures of merit relative to analog, which use the analog replicas' time from an earlier session (43.5 pcm for $k$ and 0.074\% per region in 398 s), are higher by that factor than the previous report's for the same runs. Ratios within the table are not affected. The pin rates' error is the RMS over the 60 fuel regions of the relative batch-means error (20 batches of 10 generations).
+
+\begin{table}[ht]\centering\small
+\caption{Eigenvalue and fuel-region $\nu$-fission rates. ``Best'' is the previous report's best configuration; it was run with the collision estimator of the bank part and the MG lanes on every fourth ray. ``EV'' adds the expected-value bank tally (roulette every 2 optical depths, survival $1/2$) and the MG lanes on every ray.}\label{tab:iter}
+\begin{adjustbox}{max width=\textwidth}\begin{tabular}{lcccc}
+\toprule
+quantity & baseline & best & best, EV & best, EV, RESOLVE\\
+\midrule
+injected $W_0$ & 1.92 & 1.77 & 1.77 & 1.69\\
+bank weight $W_B$ & 9.71 & 6.56 & 6.55 & 6.33\\
+per-generation sd of $k$ (pcm) & 231 & 176 & 178 & 212\\
+autocorrelation time & 2.36 & 1.86 & 1.58 & 2.15\\
+total $\sigma_k$ (pcm) & 27.2 & 19.3 & 17.8 & 23.6\\
+$k-k_{\rm ref}$ (pcm) & $-46$ & $-33$ & $-32$ & $+9$\\
+pins: bank part per generation (\%) & 3.26 & 2.30 & 0.35 & 0.40\\
+pins: bank part, run (\%) & 0.233 & 0.166 & 0.036 & 0.052\\
+pins: difference part, run (\%) & 0.029 & 0.030 & 0.016 & 0.032\\
+pins: total, run (\%) & 0.228 & 0.163 & 0.028 & 0.039\\
+pins: RMS difference from analog (\%) & 0.201 & 0.144 & 0.054 & 0.053\\
+quiet time per generation (s) & 6.93 & 7.89 & 8.67 & 8.74\\
+FOM relative to analog, $k$ & 0.61 & 1.07 & 1.15 & 0.64\\
+FOM relative to analog, pins & 0.025 & 0.044 & 1.30 & 0.70\\
+\bottomrule
+\end{tabular}\end{adjustbox}
+\end{table}
+
+\paragraph{Pin rates.} The expected-value bank tally raises the pin rates' FOM from 0.044 to 1.30 of analog at 10\% more time per generation, a factor of 30 on the previous best and 51 on the baseline (Table~\ref{tab:iter}). The run's stated error of 0.028\% per region agrees with the RMS difference from the analog mean (0.054\%) once the analog mean's own error, $0.074\%/\sqrt3=0.043\%$, is added in quadrature (0.051\%). The bank part's per-generation noise in the 200-generation run (0.35\%) is the one measured in the 40-generation laboratory, and the field's difference term with the MG lanes on every ray contributes 0.016\% over the run, less than half the bank part. The pin rates' per-generation bank noise scaled with the bank's weight between the baseline and the best configuration ($3.26/2.30=1.42$ against $W_B$ $9.71/6.56=1.48$), so the inflation work of the previous report carries over to the pins in full, while the eigenvalue sees only part of it.
+
+\paragraph{Eigenvalue.} With the faster kernel the best configuration costs 14\% more per generation than the baseline (16\% in the previous batch), and its $k$ FOM is 1.75 times the baseline's. The expected-value tally does not change the eigenvalue's per-generation noise, as expected from a tally that does not feed back, and its shorter autocorrelation time (1.58 against 1.86) is within the error of the batch means. With the RESOLVE field the per-generation noise is 19\% higher at a 3\% lighter bank, and the autocorrelation time is longer, which lowers the FOM to 0.64. Its eigenvalue error is $+9\pm24$ pcm, whereas all MG-field runs at this seed base lie between $-27$ and $-53$ pcm. Since the two fields share the seeds, the constants' sampling and the bank's history, this difference of about 40 pcm is the first indication that the MG runs' common negative offset is tied to the field, consistent with the RESOLVE field's 2.5 times smaller true residual, and it is the comparison to repeat at a second seed base.
+\section{Synthesis}\label{sec:synth}
+
+\begin{table}[ht]\centering\small
+\caption{Levers of this round, each against the configuration it was added to.}\label{tab:levers}
+\begin{tabularx}{\textwidth}{@{}L C C L@{}}
+\toprule
+lever & effect & cost per generation & status\\
+\midrule
+expected-value bank tally & pin noise per generation $\div6.4$ & +0.4--0.7 s & adopted\\
+track-length bank tally & pin noise $\div5.0$ & none & fallback\\
+MG lanes on every ray & difference term $\div2$ & +0.3 s & adopted with EV\\
+bank of 80{,}000 & none & +0.3 s & rejected\\
+region-stratified comb & none & none & rejected\\
+32 sites per lane & none at $\pm11\%$ & +0.6 s & rejected\\
+kernel: reach before lookup, no image enumeration & none on results & $-0.7$ s & adopted\\
+monotone bracketing & one extra root & $-0.3$ s & rejected\\
+RESOLVE field and control & true residual $\div2.5$, $W_0$ unchanged, $k$ noise $+19\%$ & +0.1 s & to be repeated\\
+ray-line records for the injected children & $W_B$ up to $-27\%$ & not built & largest open lever on $\eta$\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{One noise for both quantities.} Before this round the pin rates and the eigenvalue seemed to be limited by different things, the pins by a regional locality of the bank's noise and the eigenvalue by its absolute weight. The estimator comparison shows that the pins' excess was the collision estimator's sampling in small regions, and once it is removed the pins' bank noise per generation (0.35\%) has the same behaviour as the eigenvalue's floor: it scales with $W_B$ and not with $N_B$, a stratified comb or the ray sites. Both quantities now see the signed bank's composition, which is set by the injection and the inflation, so the levers of the previous report on $W_0$ and $\eta$ act on both.
+
+\paragraph{Energy representation and injected weight.} RESOLVE makes the field far more accurate per unknown than the bands or the multigroup field, and the true residual falls accordingly, but the injection is the pointwise angular and spatial departure of the CE flux from a flat, isotropic control in each region, which is the same for any accurate low order. The energy representation decides the bias-free mean that the bank must carry and the cost of the low order, while the injected weight is decided by the hybrid control and the cancellation.
+
+\section{Conclusions}\label{sec:concl}
+
+\paragraph{Tally the bank in expectation.} Every quantity estimated from the signed bank should integrate its flights in expectation along their paths rather than sample their collisions, because a signed bank already carries a composition noise and the flights' sampling only adds to it. For regional rates in small regions the gain is a factor of 40 in variance at 5--8\% of the generation's time, and it turned the pin rates from the method's weakest quantity into one above analog's efficiency.
+
+\paragraph{The composition of the signed bank is the common floor.} With the flight sampling gone, the eigenvalue and the pin rates are limited by the same noise, which depends on the injected weight, the inflation and the injection's realization, not on the number of particles that represent the bank. Work on the injection and on the cancellation is therefore the path to further gains for every quantity of interest, and the injected particles' uncancelled first generation is the largest remaining lever on the inflation.
+
+\paragraph{RESOLVE is the low order to build on.} A common-basis lane library with exact crossings reproduces the reference eigenvalue to tens of pcm with a few hundred lanes at a small fraction of the band field's cost, and as the field of the residual it shrinks the true residual. Its lower per-generation efficiency in the one run here, and its eigenvalue closer to the reference than every MG run at the same seeds, both need a second seed base before they can be attributed. Its natural next use is as the low part of the pin rates, where a RESOLVE-consistent difference term would be smaller than the MG one, and as a tandem low order on the rays in place of the MG lanes.
+\end{document}

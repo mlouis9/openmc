@@ -1,0 +1,258 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: efficiency limits and routes past them}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{corollary}[theorem]{Corollary}
+\theoremstyle{definition}
+\newtheorem{definition}{Definition}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+\newcommand{\E}{\mathbb E}
+\newcommand{\Var}{\operatorname{Var}}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo on the graphite pincell}\\[4pt]
+{\Large Efficiency limits of the exact residual iteration and routes past them}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0071}\\[2pt]
+{\normalsize November 2026}
+\end{center}
+
+\begin{abstract}
+\noindent Every round of this project has moved the figure of merit of the exact residual iteration by tens of percent and left it between one and two times analog. This report explains why and identifies what could change it. The efficiency of the iteration factorizes exactly into the variance per residual state, relative to the variance per analog history, and the cost per residual state, relative to the cost per analog history, and both factors are measured: each add-back state carries about 74 times less pin-shape variance than an analog history and costs about 36 times more, which reproduces the measured figure of merit of 1.7--1.8 for the normalized pin shape. Three theorems bound the first factor. Any estimator that injects pointwise samples of a signed residual has a variance no smaller than the square of the importance-weighted $L^1$ norm of the residual, randomizing the evaluation of the residual can only raise that norm, and the rough part of the true emission, the part that a coarse control cannot represent, passes into the residual undamped by any improvement of the control at coarse scales. A new diagnostic that flies the bank's lineages separately by origin and age shows that the pin-shape noise is entirely the composition of the injection, 38\% from the add-back states injected in the previous generation and 58\% from their descendants, with flight sampling below 1\% and the rays below 4\%, so that the iteration operates in the regime where the first theorem's bound is attained by the optimal proposal. Measured against the pin shape's own importance, the add-back's state proposal is far from that optimum: in the laboratory its importance-weighted effective sample fraction is 0.14, and a proposal that follows the product of the residual's magnitude and the pin-shape importance on a coarse grid of material, radius and energy lowers the importance-weighted second moment of the injection by a factor of four. For the method this replaces the long search for a smaller residual with a well-posed allocation problem whose bound is known, it shows that a tenfold gain on this benchmark needs both an importance-weighted allocation and a cheaper state, each worth a factor of two to four, and it identifies the loosely coupled systems of a full core, where analog's error is inflated by its dominance ratio and the residual's by an amount the field's amplitudes can control, as the regime in which the method's advantage should exceed an order of magnitude.
+\end{abstract}
+
+\begin{keypoints}
+\begin{itemize}
+\item The figure of merit is $(m_A/\mu_R)(c_A/c_R)$, measured as $74/36$, and the pin shape's measured value of 1.76 follows from it.
+\item The pin-shape noise is the composition of the add-back's injection and its descendants (96\%), with flight sampling and rays negligible, so the variance is set by the importance-weighted sampling of states.
+\item In the laboratory the state proposal's importance-weighted effective sample fraction is 0.14, and a coarse importance-weighted proposal recovers a factor of four of the injection's second moment.
+\item The rough part of the true emission enters the residual undamped, which is why no stored or flat-emission control has lowered the residual below about 0.3 of the scattering source.
+\end{itemize}
+\end{keypoints}
+
+\section{Setting}\label{sec:setting}
+
+Write $z=(\bm x,\bm\Omega,E)$ for a point of phase space, $T$ for the transport operator from an emission density to the angular flux it produces, $K$ for the collision operator from the angular flux to the scattering emission, and $S$ for the fission emission at the current eigenvalue, treated as a fixed source within one generation. The true emission solves $Q^*=KTQ^*+S$. The iteration keeps a control emission $\tilde Q$ (the stored field at amplitudes $a$, with the cone correction when it is on) and its CE transport $\tilde\psi=T\tilde Q$, and it represents the correction $\delta=\psi^*-\tilde\psi$ by a signed bank driven by the residual
+\begin{equation}\label{eq:r}
+r=KT\tilde Q+S-\tilde Q=(I-KT)(Q^*-\tilde Q).
+\end{equation}
+For any quantity of interest $J=\langle g,\psi^*\rangle$ the residual identity
+\begin{equation}\label{eq:J}
+J=\langle g,\tilde\psi\rangle+\langle\psi^\dagger,r\rangle,\qquad \psi^\dagger=T^\dagger(I-K^\dagger T^\dagger)^{-1}g,
+\end{equation}
+holds exactly, with $\psi^\dagger(z)$ the expected score of a particle emitted at $z$. The first term is the field's own response, computed deterministically or on rays with small variance, and the second term is the bank's. For the pin shape, $g$ is the vector of regional fission rates normalized by their sum, and $\psi^\dagger$ is understood as the linearized sensitivity of the normalized shape, a vector over the 60 fuel regions whose root mean square over regions is written $m(z)$ below.
+
+The add-back draws states $Z_i$ from a proposal $p$, evaluates the residual at each by $M$ backward lines and the lattice control variate, giving $\hat R_i$ with $\E[\hat R_i\mid Z_i]=r(Z_i)$, and injects a particle of weight $w_i=\hat R_i/(N_zp(Z_i))$ whose lineage, flown with expected-value tallies over the following generations, scores $\hat S_i$ with $\E[\hat S_i\mid Z_i]=\psi^\dagger(Z_i)$.
+
+\section{The efficiency identity}\label{sec:identity}
+
+\begin{definition}
+Let $\mu_R$ be the variance of one generation's pin-shape estimate times the number $N_z$ of add-back states per generation, and $m_A$ the variance of one analog batch's pin-shape estimate times its number of histories, both relative and averaged over regions. Let $c_R$ be the time per generation divided by $N_z$, all costs of the generation included, and $c_A$ the time per analog history.
+\end{definition}
+
+With $\tau_R,\tau_A$ the integrated autocorrelation times of the two series, the ratio of figures of merit is, by definition of the figure of merit $1/(\sigma^2T)$,
+\begin{equation}\label{eq:fom}
+\frac{\mathrm{FOM}_R}{\mathrm{FOM}_A}=\frac{m_A}{\mu_R}\cdot\frac{c_A}{c_R}\cdot\frac{\tau_A}{\tau_R}.
+\end{equation}
+Table~\ref{tab:identity} lists its factors for the two long runs of the previous report. The identity is exact, and its value matters only because both factors are now measured separately: the iteration is efficient per sample by almost two orders of magnitude and inefficient per unit of time by more than one, and every device of the earlier rounds moved one factor at the expense of the other.
+
+\begin{table}[h]
+\centering\small
+\caption{Factors of the efficiency identity \eqref{eq:fom} for the normalized pin shape (110 active generations, seed 64000). Analog: 0.74\% per batch of 20\,000 histories in 2.87\,s.}
+\label{tab:identity}
+\begin{tabular}{lccc}
+\toprule
+ & analog & baseline & cone and control variate\\
+\midrule
+shape noise per generation or batch (\%) & 0.74 & 0.232 & 0.192\\
+samples per generation & 20\,000 & 4000 & 4000\\
+second moment per sample $m_A$, $\mu_R$ & 1.10 & 0.0215 & 0.0148\\
+time per sample (ms) & 0.144 & 4.03 & 5.18\\
+$m_A/\mu_R$ & 1 & 51 & 74\\
+$c_R/c_A$ & 1 & 28 & 36\\
+autocorrelation time & 1.0 & 1.09 & 1.18\\
+FOM from \eqref{eq:fom} & 1 & 1.67 & 1.74\\
+FOM measured & 1 & 1.68 & 1.76\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A tenfold gain therefore requires the product $(\mu_R/m_A)(c_R/c_A)$ to fall from about 0.5 to 0.1. The rest of the report bounds the first factor from below, locates where its present value comes from, and lists the means of lowering each factor.
+
+\section{Three bounds on the variance per state}\label{sec:bounds}
+
+\begin{theorem}[Injection floor]\label{thm:floor}
+Let $Z_1,\dots,Z_N$ be drawn independently from a density $p$, and let $\hat R_i$ and $\hat S_i$ be conditionally independent given $Z_i$ with $\E[\hat R_i\mid Z_i]=r(Z_i)$ and $\E[\hat S_i\mid Z_i]=\psi^\dagger(Z_i)$. The estimator $\hat J_r=N^{-1}\sum_i\hat R_i\hat S_i/p(Z_i)$ of $J_r=\langle\psi^\dagger,r\rangle$ is unbiased, and
+\begin{equation}\label{eq:floor}
+N\Var\hat J_r=\int\frac{\rho_2(z)\,m_2(z)}{p(z)}\,dz-J_r^2\;\ge\;\Big(\int\sqrt{\rho_2(z)\,m_2(z)}\,dz\Big)^2-J_r^2\;\ge\;\Big(\int|r(z)|\,|\psi^\dagger(z)|\,dz\Big)^2-J_r^2,
+\end{equation}
+with $\rho_2=\E[\hat R^2\mid z]$ and $m_2=\E[\hat S^2\mid z]$. The first inequality is an equality if and only if $p\propto\sqrt{\rho_2m_2}$, and the second if and only if $\hat R$ and $\hat S$ have no conditional variance.
+\end{theorem}
+
+\begin{proof}
+Conditional independence gives $\E[(\hat R\hat S/p)^2]=\int\rho_2m_2/p\,dz$ and $\E[\hat R\hat S/p]=J_r$, which is the equality. The Cauchy--Schwarz inequality $\big(\int f\,dz\big)^2=\big(\int (f/\sqrt p)\sqrt p\,dz\big)^2\le\int f^2/p\,dz\int p\,dz$ with $f=\sqrt{\rho_2m_2}$ and $\int p=1$ gives the first bound, with equality exactly when $f/\sqrt p$ is proportional to $\sqrt p$. The second follows from $\rho_2\ge r^2$ and $m_2\ge(\psi^\dagger)^2$, with equality exactly when both conditional variances vanish.
+\end{proof}
+
+The analog estimator is the special case $r=S_{\rm ext}\ge0$ with $\hat R$ exact, for which the last member of \eqref{eq:floor} equals $J^2-J^2=0$ in the transport-noise-free limit, and its variance is entirely the transport noise of the histories. The residual estimator has the opposite structure. Its signal $J_r$ is small, because $r$ changes sign on fine scales and its importance-weighted integral nearly cancels, while its floor is set by the integral of $|r\,\psi^\dagger|$, in which nothing cancels. A residual method gains over analog by the ratio of analog's per-history second moment to the square of the importance-weighted $L^1$ norm of $r$, and by nothing else that an independent-sample estimator can reach.
+
+\begin{theorem}[Evaluation noise]\label{thm:eval}
+If $\hat R$ is the mean of $M$ independent line estimates of $r(z)$ with conditional variance $\sigma_\ell^2(z)$ each, then $\rho_2=r^2+\sigma_\ell^2/M$, and for a cost per state $c_0+Mc_\ell$ the product of the floor \eqref{eq:floor} and the cost satisfies
+\begin{equation}\label{eq:eval}
+\Big(\int\sqrt{\big(r^2+\sigma_\ell^2/M\big)m_2}\,dz\Big)^2(c_0+Mc_\ell)\;\ge\;\Big(\int\sigma_\ell\sqrt{m_2}\,dz\Big)^2c_\ell
+\end{equation}
+for every $M$. In the regime $|r|\ll\sigma_\ell/\sqrt M$ the left side is independent of $M$ to first order.
+\end{theorem}
+
+\begin{proof}
+The variance of a mean of $M$ independent estimates gives $\rho_2$. Dropping $r^2$ and $c_0$ only lowers the left side, which then equals $M^{-1}\big(\int\sigma_\ell\sqrt{m_2}\big)^2Mc_\ell$.
+\end{proof}
+
+Theorem~\ref{thm:eval} explains two observations of the earlier rounds. Trading lines for states at fixed cost (8000 states of 32 lines against 4000 of 64) could not lower the noise while line noise dominated, because the bound \eqref{eq:eval} does not depend on $M$, and the lattice control variate helped because it lowers $\sigma_\ell$ itself, by a factor of three to ten in the laboratory, which lowers the right side of \eqref{eq:eval} by its square.
+
+\begin{theorem}[Roughness retention]\label{thm:rough}
+Let $P$ be a bounded linear operator on the weighted space $L^1(w)$ that annihilates the control space $V$, $P\tilde Q=0$ for every $\tilde Q\in V$, and let $\eta=\|PKT\|$ and $c=\|KT\|<1$. Then for every control $\tilde Q\in V$
+\begin{equation}\label{eq:rough}
+Pr=PQ^*-PKT(Q^*-\tilde Q),\qquad \|r\|\;\ge\;\frac{\|PQ^*\|}{\|P\|+\eta/(1-c)}.
+\end{equation}
+\end{theorem}
+
+\begin{proof}
+From \eqref{eq:r}, $Pr=P(I-KT)(Q^*-\tilde Q)=PQ^*-P\tilde Q-PKT(Q^*-\tilde Q)$, and $P\tilde Q=0$ gives the identity. Since $Q^*-\tilde Q=(I-KT)^{-1}r$ and $\|(I-KT)^{-1}\|\le1/(1-c)$ by the Neumann series, $\|PKT(Q^*-\tilde Q)\|\le\eta\|r\|/(1-c)$. Hence $\|PQ^*\|\le\|Pr\|+\eta\|r\|/(1-c)\le(\|P\|+\eta/(1-c))\|r\|$.
+\end{proof}
+
+Take for $P$ the projection onto the part of a function that varies within the control's cells (region, fine energy bin, all directions), $P=I-\Pi$ with $\Pi$ the cell average, so that every stored isotropic field is annihilated and $\|P\|\le2$. The identity in \eqref{eq:rough} states that the within-cell part of the residual is the within-cell part of the true emission, less a term that one collision and flight regenerate from the control's error. Where $KT$ smooths, as in graphite, where a collision moves the lethargy by 0.16 on average and randomizes the direction, $\eta$ is small and the residual contains the true emission's rough structure at full strength, whatever the control does at coarse scales. In the fuel's resonance range U-238 scattering moves the lethargy by at most 0.017, $\eta$ is not small, and the rough structure is in part regenerated by the control's own error. The theorem accounts for the plateau of the stored-field controls near 0.3 per unit scattering source, for the field defect report's finding that representations per region and group leave more than the defect, and for the fact that every correction that helped, the cone and the lattice model, is itself a rough function evaluated on the fly.
+
+\begin{proposition}[Netting bias]\label{prop:net}
+Replacing $r$ by its cell average $\Pi r$ in the injection changes the expectation of the bank's response by $-\langle P^\dagger\psi^\dagger,Pr\rangle$, the cross term of the rough parts of the importance and of the residual.
+\end{proposition}
+
+\begin{proof}
+$\langle\psi^\dagger,r\rangle-\langle\psi^\dagger,\Pi r\rangle=\langle\psi^\dagger,(I-\Pi)r\rangle=\langle\psi^\dagger,P^2r\rangle=\langle P^\dagger\psi^\dagger,Pr\rangle$, since $P=I-\Pi$ is idempotent.
+\end{proof}
+
+In the fuel's resonance range both $r$ and $\psi^\dagger$ are rough on the scale of single resonances, because capture inside a resonance removes a neutron's fission importance at the same energies where the residual changes sign, and the cross term is not small. This is the mechanism of the +664 pcm bias of the coarse lifts in the first rounds, and it is why the bank's pointwise structure cannot be averaged away before transport without an exact correction.
+
+\section{Where the variance per state comes from}\label{sec:where}
+
+\subsection{Composition, not flight sampling}
+
+The bank of each generation is now flown a second time by lineage class on independent streams (\texttt{RMC\_B\_SPLIT}): the add-back states injected in the previous generation, the rays' points, the placed $T_3$ and $T_4$ particles, and the carried descendants by age. With the expected-value tally of the production runs, the per-generation bank part of the pin tally and the sum of the separately flown classes correlate at 0.994, so flight sampling contributes about 1\% of the variance and the rest is the bank's composition. Table~\ref{tab:split} attributes the pin-shape variance to the classes by their covariance with the total.
+
+\begin{table}[h]
+\centering\small
+\caption{Pin-shape variance per generation by lineage class (cone and control variate, seed 65000, 39 active generations, expected-value tally). Shares are covariances with the total over its variance.}
+\label{tab:split}
+\begin{tabular}{lcccc}
+\toprule
+class & absolute weight & own noise (\%) & share of variance\\
+\midrule
+add-back states, age 0 & 0.391 & 0.114 & 0.38\\
+ray points, age 0 & 0.098 & 0.028 & 0.03\\
+placed $T_3$, $T_4$, age 0 & 0.012 & 0.016 & 0.01\\
+descendants, age 1 & 0.497 & 0.060 & 0.11\\
+descendants, age 2--3 & 0.770 & 0.075 & 0.18\\
+descendants, age 4--7 & 0.863 & 0.079 & 0.17\\
+descendants, age 8 and older & 0.696 & 0.065 & 0.12\\
+\midrule
+total & 3.33 & 0.184 & 1.00\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The descendants inherit their weights from the states injected in earlier generations, and a larger bank, which multiplies the copies of every state, has been shown twice not to lower the noise, so the conditional variance of the lineages' scores is small against the square of their means. The iteration is therefore in the regime of Theorem~\ref{thm:floor} in which $m_2\approx(\psi^\dagger)^2$, its variance per state is $\int\rho_2(\psi^\dagger)^2/p$, and the only quantities that act on it are the residual's magnitude and the proposal's agreement with $|r|\,|\psi^\dagger|$. The amplitude part $L$ of the pin tally, which fluctuates by 0.2\% per generation, is a common factor of all regions and leaves the normalized shape unchanged (its removal changes the shape noise from 0.192\% to 0.192\%).
+
+\subsection{The proposal against the pin-shape importance}
+
+\begin{definition}
+The importance-weighted effective sample fraction of a proposal $p$ is
+\[
+{\rm ESS}_\dagger=\frac{\big(\int\sqrt{\rho_2}\,m\,dz\big)^2}{\int\rho_2m^2/p\,dz}\in(0,1],
+\]
+with $m$ the pin-shape importance. By Theorem~\ref{thm:floor} it is the factor by which the optimal proposal for the same states and lines would lower the injection's second moment, and it equals one exactly when $p\propto\sqrt{\rho_2}\,m$.
+\end{definition}
+
+The laboratory's 4005 fixed states were given their first-flight expected regional $\nu$-fission (four expected-value flights each) and their full one-generation response (32 histories each through their scatterings), and $m$ was taken as the root mean square over regions of the sensitivity of the normalized shape. Table~\ref{tab:ess} lists ${\rm ESS}_\dagger$ and the second moment that alternative proposals would give, relative to the laboratory's proposal. The coarse proposals are fitted in sample on about 30 states per cell, so their values are optimistic by an amount that the cell size limits.
+
+\begin{table}[h]
+\centering\small
+\caption{Injection second moment weighted by the pin-shape importance, relative to the laboratory's proposal (4005 states, 16 repetitions).}
+\label{tab:ess}
+\begin{tabular}{lcc}
+\toprule
+proposal & first-flight importance & one-generation importance\\
+\midrule
+laboratory proposal (${\rm ESS}_\dagger$ in brackets) & 1 (0.046) & 1 (0.141)\\
+$|r|$ alone, per state & 0.255 & 0.193\\
+$|r|\,m$ on material $\times$ eighth-decade cells & 0.106 & 0.254\\
+$|r|\,m$ on five radial bands $\times$ eighth-decade cells & 0.088 & 0.226\\
+$|r|\,m$ per state (optimum) & 0.046 & 0.141\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The importance varies over the states far more than the residual does. With the one-generation response the fuel's resonance-range states carry 69\% of the importance-weighted second moment, the other fuel states 14\% and the graphite 18\%, against 80\%, 8\% and 13\% of the unweighted one, and within the graphite the first-flight importance has a mean ten times its median, falling by one to two orders of magnitude from the fuel's surface to the cell's corner. A proposal on a coarse grid of radius and energy that follows $|r|\,m$ lowers the importance-weighted second moment of the laboratory's injection by a factor of four to five. The production proposal is already adaptive on $|r|$ per region and sub-bin, with an unweighted effective fraction of 0.35 against the laboratory's 0.16, so the gain left in production is smaller, and its measure is the production run's ${\rm ESS}_\dagger$, which the split diagnostic now allows to estimate.
+
+\section{What a tenfold gain requires}\label{sec:requires}
+
+With \eqref{eq:fom} and the measured factors, a figure of merit of ten for the pin shape requires $(\mu_R/m_A)(c_R/c_A)\le0.1$ against the present 0.49. By Theorem~\ref{thm:floor}, $\mu_R$ is the importance-weighted injection second moment divided by the proposal's ${\rm ESS}_\dagger$, and by Theorem~\ref{thm:rough} its numerator cannot fall much below the rough part of the true emission with any control evaluated from coarse information. The two factors that remain are the allocation and the cost. Table~\ref{tab:levers} lists the levers with their measured or bounded ceilings.
+
+\begin{table}[h]
+\centering\small
+\caption{Levers on the two factors of \eqref{eq:fom}, with their ceilings on this benchmark.}
+\label{tab:levers}
+\begin{tabularx}{\textwidth}{lXc}
+\toprule
+lever & mechanism & ceiling\\
+\midrule
+importance-weighted allocation & $p\propto|r|\,m$ on a coarse grid, $m$ from a precomputed or learned pin-shape importance (exact for any $p$) & $\times2$--4 on $\mu_R$\\
+cheaper states & fewer lines per state with the lattice control variate, images and cross sections once per state, fixed costs amortized over more states & $\times2$--3 on $c_R$\\
+smaller residual & controls evaluated on the fly (cone, lattice model), bounded by Theorem~\ref{thm:rough} & $\times1.1$--1.3\\
+dual-weighted split & $\langle\phi,r\rangle$ on positive-integrand rays, the bank carrying $\langle\psi^\dagger-\phi,r\rangle$ & $\le(\psi^\dagger)^2/(\psi^\dagger-\phi)^2$, cost of the rays\\
+loosely coupled systems & analog's dominance-ratio inflation absent from the residual (Proposition~\ref{prop:dr}) & $\tau_A/\tau_R$, 10--100\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Importance-weighted allocation.} The pin-shape importance of a state is a property of the geometry and the cross sections, not of the residual, so it can be precomputed once per problem on a coarse grid (material, radial band and energy decade for this cell, assembly position and energy group for a core) by short adjoint or forward-history runs, in the manner of weight-window generation, and combined with the lagged per-cell magnitude of $r$ that the adaptive proposal already learns. Every proposal fixed before a generation's draws keeps the iteration exact. The measured ceiling is a factor of four to five on the laboratory's proposal and less on the production one, and it applies to all of Table~\ref{tab:split}, since the descendants inherit the allocation of their states.
+
+\paragraph{Cheaper states.} A state costs 2.4\,ms in the add-back (with the cone and the control variate) and 2.8\,ms of the generation's fixed cost (rays, constants, two-collision sums, bookkeeping) at 4000 states. The lattice control variate removes 90--97\% of the line variance, so by Theorem~\ref{thm:eval} the number of lines can fall to 16 at a 15\% higher injection, which with a restructured kernel that computes images and cross sections once per state rather than per line should bring a state's add-back cost near 0.6\,ms (an estimate from the profile), and doubling the states amortizes the fixed cost. Halving the states from 4000 to 2000 raised the shape variance by 1.53 rather than 2 (30 active generations each), so about half of the variance follows the state count and the rest is a floor of the generation, which bounds the gain from more states at fixed cost per state.
+
+\paragraph{Dual-weighted split.} For any deterministic importance model $\phi$ the identity $J_r=\langle\phi,r\rangle+\langle\psi^\dagger-\phi,r\rangle$ holds, and the second term's floor in \eqref{eq:floor} has $(\psi^\dagger-\phi)^2$ in place of $(\psi^\dagger)^2$, which is the regime of Section~\ref{sec:where}. The first term has no signed floor if it is estimated as $\langle K^\dagger\phi,\tilde\psi\rangle+\langle\phi,S\rangle-\langle\phi,\tilde Q\rangle$ on rays, but its variance is then that of a positive integral of the full emission, about three times larger than $|r|$, so the split pays only where $\phi$ follows $\psi^\dagger$ within a factor close to one and the rays' relative precision is high. The pin difference term $D$, which the tally-only energies brought to 0.046\% per generation, is the first-flight case of this split and shows that rays can reach that precision.
+
+\begin{proposition}[Dominance-ratio inflation]\label{prop:dr}
+Let the projection of a generation's error on a spatial mode $j$ follow $e_{n+1}=\lambda_je_n+\varepsilon_n$ with independent $\varepsilon_n$ of variance $s^2$. The time average over $N$ generations has variance $\frac{s^2}{N(1-\lambda_j)^2}(1+O(N^{-1}))$, a factor $\frac{1+\lambda_j}{1-\lambda_j}$ above the variance of independent generations with the same per-generation variance $s^2/(1-\lambda_j^2)$. If the field's amplitudes absorb a fraction $\alpha_j$ of the bank's mode-$j$ content each generation, the bank's mode follows $\lambda_j(1-\alpha_j)$ in place of $\lambda_j$.
+\end{proposition}
+
+\begin{proof}
+The stationary autocovariance of the AR(1) process is $\gamma_k=\lambda_j^{|k|}s^2/(1-\lambda_j^2)$, so $N\Var\bar e\to\sum_k\gamma_k=\frac{s^2}{1-\lambda_j^2}\frac{1+\lambda_j}{1-\lambda_j}=\frac{s^2}{(1-\lambda_j)^2}$. Removing $\alpha_j$ of the mode's content before the next generation multiplies the recursion's coefficient by $1-\alpha_j$.
+\end{proof}
+
+In a full core the slowest spatial modes have $\lambda_j$ of 0.98--0.999, and analog's pin powers carry the corresponding inflation, which is absent on the pincell, where analog's autocorrelation time is one. The residual's bank obeys the same eigenvalue problem and inherits the same $\lambda_j$ unless the field's amplitudes are resolved per assembly and updated so that they absorb the bank's coarse net weight, in which case Proposition~\ref{prop:dr} gives the bank's mode the coefficient $\lambda_j(1-\alpha_j)$. An amplitude rule fixed before each generation's samples keeps the iteration exact, as the amplitude split report established, so the residual iteration can carry the low modes deterministically where analog cannot. On the pincell the ratio $\tau_A/\tau_R$ is about one. On a loosely coupled core it is the factor by which the method's advantage exceeds the one measured here.
+
+\section{Conclusions}
+
+The exact residual iteration is efficient per sample, by a factor of 50--75 in variance per state against a history, and expensive per sample, by a factor of 30--36 in time, and its figure of merit is the ratio of the two. The variance per state obeys a floor, the square of the importance-weighted $L^1$ norm of the residual, which a randomized evaluation can only raise and which the rough part of the true emission keeps near 0.3 of the scattering source for any control built from coarse information. This is why the long sequence of field and estimator refinements, which acted on the residual's size, stayed within a factor of two of analog. What the floor leaves open is the allocation, since the iteration now operates in the regime where the floor is reached exactly when the states are drawn in proportion to the residual's magnitude times the pin-shape importance, and the measured importance varies over the states far more than the residual does. For the development of the method the conclusions are that the state proposal should be importance-weighted against the quantity of interest, with the importance precomputed on a coarse grid as for weight windows, that the cost of a state, not the size of its residual, is now the second lever, and that the method's decisive advantage should be sought in loosely coupled systems, where analog's error is inflated by the dominance ratio and the residual's can be held near independence by the field's amplitudes.
+
+\end{document}

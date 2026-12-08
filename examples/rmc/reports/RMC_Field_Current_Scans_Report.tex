@@ -1,0 +1,149 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: current controls and parameter scans}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}\setlength{\emergencystretch}{2em}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Current controls and parameter scans}\\[4pt]
+{\Large First-moment controls, cancellation settings and the thermal injection floor}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0088}\\[2pt]
+{\normalsize December 2026}
+\end{center}
+
+\begin{abstract}
+\noindent This round searched for a large, problem-independent gain in the pin figure of merit of the band residual iteration, with the water lattice, at 0.37 times analog, as the case furthest behind the fast lattice (about 5) and graphite at 3.0\,cm (about 1.9). Two exact first-moment controls were implemented. A current term subtracted from the fission tag's $T_2$ has a vanishing image because fission emission integrates over incoming directions, and it lowers that tag's ray weight by 38\% and the bank's absolute weight by 16\% at no cost. The pin variance per generation is unchanged within 2\%, which shows that the fission tag's weight is not what limits the pin tallies of water. A first-moment control of the add-back, which subtracts the anisotropic part of the control's emission at every state and books it back as antithetic dipoles, removes 22\% of the states' absolute weight but adds dipoles worth 60\% of it and lowers the figure of merit to 0.30. Scans of the two-collision energy ordering, the hybrid depth and the number of add-back states, repeated after a defect that had invalidated the first scans was found and fixed, move the water figure of merit between 0.32 and 0.41, which is inside the statistical error of a 40-generation estimate, and the fast and graphite scans behave alike. The search has therefore reached the end of what settings can give. The water add-back injects about 0.27 absolute weight per unit source, a third of it in the moderator below 0.058\,eV and 40\% in the moderator above 4\,eV, and, as the noise attribution of earlier rounds found, the first flight of these fresh states carries the pin variance while the aged bank weight that the cancellation settings act on does not. A further gain must therefore lower the fresh states' second moment, which consists of the field's defect and of the noise of the 16 lines that estimate it. The defect laboratory of patch 0085 measured that a current-carrying field removes 69\% of the defect's second moment, and with the line noise's share of 0.41 left in place this predicts a factor of about 1.7 for water's pin figure of merit, with more only if the line noise falls as well. For practical use, the production settings stay as they are with the fission-tag current enabled where a current tally is available, and new spectra should be judged by the absolute injection per unit source before any tuning is attempted.
+\end{abstract}
+
+\begin{keypoints}
+\begin{itemize}
+\item \textbf{Fission-tag current control.} Exact with no add-back. Fission ray weight $-38\%$, bank weight $-16\%$, pin variance unchanged. Kept as an option.
+\item \textbf{Add-back first-moment control.} States' weight $-22\%$, dipoles $+60\%$. Pin figure of merit 0.30 against 0.37. Rejected.
+\item \textbf{Scans.} Energy ordering, hybrid depth and state count stay within $\pm10\%$ on all three lattices. No setting is adopted.
+\item \textbf{Defect.} A misplaced block absorbed and placed the $s$ tag's $T_3+T_4$ twice for runs without the add-back control. Fixed, and the ten affected runs repeated or discarded.
+\item \textbf{Water floor.} Injection 0.27 per unit source, thermal and epithermal moderator dominated. The fresh states' first flight sets the noise. A current-carrying field is predicted at about $\times1.7$, more with fewer line-noise losses.
+\end{itemize}
+\end{keypoints}
+
+\section{Scope}
+The earlier rounds built the band residual iteration up to pin figures of merit of about 5 on the fast lattice and on graphite at 1.26\,cm, 1.9 on graphite at 3.0\,cm and 0.37 on water, all measured per core against analog references from hashed seeds with \texttt{pinfom.py}. The noise of the thermal lattices was modelled as a bank term proportional to $W_{\mathrm{abs}}^2/N_B$ plus an add-back term proportional to $1/N_z$, with $W_{\mathrm{abs}}$ the bank's absolute weight per unit net weight, $N_B$ the bank size and $N_z$ the number of add-back states. The field-current report had identified the angular moments of the field as the largest structural difference between the fast and the thermal problems, and the present round tested the two first-moment controls that can be added without changing the field itself, followed by the remaining settings of the two-collision cancellation and of the hybrid add-back.
+
+\section{Fission-tag current control}
+On a long ray the second term of the forward residual at a site in lane $k$ and region $r$ carries the weight
+\begin{equation}
+w_2 = C\,\Sigma_t\Big(\psi_b - \frac{g_k}{4\pi}\,\phi_{r,k}\Big),
+\end{equation}
+where $\psi_b$ is the band angular flux on the ray, $g_k$ the band's flat-lethargy shape and $\phi_{r,k}$ the control's scalar flux. For the fission tag the site emits $\nu\Sigma_f\int\psi\,d\Omega$, so any term odd in $\bm\Omega$ added to the reference integrates to zero over the isotropically sampled ray directions. The control's own current $\bm J_{r,k}$ per unit volume therefore enters as
+\begin{equation}
+w_2^{f} = C\,\Sigma_t\Big(\psi_b - \frac{g_k}{4\pi}\big(\phi_{r,k} + 3\,\bm J_{r,k}\cdot\bm\Omega\big)\Big),
+\end{equation}
+and the expectation of the fission tag's $T_2$ is unchanged while its variance falls by the share of $\psi_b$ that the current explains. No add-back is needed, and the scattering tag, whose emission is anisotropic, is left alone. The current comes from the RESOLVE lane sweep's current tally of patch 0085 (\texttt{control\_J.npy}) at the control's amplitude $\lambda$, and it is passed to the rays through \texttt{openmc\_rmc\_long\_ray\_set\_fcur}.
+
+\begin{table}[h]
+\centering\small
+\caption{Water, seed 70\,000, 16 inactive and 40 active generations, without and with the fission-tag current. Pin $\sigma$ is the relative standard deviation per generation, and the figure of merit is the asymptotic one per core.}
+\label{tab:fcur}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{6.0cm} C C}
+\toprule
+quantity & without current & with current\\
+\midrule
+fission tag $|T_2|$ per generation & 0.229 & 0.141\\
+bank $W_{\mathrm{abs}}$ & 3.18 & 2.66\\
+add-back injection $|w|$ & 0.272 & 0.270\\
+pin $\sigma$ per generation (\%) & 0.765 & 0.757\\
+autocorrelation $\tau$ & 1.26 & 1.37\\
+time per generation (s) & 32.9 & 27.7\\
+pin figure of merit & 0.33 & 0.37\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Table~\ref{tab:fcur} shows that the control does what it was built to do while the pin variance hardly moves. The figure of merit rises because the second run's generations were faster, which follows from the machine's load and not from the control. The 16\% reduction of $W_{\mathrm{abs}}$ is concentrated in fission-born weight, which is fast and is spread by slowing down before it reaches the fuel's thermal fission rate, so the pin tallies of water are evidently limited by a different part of the bank. The bank-noise model, which treats all absolute weight alike, overstates the value of this reduction, and the importance-weighted absolute weight is the better measure of a change of this kind. The control is exact, costs nothing and is kept as an option (\texttt{--lr-fcur}).
+
+\section{Add-back first-moment control}
+The hybrid add-back estimates the control's residual emission at $N_z$ sampled states and injects it as weighted particles. The control's current produces an anisotropic part of that emission, $\lambda\,3\,\bm\Omega\cdot\bm q_1/(4\pi V\Delta E)$ with $\bm q_1 = K_1\bm J$ per region and energy cell, which is known in closed form. Subtracting it at every state and placing its integral back as antithetic pairs of dipoles at $\pm\bm u$, with positions drawn from $|\bm q_1|$, is exact for any $\bm q_1$ (\texttt{--hyb-p1}).
+
+\begin{table}[h]
+\centering\small
+\caption{Water add-back injection by region and outgoing energy (absolute weight per generation, last 20 generations), and the pin results of the two runs.}
+\label{tab:inj}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{6.0cm} C C}
+\toprule
+quantity & production & first-moment control\\
+\midrule
+fuel, 4\,eV--5.5\,keV & 0.022 & 0.026\\
+fuel, other energies & 0.025 & 0.023\\
+moderator, below 0.058\,eV & 0.088 & 0.053\\
+moderator, 0.058--4\,eV & 0.026 & 0.017\\
+moderator, 4\,eV--5.5\,keV & 0.056 & 0.049\\
+moderator, above 5.5\,keV & 0.051 & 0.042\\
+states, total & 0.269 & 0.210\\
+dipoles & -- & 0.162\\
+injection, total & 0.269 & 0.374\\
+bank $W_{\mathrm{abs}}$ & 2.66 & 3.25\\
+pin $\sigma$ per generation (\%) & 0.757 & 0.866\\
+pin figure of merit & 0.37 & 0.30\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The states lose 40\% of their thermal moderator weight and 22\% of their weight overall (Table~\ref{tab:inj}), which confirms that a large part of the thermal residual is the streaming of an anisotropic flux that the scalar control cannot represent. The dipoles return more absolute weight than the subtraction removes, however, because they are placed by the magnitude of $\bm q_1$ and not by the residual, and each pair carries the full first moment of its cell. The control is rejected. Its value lies in the measurement of how much of the thermal injection a current-carrying field could remove, since such a field would transport the same first moment deterministically, with no book-back.
+
+\section{Parameter scans}
+The first scans of this round were run after the add-back control had been inserted into the middle of the block that absorbs $T_3+T_4$ into the add-back. Runs without the control then skipped the statement that empties the $s$ tag's placed terms, so $T_3+T_4$ of that tag were both placed and absorbed. The block was moved after the absorption, and the ten runs made in between (water: \texttt{wcheap}, \texttt{wnz48}, \texttt{wnox}, \texttt{wx233}, \texttt{wx2pd10}, \texttt{wd6}, \texttt{wd6n32}; graphite: \texttt{glz24}; fast: \texttt{f\_pd10}, \texttt{f\_nz12}) were discarded. Their apparent gains of up to 30\% on water came from the defect and from noise. The runs with the add-back control, and the production and fission-current runs, were not affected. The settings that the discarded runs had suggested were repeated with the fixed code (Table~\ref{tab:scan}).
+
+The cloud environment restarted repeatedly during the repeats and ended the runs in progress. Each generation's row and the pin tally snapshot are now written as the run proceeds (\texttt{RMC\_ROWS\_JSONL}, \texttt{RMC\_QOI\_SNAP}), a queue wrapper skips runs that are finished or long enough, and \texttt{gates/pin\_fom.py} reads either form.
+
+\begin{table}[h]
+\centering\small
+\caption{Pin figures of merit of the repeated scans per core against analog, with the per-generation pin $\sigma$, the autocorrelation time, the bank's absolute weight and the time per generation. Water runs use the fission-tag current, 16 inactive and 40 active generations, seed 70\,000. The fast runs use 30 inactive generations, seed 96\,000, and the graphite runs 30 inactive generations with the cheap production configuration.}
+\label{tab:scan}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.2cm} C C C C C C C}
+\toprule
+quantity & water, production & water, 10 bins per decade & water, 80 bins per decade & water, depth 6, 32\,000 states & fast, production & fast, 80 bins per decade & graphite, 24\,000 states\\
+\midrule
+active generations & 40 & 40 & 40 & 40 & 150 & 90 & 80\\
+pin $\sigma$ (\%) & 0.757 & 0.749 & 0.780 & 0.686 & 0.075 & 0.068 & 0.692\\
+$\tau$ & 1.37 & 1.20 & 1.31 & 1.27 & 1.10 & 1.14 & 1.23\\
+$W_{\mathrm{abs}}$ & 2.66 & 2.68 & 2.68 & 2.93 & 0.89 & 0.85 & 3.82\\
+time per generation (s) & 27.7 & 29.8 & 30.8 & 32.6 & 11.0 & 11.9 & 24.4\\
+pin figure of merit & 0.37 & 0.40 & 0.32 & 0.41 & 4.92 & 5.40 & 1.02\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The relative error of a variance from 40 generations is about 22\%, and that of the autocorrelation time adds to it, so two water runs must differ by more than about 35\% before the difference is significant. None does. A finer energy ordering of the two-collision records lowers $W_{\mathrm{abs}}$ by 4\% on the fast lattice and costs 10\% more time, and on water it leaves $W_{\mathrm{abs}}$ unchanged. More add-back states at a shallower hybrid depth lower the water variance by 18\% and raise the time by 18\%. On graphite, four times as many add-back states lower the variance by 18\% and double the time, which halves the figure of merit against the production configuration's 1.95 ($\sigma=0.765\%$, $\tau=1.08$, 11.8\,s per generation). The smaller state count of the production configuration is confirmed for that lattice. The finer ordering on the fast lattice reads 5.40 against 4.92, a difference of 10\% that its own $W_{\mathrm{abs}}$ and time do not support, and it is not adopted.
+
+A profile of 22 water generations (\texttt{RMC\_PROF}) puts 9.2\,s per generation in the add-back, 9.0\,s in the two-collision sums, which run every other generation at 19.8\,s, 2.8\,s in the lattice control variate, 2.6\,s in the flights and 2.5\,s in the long rays. Of the two-collision time, 87\% is the integration of the density along each record's first flight, so a cheaper cancellation would have to bound or tabulate that integral rather than reduce the number of pairs.
+
+\section{Injection floor}
+The water bank holds about 0.47 million particles before resampling, each making one flight per generation, and 95\% of the collisions are scatters, so a signed particle survives many generations and the bank's absolute weight is about ten times the injection per generation (20 times on the fast lattice). The draft of this report took the bank noise to follow that steady weight. The lineage attribution of the spectrum-dependence round contradicts this, since there the first flight of the fresh add-back states carried the whole variance of the bank's pin tally on all three lattices and the aged bank contributed a smaller and partly anticorrelated share. The fission-tag current confirms the attribution here, because it removed 16\% of the absolute weight from aged and fission-born particles without changing the pin variance. The settings scanned in this round act on the aged weight and on cost, and their null result follows from the same attribution.
+
+The quantity that matters is then the importance-weighted second moment of the fresh states, which consists of the field's defect at each state and of the noise of the 16 backward lines that estimate it, in the ratio 0.59 to 0.41 in water (spectrum-dependence report). Table~\ref{tab:inj} shows where the defect sits. A third of the absolute injection is thermal moderator weight, 40\% lies in the moderator above 4\,eV, and the first-moment subtraction at the states removed 40\% of the thermal and 13--18\% of the epithermal moderator weight. In absolute weight the production states lose only 22\% because their 16 lines add noise that the subtraction cannot remove, whereas the defect laboratory with 1024 lines per state measured 41\% of the $L^1$ and 69\% of the second moment. A current-carrying field, transported by the rays and present in every consumer of the control (the CE flux, $-bQ$ in $T_4$, the control in $T_2$ and in the add-back, the constants and the CE part of the pin tally), removes that first moment with no book-back. With the fresh states carrying 0.73 of water's 0.77\% per generation and the line noise unchanged, the prediction is a pin variance about 0.6 of the present one and a figure of merit near 0.6--0.7. A further factor requires the line noise to fall with the defect, through more lines on the thermal states where the importance proposal already concentrates them, or a second angular moment, which the laboratory found to remove three quarters of the thermal moderator defect.
+
+\section{Conclusions}
+The band residual iteration has reached a plateau that its settings cannot move. The cancellation's energy ordering, its group size, the hybrid depth and the number of add-back states all trade variance against time at nearly constant figure of merit on the three lattices, and the exact first-moment controls that need no change of the field either reduce weight that the pin tallies do not see or book back more weight than they remove. The figure of merit is set by the importance-weighted second moment of the freshly injected states, the field's defect together with the noise of the lines that estimate it, and the weight that persists in the bank adds little. A gain on thermal problems therefore requires a field whose defect is smaller where the pins are sensitive, which means angular moments in the field itself, together with line estimates whose noise falls in step. For the development of such methods, the fresh injection's second moment, resolved by region and energy, weighted by importance and split into its defect and line parts, is the quantity to estimate first, because it predicts the outcome of a change before any long run is made, while reductions of the bank's absolute weight can be misleading, as the fission-tag current shows. The production settings are unchanged, with the fission-tag current enabled wherever a current tally exists, since it is exact and free.
+
+\end{document}

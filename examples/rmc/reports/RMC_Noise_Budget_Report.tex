@@ -1,0 +1,96 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{adjustbox}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: the noise budget against analog}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo on the graphite pincell}\\[4pt]
+{\Large The noise budget against analog}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0064}\\[2pt]
+{\normalsize November 2026}
+\end{center}
+
+\begin{abstract}
+\noindent This round asked what a large speedup over analog would require of the exact iteration and measured the noise budget of the best configuration, the traced hybrid with the shadow and surface-shell proposals and the memoryless amplitude rule. Against analog the configuration reaches 0.6--0.8 of the figure of merit for the pin rates and about 0.3 for the eigenvalue, so the ratios of 1.1--1.3 reported last round are relative to an exact baseline that is itself below analog. Scans at one seed separate the sources of the per-generation noise. A bank four times larger changes nothing, half as large doubles the bank part's variance, a smaller injection raises the variance about in proportion, and an injection with half the clustering but 1.4 times the weight, obtained by spreading the add-back's lines over four times as many states, raises it by 2.3. The noise is therefore set by the sign noise of the bank's absolute weight $W_B=\eta W_0$, with an inflation $\eta\approx8.4$ that reflects the hundred-odd collisions of a graphite history, through which a signed lineage persists until exact cancellation removes it on alternate generations. A per-lineage phase bit that reweights in every generation is exact (in-situ gate $0.0009\pm0.0008$ per generation, a field 770 pcm high gives $+79$ pcm against $+272$ and $+534$ without the alternation), but removes 0.63 of the candidates' weight per generation against 1.70 for the alternation, because the records whose children it has just reweighted must leave the next sums. For the development of the method these results mean that the remaining factor between this method and a large speedup lies in the inflation, which neither the bank size, the injection's size nor its clustering controls, and that the graphite pincell, whose long histories maximize the inflation, is the hardest representative of the full-core light-water problems the method is meant for, so that the next measurement that decides the method's prospects is the same exact iteration on a water-moderated pincell.
+\end{abstract}
+
+\begin{keypoints}
+\begin{enumerate}
+\item \textbf{Against analog.} Pins 0.6--0.8, eigenvalue about 0.3 (exact mode, 3 seeds, 200-generation equivalent).
+\item \textbf{Bank size.} $N_B$ 40k $\to$ 160k: no gain. 40k $\to$ 20k: bank part's variance $\times2.0$.
+\item \textbf{Injection.} Half and quarter injection: variance $\times1.4$ and $\times3$ at time $\times0.65$ and $\times0.49$. Four times the states at a quarter of the lines: clustering $\div1.9$, weight $\times1.4$, variance $\times2.3$.
+\item \textbf{Phase bit.} Exact, but weaker than alternation (candidates' weight removed 0.63 against 1.70 per generation, $W_B$ $4.51$ against $4.04$).
+\item \textbf{The limit.} Noise $\propto W_B=\eta W_0$ with $\eta\approx8.4$ in graphite. A large speedup needs $\eta$ near 2, which the persistence of graphite histories prevents and a water-moderated problem may not.
+\end{enumerate}
+\end{keypoints}
+
+\section{Against analog}\label{sec:analog}
+
+The analog references are 0.0743\% per pin region in 398 s and 40.4 pcm in 318 s. The configuration (traced $d=16$, shadow $\beta=0.3$, shell $\gamma=0.15$, $2000\times128$ lines, fixed amplitude rule, exact alternate reweighting) has per-generation noise of 0.397\% for the pins and 178 pcm for $k_{\rm bal}$ with autocorrelation times of 1.3 and 3.5, at 15.3 s per generation, over three seeds of 60 active generations. For 200 active and 40 inactive generations this gives a pin uncertainty of 0.027--0.033\% (batch means and autocorrelation sum) and an eigenvalue uncertainty of about 24 pcm, so the figures of merit are 0.56--0.80 of analog for the pins and 0.26 for the eigenvalue with the inactive time included (0.68--0.97 and 0.31 for active time alone). The carved baseline of the previous rounds is at 0.2--0.7 for the pins by the same two measures.
+
+\section{Noise budget}\label{sec:budget}
+
+\begin{table}[ht]\centering\small
+\caption{Scans at seed 61000 (20 inactive, 50 active generations; reference 60 active), traced configuration with the fixed amplitude rule. Pin noise per generation and region, relative.}\label{tab:scan}
+\begin{adjustbox}{max width=\textwidth}\begin{tabular}{lcccccccc}
+\toprule
+quantity & reference & $N_B$ 20k & $N_B$ 160k & half injection & quarter injection & $8000\times32$ & $16000\times16$ & phase bit\\
+\midrule
+$W_B$ & 4.04 & 4.22 & 4.22 & 4.33 & 4.69 & 5.12 & 6.00 & 4.51\\
+time per generation (s) & 15.1 & 12.8 & 24.6 & 9.9 & 7.4 & 16.8 & 15.9 & 15.0\\
+$k_{\rm bal}$ fast component (pcm) & 131 & 174 & 128 & 155 & 226 & 148 & 146 & 179\\
+pins' bank part, total (\%) & 0.343 & 0.486 & 0.363 & 0.412 & 0.619 & 0.521 & 0.496 & 0.554\\
+pins' difference term (\%) & 0.231 & -- & 0.258 & 0.522 & 0.520 & -- & -- & --\\
+\bottomrule
+\end{tabular}\end{adjustbox}
+\end{table}
+
+Table~\ref{tab:scan} lists the scans. A bank of 160{,}000 particles has the noise of 40{,}000 at 1.6 times the time, while 20{,}000 doubles the bank part's variance, so above 40{,}000 the comb's sampling noise is negligible and the remaining noise is the sign content of the bank's weight, which more particles represent more finely without reducing. A smaller injection raises the variance roughly in proportion to the injection's reduction, and the pins' difference term, tallied on the rays, rises faster than the inverse square root of the ray count, so the injection cannot be cut to save time. Spreading the add-back's lines over more states halves the injection's clustering ($\sum w^2$ from $4.0\times10^{-4}$ to $2.1\times10^{-4}$ in the laboratory) but raises its weight from 0.48 to 0.68, and the variance follows the weight. The bank's absolute weight, $W_B=\eta W_0$, is therefore the quantity that sets the noise of the exact iteration, as the earlier reports assumed, and it does so beyond the point where the bank's size matters.
+
+\section{A per-lineage phase bit}\label{sec:bit}
+
+The alternate schedule cancels on every other generation so that the intermediates of each reweighted generation carry their analog weight. A bit per particle, set when its weight was produced by a reweighting, lets every generation reweight the candidates whose intermediates are analog. Exactness then requires that a record whose children were reweighted contribute nothing to the next generation's sums, since its analog intermediates are no longer the ones that produce candidates, and that a reweighted fission birth not serve as a record of the grouped births (\texttt{--x2-bit}). On the RESOLVE field r2, whose eigenvalue is 770 pcm high and which amplifies any chain bias to 270--530 pcm, the bit gives $+79$ pcm against the alternation's $-30$ and passes the in-situ gate. On the traced configuration it removes less weight, 0.63 of the candidates' weight per generation against 1.70 for the alternation, because a large share of the bank's weight sits in records excluded from the sums (45\% in the r2 run), and the bank grows from 4.04 to 4.51 with the noise following it.
+
+\section{The inflation}\label{sec:eta}
+
+The injection of this configuration is $W_0\approx0.48$ per generation and the bank carries $W_B\approx4.0$, an inflation of 8.4. A signed particle keeps its absolute weight through every scattering and loses it only by absorption or by cancellation, and a graphite history has more than a hundred collisions, so a lineage persists over many generations of the one-collision iteration and its sign noise is renewed in every tally it reaches. The alternate two-collision reweighting removes about 70\% of the candidates' weight on the generations it runs, which is half of them, and this cancellation rate is what the exactness of the kernels permits. A figure of merit ten times analog needs a variance about thirty times lower at the present cost, which with the variance proportional to $W_B^2$ means $\eta$ near 1.5 or an injection near the true residual's 0.1, both far from what the graphite problem allows with the present kernels.
+
+\section{Further methods}\label{sec:methods}
+
+\paragraph{A water-moderated benchmark.} The inflation reflects the number of collisions over which a lineage persists, about five times larger in graphite than in water, where hydrogen moderates in about twenty collisions and absorption is stronger. Full-core light-water problems, the intended application, therefore have a smaller inflation for the same exact kernels, and the same iteration on a water-moderated pincell measures how far the method is from analog where it is meant to be used. The pipeline (MG field, lifts, RESOLVE library, consistent field, data term) needs building for it once, about half an hour of precomputation on this machine and a day of work.
+
+\paragraph{The add-back floor.} $W_0$ is 0.48 against an add-back floor of 0.37, which is the control's residual seen by an angle-combined estimator. An anisotropic (linear) emission in the consistent field and a fine-energy reference in the fuel address the two parts of the floor that the decomposition of an earlier round identified, and a 40\% lower floor would halve the variance.
+
+\paragraph{Records for the intermediate's ratio.} The chain-aware kernel, which carries the intermediate's reweighting ratio into every record density, is the only exact route to cancellation in every generation with full groups. It costs about ten kernel evaluations per root, and it pays only with a kernel several times faster than the present one.
+
+\section{Conclusions}\label{sec:concl}
+
+\paragraph{Measure against analog.} Comparisons between configurations of the method hid that the exact iteration is still below analog, and every lever should be stated against the analog figure of merit, which this report restores.
+
+\paragraph{Weight, not particles.} The noise follows the bank's absolute weight and not the number of particles that carry it, so the levers are the injection's weight and the inflation. Larger banks, smaller injections and spreading the injection over more particles all failed to move the noise for the same reason.
+
+\paragraph{The benchmark matters.} An exact residual method whose sign noise persists for as many generations as a history has collisions is at its least favourable on a graphite lattice, and the decision on whether it can reach a large speedup over analog belongs to a water-moderated problem.
+\end{document}

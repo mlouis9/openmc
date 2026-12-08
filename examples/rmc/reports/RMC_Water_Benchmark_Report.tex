@@ -1,0 +1,171 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{adjustbox}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: the water-moderated pincell}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo on the water-moderated pincell}\\[4pt]
+{\Large Benchmark construction, an exactness defect, and the figure of merit}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0066}\\[2pt]
+{\normalsize November 2026}
+\end{center}
+
+\begin{abstract}
+\noindent The graphite pincell has carried every result of this project so far, and a method meant for light-water cores needs a benchmark whose moderator behaves like one. This round builds it by replacing the graphite of the same pin, pitch and mesh with stationary-target light water, processing hydrogen from ENDF/B-VIII.0 and rebuilding the whole field pipeline (multigroup library and lifts, region relift, band field, RESOLVE library and consistent field, data term) on it. The first exact iteration on water returned an eigenvalue 1450 pcm above analog with a 68 pcm standard error. Toggling the cancellation devices, the hybrid control and the long rays narrowed the cause to the field's energy domain. Stationary hydrogen keeps slowing neutrons below the $10^{-5}$\,eV data floor where the field ends, so 1.0\% of the analog nu-fission and 1.9\% of the absorption occur in a range whose emission every binned term of the residual drops, and the ratio of the two missing parts predicts a bias of $+1250$\,pcm. The water problem now kills neutrons below $10^{-5}$\,eV in the analog and the RMC alike, and the RMC books that kill exactly as a loss of the flights and of the field's first-flight flux. The exact iteration then agrees with analog to $-43\pm75$\,pcm, with pin fission shapes consistent across 60 regions. Graphite carries no flux below $10^{-3}$\,eV and is unaffected. The figure of merit on water, against an analog timed alone, is 0.02 for the pin rates and 0.01 for the eigenvalue, against 1.0--1.3 on graphite. Three properties of the problem account for the gap. An analog water batch costs 0.85\,s against 2.9\,s in graphite while the iteration still costs 13.5\,s per generation, the bank's pin noise per unit of absolute weight is nineteen times that of graphite while analog's per-batch noise is only four times larger, and the bank carries an absolute weight of 3.6 as it does in graphite. For the development of the method this means that the speedups seen on graphite rest in part on the long migration and expensive histories of that moderator. A light-water core requires the injected residual to be small pointwise, with an absolute bank weight near 0.2 for a tenfold gain at today's cost per generation, which places the work in the field (angular emission for hydrogen's forward scattering, and a cheaper injection) rather than in the cancellation of sign noise after it has been injected.
+\end{abstract}
+
+\begin{keypoints}
+\begin{itemize}
+\item The water benchmark exists end to end. Hydrogen is processed by \texttt{water\_h1.py}, and every build step and run wrapper takes \texttt{RMC\_MODERATOR=water}.
+\item An exactness defect specific to light targets was found and removed. Neutrons below the field's energy floor were missing from the residual's binned terms, which biased the eigenvalue by about $+1250$\,pcm. With a neutron cutoff at $10^{-5}$\,eV booked as a loss, the RMC matches analog to $-43\pm75$\,pcm.
+\item The figure of merit on water is 0.02 for the pins and 0.01 for $k$, because analog water histories are cheap and the bank's noise per unit weight is close to that of analog histories.
+\item A tenfold gain on water at the present cost per generation needs a per-generation pin noise of 0.25\%, about 22 times below today's 5.5\%, which corresponds to an absolute bank weight near 0.2.
+\end{itemize}
+\end{keypoints}
+
+\section{Construction}
+The water problem keeps the graphite benchmark's UO$_2$ pin (radius 0.4096\,cm, pitch 1.26\,cm, height 2\,cm, reflective on every face) and its $8\times8$ source-region mesh, and replaces the moderator by H$_2$O at 0.74\,g/cm$^3$ without $S(\alpha,\beta)$. As in graphite, \texttt{problems.matched\_physics} sets the free-gas threshold so that OpenMC samples a stationary target at every tabulated energy. OpenMC does so only for $A>1$, so hydrogen's atomic weight ratio is set to 1.0009 instead of the evaluation's 0.99917, which changes the energy transfer by terms of order $10^{-3}$ and leaves the benchmark exact for the nuclide as defined. The local library has no hydrogen, and \texttt{water\_h1.py} processes it from the ENDF/B-VIII.0 beta6 evaluation in NJOY2016's test resources. It tabulates elastic and capture on the evaluation's grid refined to at most 1\% lethargy spacing, removes the redundant total and capture photons, and converts the elastic CM angular distribution from Legendre series to linear-linear tables with their CDFs. The benchmark's file sums $a_\ell P_\ell(\mu)$ without the $(2\ell+1)/2$ factors before normalizing, which weakens the CM anisotropy relative to the evaluation by under 4\% in the pdf at 20\,MeV and far less below. The script reproduces that file to round-off with \texttt{--as-built} and writes the evaluation's distribution without it.
+
+The field pipeline needed three changes for a light target. Hydrogen's elastic kernel reaches every lower fine bin, so the band tables, the data term and the RESOLVE build accumulate it densely in chunks (\texttt{band\_field.elastic\_dense}) instead of holding all point--bin pairs, and the data term uses one sub-bin per fine bin to keep the dense tables in memory. The refined hydrogen grid produces near-coincident points in the union grids of the three lowest groups, and the RESOLVE build now gives zero-width intervals zero weight instead of dividing by them. The exact two-collision weights act on the moderator's scattering nuclide, carbon or hydrogen. The resulting fields are listed in Table~\ref{tab:fields}. The band and RESOLVE fields emit isotropically without a transport correction, which costs about 1500--2000\,pcm in water against about 20\,pcm in graphite, because hydrogen's mean lab cosine is near 2/3.
+
+\begin{table}[h]
+\centering
+\caption{Eigenvalues of the water fields and the analog references. The fields were built for the problem without the cutoff and serve both problems as controls. Analog errors are the replica spread of four replicas of 20\,000 particles and 100 active batches.}
+\label{tab:fields}
+\small
+\begin{tabular}{lcc}
+\toprule
+ & Water, no cutoff & Water, cutoff $10^{-5}$\,eV \\
+\midrule
+Multigroup field with lifts & 1.33288 & -- \\
+Band field (128 windows $\times$ 16 levels) & 1.31245 & -- \\
+RESOLVE field (consistent, data term 1\_2\_8) & 1.31259 & -- \\
+Analog CE & $1.33361\pm0.00026$ & $1.31923\pm0.00018$ \\
+Analog time per replica & 99.3\,s & 101.5\,s \\
+Analog pin error (rms over 60 regions) & 0.305\% & 0.315\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{The sub-floor defect}
+The first production run of the exact iteration (16 inactive and 40 active generations, the graphite configuration with the RESOLVE control, the hybrid add-back, the alternate two-collision reweighting and grouped fission cancellation) gave $k=1.34813\pm0.00068$ against the analog $1.33361\pm0.00026$. Short runs with single devices removed located the cause (Table~\ref{tab:toggles}). Removing the two-collision reweighting or the hybrid add-back left the bias in place, and the band variant without long rays reduced it without removing it, which pointed to a term shared by all variants rather than to any one cancellation device.
+
+\begin{table}[h]
+\centering
+\caption{Balance eigenvalue of the exact iteration on water without the cutoff, with devices removed one at a time (seed 63000, 4 inactive and 16 active generations, except the production run with 16 and 40). Bias is against the analog $1.33361$, and the bank weight is the active mean for the production run and the last generation's value otherwise.}
+\label{tab:toggles}
+\small
+\begin{tabular}{lcccc}
+\toprule
+ & Production & No two-collision & No hybrid & Band, no long rays \\
+\midrule
+$k$ & 1.34813 & 1.34916 & 1.34544 & 1.33924 \\
+Standard error (pcm) & 68 & 113 & 113 & 117 \\
+Bias (pcm) & $+1452$ & $+1555$ & $+1183$ & $+563$ \\
+Absolute bank weight & 3.75 & 12.9 & 25.0 & 4.3 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The shared term is the field's energy domain. The fine lift bins, the band tables and the data term start at $E_c=10^{-5}$\,eV, the lowest energy of the cross-section data, while OpenMC carries a neutron below the data floor with the cross sections of the lowest grid point. A stationary carbon target loses on average 15\% of the energy per collision and the fuel absorbs graphite's slowing-down neutrons long before they reach $10^{-3}$\,eV, and an analog graphite run of $10^5$ histories scores no flux, absorption or fission below that energy. A stationary hydrogen target removes on average half of the energy per collision, with outgoing energies uniform on $[\alpha E, E]$ and $\alpha=((A-1)/(A+1))^2\approx2\times10^{-7}$, so water's thermal neutrons keep cascading downward. An analog water run with an energy filter places 1.01\% of the nu-fission, 1.93\% of the absorption and 0.14\% of the flux below $E_c$.
+
+The long-ray residual is the four-term split
+\begin{equation}
+B(aQ^F)-bQ^F = K(\psi_{CE}-\psi_b) + K(\psi_b-\phi/4\pi) + (K-K_{\rm low})\phi/4\pi + K_{\rm low}\phi/4\pi - bQ^F,
+\label{eq:split}
+\end{equation}
+in which the first two terms are sampled on long rays with OpenMC's own collision routines and so include emission below $E_c$, while the last two are tabulated on the fine bins and drop it. The missing part is $K_{<}\,\phi/4\pi$, the scattering of the control flux to energies below the floor, and with it every later absorption and fission of those neutrons. The balance eigenvalue $k=P/A$ then loses the sub-floor production fraction $p$ and absorption fraction $a$ together, so that
+\begin{equation}
+\frac{k'}{k}=\frac{1-p}{1-a}=\frac{1-0.0101}{1-0.0193}=1.0094,
+\end{equation}
+a bias of $+1250$\,pcm at $k=1.334$. That matches the production run within its error, and the band variant, which carries more of the sub-floor emission as CE particles from its forward points, shows less of it.
+
+\subsection{The cutoff and its booking}
+The repair defines the water problem with a neutron cutoff at $E_c$, the standard OpenMC setting under which a neutron whose collision leaves it below the cutoff is killed, and applies it identically to the analog and the RMC. In the RMC the kill is a loss that every estimator of the balance must book where it occurs.
+\begin{itemize}
+\item A flight whose scattering leaves the particle below $E_c$ ends with a realized loss of its weight times the collision's multiplicity, added to the bank's absorption (a collision outcome of kind 3 in \texttt{FlightPropagator}).
+\item The field's first-flight loss, in \texttt{field\_first\_flight\_rates} and in the long rays' per-tag constants, adds to the absorption the kill cross section
+\begin{equation}
+\Sigma_{\rm kill}(E)=\sum_j N_j\,\sigma_{{\rm el},j}(E)\int_{-1}^{\mu_c(E)} p_j(\mu_{\rm cm}\mid E)\,d\mu_{\rm cm},\qquad
+\mu_c=\frac{2E_c/E-1-\alpha_j}{1-\alpha_j},
+\end{equation}
+with the CM distribution integrated by a composite four-point Gauss rule on 32 panels (\texttt{rmc::elastic\_below}). The emission terms of Eq.~\eqref{eq:split} keep their full production for sampling, so the kill is booked once, at the collision of the first-flight flux.
+\item A bank entry born below $E_c$ (a ray site's or a forward point's outcome) carries nothing, because its kill has already been booked with the collision that produced it.
+\end{itemize}
+Graphite has no cutoff, so $\Sigma_{\rm kill}=0$ and every graphite result is unchanged.
+
+\subsection{Validation}
+With the cutoff the analog gives $k=1.31923\pm0.00018$ and the production run of the exact iteration gives $1.31880\pm0.00068$, a difference of $-43\pm75$\,pcm (the analog error here taken as the per-run $k$ standard deviation over $\sqrt4$). Normalized to unit sum over the fuel regions, the iteration's pin fission rates differ from analog's by 0.77\% rms, with standardized differences of mean $-0.03$, rms 1.14 and largest magnitude 3.3 over the 60 regions, consistent with statistics.
+
+\section{Figure of merit}
+The figure of merit is $\mathrm{FOM}=\sigma_{\rm an}^2T_{\rm an}/(\sigma^2T)$, with both codes timed alone, $T=(n_{\rm act}+n_{\rm in})\,t_{\rm gen}$ in the analog's proportions of 100 active and 20 inactive generations, and $\sigma=s\sqrt{\tau/n_{\rm act}}$ from the per-generation standard deviation $s$ and the integrated autocorrelation time $\tau$, cross-checked by batch means (\texttt{gates/noise\_fom\_water.py}). Table~\ref{tab:fom} compares the water run with the graphite run of the same configuration.
+
+\begin{table}[h]
+\centering
+\caption{The exact iteration on water (cutoff problem) and on graphite (run L\_basedb\_62000, D-importance 0.3), each against its own analog timed alone. Pin noise is the rms over the 60 fuel regions of the relative per-generation standard deviation of $L$, $D$, $B$ and their sum.}
+\label{tab:fom}
+\small
+\begin{tabular}{lcc}
+\toprule
+ & Water & Graphite \\
+\midrule
+Analog time per batch (s) & 0.85 & 2.87 \\
+Analog pin noise per batch (\%) & 3.15 & 0.74 \\
+Iteration time per generation (s) & 13.5 & 12.1 \\
+\quad residual injection (s) & 9.7 & 8.6 \\
+\quad flights (s) & 2.3 & 2.1 \\
+Absolute bank weight & 3.61 & 4.07 \\
+Pin noise of $L$ (\%) & 1.74 & 0.22 \\
+Pin noise of $D$ (\%) & 0.31 & 0.18 \\
+Pin noise of $B$ (\%) & 5.72 & 0.33 \\
+Pin noise of $L+D+B$ (\%) & 5.48 & 0.34 \\
+$B$ noise per unit bank weight (\%) & 1.58 & 0.081 \\
+$k$ noise per generation (pcm) & 637 & -- \\
+Pin FOM (batch means) & 0.02 (0.01) & 1.02 (1.23) \\
+$k$ FOM & 0.01 & 1.16 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The iteration's cost per generation is nearly the same in the two moderators, because it is set by the injection of the residual, while an analog water batch is 3.4 times cheaper than a graphite batch. The analog's per-batch pin noise in water is 4.2 times that of graphite, because a thermal neutron in water fissions within a few centimetres of where it thermalized and the pin's sub-regions see it locally. The bank's pin noise per unit of absolute weight grows by a factor of 19.5, so that, scaled for the bank's 40\,000 particles against the analog's 20\,000, a unit of bank weight in water carries 0.71 of an analog history's pin noise against 0.15 in graphite. The amplitude part $L$ is eight times noisier in water as well, because the balance eigenvalue that sets the field's amplitude fluctuates by 637\,pcm per generation with an autocorrelation time of 6.
+
+\section{What water requires}
+With the injection's present cost, a pin FOM of 10 on water needs a per-generation pin noise of
+\begin{equation}
+s \le \sigma_{\rm an,b}\sqrt{\frac{t_{\rm an}}{10\,t_{\rm gen}}}=3.15\%\sqrt{\frac{0.85}{135}}=0.25\%,
+\end{equation}
+and a FOM of 1 needs 0.79\%, against 5.48\% today. At the observed 1.58\% of pin noise per unit of bank weight, these correspond to absolute bank weights of about 0.16 and 0.5, provided that the amplitude noise of $L$ falls with them. The weight entering the bank is set by the pointwise size of the injected residual, and in water the field emits isotropically against a moderator whose lab scattering is strongly forward, so the residual carries a large angular part at every energy above thermal. Four directions follow from these numbers.
+\begin{itemize}
+\item An anisotropic field emission (P1 lanes per material and group, or at least a transport-corrected total) for hydrogen, which removes the dominant angular part of the water residual and stores per material and group, so that it scales to a full core.
+\item A cheaper injection, since 9.7\,s per generation against an analog batch of 0.85\,s leaves little room even for a residual of the right size. The rays, sites and add-back states per generation were tuned on graphite and have not been re-tuned on water.
+\item An eigenvalue update whose amplitude noise does not feed the field part, since $L$ alone exceeds the analog's per-batch noise budget for a tenfold gain.
+\item A cancellation that acts before injection rather than after, because sign noise in water reaches the pins within the first flights of a particle and does not have the generations that graphite's slowing down gives the two-collision reweighting.
+\end{itemize}
+
+\section{Conclusions}
+A water-moderated benchmark is the test that a method meant for light-water cores has to pass, and building it uncovered a defect that graphite could not reveal. Any field whose energy domain ends above energies the transport still reaches leaves a residual term unbooked, and with stationary light targets that term is a percent of the production. The general rule for exact residual methods is that every term of the residual split must cover the same phase space as the transport, either by extending the field or by a cutoff that both the analog and the residual book as a loss at the collision where it occurs. On water the iteration is now exact and about fifty times less efficient than analog for the pin rates. The efficiency on graphite therefore owes much to that moderator's long migration and costly analog histories, which hide sign noise behind spatial averaging and many generations of slowing down. For the development of the method the water result is the more relevant one. It shows that the residual has to be small where it is injected, with an absolute bank weight an order of magnitude below the present one, which makes the field's angular emission and the injection's cost the places to work, with a scalable per-material, per-group representation as the constraint on both.
+
+\end{document}

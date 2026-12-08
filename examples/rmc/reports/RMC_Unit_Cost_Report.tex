@@ -1,0 +1,187 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: unit costs, allocation and the cancellation limit}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo on the graphite pincell}\\[4pt]
+{\Large Unit costs, sample allocation, and the cancellation limit of the exact iteration}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0073}\\[2pt]
+{\normalsize December 2026}
+\end{center}
+
+\begin{abstract}
+\noindent The variance model of the previous report placed the exact iteration on a plateau where its figure of merit is set by two unit costs, that of an add-back state and that of a flight with its share of the two-collision cancellation, and projected a tenfold gain over analog if both were halved. This round profiles every kernel of a generation, removes the cheap parts of those costs, and tests four ways of trading cost against variance. The expected-value path tally of the bank now reuses its cross sections along each path (38\% cheaper, bit-identical results), the add-back sweep reads a transposed lift table (12\% cheaper), and the long rays, whose only contribution to the pin shape is the field's difference term, are halved after an allocation argument shows that a fixed-cost component is optimal where its share of the variance equals its share of the time. A split add-back line, which sweeps its far part with probability one quarter, and a Rao--Blackwellized bank tally, which averages each analog child's expected-value path over the azimuth about its incident direction, are exact and were rejected on measurement, the first because the far part of the line carries most of the add-back's information and the second because direction sampling accounts for only a fifth of the bank's tally noise. The confirmation run of the improved configuration gives a pin-shape figure of merit of 3.81 against analog over 110 active generations, 7\% above the previous best of 3.56, with $k=0.71173\pm18$\,pcm against the reference $0.71134\pm16$\,pcm. The more consequential result is a closed model of the bank's absolute weight. Because the transport kernel is positive, the signed bank keeps its absolute weight from one generation to the next, so that the two-collision reweighting, applied on alternate generations for exactness, is the only mechanism that removes it, and the steady weight is $W=I(2-f)/f$ in terms of the fresh injection $I\approx0.6$ and the fraction $f$ of the children's weight that one reweighting removes. The model reproduces the measured weights at groups of 8 and 32 records to within 5\%. Since the dominant part of the pin-shape variance scales as $W^2$, the figure of merit of the iteration scales as $f^2/I^2$ divided by the cost, and further progress toward a large speedup on this problem hinges on a cancellation whose removed fraction grows faster than its cost, for instance by a pair kernel several times cheaper than the present one, and on a smaller injection floor, rather than on the remaining kernel costs, whose complete removal would be worth less than 30\%.
+\end{abstract}
+
+\begin{keypoints}
+\begin{itemize}
+\item One generation of the best configuration costs about 28\,s, of which the add-back takes 11\,s, the long rays 6\,s, the flights 3\,s, the cancellation 3.4\,s on average (10.8\,s on the generations where it runs) and the field constants and Python bookkeeping 4.5\,s.
+\item Two kernel changes are bit-identical and cheaper (path-tally cross sections, transposed lifts), and halving the long rays saves 2.4\,s per generation at a cost of 7--11\% in variance.
+\item The split add-back line and the Rao--Blackwellized bank tally are exact but lose efficiency in production, the second by a paired measurement on the same banks.
+\item The bank's absolute weight follows $W=I(2-f)/f$, with $f=0.19$ at groups of 8 and $f=0.285$ at groups of 32, so the cancellation's removed fraction per unit cost decides the attainable speedup on this benchmark.
+\item The grid root search of the two-collision kernel misses 0.02\% of the roots, and the monotone-piece search, which finds them and is 12\% faster, is now the default.
+\end{itemize}
+\end{keypoints}
+
+\section{Time budget of a generation}\label{sec:budget}
+
+The configuration is that of the previous report: $N_B=N_\delta=3\times10^5$, $N_z=16\,000$ add-back states with $M=16$ lines each to a depth of 16\,cm, the lattice-model control variate with $M_g=128$ directions, the cone correction, the two-collision reweighting with groups of 8 records ($s_{\max}=6$, $d_{\max}=9$\,cm) on alternate generations, and the expected-value bank tally. Table~\ref{tab:budget} lists the kernel times of eight generations under the internal profiler. The add-back divides into the trace of its lines (9.8\,$\mu$s per line), the elastic images (3\,$\mu$s), the sweep of the field along the line (15.8\,$\mu$s for 169 segments on average) and the control variate (3.7\,s per generation, of which 3.3\,s is the independent mean over 128 directions). Each component that does not scale with $N_z$ or $N_\delta$ is a fixed cost in the sense of the variance model, and together these fixed costs take 40\% of a generation.
+
+\begin{table}[!htbp]\centering\small
+\caption{Time per generation of the best configuration (eight generations, profiler on; the cancellation is averaged over the alternation).}\label{tab:budget}
+\begin{tabularx}{0.86\textwidth}{@{}L r r@{}}
+\toprule
+component & seconds & share\\
+\midrule
+add-back: line trace & 2.5 & 9\%\\
+add-back: elastic images & 0.8 & 3\%\\
+add-back: field sweep (incl.\ cone) & 4.0 & 14\%\\
+add-back: lattice control variate & 3.7 & 13\%\\
+long rays (500) & 6.4 & 22\%\\
+flights, of which the expected-value path tally 2.1\,s & 3.0 & 11\%\\
+two-collision reweighting (10.8\,s per application) & 3.4 & 12\%\\
+field constants (production, first flights, cone) & 2.2 & 8\%\\
+Python bookkeeping & 2.5 & 9\%\\
+\midrule
+total & 28.5 & \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Kernel changes}\label{sec:kernels}
+
+\paragraph{Cross sections of the path tally.} The expected-value tally integrates $\nu\Sigma_f\,e^{-\tau}$ along the straight path of each bank site's first flight, beyond its collision with roulette every two optical depths, and it evaluated the material's macroscopic cross sections once per field segment. Along one path the energy is fixed, so the cross sections depend only on the segment's material state, and a cache of eight entries per path returns them for all but the first segment in each material. The cost per path fell from 12.8 to 7.9\,$\mu$s, and the generations of a seeded run reproduce those of the earlier run to the last printed digit.
+
+\paragraph{Lift table.} The add-back sweep evaluates the field's lift per fine energy bin and material row, and the table was stored with the material index outermost. Storing it with the fine bin outermost puts the rows read by one segment next to each other in memory, and the sweep became 12\% faster with identical results.
+
+\paragraph{Root search of the two-collision kernel.} The kernel finds the first-collision sites on a record's path at which the candidate's energy is reached by scanning 32 grid cells per segment for a sign change. A cell that holds two roots shows none, and on a dumped generation with groups of 32 the grid found 534\,716 roots where the monotone-piece search, which splits each segment at the extrema of the second cosine, found 534\,810. The grid search therefore biased the reweighting very slightly, and the monotone search, 12\% faster on the same dump, replaces it.
+
+\section{Allocation of a fixed-cost component}\label{sec:alloc}
+
+Let the per-generation variance be $\sigma^2=A+d/R$ and the time $T=T_0+cR$ for a component with $R$ samples whose variance contribution is $d/R$. The product $\sigma^2T$ is minimal where $dT_0/R^2=Ac$, which is equivalent to
+\begin{equation}
+\frac{d/R}{\sigma^2}=\frac{cR}{T},
+\end{equation}
+so that at the optimum the component's share of the variance equals its share of the time. The long rays feed the shape only through the field's difference term $D$ (the bank part is unchanged when they are halved, Table~\ref{tab:lr}), whose share of the shape variance was 6.6\% against 23\% of the time. The optimum is near $R^*=\sqrt{dT_0/(Ac)}\approx240$ rays, and halving the rays from 500 to 250 is worth about 6\% in the figure of merit by the model. Table~\ref{tab:lr} confirms the mechanism, the bank part of the shape noise is unchanged and the difference part grows as expected, while the measured figure of merit is equal within its error. The same argument applied to the field constants (8\% of the time, 11\% of the variance) and to the control variate's mean over $M_g$ directions (flat between 64 and 128 in the previous report) shows that both are near their optimum.
+
+\begin{table}[!htbp]\centering\small
+\caption{Long rays, 500 against 250 per generation (pin shape per generation in \%, its parts by linearization of $S=Y/\sum Y$; FOM against analog).}\label{tab:lr}
+\begin{tabularx}{0.82\textwidth}{@{}L C C@{}}
+\toprule
+quantity & 500 rays (110 gen.) & 250 rays (60 gen.)\\
+\midrule
+shape noise, bank part $B$ & 0.110 & 0.112\\
+shape noise, difference part $D$ & 0.029 & 0.047\\
+shape noise, total & 0.113 & 0.122\\
+time per generation (s) & 30.9 & 26.5\\
+bank weight $W$ & 5.73 & 5.64\\
+FOM (pin shape) & 3.56 & 3.50\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Two exact devices that lose efficiency}\label{sec:devices}
+
+\subsection{Split add-back line}
+
+Each add-back line is swept to depth $d_1=4$\,cm always and continued to 16\,cm only with probability $p=1/4$, the value being $V_1+(V_2-V_1)/p$, which is exact for any $d_1$ and $p$. In the laboratory the add-back time fell by 31\% at a 7\% increase in its variance. In production (Table~\ref{tab:split}) the bank's weight rose from 5.73 to 6.54 and the shape noise per generation from 0.113 to 0.132\%, so that the figure of merit fell from 3.56 to 2.73. The far part of the line carries the field's contribution from beyond the nearest pins, which the injection needs in full, and its sampling noise enters the injected weight $I$ and through it the bank's weight.
+
+\begin{table}[!htbp]\centering\small
+\caption{Split add-back line in production.}\label{tab:split}
+\begin{tabularx}{0.75\textwidth}{@{}L C C@{}}
+\toprule
+quantity & full line & split ($d_1=4$, $p=1/4$)\\
+\midrule
+shape noise per generation (\%) & 0.113 & 0.132\\
+bank weight $W$ & 5.73 & 6.54\\
+second moment of the add-back weights & $4.0\times10^{-5}$ & $6.0\times10^{-5}$\\
+time per generation (s) & 30.9 & 28.2\\
+FOM (pin shape) & 3.56 & 2.73\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Rao--Blackwellized bank tally}
+
+The bank part $B$ of the pin shape is the expected-value tally of the bank's first flights. A child of an analog scattering has a direction whose azimuth about the incident direction is uniform and independent of its weight, energy and position, and a fission birth is isotropic. Replacing each such site's path by the mean of $M$ paths at equally spaced azimuths (the site's own among them), or at $M$ randomly rotated Fibonacci directions for a birth, is therefore the conditional expectation of the site's score given everything but its azimuth, and it is exact whenever the site's weight does not depend on its direction. The children reweighted by the two-collision or lane kernels have direction-dependent weights and keep their own path, which the implementation enforces by flagging every candidate of those kernels. With $M=4$ the conditional tally covered 63\% of the bank's weight. Because the bank, its flights and the iteration are untouched, the run also records the tally with each site's own direction, and the two can be compared on the same banks. Over 30 generations the conditional tally lowered the shape variance by 20.5\% (0.1134 against 0.1272\%) at a cost of 22\% in time (32.3 against 26.5\,s). Direction sampling of the bank's first flights is therefore a minor part of the bank's tally noise, which is dominated by the composition of the bank itself, that is by which sites the collisions produce with which signs, and the device is off by default.
+
+\section{Confirmation run}\label{sec:confirm}
+
+The improved configuration (path-tally cache, transposed lifts, monotone root search, 250 long rays) was run with the seed and the 110 active generations of the previous best run. Table~\ref{tab:confirm} compares the two. The bank part of the shape noise and the bank's weight are unchanged, the difference part grows with the halved rays as the allocation predicts, and the time per generation falls by 12\%, which gives a 7\% higher figure of merit. The run's eigenvalue agrees with the reference within 1.6 standard deviations of the difference.
+
+\begin{table}[!htbp]\centering\small
+\caption{Previous best against the improved configuration, 110 active generations each (seed 66\,000).}\label{tab:confirm}
+\begin{tabularx}{0.82\textwidth}{@{}L C C@{}}
+\toprule
+quantity & previous best & improved\\
+\midrule
+shape noise per generation, total (\%) & 0.113 & 0.117\\
+shape noise, bank part $B$ / difference part $D$ & 0.110 / 0.029 & 0.111 / 0.042\\
+integrated autocorrelation time & 1.12 & 1.11\\
+bank weight $W$ & 5.73 & 5.76\\
+time per active generation (s) & 30.9 & 27.3\\
+FOM (pin shape) against analog & 3.56 & 3.81\\
+$k$ (reference $0.71134\pm16$\,pcm) & $0.71162\pm25$ & $0.71173\pm18$\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{The bank's absolute weight}\label{sec:weight}
+
+\paragraph{Persistence without cancellation.} Let a bank carry sites of signed weights $w_i$ and let the flights apply the positive transport kernel $K$ with the eigenvalue normalization. The children of a site carry its sign, and the expected absolute weight of the next bank is $\sum_i|w_i|\,\|K\phi_i\|/k$, which equals the absolute weight itself when the sites' first-flight multiplication averages to $k$. Signed weights of opposite sign that occupy the same region of phase space are therefore not netted by transport, and in the exact iteration the only removal is the two-collision reweighting. The generations without it confirm this. In steady state their absolute weight grows by the injection with a retention consistent with one, while the generations with it lose 19\% of the children's weight (groups of 8) or 28.5\% (groups of 32).
+
+\paragraph{Steady state under alternation.} With a fresh injection $I$ per generation and a removed fraction $f$ on alternate generations, the weight after a generation without reweighting is $W_a=W_b+I$, and after one with it $W_b=(1-f)W_a+I$, whence
+\begin{equation}
+W_a=\frac{2I}{f},\qquad W_b=\frac{(2-f)\,I}{f},\qquad \bar W\simeq\frac{(4-f)\,I}{2f}.
+\end{equation}
+The injection is almost entirely the add-back's (absolute weight 0.47 per generation, net $-0.02$), with the long rays' points and the placed terms adding the rest. Table~\ref{tab:W} compares the model, with the single fitted value $I=0.59$, against the measured weights.
+
+\begin{table}[!htbp]\centering\small
+\caption{Steady bank weight against the alternation model with $I=0.59$ (last 60 generations of each run).}\label{tab:W}
+\begin{tabularx}{0.82\textwidth}{@{}L C C@{}}
+\toprule
+quantity & groups of 8 & groups of 32\\
+\midrule
+removed fraction of the children's weight $f$ & 0.19 & 0.285\\
+$W$ after a generation without reweighting, measured / model & 6.15 / 6.21 & 4.14 / 4.14\\
+$W$ after a generation with reweighting, measured / model & 5.53 / 5.62 & 3.54 / 3.55\\
+time of one reweighting (s) & 10.8 & 27.0\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Consequence for the figure of merit.} The bank term of the variance model is $72\,W^2/N_\delta$ (\%$^2$) and accounts for 61\% of the shape variance at groups of 8. Since $W\propto I/f$, the figure of merit of the bank term scales as $f^2/(I^2c)$ with $c$ the time per generation. Groups of 32 lower $W$ by a third, which halves the bank term, but at the present cost per record pair the reweighting time rises from 10.8 to 27\,s, and the two configurations end at the same figure of merit (3.79 and 4.01 in the previous report's runs). A cancellation at the present removed fraction but with a pair kernel four times cheaper would raise the figure of merit by about 40\%, and groups of 256 at the present cost of groups of 8 would more than double it by the model, if the removed fraction near 0.37 of the earlier group-size study carries over to the iteration. The alternation itself caps the removal: even a reweighting that removed every eligible weight would leave $W_b\geq I$, which corresponds to a bank term about forty times below the present one.
+
+\section{Conclusions}\label{sec:concl}
+
+\paragraph{Measure where the time goes before tuning.} A complete profile showed that 40\% of a generation was spent in components that do not scale with the sample counts of the variance model, and the allocation rule that equates a component's share of the variance with its share of the time identified the long rays as the only one far from its optimum.
+
+\paragraph{Exact devices must be judged in production.} The split line and the conditional bank tally are both exact and both looked favourable in isolation, and both lost in the iteration, the first because its noise enters the injection and is amplified by the bank's persistence, the second because the noise it removes is a small part of the bank's tally noise. A paired measurement on the same banks, which the conditional tally permits, is the reliable test for estimators of a tally.
+
+\paragraph{The cancellation sets the attainable speedup.} The exact iteration on a positive kernel has no natural removal of signed weight, so the bank's weight is the injection divided by the removed fraction, and the variance follows its square. Kernel work on the add-back and the flights is bounded at about 30\% in the figure of merit, whereas the removed fraction per unit cost of the reweighting enters squared. On this benchmark the kernel and allocation work of this round raised the figure of merit from 3.56 to 3.81. A pair kernel that is several times cheaper, so that larger groups pay, a reweighting that is exact on every generation, and a lower injection floor from a better control are the three levers with a factor of two or more each, and the first is the most direct engineering target.
+\end{document}

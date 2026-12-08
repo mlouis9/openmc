@@ -1,0 +1,310 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array,longtable}
+\usepackage{enumitem}
+\usepackage{graphicx}
+\usepackage{adjustbox}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\titleformat{\subsubsection}{\normalsize\itshape}{\thesubsubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: second seed, first-generation cancellation, consistent field}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+\newtcolorbox{correction}[1][Correction to an earlier statement]{colback=orange!4,colframe=orange!50!black,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=orange!12}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newcommand{\nrm}[1]{\lVert #1\rVert}
+\newcommand{\QF}{Q^{F}}
+\newcommand{\wt}{\widetilde}
+\newcommand{\PEND}[1]{\textcolor{red}{[pending: #1]}}
+\renewcommand{\algorithmicrequire}{\textbf{Input:}}
+\renewcommand{\algorithmicensure}{\textbf{Output:}}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo on the graphite pincell}\\[4pt]
+{\Large Second seed, a consistent field and first-generation cancellation}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0058}\\[2pt]
+{\normalsize November 2026}
+\end{center}
+
+\begin{abstract}
+\noindent This round repeated the previous report's final runs at a second seed and pursued exact methods for reducing the signed bank's absolute weight, which RESOLVE's 2.5 times smaller true residual should leave more room to reduce. At the second seed the earlier eigenvalue offsets change sign and all weights, inflations and per-generation noises reproduce to a few percent, while the run-level uncertainties and figures of merit vary by up to 1.8 between seeds. A field consistent with its control, the CE collision of the fixed RESOLVE control on the sub-bins, makes the placed terms $T_3$ and $T_4$ cancel and lowers the injection by 18\% and the bank by 16\%, but leaves the per-generation variance of both quantities unchanged, because the two placed populations were nearly perfectly anticorrelated. First-generation cancellation was built as a hybrid lane kernel that uses the ray itself, with its far-part amplitude re-evaluated at every root from a stored copy of the generation's control, as the record of the ray points' children. It passes its gates, removes 35\% of those children's weight and lowers the bank by 15\%, the inflation from 3.78 to 3.22, and the per-generation variance of $k$ and of the pin rates by 25--30\%, at 40\% more time per generation, which leaves its figure of merit at break-even. An exact continuous-energy near sweep changes nothing, union groups of lanes and bank flights fail their in-situ gate, and reopening the fuel carve-out with the consistent control lowers the bank by 11\% while exposing a heavy-tailed add-back that multiplies the eigenvalue's noise by ten. The best figures of merit remain the MG field's with the expected-value tally, 1.57 for the pins and 0.89 for $k$ pooled over both seeds. For the development of the method the results mean that the bank's absolute weight is a reliable proxy for its noise only for independently signed weight, so levers must be judged by the sign noise they remove, that the one lever which removes it, records for the injected particles, now works and pays once its kernel is about twice as fast, and that RESOLVE's smaller floor becomes usable through the rays' band term $T_2$, now two thirds of the injection, which a spatially refined RESOLVE control addresses directly. A $2.2\sigma$ low eigenvalue in the four consistent-field runs needs a paired test before that field is adopted.
+\end{abstract}
+
+\begin{keypoints}
+\begin{enumerate}
+\item \textbf{Second seed.} Weights, inflation and per-generation noise reproduce to a few percent. Eigenvalue errors $-32/+32$ (MG) and $+9/-30$ pcm (RESOLVE), all within $2\sigma$. FOMs vary by up to 1.8 between seeds.
+\item \textbf{Consistent field.} $T_3+T_4\to0$, $W_0$ $1.77\to1.45$, $W_B$ $6.55\to5.50$, with unchanged per-generation variance because the removed weight was anticorrelated.
+\item \textbf{First-generation cancellation.} Exact hybrid lane kernel, 35\% removal, $W_B$ $5.50\to4.69$, $\eta$ $3.78\to3.22$, per-generation variance $-25$ to $-30\%$ for $k$ and pins, $+40\%$ time.
+\item \textbf{Null and failed probes.} CE near sweep: no change. Union groups: in-situ gate fails. Reopened carve-out: $W_B$ $-11\%$ but a heavy-tailed add-back.
+\item \textbf{FOM.} Best remains MG with EV (pins 1.57, $k$ 0.89 pooled). Consistent field 1.29/0.55, with lanes 1.11/0.48.
+\end{enumerate}
+\end{keypoints}
+
+\paragraph{Scope.} The plan for this round listed the second seed, first-generation cancellation with ray-line records and the hybrid far amplitude, an energy-resolved RESOLVE control that collapses $T_3+T_4$, the carved range with the RESOLVE control, and probes of further exact levers on the bank's weight. Section~\ref{sec:theory} derives the consistent field, the lane kernel with the hybrid amplitude, the CE near sweep and union groups, Section~\ref{sec:impl} lists the implementation, Section~\ref{sec:results} the measurements, and Section~\ref{sec:methods} the levers that remain. The configuration is the previous report's final one (MG lanes on every ray, 16 sites per lane with residual sites, adaptive lane energies and mass-proportional site counts, the $d=4$ cm tabulated hybrid with 4000 add-back states and the fuel carve-out, two-collision cancellation at 6/9 cm with 40 energy keys per decade, $T_3+T_4$ absorbed into the add-back, expected-value bank tally for the pins) unless stated.
+\section{Theory}\label{sec:theory}
+
+\subsection{Headroom}
+
+With the field $\QF$, a fixed control $\wt\phi$ and the four-term split of the residual, the injection of a generation has an expectation, the true residual $r=\mathcal B\QF-\QF$, and an absolute weight $W_0=\mathbb E\sum_i|w_i|$ that is set by the pointwise magnitude of the sampled integrands. In the laboratory of the previous report the MG field injected $W_0=1.84$ against a binned $\nrm{r}_1=0.27$, and the RESOLVE field $W_0=1.82$ against $\nrm r_1=0.105$. The ratio $W_0/\nrm r_1$, 7 for the MG field and 17 for RESOLVE, measures how much of the injection is sign noise that an exact cancellation could in principle remove before it inflates. RESOLVE leaves the injection's absolute weight where it was and lowers its mean, so every exact method that nets the injection toward its mean has 2.5 times more room on the RESOLVE field. This section derives two such methods.
+
+\subsection{A field consistent with its control}
+
+The deterministic terms of the split are
+\[
+T_3+T_4=\lambda\,K\wt\phi/4\pi-b\,\QF ,
+\]
+with $K$ the CE collision tabulated on the data term's sub-bins (the fine lift bins split four ways in energy, exact transfer of a flux that is flat per lethargy in each band) and $\lambda$ the control's amplitude. Both are placed as particles of known law. With the MG field the control is the running MG flux times a band split, which changes every refresh, and $T_3+T_4$ injects 0.34--0.44 per generation, most of it (0.29 of $T_3$) the shape of $K\wt\phi$ within each fine bin, which the field's lift, flat within the fine bin, cannot represent. Integrated over each fine bin, $T_3$ carries only 0.04.
+
+A fixed control allows the field to be chosen as the control's own collision on the sub-bins,
+\[
+\QF_s=K_s\wt\phi/4\pi,\qquad \QF_f=K_f\wt\phi/(4\pi k),
+\]
+written with lifts on the sub-bin grid. Then $T_3+T_4=(\lambda-b)K\wt\phi/4\pi$, which vanishes for $\lambda=b$ (the run's control amplitude) up to the difference between the two tags' amplitudes. With RESOLVE the control is the RESOLVE lane flux of the RESOLVE field decoded onto the bands, a fixed and accurate function, and the consistent field is the CE collision of that flux, which is as close to the CE fixed point as the band field built from the same fluxes (\texttt{resolve\_cc.py}). The construction is exact for any fixed control, and it is RESOLVE that makes the control accurate enough for its collision to serve as the field. With a running MG control it is not available.
+
+\subsection{First-generation cancellation}
+
+An injected particle has no grandparent record, so its children are not candidates of the two-collision kernel, which costs the leading 1 of the inflation $\eta=1+1/(eq)$. A ray site is not a usable record on its own: the child of a particle emitted at a known point by an elastic collision has its energy fixed by its two directions, a set of measure zero in the six-dimensional state space. The ray is. A lane chunk $j$ (a piece of one ray at one incident energy $E_j$) emits along its line $x_j(t)=x_j+t\,\Omega_j$, for scattering by nuclide $n_1$, the signed density per unit length
+\[
+f_j(t)=c_j\,\big(a_1(t)+a_2(t)\big),\qquad
+f^{\rm abs}_j(t)=c_j\begin{cases}|a_1(t)+a_2(t)|,&\text{shared draw},\\ |a_1(t)|+|a_2(t)|,&\text{separate draws},\end{cases}
+\]
+with $c_j=C_0/p_E(E_j)$ and, at a hybrid site,
+\[
+a_1=\psi_{\rm CE}-g\psi_b-\delta\psi_d,\qquad a_2=g\psi_b-g\wt\psi_d ,
+\]
+the two terms of the rays' far part, or $a_2=g\psi_b-g\wt\phi/4\pi$ in the carve-out. The draw is shared when $a_1$ and $a_2$ differ in sign, as at the sites. Whatever density the sites are drawn with, adaptive energies, residual sites or mass-proportional counts, each site's weight is $c_j\,a/p$ for its site density $p$, so the expected absolute weight emitted per unit length is $f^{\rm abs}_j$, and the site proposal drops out. A child $z=(y,E',\Omega')$ of a point from chunk $j$, born by an elastic collision with nuclide $n_2$ after a flight shorter than $d_{\max}$, then has the signed and absolute densities
+\[
+N_j(z)=\int f_j(t)\,k_{n_1n_2}(z\mid t)\,dt,\qquad D_j(z)=\int f^{\rm abs}_j(t)\,k_{n_1n_2}(z\mid t)\,dt ,
+\]
+with $k$ the two-collision kernel of the bank records (elastic emission at the site toward $y$, attenuation, elastic collision at $y$), evaluated by the same root search along the chunk. For a group $\mathcal G$ of chunks the reweighting
+\[
+w_c\ \longleftarrow\ |w_c|\,\frac{\sum_{j\in\mathcal G}N_j(z_c)}{\sum_{j\in\mathcal G}D_j(z_c)}
+\]
+of every candidate whose parent came from a chunk of $\mathcal G$ is exact, by the mixture identity of the two-collision kernel, provided $D_j$ is the true expected absolute density. At the roots the hybrid's $\wt\psi_d$ and $\delta\psi_d$ are evaluated by the same path-table sweep the rays use at a site (\texttt{lane\_far\_terms}), from a copy of the generation's control and amplitudes kept with the lanes.
+
+\subsection{Continuous-energy near sweep}
+
+The hybrid's far amplitude at a ray site is the difference between the site's CE angular flux and the depth-$d$ control, the control being the band sweep of $\wt\phi/4\pi$ over the last $d$ of the ray, corrected to the site's energy at first order,
+\[
+\wt\psi_d^{\rm CE}\approx g\wt\psi_d+\delta\psi_d,\qquad
+\delta\psi_d=\int_0^{d}\frac{\partial\wt\psi_d}{\partial\sigma}\,\big(\sigma_{\rm CE}-\sigma_b\big)+\frac{\partial\wt\psi_d}{\partial q}\,\big(q_{\rm CE}-g q_b\big),
+\]
+with $\sigma_b$, $q_b$ the band's cross section and source on each segment and $\sigma_{\rm CE}$, $q_{\rm CE}$ the values at the lane energy. The tangent-linear term leaves a remainder of second order in $(\sigma_{\rm CE}-\sigma_b)d$, which is not small in the resonance range where the band and point cross sections differ by factors. The control can be swept exactly instead, from the same starting value $g\wt\phi/4\pi$ at depth $d$, with the CE cross section and CE source on every segment,
+\[
+\wt\psi_d^{\rm CE}(0)=\frac{q_{\rm CE}}{\sigma_{\rm CE}}+\Big(\wt\psi_d^{\rm CE}(t_-)-\frac{q_{\rm CE}}{\sigma_{\rm CE}}\Big)e^{-\sigma_{\rm CE}\,\ell}
+\]
+segment by segment, and the far part becomes $\psi_{\rm CE}-\wt\psi^{\rm CE}_d$ without remainder. The near part uses the same swept value in its add-back integrand, so the split stays exact for any choice, and the change only moves weight between the two parts if the remainder was large. The mode is \texttt{hyb\_ce\_mode} (\texttt{--hybrid-ce}), applied at all five sweep sites (rays, path-table gather, add-back, incident-first near part, lane kernel).
+
+\subsection{Union groups}
+
+The two-collision kernel of the bank and the lane kernel of the rays are the same density in the child state $z$, a line record's emission density per unit length times the elastic emission, the flight and the second elastic collision. For a bank record $j$ (a flight of the previous bank, weight $w_j$) the emission density is $w_j\Sigma_{{\rm el},n_1}e^{-\tau_1(s)}$ on $s<s_{\max}$, and for a lane chunk it is $c_j\Sigma_{{\rm el},n_1}(a_1+a_2)$. The mixture identity holds over any group of records whose densities are on the same absolute scale, provided every eligible child of every record of the group is reweighted with the sums over the whole group,
+\[
+w_c\ \longleftarrow\ |w_c|\,\frac{\sum_{j\in\mathcal G_{\rm bank}}w_jk_j(z_c)+\sum_{j\in\mathcal G_{\rm lane}}N_j(z_c)}{\sum_{j\in\mathcal G_{\rm bank}}|w_j|k_j(z_c)+\sum_{j\in\mathcal G_{\rm lane}}D_j(z_c)} .
+\]
+A union group of bank flights and lane chunks therefore lets a ray child cancel against the bank's grandchildren in the same phase-space cell and the reverse. Unlike the separate groups, the union is sensitive to the relative normalization of the two kernels, which a within-type gate cannot test since a common constant cancels from the ratio, so the union carries its own gate, the per-generation net change $\sum_c(w_c^{\rm new}-w_c)$, whose mean must vanish. Both kernels are evaluated with the image label of each candidate's own second flight, so that the densities refer to the same measure in $(z,\text{image})$.
+\section{Implementation}\label{sec:impl}
+
+\begin{itemize}
+\item \textbf{Consistent field} (\texttt{resolve\_cc.py}). Computes the RESOLVE control with 4000 rays, writes the field $\QF=K\wt\phi/4\pi$ on the sub-bin grid with its lifts and volumes, the control (\texttt{control.npy}, divided by its amplitude $P$) and the sub-bin field emission (\texttt{F\_sub.npz}). In \texttt{long\_ray.py} a field whose lift edges equal the sub-bin grid sets \texttt{F\_sub}, and $T_4=\lambda K_s-b\,F_{\rm sub}$ is evaluated on the sub-bins. \texttt{stage8.py --fixed-control} replaces the running control.
+\item \textbf{Lane context} (\texttt{correction.h}, \texttt{forward.cpp}). \texttt{LaneStore} keeps, with the segments and chunks, the generation's amplitudes, band library slot, a copy of the control, the hybrid depth, the carve-out range and the path-table flag. \texttt{LaneChunk} carries its lane, band, group and fine bin. \texttt{lane\_far\_terms} evaluates $(a_1,a_2)$ anywhere on a chunk by the rays' own path-table gather and band sweep, and the lane branch of \texttt{two\_collision\_on\_path} uses it at every root.
+\item \textbf{Iteration} (\texttt{stage8.py}). \texttt{--lane-chunk}, \texttt{--lane-group}, \texttt{--lane-ekey} (energy keys per decade of the lane groups), \texttt{--lane-union} (union groups, probe). Every reweighted set records its net change \texttt{u\_diff} and its split by energy decade (in-situ gate).
+\item \textbf{CE near sweep} (\texttt{hyb\_ce\_mode}, \texttt{openmc\_rmc\_set\_hybrid\_ce}, \texttt{rmc.set\_hybrid\_ce}, \texttt{--hybrid-ce}, \texttt{field\_lab --hy-ce}). Replaces the tangent-linear update at the five sweep sites.
+\item \textbf{Pin tally} (\texttt{balance\_ctl.RayQoi}, \texttt{--qoi-lifts}). A second lift set for the decomposition $L+D$, reported as \texttt{L2\_gen}, \texttt{D2\_gen}.
+\item \textbf{Gates.} The hybrid lane gate \texttt{gates/lane\_gate\_h.py} (environment \texttt{EKEY}, \texttt{ALLOC}, \texttt{GSEED}), \texttt{field\_lab.py --resolve-field --fixed-control}.
+\end{itemize}
+\section{Results}\label{sec:results}
+
+All runs use the previous report's configuration with the expected-value bank tally and the MG lanes on every ray (``MG, EV''), 40 inactive and 200 active generations, $N_B=40{,}000$, and the two seeds 71000 and 81000. The injected weight $W_0$ is the absolute weight placed per generation, rays, add-back (with $T_3+T_4$ absorbed) and the fission-tag parts, and $\eta=W_B/W_0$.
+
+\subsection{Second seed}\label{sec:seed}
+
+Table~\ref{tab:seed} repeats the previous report's two final configurations at the second seed. The eigenvalue errors change sign between the seeds for both fields and lie within two standard deviations of the reference in all four runs, so the offset of $-32$ pcm of the MG field at the first seed was a fluctuation, as was RESOLVE's $+9$. The absolute weights, the inflation and the per-generation noise reproduce to within 1\%, 0.1\% and 6\% respectively, which makes them the stable comparators of this report, while the run-level uncertainty of $k$ and the figures of merit (Table~\ref{tab:final}) vary by up to a factor of 1.8 between seeds through the batch-means estimate of the autocorrelation, whose 20 batches carry a relative error of about 16\% on $\sigma_k$. RESOLVE's pin FOM (0.76 and 0.78) is half of MG's (1.40 and 1.78) at both seeds, and its per-generation noise of $k$ is 10--15\% higher although its bank weight is 3\% lower, so the field changes a noise term that $W_B$ does not measure. The variance model of the previous report, $\mathrm{Var}(k_n)\approx(126\ {\rm pcm})^2+(20\ {\rm pcm})^2W_B^2$, predicts 175 pcm for RESOLVE against the measured 207--212.
+
+\begin{table}[ht]\centering\small
+\caption{The previous report's final runs at two seeds. The figures of merit, with the quiet times of this round's batch, are in Table~\ref{tab:final}.}\label{tab:seed}
+\begin{tabular}{lcccc}
+\toprule
+& \multicolumn{2}{c}{MG, EV} & \multicolumn{2}{c}{RESOLVE}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+quantity & 71000 & 81000 & 71000 & 81000\\
+\midrule
+injected $W_0$ & 1.766 & 1.764 & 1.693 & 1.689\\
+bank weight $W_B$ & 6.55 & 6.54 & 6.33 & 6.32\\
+inflation $\eta$ & 3.71 & 3.71 & 3.74 & 3.74\\
+per-generation sd of $k$ (pcm) & 178 & 188 & 212 & 207\\
+autocorrelation time & 1.58 & 2.69 & 2.15 & 1.93\\
+total $\sigma_k$ (pcm) & 17.8 & 23.6 & 23.6 & 22.2\\
+$k-k_{\rm ref}$ (pcm) & $-32$ & $+32$ & $+9$ & $-30$\\
+pins: bank part per generation (\%) & 0.35 & 0.38 & 0.40 & 0.36\\
+pins: run error per region (\%) & 0.028 & 0.025 & 0.039 & 0.038\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Consistent field}\label{sec:cc}
+
+The consistent field (\texttt{res/cc3}) is the CE collision of the RESOLVE control on the sub-bins, built from the r3 library with 4000 control rays (amplitude $P=1.00105$, field eigenvalue 0.71264). In the laboratory (Table~\ref{tab:cclab}, 12 replicas of 500 rays) it injects $W_s=1.38$ against 1.52 for the MG field and 1.82 for the RESOLVE field, and the whole difference is $T_3+T_4$: the placed terms of 0.29 and 0.29 now cancel each other where they are absorbed into the add-back, which carries 0.27 with or without them. The rays' weight is the RESOLVE field's, and the true residual is RESOLVE's 0.11.
+
+\begin{table}[ht]\centering\small
+\caption{Injection of one generation in the laboratory (tag $s$, 12 replicas). Rays and add-back as injected, $T_3$ and $T_4$ as computed before absorption into the add-back.}\label{tab:cclab}
+\begin{tabular}{lccc}
+\toprule
+quantity & MG & RESOLVE & consistent\\
+\midrule
+injected $W_s$ & 1.52 & 1.82 & 1.38\\
+rays & 1.19 & 1.11 & 1.11\\
+add-back & 0.30 & 0.27 & 0.27\\
+$T_3$, $T_4$ before absorption & 0.29, 0.06 & 0.29, 0.15 & 0.29, 0.29\\
+binned true residual $\nrm r_1$ & 0.26 & 0.105 & 0.108\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+In the iteration (Table~\ref{tab:final}) the injection falls from 1.77 (MG) and 1.69 (RESOLVE) to 1.45, and with the inflation unchanged at 3.78 the bank falls by 16\% against MG and 13\% against RESOLVE, to 5.50 at both seeds. The noise does not follow. The pin rates' bank part is 0.34 and 0.37\% per generation against 0.35 and 0.38\% for MG, and the per-generation noise of $k$ is 184 and 207 pcm against 178 and 188, so the 1.05 of absolute weight per generation that the consistent field removes carried almost no noise. That is the expected behaviour of $T_3$ and $T_4$, two placed populations of nearly equal law and opposite sign whose contributions to any tally are almost perfectly anticorrelated, so that their absolute weight inflates $W_B$ without a matching variance. $W_B$ is a proxy for the bank's noise only for populations of independently signed particles, and the variance model $(126)^2+(20W_B)^2$ of the previous report, fitted to configurations that differed in the rays and the cancellation, does not apply to a change of the placed terms. Relative to RESOLVE the consistent field recovers MG's pin noise (a run error of 0.026--0.032\% per region against RESOLVE's 0.038--0.039\%), because the RESOLVE runs carried a difference term in the pin tally twice as noisy as MG's and the consistent-field runs do not. The likeliest cause is the control, built from 400 rays in the RESOLVE runs and from 4000 for the consistent field, which was not isolated. The pin tally's difference term was also evaluated with the MG field's lifts as a second, equally exact decomposition, which reproduces the mean to $10^{-4}$ with the same noise (0.25\% against 0.22\% per generation), so the lifts are not a factor.
+
+\subsection{First-generation cancellation}\label{sec:lane}
+
+The gate of the hybrid lane kernel (\texttt{lane\_gate\_h.py}, 8--12 replicas of 200 rays with one set of lanes, the bank of the points' children binned on the field's bins) compares the grouped reweighting with the plain children. Table~\ref{tab:lanegate} lists the variants. All pass, with a mean squared $z$ per bin at or below its expectation and net totals within $2\sigma$ (the three 40-key variants share one data set). The finer energy key (40 per decade) raises the removal from 19\% to 22\% at the same cost per pair, and a group of 64 or a chunk of 4 cm raises it to 28--30\%, both at about twice the time per point.
+
+\begin{table}[ht]\centering\small
+\caption{Lane gate. Removal is the fraction of the eligible children's absolute weight removed by the grouped reweighting.}\label{tab:lanegate}
+\begin{tabular}{lcccc}
+\toprule
+quantity & $G=32$, 10 keys & $G=32$, 40 keys & $G=64$, 40 keys & $G=32$, 40 keys, 4 cm\\
+\midrule
+eligible children & 0.978 & 0.977 & 0.977 & 0.977\\
+after reweighting & 0.794 & 0.762 & 0.699 & 0.687\\
+removal & 19\% & 22\% & 28\% & 30\%\\
+time per pair ($\mu$s) & 4.8 & 5.2 & 4.7 & 8.3\\
+mean $z^2$ (expected) & 1.05 (1.10) & 1.30 (1.40) & 1.26 (1.40) & 1.24 (1.40)\\
+net total $\pm$ s.e. ($10^{-3}$) & $-0.2\pm0.5$ & $-1.5\pm0.8$ & $-1.3\pm0.6$ & $-0.8\pm0.7$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+In the iteration the bank holds about 8600 children of ray points per generation (of 40,000), so the kernel evaluates 0.55 million pairs per generation with 64-chunk groups and 40 keys. It removes 35\% of their eligible weight (1.01 to 0.65), more than in the gate, and the bank falls from 5.50 to 4.68 and 4.69 at the two seeds, the inflation from 3.78 to 3.22. Unlike the consistent field's reduction this one is sign noise, and the noise follows it, with the pin rates' bank part at 0.30 and 0.32\% per generation (from 0.34 and 0.37) and the per-generation noise of $k$ at 162 and 171 pcm (from 184 and 207), a reduction of the per-generation variance by 25--30\% for both quantities. The kernel costs 3.3 s per generation in quiet timing (11.69 s against 8.35 s), 40\% of the generation, which leaves the figures of merit at break-even with the consistent field alone (pins 1.04 and 1.20 against 1.10 and 1.57). With 32-chunk groups the cost falls to 1.8 s (10.13 s per generation) and the removal to 27\%, for $W_B=4.89$ ($-11\%$) in a 30-generation probe, too short for its variance but on the same line of weight against time.
+
+\subsection{In-situ gate}\label{sec:insitu}
+
+The laboratory gates test each kernel with a fixed set of records. In the iteration the records' children are themselves products of earlier reweightings and of the comb, so the runs now record the net change $\sum_c(w_c^{\rm new}-w_c)$ of every reweighted set, whose mean vanishes for an exact reweighting. In the short timing runs (10 generations each) it is $+0.002\pm0.006$, $+0.001\pm0.004$ and $+0.005\pm0.005$ for the bank's two-collision sets, and $+0.003\pm0.002$ and $+0.0003\pm0.0008$ for the lane sets with 64 and 32 chunks, against candidate weights of 2.2 and 1.0 per generation. The longer probes confirm it, with $-0.0008\pm0.0024$ (bank) and $-0.0003\pm0.0010$ (lanes) over 45 generations of the 32-chunk run and $-0.002\pm0.003$ (bank) over 50 generations of the reopened carve-out, so the plain reweightings are exact in the iteration to about 0.1\% of the candidates' weight per generation. A repeat of the 64-chunk laboratory gate on a fresh ray set (16 replicas) gives a net total of $(-0.7\pm1.4)\times10^{-3}$, a mean squared $z$ of 1.11 against 1.15 and a removal of 30\%, so the $-2\sigma$ totals of Table~\ref{tab:lanegate}, which share one ray set, were a fluctuation of that set.
+
+The eigenvalue errors of the four consistent-field runs are $-42$, $-22$, $-38$ and $-72$ pcm, with run uncertainties of 22--30 pcm and a common uncertainty of 20 pcm in the reference (three analog replicas). Their mean of $-43$ pcm lies $2.2\sigma$ from the mean of the four MG and RESOLVE runs ($-5$ pcm), counting only the run uncertainties. That is not conclusive at this sample size, but it is the one result of the round that calls for a paired test of the consistent field's bookkeeping before the field is adopted.
+
+\subsection{Union groups}\label{sec:union}
+
+The union probe (groups of 128 records, about 22 bank flights and 106 lane chunks, 30 active generations) gives the lowest bank of the round, $W_B=4.24$, at 24.0 s per generation. Its diagnostics show that the cross terms are negligible, the lane chunks contributing $2\times10^{-3}$ to the bank candidates' denominator sum of 510 and the bank flights $3\times10^{-3}$ to the lane candidates' 224, so the union acts as two separate reweightings with the union's grouping (larger lane groups keyed by FSR, smaller bank groups, image labels on the bank kernel). Its in-situ gate fails, with net changes of $-0.020\pm0.003$ on the bank sets and $+0.012\pm0.002$ on the lane sets per generation, while the eigenvalue of the short run lies within its 30 pcm uncertainty. The plain configurations pass, so the failure belongs to the union configuration. The candidates for its cause are the labelled bank kernel, which the union switches on and the plain runs do not use, and the reweighting of candidates whose own-type density vanishes by the other type's negligible density. Its $W_B$ is therefore not admissible. The suppression of the cross terms by five orders of magnitude is itself unexplained, since records of the two kinds in the same energy key and FSR should produce each other's candidates at comparable rates, and it points to a mismatch between the two kernels' conventions that a union needs resolved first.
+
+\subsection{Continuous-energy near sweep}\label{sec:ce}
+
+At equal settings (12 replicas, 500 rays, 1000 add-back states) the exact CE near sweep injects $W_s=1.396$ against 1.391 for the tangent-linear correction, with the rays' $T_1$ and $T_2$ parts at 0.396 and 0.950 against 0.397 and 0.944, and the net injection is unchanged within its error. The second-order remainder of the tangent-linear correction is therefore not a measurable part of the far amplitude, which is set by the angular and spatial mismatch of the control rather than by its energy dependence. The mode stays available at no measurable cost.
+
+\subsection{Carved range}\label{sec:carve}
+
+The fuel carve-out (1 eV--10 keV) keeps the flat control on the rays where the MG hybrid control was poor. With the consistent field's control, reopening it lowers the injection (Table~\ref{tab:carve}). The rays fall by 43\% while the add-back doubles, for $W_s$ $-16\%$ ($-18\%$ with the adaptive add-back proposal), where the MG field gave no gain ($1.56$ against $1.52$). The add-back in the resonance range is heavy-tailed, with $\sum w^2$ 20 times that of the carved configuration at 4000 states and 6 times with the adaptive proposal. In the iteration (adaptive proposal, 50 generations) the injection falls to 1.22 and the bank to 4.90 ($-11\%$), but the per-generation sd of $k$ rises to 1820 pcm with excursions of 4500 pcm, ten times the carved configuration's. The reopening therefore needs a resonance-range proposal for the add-back before it can be used, and the heavy tail it exposes is invisible in $W_B$, which again measures the weight and not the variance.
+
+\begin{table}[ht]\centering\small
+\caption{Carve-out with the consistent field (laboratory, 12 replicas, 4000 add-back states).}\label{tab:carve}
+\begin{tabular}{lccc}
+\toprule
+quantity & carved & reopened & reopened, adaptive\\
+\midrule
+injected $W_s$ & 1.396 & 1.171 & 1.140\\
+rays & 1.127 & 0.641 & 0.641\\
+add-back & 0.268 & 0.530 & 0.499\\
+$\sum w^2$ ($10^{-3}$) & 0.85 & 16.6 & 4.9\\
+replica sd of $W_s$ & 0.054 & 0.107 & 0.076\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Figures of merit}\label{sec:fom}
+
+Table~\ref{tab:final} collects the 200-generation runs with the quiet times of one batch (\texttt{tq/b9}, the RESOLVE time scaled from the previous batch). Pooled over the seeds (harmonic mean of the pin FOMs, mean variance for $k$), the pin FOM is 1.57 for MG with EV, 0.77 for RESOLVE, 1.29 for the consistent field and 1.11 with the lanes, and the eigenvalue's is 0.89, 0.74, 0.55 and 0.48. The consistent-field runs have a longer autocorrelation time (2.4--3.9 against 1.6--2.7 for MG), which is the main reason for their lower eigenvalue FOM since their per-generation noise is MG's, though each estimate from 20 batches carries about 30\% error.
+
+\begin{table}[ht]\centering\small
+\caption{200-generation runs at two seeds. FOMs relative to analog (pins 0.0743\% per region in 398 s, $k$ 43.5 pcm in 398 s), quiet times per generation from batch b9.}\label{tab:final}
+\begin{adjustbox}{max width=\textwidth}\begin{tabular}{lcccccccc}
+\toprule
+& \multicolumn{2}{c}{MG, EV} & \multicolumn{2}{c}{RESOLVE} & \multicolumn{2}{c}{consistent} & \multicolumn{2}{c}{consistent, lanes}\\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}\cmidrule(lr){8-9}
+quantity & 71000 & 81000 & 71000 & 81000 & 71000 & 81000 & 71000 & 81000\\
+\midrule
+injected $W_0$ & 1.77 & 1.76 & 1.69 & 1.69 & 1.45 & 1.45 & 1.45 & 1.46\\
+bank weight $W_B$ & 6.55 & 6.54 & 6.33 & 6.32 & 5.50 & 5.49 & 4.68 & 4.69\\
+inflation $\eta$ & 3.71 & 3.71 & 3.74 & 3.74 & 3.78 & 3.78 & 3.22 & 3.22\\
+per-generation sd of $k$ (pcm) & 178 & 188 & 212 & 207 & 184 & 207 & 162 & 171\\
+autocorrelation time & 1.58 & 2.69 & 2.15 & 1.93 & 2.38 & 3.71 & 3.86 & 3.17\\
+total $\sigma_k$ (pcm) & 17.8 & 23.6 & 23.6 & 22.2 & 21.8 & 29.7 & 24.1 & 23.0\\
+$k-k_{\rm ref}$ (pcm) & $-32$ & $+32$ & $+9$ & $-30$ & $-42$ & $-22$ & $-38$ & $-72$\\
+time per generation (s) & 8.04 & 8.04 & 8.10 & 8.10 & 8.35 & 8.35 & 11.69 & 11.69\\
+$k$ FOM ($\times$ analog) & 1.24 & 0.70 & 0.69 & 0.78 & 0.79 & 0.42 & 0.46 & 0.51\\
+pins: bank part per generation (\%) & 0.35 & 0.38 & 0.40 & 0.36 & 0.34 & 0.37 & 0.30 & 0.32\\
+pins: run error per region (\%) & 0.028 & 0.025 & 0.039 & 0.038 & 0.032 & 0.026 & 0.027 & 0.026\\
+pin FOM ($\times$ analog) & 1.40 & 1.78 & 0.76 & 0.78 & 1.10 & 1.57 & 1.04 & 1.20\\
+\bottomrule
+\end{tabular}\end{adjustbox}
+\end{table}
+\section{Further methods}\label{sec:methods}
+
+The bank's absolute weight is $W_B=\eta W_0$, and with the consistent field the injection is $W_0=1.45$ against a true residual of $\nrm r_1\approx0.11$, a headroom of 13. The levers are therefore of two kinds, those that net the injection or the bank toward its mean by exact cancellation, which act on $\eta$ and on the part of $W_0$ that is sign noise, and those that lower the true residual and with it the floor that the cancellation approaches. The bank's composition per generation, measured in the consistent-field run, locates the remaining weight. Of $W_B=5.48$, 2.35 is carried by particles without a two-collision record, the injected particles (1.45, of which 1.11 are ray points) and the children outside the kernel's reach (0.90, of which the fission births are 0.20 and the rest, by difference, mainly elastic children born beyond $s_{\max}=6$ cm). Of the 2.86 that are candidates, the grouped reweighting removes half. The consistent field showed that $W_B$ measures the noise only of independently signed weight, since removing the anticorrelated placed terms lowered it by 16\% at unchanged variance, so the levers are ranked by the sign noise they remove rather than by $W_B$ alone. Table~\ref{tab:methods} lists the levers that follow from this accounting, with an estimate of each from the measured shares and the inflation model $\eta=1+c/(eq)$, where $c$ is the fraction of the injected children's weight that survives their first generation and $eq=0.36$.
+
+\begin{table}[ht]\centering\small
+\caption{Levers on the bank's absolute weight after this round. The estimates scale the measured weight shares of the consistent-field run. ``Built'' marks what this round implemented and measured.}\label{tab:methods}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.1cm}>{\raggedright\arraybackslash}p{2.4cm}>{\raggedright\arraybackslash}p{2.2cm}L}
+\toprule
+lever & acts on & estimate & status and cost\\
+\midrule
+lane records of the ray points & $c$ (ray children) & $W_B$ $-15\%$ & built: per-generation variance $-25$ to $-30\%$ for $k$ and pins at $+40\%$ time\\
+faster lane kernel & cost & break-even $\to$ gain & the far terms at every root carry a path-table gather and band sweep, 4.5--5.5 $\mu$s per pair\\
+union groups of lanes and bank flights & $e$ on both & $W_B$ $-9\%$, not admissible & probe: in-situ gate fails, cross densities $10^{-5}$ of own-type, 2$\times$ time\\
+line records of the add-back particles & $c$ (0.27 of 1.45) & $W_B$ $-3\%$ & lane kernel on the backward lines of the near part\\
+fission births & eligibility (0.2 of 0.9) & $W_B$ $-1$ to $-2\%$ & the grouped birth reweighting already removes 0.04 of 0.20; its eligible share is 37\%\\
+larger $s_{\max}$ & eligibility (up to 0.7 of 0.9) & $W_B$ $-5$ to $-10\%$ & longer traced records, cost grows with $s_{\max}$\\
+reopened carve-out with the consistent control & $W_0$ & $W_B$ $-11\%$ & measured: the add-back's heavy tail raises the per-generation sd of $k$ to 1820 pcm\\
+resonance-range add-back proposal & tail of $W_0$ & enables the row above & incident-energy importance from the CE total cross section along the backward lines\\
+spatially refined RESOLVE control & $W_0$ (the band term $T_2$, 0.94 of 1.39) & $T_2$ in proportion to the within-region source variation & sub-FSR lanes or a linear source in the lane solve\\
+hybrid depth $d=8$ cm & $W_0$ & $W_0$ $-11\%$ (MG field) & traced paths, 40\% more lab time\\
+continuous-energy near sweep & $W_0$ (the remainder of $\delta\psi_d$) & none & built, no change\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Records for every injected particle.} The lane kernel gives the ray points a record. The add-back particles of the near part are placed by $M$ backward lines of length $d$ from each of $N_z$ states, with the near-part integrand known along every line, so each backward line is a record of exactly the lane kind, and the same kernel applies with the line's integrand in place of $c_j(a_1+a_2)$. Their children carry 0.27 per generation, a fifth of the ray points' share, and at the lane removal fraction of 35\% the lever is about $-3\%$ on $W_B$. With these two, every injected particle has a record and the leading 1 of the inflation is gone up to the kernels' efficiency.
+
+\paragraph{Records for the ineligible children.} The 0.90 of the bank without a record and without an injected origin is, apart from the fission births (0.20, of which the existing grouped birth reweighting already treats the eligible 37\%), mostly elastic children born more than $s_{\max}$ from their parent's start. The two-collision kernel excludes them only to bound its tracing cost, since every record is traced once to $s_{\max}$ and every candidate's root search runs over the traced segments, so the cost of each pair grows about linearly with $s_{\max}$. In graphite at thermal energies a flight exceeds 6 cm with probability near 0.1, and at epithermal energies far more often, which makes $s_{\max}$ the cheapest eligibility lever to measure next, at a pair cost that the lane kernel's per-pair timing (4.5--5.5 $\mu$s) bounds from above.
+
+\paragraph{Efficiency within a group.} Half the candidates' weight is removed by the bank groups and 35\% by the lane groups. A union group of both record kinds lets ray children and bank grandchildren of the same cell cancel against each other, which raises the opposite-sign mass of each group, at the price of evaluating both kernels for every candidate, and the lanes outnumber the bank flights five to one. The probe of Section~\ref{sec:union} found the cross densities five orders of magnitude below the own-type ones and failed its in-situ gate, so the two kernels' conventions must be reconciled, and the labelled bank kernel gated in the iteration, before a union can be judged.
+
+\paragraph{A smaller residual.} With $T_3+T_4$ removed by the consistent field, the band term $T_2=K(T_0\QF-\wt\phi/4\pi)$ is the largest piece of the injection, two thirds of the rays' weight, and it is the term RESOLVE controls directly. It is the band-transport residual of the control on the rays, so it measures the flat-region representation of the control's emission. A RESOLVE solve on sub-FSR regions, or with a linear source per region, lowers it at a cost that RESOLVE's lane count makes affordable, and it lowers both the floor $\nrm r_1$ and the sign noise above it. This is the lever by which a better low order continues to pay in the residual, after the energy representation has been made exact.
+\section{Conclusions}\label{sec:concl}
+
+\paragraph{Weight and noise.} The bank's absolute weight has served as the figure to minimize since the inflation was identified, and for populations whose signs are independent it is the right one. This round removed 16\% of it twice, once by cancelling the placed terms against each other and once by cancelling the injected children, and only the second removed variance. A weight reduction should therefore be judged by what it does to the correlation structure of the signed bank, and the cheapest test of a new lever is its per-generation variance on a short run rather than its $W_B$.
+
+\paragraph{Records for the injection.} The lane kernel shows that a ray can be the record of its points' children once its far amplitude can be re-evaluated anywhere along it, which closes the gap in the inflation's leading term up to the kernel's efficiency. Its 35\% removal is lower than the bank kernel's 50\%, because the lane groups hold fewer opposite-sign records of similar energy and position, and its cost per pair is set by the hybrid sweep at every root. Both are engineering limits rather than principled ones, and a kernel twice as fast turns the measured 25--30\% variance reduction into a gain of the same size.
+
+\paragraph{The low order's share.} The consistent field made the placed terms vanish, so the injection is now the rays' far amplitude, and two thirds of that is the band term $T_2$, the band-transport residual of the control. RESOLVE's 2.5 times smaller true residual becomes usable through this term, since it is the representation error of the control's emission within each region, and a spatially refined lane solve is the low-order investment that reduces both the floor and the sign noise above it.
+
+\paragraph{Exactness in the iteration.} Gates on fixed record sets cannot see effects that arise from records whose children were themselves reweighted, combed or tagged, and the union probe passed every ingredient's gate while failing in the iteration. Recording the net change of every reweighted set in every run costs nothing and should stay on, and the low eigenvalue of the consistent-field runs, at $2.2\sigma$, is the open question that a paired-seed comparison with the MG field must settle.
+\end{document}

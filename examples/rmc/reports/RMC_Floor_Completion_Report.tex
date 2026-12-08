@@ -1,0 +1,199 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: the data floor and an analog completion region}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo on thermal lattices}\\[4pt]
+{\Large Consistency at the data floor and an analog completion region}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patches 0078--0079}\\[2pt]
+{\normalsize December 2026}
+\end{center}
+
+\begin{abstract}
+\noindent The production iteration was biased on the graphite pincell at 3.0\,cm pitch by $-875\pm78$\,pcm in $k$, with a pin $\chi^2$ per region of 18. Nine ablations, each removing or replacing one estimator component, leave the offset in place, and runs started from a collision-matched field 2500\,pcm low and from a multigroup field above the analog value converge from opposite sides to the same stationary eigenvalue near 1.141, so the offset belongs to the problem the iteration solves and not to its estimators or its start. The cause is the treatment of neutrons below the cross-section data floor of $10^{-5}$\,eV. The shared physics settings make every target stationary at the tabulated energies, and in the large graphite moderator stationary carbon keeps slowing neutrons below the floor, where they are absorbed with extrapolated cross sections or, below $2.5\times10^{-8}$\,eV, returned to thermal energies by OpenMC's free-gas model. Analog transport follows all of this, and the region below the floor is worth 2430\,pcm in $k$ (1.15049 without a cutoff against 1.12616 with neutrons killed at the floor). The RMC field and its tabulated terms end at the floor while its flights follow OpenMC below it, so the iteration solved a mixture of the two problems and converged between them. With the floor cutoff applied to every problem, as the water problem already did, two seeds agree with the analog eigenvalue ($-86\pm127$ and $-39\pm97$\,pcm), their pin shapes agree with the analog shape to within the run-to-run spread of the method, the bank weight falls from 6.2 to 3.8, and the asymptotic pin figure of merit rises from 0.24 to 0.27--0.44. The second part tests an analog completion region, a residual formulation in which every neutron below an energy $E_c$ is followed analog through its whole history while the residual iteration runs unchanged above it. It is exact for any $E_c$ and agrees with analog on the water pincell with $E_c=0.625$\,eV, where it lowers the per-generation pin noise by 15\%, but on the 3.0\,cm graphite lattice the bank weight rises ninefold, to 34, because the field's thermal fission emission and the completion region's fission births form two opposite flows of fission neutrons that the present kernels cannot pair. For the development of the method this means, first, that every problem definition must keep the transport operator inside the field's phase-space domain, or extend the field to cover it, before an exactness check can be interpreted, and, second, that the completion region becomes useful only with an exact pairing between the completion's births and the field's placed fission particles of the same region, whose design is outlined here and which bounds its ceiling at five to eight times analog in thermal lattices.
+\end{abstract}
+
+\begin{keypoints}
+\begin{itemize}
+\item \textbf{Stationary offset.} Collision-matched and multigroup fields converge from below and above to $k\approx1.141$ against the analog 1.1505. Nine ablations leave it unchanged.
+\item \textbf{Cause.} Neutrons below the $10^{-5}$\,eV data floor: analog $k$ is 1.15049 without a cutoff, 1.1436 with the free-gas return suppressed, 1.1314 with a kill below $3\times10^{-8}$\,eV and 1.12616 with a kill below $10^{-5}$\,eV. The field ends at the floor and the flights do not.
+\item \textbf{Fix.} The floor cutoff for every problem (\texttt{problems.matched\_physics}, patch 0079). Two seeds: $-86\pm127$ and $-39\pm97$\,pcm, pin $\chi^2/{\rm dof}$ 1.54 and 1.93 against a run-to-run 1.67. Bank weight 6.2 $\to$ 3.8.
+\item \textbf{Completion region.} Exact, water pin noise $-15\%$. Graphite 3.0\,cm: bank weight 34 against 3.8. Needed: an exact pairing of completion births with placed field fission particles.
+\end{itemize}
+\end{keypoints}
+
+\section{Scope}
+The request was to remove the bias on the graphite lattice at 3.0\,cm pitch and to consider and try a residual formulation that might serve thermal and fast systems alike. Section~\ref{sec:offset} locates the offset, identifies its cause, fixes the problem definition and re-establishes exactness. Section~\ref{sec:comp} defines, implements and tests a formulation that confines the residual iteration to the part of phase space where a particle's fission response is delayed. The earlier report attributed the offset tentatively to partial misses of the two-collision reweighting, and an intermediate draft of this one attributed it to the convergence time of the correction. Both readings are withdrawn below.
+
+\section{The offset at 3.0 cm pitch}\label{sec:offset}
+\subsection{Ablations}
+Each run of Table~\ref{tab:abl} changes one component of the production configuration and is otherwise identical (seed base 83\,000, eight inactive generations, the collision-matched RESOLVE field unless stated, no energy cutoff). The quantity compared is the mean of the per-generation balance eigenvalue $f_n/L_n$ over generations 8--19.
+
+\begin{table}[h]
+\centering\small
+\caption{Per-generation balance eigenvalue over generations 8--19 (mean $\pm$ standard error) and bank weight, without the floor cutoff. Analog: $k=1.15049\pm0.00013$.}
+\label{tab:abl}
+\begin{tabularx}{\textwidth}{L c c}
+\toprule
+variant & $k$, generations 8--19 & $W$\\
+\midrule
+production configuration (seed 81\,000) & $1.14022\pm0.00017$ & 3.6\\
+two-collision reweighting off ($d_{\max}=10^{-6}$) & $1.13921\pm0.00081$ & 5.7\\
+cone and lattice controls off & $1.14096\pm0.00021$ & 3.9\\
+fixed control replaced by the multigroup control & $1.14055\pm0.00037$ & 3.9\\
+data term with 8 incident Gauss points (field rebuilt) & $1.14029\pm0.00051$ & 6.2\\
+hybrid add-back off (rays only) & $1.13844\pm0.00142$ & 14.7\\
+field lifts replaced by the multigroup relift & $1.13797\pm0.00053$ & 6.4\\
+stored field eigenvalue set to 1.1505 & $1.14064\pm0.00048$ & 6.2\\
+multigroup random-ray field instead of RESOLVE & $1.15331\pm0.00145$ & 8.8\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Every variant that keeps the RESOLVE field gives the same eigenvalue within its noise, whichever estimator component is removed or replaced. The two-collision reweighting's total misses (60--180 per reweighting generation), suspected in the previous report, are therefore not the cause, since the run without the reweighting shows the same offset, and a candidate whose mixture density is not found keeps its analog weight, which is unbiased on its own.
+
+\subsection{Stationarity}
+The multigroup field of the last row starts above the analog eigenvalue, and the question left by Table~\ref{tab:abl} was whether the RESOLVE runs, whose field is 2500\,pcm low, were still converging. Table~\ref{tab:drift} follows both fields for up to 54 generations.
+
+\begin{table}[h]
+\centering\small
+\caption{Block means of the per-generation balance eigenvalue, without the floor cutoff, for two runs of the RESOLVE field (seeds 81\,000 and 84\,000) and one of the multigroup field (seed 86\,000, cone and lattice controls off, $N_B=200\,000$, ended by the memory limit at generation 49). Analog: 1.15049.}
+\label{tab:drift}
+\begin{tabular}{lccccc}
+\toprule
+generations & 0--9 & 10--19 & 20--29 & 30--39 & 40--49\\
+\midrule
+RESOLVE field, seed 81\,000 & 1.13804 & 1.14027 & 1.14163 & 1.14235 & 1.14271\\
+RESOLVE field, seed 84\,000 & 1.13805 & 1.13954 & 1.14077 & 1.14094 & 1.14197\\
+multigroup field, seed 86\,000 & 1.16848 & 1.15116 & 1.14369 & 1.13973 & 1.14140\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The two fields approach the same value from opposite sides, the RESOLVE runs rising and the multigroup run falling through the analog eigenvalue, and over generations 30--49 all three lie between 1.1397 and 1.1427. The iteration has a transient of a few tens of generations, set by the field's error, but its stationary eigenvalue is about 900\,pcm below the analog one, so the offset is a property of the operator the iteration inverts.
+
+\subsection{Cause}
+The shared physics settings (\texttt{problems.matched\_physics}) set OpenMC's free-gas threshold to $10^{-6}$, so that targets are stationary for $E\ge10^{-6}kT\approx2.5\times10^{-8}$\,eV, which covers every tabulated energy down to the data floor of $10^{-5}$\,eV. The water problem also kills neutrons below the floor, because stationary hydrogen slows them past it, but the graphite problems carried no cutoff, since at 1.26\,cm pitch no measurable reaction rate falls below the floor. At 3.0\,cm pitch the moderator is large enough for stationary carbon to slow a part of the thermal population past the floor. Below it OpenMC evaluates cross sections by linear extrapolation from the lowest grid points, and below $2.5\times10^{-8}$\,eV it returns to the free-gas model, whose first collision scatters the neutron back to thermal energies. Table~\ref{tab:floor} measures what this region is worth.
+
+\begin{table}[h]
+\centering\small
+\caption{Analog eigenvalue of the 3.0\,cm lattice for four treatments of the region below the data floor. The eigenvalues of the first and last columns are means of 8 and 6 analog replicas of $2\times10^4$ particles and 100 active batches, the others and all reaction shares come from single runs of $2\times10^4$ particles and 45 active batches. Shares are fractions of the totals.}
+\label{tab:floor}
+\begin{tabularx}{\textwidth}{L C C C C}
+\toprule
+quantity & no cutoff & free-gas return suppressed & kill below $3\times10^{-8}$\,eV & kill below $10^{-5}$\,eV\\
+\midrule
+$k$ & $1.15049\pm0.00013$ & $1.1436\pm0.0014$ & $1.1314\pm0.0011$ & $1.12616\pm0.00016$\\
+$\nu$-fission below $10^{-5}$\,eV (\%) & 0.31 & 0.93 & 0.24 & 0\\
+collisions below $10^{-5}$\,eV (\%) & 0.67 & 2.37 & 0.54 & 0\\
+collisions below $2.5\times10^{-8}$\,eV (\%) & 0.01 & 1.79 & 0 & 0\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The return path is small in collisions but large in eigenvalue. A neutron that reaches $2.5\times10^{-8}$\,eV collides there about once before the free-gas model returns it to the thermal range, so the pocket holds 0.01\% of the collisions, but each returned neutron begins a new thermal life with a full chance of fission, and removing the return (second column, free-gas threshold $10^{-20}$) lowers $k$ by 690\,pcm even though the neutrons now trapped below the pocket fission there with 0.67\% of the total. Killing neutrons at $3\times10^{-8}$\,eV costs 1900\,pcm and killing them at the floor 2430\,pcm, so the region below the floor carries 2.1\% of the eigenvalue through a population that makes 0.7\% of the collisions.
+
+The RMC field cannot represent any of this. Its lifted spectra start at $10^{-5}$\,eV, its emission and flux vanish below the floor, and the tabulated parts of the defect are built on the same energy domain, while the flights follow OpenMC's own physics below the floor, including the extrapolated cross sections and the free-gas return. The bank's own neutrons therefore reach the return path, and the part of the field's emission that should flow below the floor and come back does not, so the iteration inverts an operator that is the true one for the bank and the floor-truncated one for the field. Its fixed point lies between the two problems' eigenvalues (1.1415 between 1.1262 and 1.1505) and is independent of which near-converged field is used, which is the pattern of Tables~\ref{tab:abl} and \ref{tab:drift}. The 1.26\,cm lattices carry no reaction rate below the floor, and the water problem had the cutoff, which is why the production configuration was exact on all three.
+
+\subsection{Problem definition}
+Patch 0079 applies the floor cutoff in \texttt{problems.matched\_physics} for every problem, with the environment variable \texttt{RMC\_CUTOFF} as an override (0 restores OpenMC's default of no cutoff). OpenMC kills a neutron that a collision leaves below the cutoff, the RMC flights book the same outcome as a loss (kind 3), and the field's production estimator adds the stationary-target elastic kill cross section at the floor, all of which were already in place for water. The 1.26\,cm graphite problems are unaffected because no collision reaches the floor there, and the 3.0\,cm reference becomes the six cutoff replicas of Table~\ref{tab:floor}. A physically complete alternative, extending the field's energy domain to zero with a free-gas kernel in the lowest bins, is not worth its complexity, since stationary carbon at thermal energies with a free-gas pocket below $2.5\times10^{-8}$\,eV is itself an artefact of the threshold chosen to force stationary targets.
+
+\subsection{Exactness with the cutoff}
+Table~\ref{tab:exact} compares the run without the cutoff with two runs of the consistent problem, using the RESOLVE field and the production configuration unchanged.
+
+\begin{table}[h]
+\centering\small
+\caption{Graphite at 3.0\,cm pitch, production configuration, RESOLVE field. Pin errors are within-run ($s\sqrt{\tau/n}$), and the figure of merit is the asymptotic one of the earlier reports.}
+\label{tab:exact}
+\begin{tabularx}{\textwidth}{L C C C}
+\toprule
+quantity & no cutoff, seed 83\,000 & cutoff, seed 83\,000 & cutoff, seed 87\,000\\
+\midrule
+inactive / active generations & 8 / 12 & 8 / 12 & 10 / 24\\
+analog $k$ & $1.15049\pm0.00013$ & $1.12616\pm0.00016$ & $1.12616\pm0.00016$\\
+RMC $k$ & $1.14029\pm0.00138$ & $1.12530\pm0.00127$ & $1.12577\pm0.00096$\\
+$k-k_{\rm analog}$ (pcm) & $-1020\pm138$ & $-86\pm128$ & $-39\pm97$\\
+pin $\chi^2$ per region against analog (60 regions) & 7.03 & 1.54 & 1.93\\
+bank weight $W$ & 6.23 & 3.79 & 3.84\\
+per-generation pin noise $s$ (\%) & 1.48 & 0.88 & 1.11\\
+pin FOM against analog & 0.24 & 0.44 & 0.27\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Both seeds of the consistent problem agree with the analog eigenvalue within one standard error. Their pin $\chi^2$ per region exceeds one, but the two runs differ from each other with $\chi^2/{\rm dof}=1.67$ on their own within-run errors, their deviations from the analog shape are nearly uncorrelated (correlation 0.22), and combining them leaves $\chi^2/{\rm dof}=1.82$ rather than raising it, as a shared bias would. The excess is the part of the pin noise that is fixed within a run and invisible to the within-run autocorrelation estimate, which the graphite benchmark showed at the level of 1.33, and the figures of merit of Table~\ref{tab:exact} are overstated by about that factor. The consistent problem also lowers the bank weight by 40\%, since the field's defect no longer carries the missing return flow, and the method's pin figure of merit on this thermal lattice is 0.2--0.4 of analog rather than the 0.14 reported before.
+
+\section{An analog completion region}\label{sec:comp}
+\subsection{Principle}
+The previous report traced the thermal-lattice deficit to the immediacy of the response. A thermal particle injected next to the fuel realizes most of its fission in its first flight, before the two-collision cancellation, which acts on its children, can reduce its signed weight, so the sign structure of the field's defect passes into the pin tally unattenuated. Cancellation is effective only where the response is delayed. This suggests confining the residual iteration to the part of phase space where the response is delayed and following every neutron analog elsewhere, so that in the immediate-response part the method costs what analog costs there and in the delayed part it keeps its gain. For thermal lattices the natural division is an energy $E_c$ near the top of the thermal range, and for fast systems $E_c=0$ recovers the present method.
+
+\subsection{Formulation}
+Write the emission density as $Q=(Q_R,Q_A)$, with $R=\{E\ge E_c\}$ and $A=\{E<E_c\}$, and the collision-generation operator in the corresponding blocks $K_{RR},K_{RA},K_{AR},K_{AA}$. The completion operator $H=K_{AR}(I-K_{AA})^{-1}$ maps an emission in $A$ to the emission it returns to $R$ (fission births and scatterings back above $E_c$) after its whole history in $A$. The iteration applies the macro-step
+$$Q'_R\leftarrow K_{RR}Q'_R+HQ'_A,\qquad Q'_A\leftarrow K_{RA}Q'_R,$$
+whose fixed point is $Q'_R=Q^\ast_R$ and $Q'_A=K_{RA}Q^\ast_R$, the true emission above $E_c$ and the true entry source into $A$, since the true emission in $A$ is $(I-K_{AA})^{-1}K_{RA}Q^\ast_R$. A field with zero scattering emission in $A$ is a fixed emission like any other, so its defect is the usual defect in $R$ plus the field's entry source $K_{RA}\tilde\psi$ in $A$, which the residual estimators inject unchanged. The regional fission rate is $\langle r_j,Q^\ast\rangle=\langle r_j,Q^\ast_R\rangle+\langle r_j^{A},Q'_A\rangle$, with $r_j$ the first-flight response and $r_j^{A}=(I-K_{AA}^\dagger)^{-1}r_j$ the response of a whole history in $A$, so each completion flight is tallied with the collision estimator over its history. The iteration is exact for every $E_c$, reduces to the present method for $E_c=0$ and to analog transport for $E_c$ above the fission spectrum.
+
+\subsection{Implementation}
+A flight that starts below $E_c$ continues through its scatterings while it stays below $E_c$, and its fission births and any scattering back above $E_c$ are its children (\texttt{flight.cpp}, \texttt{rmc.set\_completion}, patch 0078). Such flights are drawn $g$ times more often than their $|w|$, each carrying $1/g$ of the unit weight, and the number of flights is raised so that the flights above $E_c$ keep their expected number. The grouped fission kernel computes its records' expected flight counts with the same selection mass $\sum|w|g$, and entries below $E_c$ are excluded from its records, since a completion's births are not the children of a single flight. The completion flights are tallied by collisions into the bank's pin tally, and \texttt{field\_cut.py} zeroes the field's scattering emission and flux and the fixed control's lanes below $E_c$. The default path ($E_c=0$) is bit-identical to the previous patch.
+
+\subsection{Results}
+Both lattices were run with $E_c=0.625$\,eV, importance $g=20$, the field cut from the collision-matched field and damping 0.3 of the normalization during the start-up. Thermal collisions are 16.5\% of analog's in water and 12.2\% in the 3.0\,cm graphite lattice (Table~\ref{tab:comp}).
+
+\begin{table}[h]
+\centering\small
+\caption{Production configuration against the analog completion region below 0.625\,eV. Water: analog $k=1.31923\pm0.00018$, pin noise 0.312\% per replica of 101.5\,s, cone and lattice controls off in both runs, 8 inactive and 14 active generations. Graphite at 3.0\,cm with the floor cutoff: production values from Table~\ref{tab:exact} (seed 83\,000), completion values from generations 2--7 of a run ended by the memory limit at generation 8.}
+\label{tab:comp}
+\begin{tabularx}{\textwidth}{L C C C C}
+\toprule
+& \multicolumn{2}{c}{water} & \multicolumn{2}{c}{graphite 3.0\,cm}\\
+quantity & production & completion & production & completion\\
+\midrule
+$k-k_{\rm analog}$ (pcm) & $-48\pm75$ & $+238\pm183$ & $-86\pm128$ & --\\
+pin $\chi^2$ per region against analog & 0.96 & 1.15 & 1.54 & --\\
+per-generation pin noise (\%) & 1.85 & 1.58 & 0.88 & --\\
+per-generation spread of $k_{\rm bal}$, generations 2--7 (pcm) & -- & -- & 125 & 800\\
+bank weight $W$ & 3.2 & 9.8 & 3.8 & 34\\
+fission children per generation (weight) & 0.17 & 0.81 & -- & --\\
+time per generation (s) & 29.9 & 28.7 & 30.6 & 31\\
+pin FOM / $k$ FOM against analog & 0.062 / 0.017 & 0.092 / 0.008 & 0.44 / 0.05 & --\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The construction is exact within its errors in water, and the per-generation pin noise falls by 15\% at equal cost, because the thermal add-back injection whose first flight carried the pin variance is gone. The bank's weight triples in water and rises ninefold in graphite, however, and the eigenvalue's noise with it, which in graphite makes the method several times worse than the production configuration. The field's fission emission still predicts the thermal fission of its own thermal flux, which no longer exists after the cut, so the fission part of its defect is the negative of its thermal fission emission (0.8 of the fission emission per generation in water and 0.72 in graphite) and is injected as negative placed particles, while the completions return the same amount as positive births at their fission sites. Both are fission neutrons with the same emission law, but the grouped fission kernel pairs neither of them, since the placed particles carry no emission record and the completion births are reweighted only at their next flight's fission, which a fast neutron rarely reaches without scattering. The two opposite flows therefore travel down the slowing-down chain, where the two-collision kernel removes only part of them, and the graphite lattice, with more collisions per neutron, accumulates more of both. The run also exceeded the memory limit, because the bank before resampling reached 1.7 million entries.
+
+\subsection{Pairing and ceiling}
+The missing piece is an exact pairing of each region's completion births with the field's placed fission particles in the same region. Both are isotropic point sources with the fission spectrum, so a one-collision mixture over a group that contains both, with candidate $y=(x,E)$ at the first collision of either kind of member and weight $\sum_jJ_j(y)/\sum_jm_jq_j(y)$ as in the grouped fission kernel, is exact in expectation and cancels the two flows within a region to their net, which is of order the square root of the number of births per region rather than their total. The changes are an emission record (isotropic at the sampled energy) for placed fission particles, the admission of completion births as members of the next generation's groups, and a candidate set extended from fissions to first collisions of either kind. A complementary measure moves the field's thermal fission emission into a deterministic completion of its own entry source, computed from the field's multigroup thermal response, so that the defect's fission part becomes the difference between each entry's analog births and their multigroup prediction rather than the whole thermal fission source.
+
+With the flows paired, the completion region's flights cost what analog costs below $E_c$, about 16\% of an analog history in water and 12\% in the 3.0\,cm graphite lattice, and their pin information per distinct entry is that of an analog history. If the iteration above $E_c$ added little to the pin variance, the figure of merit would approach the inverse of that cost share, about five to six in water and seven to eight in graphite. The measured runs are far from it for three removable reasons, the unpaired fission flows, the few distinct entries (18\,000 per generation in water against 641\,000 completion flights) and a part above $E_c$ that still costs about 25\,s per generation, the price of about 600\,000 analog histories.
+
+\section{Implications}
+The offset on the 3.0\,cm lattice came from a problem definition that let the transport operator act outside the field's phase-space domain, and its signature, a stationary eigenvalue independent of the field and of every estimator component, is the one to look for whenever a residual iteration and its analog reference disagree. Every exact cancellation in this method presumes that the field, its tabulated terms and the flights describe the same operator, so a new problem must either keep its physics inside the field's energy, angle and material domain, as the floor cutoff now does for all problems here, or extend the field to cover what the flights can reach. A check of the analog reaction rates outside the field's domain, which costs one short analog run, is a sufficient screen and should precede any exactness test on a new geometry. With the problem made consistent, the method is exact on all four lattices studied, and the thermal graphite lattice sits at 0.2--0.4 of analog, the same class as water.
+
+The analog completion region is the first construction of the project whose worst case approaches analog itself in principle. It is exact for any $E_c$, reduces to the present method in fast and intermediate spectra and to analog transport as $E_c$ rises, and in thermal lattices it removes the add-back term that carried the pin variance. In practice it currently loses, because its fission births and the field's placed fission particles form two opposite flows of identical neutrons that no kernel pairs. The development path is therefore an exact one-collision pairing of point and placed fission sources within a region, followed by an allocation that gives the completion region its own distinct entries, after which the ceiling of five to eight times analog in thermal lattices becomes the quantity to test.
+
+\end{document}

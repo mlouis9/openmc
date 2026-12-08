@@ -1,0 +1,148 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{adjustbox}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: sources of the per-generation noise}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo on the graphite pincell}\\[4pt]
+{\Large Sources of the per-generation noise}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0065}\\[2pt]
+{\normalsize November 2026}
+\end{center}
+
+\begin{abstract}
+\noindent This round set out to find the factor of ten that separates the exact iteration from a large speedup over analog, and began by correcting the accounting. Timed alone on the same machine, the analog reference takes 344 s per replica and the iteration 12--14 s per generation, whereas earlier figures compared analog replicas that had shared the cores with iteration runs that also had. With 200 active and 40 inactive generations, the best configurations of earlier rounds reach 0.8--1.05 of analog's figure of merit for the pin rates and 0.15--0.9 for the eigenvalue, whose autocorrelation is poorly determined over 60 generations. A bank-composition diagnostic shows that at least 80\% of the bank's absolute weight is sign noise, removed only by the alternate-generation two-collision reweighting at 0.14 of the weight per generation. The pin and eigenvalue noise nevertheless does not follow that weight. Reweighting reach that removes 14\% of it leaves the pin noise unchanged, and the expected one-flight production of the bank, resolved by lineage age, places the noise in lineages at most three generations old and above 100 keV, that is, in the sampling of the injection and its first flights. Estimator variants that act on the injection's states change the figure of merit by less than the seed-to-seed spread. They include an exact energy fan, which lowers the number of independent injection points and doubles the pin noise of the bank, as well as antithetic directions, systematic placement and larger reweighting groups. The one reliable gain is an exact lagged importance for the long rays' energies, drawn in part from the pin difference term's own rms contribution per fine bin, which lowers that term's per-generation variance by 1.8--2.9 on two seeds and leaves the pin figure of merit at 1.0--1.3, because the bank part then dominates. Replacing the multigroup reference of the difference term by the rays' own band lane lowers its noise by 2.2 more and is exact, but it needs the band model's first-flight fission per pin to 0.01\%, which band sweeps do not reach at affordable cost. For the development of the method these results mean that the remaining factor is not in the cancellation of an aged bank but in the pointwise size of the injected residual and in the difference term, so that a large speedup needs a control whose residual is small pointwise, which a better field provides only through angular emission at fast energies, a self-shielding shape within the bands and a sequential correction of its region-level part, and needs a precise, cheap band-model low part for the pin rates, all of which scale to a full core when stored per material and per group rather than per region and lane.
+\end{abstract}
+
+\begin{keypoints}
+\begin{itemize}
+\item \textbf{Accounting.} Analog alone: 0.0743\% per pin and 43 pcm in 344 s. Iteration alone: 12--14 s per generation. Earlier figures of 0.56--0.80 mixed timings of shared and unshared cores.
+\item \textbf{Bank.} $W_B\approx4.1$, net 0.42, coherent part at most 0.80 over tag $\times$ 172 regions $\times$ 60 energy bins. Removal 0.14 per generation, all by the alternate reweighting. Half the weight sits above 100 keV with a coherent part of 0.13.
+\item \textbf{Noise.} Not proportional to $W_B$. Lineages of age 0--3 and the fast range carry the production noise. The per-generation pin noise is about 0.30\% from the bank and 0.17--0.26\% from the difference term.
+\item \textbf{Gain.} Lagged D-importance of the ray energies: difference-term variance $\div1.8$--$2.9$ on two seeds, pin FOM 1.0--1.3.
+\item \textbf{No gain.} Latin-hypercube rays, narrow-resonance tally lifts, energy fan, antithetic directions, systematic placement, larger groups, longer reach, larger fission groups.
+\item \textbf{Potential.} Band-lane difference term $\div2.2$ in noise, pending a cheap exact band low part.
+\end{itemize}
+\end{keypoints}
+
+\section{Accounting}
+
+The figure of merit relative to analog is
+\[
+\mathrm{FOM}_{\rm rel}=\frac{\sigma_{\rm an}^2\,T_{\rm an}}{\sigma^2\,T},\qquad \sigma^2=\frac{s^2\,\tau}{n_{\rm act}},\qquad T=(n_{\rm act}+n_{\rm inact})\,t_{\rm gen},
+\]
+with $s$ the per-generation standard deviation (the root mean square over fuel regions of the relative deviation for the pins), $\tau$ the integrated autocorrelation time from the initial positive sequence, $n_{\rm act}=200$ and $n_{\rm inact}=40$, and, as a check, $\sigma$ from ten batch means. The analog reference was re-timed on an idle machine: one replica of 20{,}000 particles and 120 batches (20 inactive) took 344 s, and its eigenvalue carries 43 pcm. The pin uncertainty of 0.0743\% is the spread of the three earlier replicas, which took 384--419 s while other runs shared the two cores. The iteration timed alone takes 10.8--14 s per generation depending on the reweighting group size, against 14.8--15.3 s for the runs of the previous rounds, which ran two at a time. Every figure of merit below uses runs timed alone.
+
+\section{Bank composition}
+
+The diagnostic \texttt{RMC\_BANK\_DIAG} records, per generation, the signed and absolute weight of the bank by tag, field region and 60 logarithmic energy bins, and with the injection diagnostic also by lineage origin and age (generations since injection). Table~\ref{tab:bank} summarizes 30 active generations.
+
+\begin{table}[ht]\centering\small
+\caption{Bank composition (seed 61000, 30 active generations).}\label{tab:bank}
+\begin{tabular}{lc}
+\toprule
+quantity & value\\
+\midrule
+absolute weight $W_B$ & 4.15\\
+signed net & 0.42\\
+$\sum$ per-generation $|$net$|$, tag $\times$ region $\times$ 60 bins & 1.48\\
+$\sum|$generation-mean net$|$, same bins & 0.80\\
+weight above 100 keV, its coherent part & 2.07, 0.13\\
+injection per generation (add-back, rays) & 0.42, 0.10\\
+mean removal per generation (two-collision, fission) & 0.58, 0.01\\
+add-back lineages' share of $W_B$ & 77\%\\
+median lineage age, 90th percentile & 3, 11 generations\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The reweighting acts on every other generation, on 63\% of the weight, and removes 42\% of what it acts on. Survival by age is 1.0 and 0.99 at ages 0 and 1, where no reweighting can reach a lineage, then 0.78, 0.43 and 0.15 at ages 2--3, 4--7 and 8--15. Lineages above 100 keV survive longest, because their flights exceed the reweighting reach.
+
+\section{Where the noise lives}
+
+If the noise followed $W_B$, removing part of it would lower the variance. Raising the reweighting reach from $(s_{\max},d_{\max})=(6,9)$ to $(12,15)$ cm lowers $W_B$ by 14\% and the weight without records from 1.38 to 0.88, and the pin noise does not change (bank part 0.396\% against 0.381\%). The expected one-flight production of every bank particle (\texttt{flight\_expect}), summed by age and energy band, shows why. Its per-generation spread is 0.0028 for each of the age bins 0, 1 and 2--3, 0.0017 for 4--7 and 0.0010 for 8--15, and by energy 0.0027 above 100 keV, 0.0017 at 1 eV--1 keV and 0.0007 elsewhere. The noise is made where the injection enters and in its first flights, before any exact cancellation can act, and the fast range dominates it.
+
+Consistent with this, the per-generation pin noise falls into a bank part of 0.30--0.34\% and a difference term of 0.17--0.26\% (Table~\ref{tab:runs}), and the bank part responds to the number of independent injection points. An energy fan, in which every add-back state has three siblings at its position and direction with lethargy offsets uniform in $\pm0.02$, is exact (known-integrand gate $0.994\pm0.016$ with fresh seeds), and it raises the bank part from 0.31\% to 0.50\%, because the siblings' first flights coincide.
+
+\section{The pin difference term}
+
+The pin rates are $R=(L+D+B)/F$, with $L$ the low part from the accumulated multigroup flux, $D$ the rays' CE first-flight fission less the multigroup reconstruction $h(E)\psi_{\rm MG}$, and $B$ the bank's tally. Any fixed lift $h$ keeps $L+D$ exact. Four tests located the noise of $D$, which comes 56\% from 1 eV--1 keV.
+\begin{itemize}
+\item A Latin hypercube over the rays' energies ($n_{\rm rays}K$ strata) and directions leaves it unchanged (0.247\% against 0.254\%).
+\item Narrow-resonance lifts $h\,s(E)/\langle s\rangle_{\rm bin}$ with $s=1/(\Sigma_t+\Sigma_e)$ piecewise linear on the union grid, paired on the same rays for $\Sigma_e\in\{0.3,1,3,10\}$ cm$^{-1}$, change it by at most 5\%, with paired means equal to $-0.011\pm0.013$\%.
+\item The rays' own band lane as the reference, $D_b=\sum(f_{\rm CE}-f_b)$, lowers it from 0.22--0.28\% to 0.10\% per generation, and the isotropic control as reference raises it to 0.35\%.
+\item A lagged importance for the rays' energies, a share $\beta_D$ drawn in proportion to the rms over ray energies of $\sum_r(c_r/R_r)^2$ per fine bin, with $c$ the unweighted contribution, lowers it to 0.168\% at $\beta_D=0.3$ and 0.150\% at 0.6 on seed 61000 (from 0.257\%), and to 0.178\% on seed 62000 (from 0.241\%), at no cost.
+\end{itemize}
+The band-lane reference needs $L_b=\sum_{\rm lanes}\nu\Sigma_{f,\ell}\Phi_{b,\ell}$ per pin, with exact lane constants $\int_\ell\nu\Sigma_f(E)\,dE/(E\,m_\ell)$ for the decode $1/(E\,m_\ell)$. Band sweeps of all 10{,}408 lanes give the rays' band fission to $-0.19\pm0.11$\%, which serves as an exactness gate, but their per-pin noise is about 4\% per ray. Sweeps that carry the multigroup lanes on the same rays (\texttt{band\_sweep\_mg}) give the paired difference $L_b-L$ to only 0.087\% per pin with 192 ray-tags. At 0.3 s per ray-tag, 0.01\% needs far more sweeps than a run can carry, so the 2.2 remains potential until the band low part is cheap.
+
+\section{Add-back state designs}
+
+Every variant keeps the expected density of states known and divides by the summed density of all batches, so each is exact.
+\begin{itemize}
+\item \textbf{Fan.} $K-1$ siblings at $(\mathbf x,\bm\Omega)$, energies $Ee^{\epsilon}$, density $(K-1)(2\delta E)^{-1}\int_{Ee^{-\delta}}^{Ee^{\delta}}d_1\,dE'$ from the cumulative proposal per region.
+\item \textbf{Antithetic directions.} Every primary paired with $-\bm\Omega$ at the same position and energy. Both members are marginal draws of the isotropic proposal.
+\item \textbf{Systematic placement.} One comb over the region-major cell order, so that every region and energy range receives its expected count to within one.
+\end{itemize}
+The known-integrand gate with an energy-only integrand (total exactly one) checks the densities. An apparent 2\% deficit at 2000 states came from reusing the same eight seeds in every test; with fresh seeds, and offline with the actual proposal, the placement is unbiased.
+
+\begin{table}[ht]\centering\small
+\caption{Exact iteration, 60 active and 20 inactive generations each, timed alone. FOM for 200 active and 40 inactive generations. Variants: antithetic directions (anti), reweighting groups of 64 (g64), systematic placement (sys), D-importance $\beta_D=0.3$ ($D$-imp), and on seed 62000 the base with $D$-imp.}\label{tab:runs}
+\begin{adjustbox}{max width=\textwidth}
+\begin{tabular}{lccccccc}
+\toprule
+quantity & base 62000 & base $D$-imp 62000 & anti 61000 & anti g64 61000 & anti g64 62000 & anti g64 sys 61000 & anti g64 $D$-imp 61000\\
+\midrule
+time per generation (s) & 12.1 & 12.1 & 12.2 & 13.6 & 14.0 & 13.5 & 13.7\\
+$W_B$ & 4.01 & 4.07 & 4.22 & 3.63 & 3.68 & 3.64 & 3.67\\
+pins per generation (\%) & 0.353 & 0.339 & 0.389 & 0.348 & 0.369 & 0.362 & 0.299\\
+pins difference term (\%) & 0.241 & 0.178 & -- & 0.257 & -- & -- & 0.168\\
+pins run error, batch means (\%) & 0.041 & 0.042 & 0.052 & 0.045 & 0.047 & 0.049 & 0.038\\
+pins FOM ($\tau$; batch means) & 1.05; 1.29 & 1.02; 1.23 & 0.80; 0.81 & 0.96; 0.95 & 0.83; 0.84 & 0.89; 0.82 & 1.29; 1.36\\
+$k_{\rm bal}$ per generation (pcm), $\tau$ & 151, 2.2 & 151, 1.7 & 184, 3.5 & 157, 1.4 & 212, 5.4 & 196, 2.6 & 172, 3.7\\
+$k$ FOM & 0.87 & 1.16 & 0.37 & 1.13 & 0.15 & 0.39 & 0.35\\
+$k$ & 0.71171 & 0.71126 & 0.71150 & 0.71125 & 0.71114 & 0.71094 & 0.71167\\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\end{table}
+
+The state designs move the figures of merit within the seed-to-seed spread, which is about 25\% for the pins and a factor of five for the eigenvalue, whose $\tau$ ranges from 1.4 to 5.4 over 60 generations. The eigenvalues agree with the reference $0.71134\pm0.00016$ within $\pm40$ pcm.
+
+\section{What a large speedup requires}
+
+The per-generation pin variance is the sum of a bank part made by the young lineages, $s_B^2\approx(0.31\%)^2$, and the difference term, $s_D^2\approx(0.17\%)^2$ after the importance. A factor of ten at the current 13 s per generation needs $s\approx0.11\%$. The bank part follows the pointwise size of the injected residual, the add-back floor of 0.37 and its line noise. The floor decomposition of the previous rounds splits it into an angular part (21--26\%, and half of the fuel's floor above 100 keV), fine-energy structure on the U-238 elastic window in the fuel, and a region-level part at the point energy (70\% after averaging position and direction). Three field changes address these parts, and each scales to a full core when it is stored per material and group rather than per region and lane.
+\begin{itemize}
+\item \textbf{Angular emission at fast energies.} A linear-anisotropic emission per region and group with the anisotropy shared by the group's lanes, carried consistently in the rays, the add-back and $T_3+T_4$.
+\item \textbf{In-band self-shielding shape.} A decode $s(E)/(E\,m_\ell)$ normalized per lane, which leaves every lane integral unchanged and corrects the flat-in-band overestimate of resonance scattering that the collision-matched factors now correct only per group.
+\item \textbf{Sequential correction.} A region-level correction of the control in a reduced basis of region-group amplitudes and material-lane shapes, frozen before each generation's sampling.
+\end{itemize}
+A floor reduced from 0.37 to about 0.15 would bring the bank part to about 0.13\%, and the band-lane difference term with a precise band low part would bring $D$ to about 0.07\%, which together give $s\approx0.15\%$ and a pin figure of merit near 7. The rest would have to come from the cost of the add-back's lines. The current field stores 10{,}408 lanes per region, which a full core cannot afford, so any of these changes is best made together with a per-material lane representation.
+
+\section{Conclusions}
+
+The noise of the exact iteration is made where the residual is injected, in the first flights of young signed lineages, so that the cancellation of an aged bank, however complete, cannot carry the method far past analog. The quantity that matters is the pointwise size of the residual that the control leaves at the injection, which no state proposal, pairing or placement changes, together with the difference term, whose noise is a matter of sampling the rays' energies where the pin fission lives and of a reference that follows the rays' own self-shielding. A method of this kind gains most from a control that matches the transport solution pointwise in angle and energy, at modest memory and in a form that stays per material, and from low parts that are cheap to compute precisely. The water pincell, with shorter histories and a residual concentrated at fewer collisions, remains the measurement that tells how much of this limit is particular to graphite.
+
+\end{document}

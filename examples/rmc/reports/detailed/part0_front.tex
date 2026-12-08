@@ -1,0 +1,96 @@
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo after Forty Rounds}\\[4pt]
+{\Large Algorithms, theory and measurements of the exact residual iteration on four lattices}\\[8pt]
+{\normalsize Matthew Louis \textbullet{} 7 December 2026 \textbullet{} patches 0051--0090 on \texttt{rmc-continuous-forward} \textbullet{} follows \emph{Residual Monte Carlo on the Graphite Pincell: Algorithms, diagnostics, and the gap between the residual's size and the eigenvalue's noise} (patch 0050)}
+\end{center}
+
+\begin{abstract}
+\noindent This report documents the exactly unbiased residual Monte Carlo (RMC) iteration as it stands after forty rounds of development, and explains with one theory why its efficiency against analog Monte Carlo ranges from a factor of two below to a factor of five above on four single-pin lattices with the same nuclear data. The iteration samples only the residual of a frozen, consistent RESOLVE low-order field, carries the correction to the field's flux in a signed bank advanced one collision per generation, removes opposite-sign weight by exact mixture reweighting on alternate generations, and estimates the eigenvalue from the cumulative balance of production and loss with fixed first-flight constants of the field and the pin $\nu$-fission rates from the sum of the field's low-order flux, a first-flight difference term along long rays and an expected-value tally of the bank. Every algorithm is given step by step with its parameters and the reason for each choice, including the RESOLVE lane library and the consistent field, the four-term split of the residual, the long rays with tally-only energies, the traced hybrid add-back with its lattice-model control variate, the correction slot through which the cone and first-moment corrections of the field reach every consumer including the fission births of their flux, the state proposal with its importance, shadow, rim and defensive components, the two-collision and fission-birth reweighting kernels and the fixed constants. Measured with interleaved analog references from hashed seeds, the pin figure of merit is about five on graphite at 1.26\,cm pitch and on a fast-spectrum lattice, 1.4--2.0 on graphite at 3.0\,cm and 0.43--0.47 on light water, with eigenvalues consistent with analog on three lattices and a field-specific deviation of $-52\pm16$\,pcm on the fourth. Lineage splits, unit-cost profiles, defect laboratories at fixed states and a closed model of the bank's weight show that on the thermal lattices 90--100\% of the per-generation pin variance is the first flight of freshly injected add-back states, that its size is the importance-weighted second moment of the field's defect at those states plus the noise of the backward lines that estimate it, that the defect's angular part from the flux's current scales with the lab-frame mean scattering cosine, and that the bank's weight $W=I(2-f)/f$ matters only where lineages are long. For practical work these results mean that the method is a constant-factor, exactly unbiased variance reduction at Monte Carlo's convergence rate, competitive where analog histories are long and costly per unit of pin information and still below analog in light water, that any new device can be judged before a production run by its effect on the importance-weighted second moment of the fresh states in a fixed-state laboratory, and that the remaining factors lie in the field's defect where the pins are sensitive, in the line noise of its estimate, in the cost of a generation, and, for realistic light-water cores, in kernels for thermal scattering laws and inelastic channels that the present elastic add-back does not carry.
+\end{abstract}
+
+\begin{keypoints}
+\begin{enumerate}
+\item \textbf{Efficiency.} Pin figure of merit (FOM) per core against analog, asymptotic: graphite 1.26\,cm 3.3--5.1, fast lattice 4.9--5.4, graphite 3.0\,cm 1.41--1.92, water 0.43--0.47 with the current-carrying field (0.31--0.33 without, same session). Eigenvalue FOM 0.3--3 depending on lattice and constants, with fixed constants worth a factor of 2--10 on the eigenvalue at no cost to the pins.
+\item \textbf{Exactness.} With hashed-seed analog references and at least 30 inactive generations on the thermal lattices, the eigenvalues of graphite 1.26\,cm ($+10\pm15$\,pcm), graphite 3.0\,cm ($+25\pm41$) and water ($-20\pm18$) agree with analog. The fast lattice's production field reads $-52\pm16$\,pcm over five seeds and a sixth RESOLVE iterate of the same lattice $-17\pm18$, so the deviation is tied to that field. Pin $\chi^2$ per region against analog is 1.4--1.5, where a known factor of two underestimation of the run error in the eight cut pin-surface regions accounts for the excess.
+\item \textbf{Where the noise is.} The fresh add-back states' first flight carries 0.91, 1.02 and 0.97 of the per-generation pin variance of the bank part on graphite 1.26\,cm, water and graphite 3.0\,cm, and the aged bank adds 0.3--0.7 with a correlation of $-0.17$ to $-0.34$ that cancels most of it. In thermal lattices a handful of states below 10\,meV next to the pin carry 70--88\% of a region's absolute contribution.
+\item \textbf{Information per state.} One add-back state carries the pin information of about 51 analog histories on graphite 1.26\,cm and of 2.4--2.8 on the thermal lattices, at the cost of 11--44 histories. The ratio of these numbers is the FOM.
+\item \textbf{Defect.} About 90\% of the add-back's injection is the defect $K\tilde\psi[\QF]-\QF$ of the stored field with respect to its own low-order transport, and its rough within-region part enters the residual undamped. Coefficients per region and group remove none of it. A first angular moment computed from the field's own current removes 41\% of the water defect's $L^1$ and 69\% of its second moment, and only 4\% of the graphite 3.0\,cm injection, as the scaling with the lab mean cosine $2/(3A)$ predicts.
+\item \textbf{Bank weight.} Because the transport kernel is positive, the bank keeps its absolute weight, and with an injection $I$ and a removed fraction $f$ per reweighting on alternate generations it settles at $W=I(2-f)/f$, to within 5\% of the measured values. Lowering $W$ without lowering the fresh states' second moment leaves the thermal pins unchanged.
+\item \textbf{Exactness rules.} Every component of the field must reach every consumer, including the fission births of its own flux. Every mixture reweighting must see analog intermediates, which forces alternation. Smooth-parent kernels must group by quantities fixed before the parents' draws. Analog and residual problems must share their physics domain.
+\item \textbf{Cost.} A water generation costs about 32--36\,s on one core, of which the residual (rays and add-back) takes 15--18\,s, the two-collision reweighting 11--12\,s averaged over the alternation (87\% of it the density's integral along each record's first flight), and the flights 3.5--3.8\,s. At the plateau the FOM is bounded by $(\sqrt{V_zc_z}+\sqrt{\beta W^2c_\delta})^{-2}$, about 5.5 on graphite 1.26\,cm with the present kernels.
+\item \textbf{Next.} Quieter defect estimates at the important states, a scalar correction of the field through the correction slot, a self-consistent current, a cheaper first-flight density integral in the cancellation, a zero-emission gate for the fast-lattice deviation, and kernels for thermal scattering laws and inelastic scattering.
+\end{enumerate}
+\end{keypoints}
+
+\paragraph{How to read this report.} Section~\ref{sec:notation} defines every term used later, and several terms are used more narrowly than in the round reports. Sections~\ref{sec:problem}--\ref{sec:constants} describe the problems, the low-order field and every algorithm of the iteration with its parameters. Section~\ref{sec:observed} shows what the estimators inject and what the bank looks like on each lattice, Section~\ref{sec:runtime} where the time goes, and Section~\ref{sec:noise} where the noise comes from. Section~\ref{sec:theory} states the general theory that ties the measurements together, Section~\ref{sec:accounting} accounts for the figure of merit lattice by lattice, and Section~\ref{sec:comparison} compares the lattices. Sections~\ref{sec:exactness}--\ref{sec:corrections} give the exactness record, the levers tried, the chronology and the corrections to earlier statements, and Sections~\ref{sec:implications}--\ref{sec:conclusions} the implications, the recommended next steps and the conclusions. Corrections are also marked in boxes where they arise. The companion document \texttt{RMC\_Agent\_Guide.md} describes the code, the data and the procedures in operational detail.
+
+\tableofcontents
+\newpage
+
+\section{Notation and definitions}\label{sec:notation}
+This section fixes the vocabulary of the report. Terms introduced in the patch-0050 report keep their meaning, and the terms added since (consistent field, correction slot, defect, fresh state, information per state) are defined here once.
+
+\paragraph{States and operators.} A state is $z=(\bm x,\bm\Omega,E)$. The emission density $Q(z)$ is the rate per unit phase-space volume at which neutrons leave a collision or a fission at $z$. The uncollided angular flux of an emission density along a characteristic is
+\[
+\psi[Q](\bm x,\bm\Omega,E)=\int_0^\infty Q(\bm x-s\bm\Omega,\bm\Omega,E)\,e^{-\tau_E(\bm x,\bm x-s\bm\Omega)}\,ds ,
+\]
+with $\tau_E$ the continuous-energy (CE) optical depth. The collision kernel maps an angular flux to the emission it causes,
+\[
+(K\psi)(\bm x,\bm\Omega',E')=\int dE\int d\Omega\;\Sigma(\bm x;E,\bm\Omega\to E',\bm\Omega')\,\psi(\bm x,\bm\Omega,E),
+\]
+where $\Sigma(\cdot\to\cdot)$ is the double-differential elastic scattering cross section plus $\chi(E')\nu\Sigma_f(E)/(4\pi k)$ for fission. $K_s$ and $K_f$ denote its scattering and fission parts, and $K_\ell$ its $\ell$-th Legendre moment in the outgoing direction about the incident one. The transport-collision operator is $\mathcal B=K\psi[\,\cdot\,]$, so that the eigenvalue problem reads $Q=\mathcal BQ$. All CE quantities come from OpenMC's own data and routines.
+
+\paragraph{Tags.} Emission is split into tag $s$ (scattering) and tag $f$ (fission divided by $k$). Each tag carries its own amplitude and its own residual. A tag never refers to the reaction channel of a sampled particle's next collision.
+
+\paragraph{Field.} The field $\QF=\QF_s+\QF_f$ is a frozen, precomputed emission density that approximates the fundamental mode. It is stored per flat-source region (FSR) and energy group and refined within each group by a lift on fine bins. In this report the field is always the consistent RESOLVE field of Section~\ref{sec:cc}, $\QF=K\tilde\phi/4\pi$ evaluated on sub-bins.
+
+\paragraph{Control.} The control $\tilde\phi$ is a band flux per region, isotropic and flat within the region, decoded from the RESOLVE lane sweep. It is fixed for the run (\texttt{control.npy}), with amplitude $\lambda$. Its angular sweep over the last $d$ centimetres of a characteristic, starting from $\tilde\phi/4\pi$ at depth $d$, is $\tilde\psi_d$, and $\delta\psi_d$ is the tangent-linear CE correction of that sweep at the characteristic's energy.
+
+\paragraph{Correction slot.} The correction $C(z)$ is everything added to the control's isotropic scattering emission that the band lanes do not carry. It holds the in-fuel cone correction of the resonance range and, on water, the first angular moment $C_1(z)=3\,\bm\Omega\cdot\bm q_1(\bm x,E)/(4\pi V_r\Delta E_i)$ with $\bm q_1=K_1\bm J$. The field's full scattering emission is $\QF_s+C$.
+
+\paragraph{Amplitudes.} The source of generation $n$ is $a_{s,n}\QF_s+a_{f,n}\QF_f$ plus the bank. The amplitudes $\bm a=(a_s,a_f)$ multiply the field in the current source and the emitted amplitudes $\bm b=(b_s,b_f)$ multiply the field in the emission subtracted from the residual. The rule that sets $\bm b$ from $\bm a$ is given in Section~\ref{sec:amp}.
+
+\paragraph{Residual, defect and injection.} The residual is $r=\mathcal B(\bm a\cdot\QF)-\bm b\cdot\QF$, a signed density whose $L^1$ norm $\nrm r$ is the true residual size. The defect of the field at an outgoing state is $D(z)=K\tilde\psi[\QF](z)-\QF(z)$, the residual of the stored field with respect to its own low-order transport, which is the part the add-back samples. The injection of a generation is the set of signed particles drawn to represent $r$, and its absolute weight is $I=\sum_i|w_i|$. The ratio $I/\nrm r$ is the injection excess.
+
+\paragraph{Bank, generation, flight.} The bank is the population of signed particles that carries the correction to the field's flux. One generation is one collision: every bank particle is flown to its next collision, the children join the new injection as candidates, cancellation acts on the candidates, and a systematic comb resamples them to $N_B$ particles. $N_\delta$ is the number of flights drawn from the bank per generation (equal to $N_B$ in production). The bank's absolute weight is $W=\sum|w|$ after the comb.
+
+\paragraph{Records, candidates, groups.} A record is a particle whose birth law is evaluable, so that the density of its children and grandchildren can be computed. A candidate is a child eligible for exact reweighting, and a group is a set of records (32 for the two-collision kernel) over whose mixture density the candidate's weight is recomputed. The removed fraction $f$ is the share of the children's absolute weight that one reweighting removes.
+
+\paragraph{Lineage, age and fresh states.} Every bank particle carries its lineage (the term that injected its ancestor) and its age (flights since injection). A fresh state is an add-back state of the current generation, flown for the first time (age 0). The aged bank is everything else.
+
+\paragraph{Pin estimate.} The pin $\nu$-fission rate of fuel region $j$ is $R_j=L_j+D_j+B_j$, with $L_j$ the low-order rate of the field from the lane sweep, $D_j$ the CE-minus-low-order first-flight difference along the long rays and $B_j$ the expected-value tally of the bank's flights. The quantity scored is the normalized pin shape $S_j=R_j/\sum_iR_i$ over the fuel regions. The difference term $D_j$ always carries a region index and the defect $D(z)$ a state, so the two uses of the letter, both inherited from the round reports, do not collide.
+
+\paragraph{Figures of merit.} With $s$ the per-generation relative standard deviation of the pin shape (RMS over fuel regions), $\tau$ its integrated autocorrelation time and $t$ the time per generation on one core, the asymptotic pin FOM against analog is $\mathrm{FOM}=\sigma_A^2T_A/(s^2\tau t)$, with $\sigma_A$ the relative pin noise of one analog replica of time $T_A$ on one core, timed in the same session where possible. The run FOM uses the whole wall time including inactive generations. A ratio of 1 means equal efficiency. Forty active generations determine the FOM to about $\pm35\%$.
+
+\paragraph{Information per state.} $N_{\rm eq}=\sigma_{A,1}^2/(s^2\tau)$ is the number of analog histories whose pin variance equals that of one generation, with $\sigma_{A,1}$ the relative pin noise of one analog history, and $N_c=t/c_A$ the number of analog histories that cost as much as one generation, with $c_A$ the analog cost per history. Divided by the number of add-back states $N_z$, $N_{\rm eq}/N_z$ is the information per state.
+
+\paragraph{Units.} Weights are normalized so that the field's fission production is one per generation. A pcm is $10^{-5}$ in $k$. Times are wall-clock seconds on one core with \texttt{OMP\_NUM\_THREADS=1} unless stated. Times from different environment sessions are not compared, because machine speed varied by 15--25\% between sessions.
+
+\begin{table}[h]
+\centering\small
+\caption{Symbols used repeatedly.}
+\label{tab:symbols}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.6cm}L}
+\toprule
+symbol & meaning\\
+\midrule
+$\QF_s,\QF_f$ & the field's scattering and fission emission (frozen shape)\\
+$\tilde\phi,\lambda$ & control band flux per region and its amplitude\\
+$C$, $C_1$, $\bm q_1$ & correction slot, its first-moment part, first-moment emission $K_1\bm J$\\
+$\bm a,\bm b$ & field amplitudes in the source and in the subtracted emission\\
+$T_1,\dots,T_4$ & four terms of the residual's split (Section~\ref{sec:split})\\
+$D(z)$ & defect of the field at an outgoing state\\
+$d$, $N_z$, $M$ & hybrid depth (16\,cm), add-back states, backward lines per state (16)\\
+$M_g$, $\tau_{\rm cv}$ & directions of the lattice control variate's stratified mean (128), its optical-depth cut\\
+$K_\ell$ (lanes) & lane energies per long ray (4); not the kernel $K$\\
+$I$, $W$, $f$ & injection, bank's absolute weight, removed fraction per reweighting\\
+$N_B$, $N_\delta$ & bank size, flights per generation\\
+$s_{\max},d_{\max},G$ & two-collision reach of the first and second flight (6, 9\,cm) and group size (32)\\
+$\bm X,\bm L$ & fixed first-flight production and net loss of the field per tag\\
+$L_j,D_j,B_j$ & low-order, difference and bank parts of pin $j$'s rate\\
+$h_j(z)$ & first-flight response of pin $j$ to a unit particle at $z$\\
+$\sigma_\ell^2(z)$ & conditional variance of the line estimate of $D(z)$\\
+$s,\tau,t$ & per-generation pin noise, autocorrelation time, time per generation\\
+\bottomrule
+\end{tabularx}
+\end{table}

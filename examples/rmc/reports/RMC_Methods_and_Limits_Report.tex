@@ -1,0 +1,1165 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array,longtable}
+\usepackage{enumitem}
+\usepackage{graphicx}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\titleformat{\subsubsection}{\normalsize\itshape}{\thesubsubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo on the graphite pincell: methods and limits}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+\newtcolorbox{correction}[1][Correction to an earlier statement]{colback=orange!4,colframe=orange!50!black,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=orange!12}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newcommand{\nrm}[1]{\lVert #1\rVert}
+\newcommand{\QF}{Q^{F}}
+\newcommand{\wt}{\widetilde}
+\renewcommand{\algorithmicrequire}{\textbf{Input:}}
+\renewcommand{\algorithmicensure}{\textbf{Output:}}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo on the Graphite Pincell}\\[4pt]
+{\large Algorithms, diagnostics, and the gap between the residual's size and the eigenvalue's noise}\\[6pt]
+{\small Matthew Louis \;$\bullet$\; 24 November 2026 \;$\bullet$\; patch 0050 on \texttt{rmc-continuous-forward} \;$\bullet$\; follows \emph{Noise floor, carve-outs and birth states}}
+\end{center}
+
+\begin{abstract}
+\noindent This report documents the unbiased residual Monte Carlo (RMC) iteration with exact cancellation as it is implemented for the no-inelastic graphite pincell, and explains why it reaches only about a tenth of analog Monte Carlo's figure of merit (FOM) for the eigenvalue, and far less for pin-wise rates, although the residual of its band field is a few percent of the emission. The iteration advances a signed correction bank by one collision per generation, injects the field's residual from forward long rays, backward integration at common outgoing states, or a hybrid of the two, removes overlapping opposite-sign weight by exact mixture reweighting, and estimates the eigenvalue from the cumulative balance of production and loss. Every algorithm is given step by step with its parameters, including the image-energy kinematics of the backward trace, the control-variate roulette, the four-term split of the residual and the running averages. New diagnostics show that the per-generation noise of the eigenvalue is exactly the noise of the bank's one-collision balance, and that this noise is two to forty-four times the characteristic noise of a bank of the same weight, because the injection's weight is concentrated in heavy sites whose particles (comb copies or split siblings) collide together in the fuel's resonances, and whose lineages persist for a few generations. Half to three quarters of the variance comes from the first flight of fresh injections, a lighter bank can therefore be noisier (the full-range backward estimator has the lightest bank and the largest noise), doubling the bank helps half as much as independent particles would, and four times as many injected sites remove a third of the variance at a cost that cancels the gain. A fixed-state test separates the backward estimator's variance into the outgoing proposal's mismatch, which dominates in the fuel's resonance range, and the incident-direction noise, which dominates elsewhere. An exact accounting of the FOM from measured factors places the ceiling set by the residual's size near two thousand times analog and attributes the gap to the injection excess (a factor of 50 in variance), the bank's inflation (26), the clustering (3.8), the correlation between generations (3.2) and the cost of the field constants (1.4). A 300-generation run shows that the eigenvalue's noise does not predict that of pin-wise production rates, which lack the cancellation between production and absorption that the balance score enjoys and reach less than a five-hundredth of the analog FOM. For the development of the method, the most direct gains are a cheaper allocation of the field constants, systematic flight sampling, more backward states at fewer directions, and above all an eigenvalue estimator that scores the injection with an approximate balance importance, which would remove the bank's inflation, clustering and lineage correlation from the eigenvalue's variance, leaving only the injection's importance-weighted composition.
+\end{abstract}
+
+\begin{keypoints}[Summary of findings]
+\begin{enumerate}[leftmargin=1.3em]
+\item The per-generation noise of $k$ is the bank's one-collision balance $D=P_B-kA_B$ (correlation 1.00 in every run). The field's production and loss cancel in the ratio, and the running constants add 12--15 pcm common to all generations.
+\item That noise exceeds the bank's characteristic noise $\sqrt{W^2\overline{x^2}/n}$ by a factor of 2.1--44 in variance, and grouping flights by identical state accounts for it (ratio 1.1--1.4). First flights of fresh injections carry 51--72\% of the variance at 6--15 times the independent value, and the excess sits in collisions in the fuel at 1 eV--10 keV. The unit of correlation is the heavy injected site: splitting its outgoing draws removes the identical-state copies but not the variance, while spreading the weight over more sites does.
+\item The bank's weight does not order the methods' noise: full-range backward ($W=4.4$) is the noisiest (667 pcm), forward ($W=12.8$) and hybrid with carve-out ($W=7.4$) the quietest (437--468 pcm). Doubling the bank to 80{,}000 lowers the variance by 31\% instead of 50\% and leaves the FOM unchanged.
+\item In the backward estimator, 96\% of the second moment in the fuel at 0.1--1 keV is between-state variation (the outgoing proposal), and with the carve-out the proposal is near ideal and the incident directions limit. The proposal cannot follow the residual there because it varies with position inside a fuel region and with direction, below the proposal's cell resolution.
+\item Of the injection-level fixes, four times as many rays lowered the per-generation variance by 34\% and residual-proportional sites with adaptive lane energies by 12\%, but neither improved the FOM beyond single-replica noise, and splitting did not help. Systematic flight sampling is free and gave a 28\% better FOM, at the edge of what one replica resolves.
+\item The FOM accounting gives a ceiling near 2200 times analog for the forward estimator's residual and attributes the observed 0.10 (300-generation run) to the injection excess (50), inflation (26), clustering (3.75), correlation (3.2) and constants (1.39). Removing the clustering and correlation and rebalancing the constants projects to about 1.0 times analog forward and 2.4 backward with carve-out. An importance control on the eigenvalue estimator would remove the clustering and correlation for $k$ by construction, a factor of 12--60 over the present estimator.
+\item The active average does reduce the reported $k$'s error as $\sqrt{\tau/N}$, with $\tau\approx3.2$ from lineages that persist for about five generations (AR(1) estimates from 100-generation runs understate it). What does not fall is the per-generation level, which earlier reports called the noise floor. For pin-region production rates the noise has a different source: the field's regional tally is re-estimated from fresh points every generation (a defect to fix by a running mean), and the bank's regional production fluctuates by 12\% of a pin's rate per generation because it has no offsetting absorption term. The pin rates reach 0.8\% after 260 generations from the bank alone, against 0.074\% for one analog replica.
+\end{enumerate}
+\end{keypoints}
+
+\paragraph{How to read this report.} Section~\ref{sec:defs} defines every term used later, and the reader who knows the earlier reports should still read it, because several terms are used here more narrowly than before. Sections~\ref{sec:field}--\ref{sec:running} describe the field, the iteration and each algorithm in full. Section~\ref{sec:observed} shows what the estimators inject and what the bank looks like. Sections~\ref{sec:cost}--\ref{sec:compare} give the runtime, the noise analysis, the ceiling and the comparison. Section~\ref{sec:history} is a short chronology, and Section~\ref{sec:qa} answers each question of the attached discussion, with corrections where earlier statements were wrong. Corrections are also marked in boxes where they arise.
+
+\tableofcontents
+\newpage
+
+\section{Notation and definitions}\label{sec:defs}
+
+This section fixes the vocabulary used in the rest of the report. Several terms in earlier reports (``lift'', ``sub-bin'', ``full range'', ``matched'', ``floor'') were used before they were defined, and some were used in more than one sense. Each term below is used only in the sense given here.
+
+\paragraph{States and operators.} A \emph{state} is $z=(x,\Omega,E)$, a position, a unit direction and an energy. The \emph{emission density} $Q(z)$ is the rate per unit phase-space volume at which neutrons leave a collision (or a fission) at $z$. The \emph{uncollided angular flux} of an emission density along a characteristic is
+$$\psi[Q](x,\Omega,E)=\int_0^\infty Q(x-s\Omega,\Omega,E)\,e^{-\tau_E(x,x-s\Omega)}\,ds,$$
+with $\tau_E$ the continuous-energy (CE) optical depth. The \emph{collision kernel} $K$ maps an angular flux to the emission it causes,
+$$(K\psi)(x,\Omega',E')=\int dE\int d\Omega\;\Sigma(x;E,\Omega\to E',\Omega')\,\psi(x,\Omega,E),$$
+where $\Sigma(\cdot\to\cdot)$ is the double-differential scattering cross section plus $\chi(E')\nu\Sigma_f(E)/(4\pi k)$ for fission. The \emph{transport-collision operator} is $B=K\psi[\,\cdot\,]$, so that the eigenvalue problem reads $Q=BQ$ with the fission part divided by $k$. All CE quantities come from OpenMC's own data and routines.
+
+\paragraph{Tags.} Emission is split into two \emph{tags}: tag $s$ (scattering, including any multiplying scattering) and tag $f$ (fission, divided by $k$). Each tag carries its own amplitude and its own residual. ``Tag'' never refers to a reaction channel of a sampled particle's next collision.
+
+\paragraph{The field.} The \emph{field} (or \emph{low field}, or \emph{frozen field}) is a fixed, precomputed emission density $\QF=\QF_s+\QF_f$ that approximates the fundamental mode. It is stored on flat-source regions (FSRs) and energy groups, and refined within each group by a fixed shape function called the \emph{lift}. During a run the field's spatial and energy shape never changes. Only its two amplitudes do (next item).
+
+\paragraph{Amplitudes.} The source of generation $n$ is $a_{s,n}\QF_s+a_{f,n}\QF_f$ plus the bank (below). The \emph{amplitudes} $a=(a_s,a_f)$ are the multipliers of the field's two tags in the current source. The \emph{emitted amplitudes} $b=(b_s,b_f)$ are the multipliers of the field's two tags in the emission subtracted when the residual is formed. Section~\ref{sec:amplitudes} gives the rules that set $b$ from $a$.
+
+\paragraph{Residual.} The \emph{residual} of the field is the emission the field's flux causes minus the emission the field claims,
+$$r=B(a_s\QF_s+a_f\QF_f)-(b_s\QF_s+b_f\QF_f).$$
+It is a signed density. Its $L^1$ norm $\nrm r=\int|r|\,dz$ is the \emph{true residual size}. For the 128$\times$16 band field it is about $0.3$--$0.4$ per generation in units of the unit fission production (Section~\ref{sec:ceiling}).
+
+\paragraph{Injection.} The \emph{injection} of a generation is the set of signed particles drawn to represent $r$. Its \emph{injected weight} is $W_0=\sum_i|w_i|$ over those particles. Because each particle's weight is an estimate of $r$ at its state rather than $r$ itself, $W_0\ge\nrm r$, and the ratio $\varepsilon_{\rm inj}=\mathbb E[W_0]/\nrm r$ is the \emph{injection excess}.
+
+\paragraph{Bank, generation and flight.} The \emph{bank} is the population of signed particles that carries the correction to the field's flux. One \emph{generation} is one collision: every bank particle makes one \emph{flight} to its next collision, the collision's outgoing particles (the \emph{children}) join the new injection, cancellation acts on the union (the \emph{candidates}), and the candidates are resampled to the bank size $N_B$ (40{,}000 unless stated). A neutron's whole life therefore spans many generations, about 57 collisions in this problem. ``Generation'' never means a fission generation in this report unless that is said explicitly.
+
+\paragraph{Bank weight and its inflation.} The \emph{bank weight} is $W=\sum_i|w_i|$ over the bank after cancellation. The \emph{inflation} $\eta=W/W_0$ measures how much weight the bank holds per unit of weight injected per generation. Without any cancellation $\eta$ would approach the mean number of collisions a particle's weight survives, about 57 here.
+
+\paragraph{Unit weight and the comb.} After cancellation the $n_c$ candidates of total absolute weight $W_c$ are resampled by a systematic \emph{comb} with $N_B$ teeth on the cumulative $|w|$. A candidate receives $\lfloor m\rfloor$ or $\lceil m\rceil$ copies, $m=N_B|w|/W_c$, each with weight ${\rm sgn}(w)\,W_c/N_B$. The \emph{unit weight} is $W_c/N_B\approx3.2\times10^{-4}$ for the forward estimator. Copies of one candidate sit at the same state, so they are not independent particles. A group of bank particles at the same state is a \emph{cluster}.
+
+\paragraph{Lineage and age.} Every bank particle carries its \emph{lineage}, the estimator term that injected its ancestor (forward-ray point, placed $T_3$ or $T_4$ particle, backward estimate, hybrid add-back, by tag), and its \emph{age}, the number of flights since that injection. A particle of age 0 is being flown for the first time.
+
+\paragraph{Effective sample fraction.} For a set of $n$ weights the \emph{effective sample fraction} is $(\sum|w_i|)^2/(n\sum w_i^2)$. It is 1 when all weights are equal and small when a few weights dominate $\sum w^2$.
+
+\paragraph{Groups, windows, levels and bands.} The \emph{groups} are the eight energy groups of the multigroup (MG) field, with edges $10^{-5}$, 0.058, 0.14, 0.28, 0.625, 4, 5530, 821{,}000 eV and 20 MeV. Within each group, 128 equal-lethargy \emph{windows} are each split into up to 16 \emph{levels} of the fuel's CE total cross section (uniform in $\log\Sigma_t$). A \emph{band} is one (window, level) pair: the set of energies in the window at which the fuel's $\Sigma_t$ lies in the level's interval. A band is generally not a contiguous energy interval (Figure~\ref{fig:bands}). There are 10{,}408 bands in all, 2046 of them in the resonance group (4 eV--5.53 keV). Both materials share the bands.
+
+\paragraph{Lanes.} A \emph{lane} is one band's flux along one characteristic. A forward ray carries four lane energies; a backward line carries one.
+
+\paragraph{Band flux shape.} Inside band $k$ the flux is taken flat per unit lethargy, $\phi(E)=\Phi_k\,g_k(E)$ with $g_k(E)=1/(E\,m_k)$ and $m_k$ the band's lethargy measure. The function $g_k$ is called the \emph{band shape} in this report. Earlier reports and the attached discussion called it the ``subgroup lift''. It is not resonance-resolved within a band. Its resolution of a resonance comes entirely from the band membership, that is, from which energies share a level.
+
+\paragraph{Lifts, fine bins and sub-bins.} The \emph{lift} is a per-region shape $h(E)$ that refines a group's value to 6000 \emph{fine bins} (200 per group, except 4000 in the resonance group and 800 in 5.53--821 keV), with $\int_g h\,dE=1$. There are lifts of the flux ($h_\phi$), of the scattering emission ($h_s$) and of the fission emission ($h_f$). The field's emission at a CE energy is the group value times the lift value of the fine bin containing that energy, so it is piecewise constant on fine bins. A \emph{sub-bin} is one quarter of a fine bin (24{,}000 in all). Sub-bins are used only by the tabulated data term $T_3$ and the outgoing-state proposals.
+
+\paragraph{Control.} The \emph{control} $\wt\phi$ is a band flux per region, isotropic and flat in space within the region, used as a control variate in the residual's split. In band mode it is the field's own band flux $\Phi^F$, fixed for the run.
+
+\paragraph{Records, candidates and groups of records.} A bank particle whose birth law is known (an evaluable density of its state given its parent's state) carries a \emph{record}. A \emph{candidate} is a child eligible for exact cancellation, and a \emph{record group} is a set of records (32 for two-collision cancellation) over whose mixture density the candidate's weight is recomputed.
+
+\paragraph{Balance score.} For one flight of weight $w$ that collides at a point with production probability $p=\nu\Sigma_f/\Sigma_t$ and absorption probability $a=\Sigma_a/\Sigma_t$, the \emph{balance score} is $x=p-k\,a$. The bank's \emph{balance} in a generation is $D=\sum_f w_fx_f=P_B-kA_B$. Section~\ref{sec:noise} shows that $D$ carries all of the per-generation noise of the eigenvalue.
+
+\paragraph{Units.} Weights are normalized so that the field's fission production is one per generation, $\langle\nu\Sigma_f,\phi\rangle=1$. A pcm is $10^{-5}$ in $k$ (absolute, not relative), so 100 pcm is $\Delta k=0.001$. Times are wall-clock seconds on two cores, and the machine was shared between runs unless a result is marked as a quiet timing.
+
+\begin{table}[!htbp]\centering\small
+\caption{Symbols used repeatedly.}\label{tab:symbols}
+\begin{tabularx}{\textwidth}{@{}l L@{}}
+\toprule
+symbol & meaning\\
+\midrule
+$\QF_s,\QF_f$ & the field's scattering and fission emission (frozen shape)\\
+$a,\ b$ & amplitudes of the field in the source, and of the field emission subtracted in the residual\\
+$M_s,\ M_f$ & masses of the field's emissions, $\int\QF_s=79.71$ and $\int\QF_f=1/k_F=1.4056$\\
+$X_u,\ L_u$ & CE fission production and net loss of the first-flight flux of field tag $u$, per unit amplitude\\
+$f_n,\ L_n$ & total production and total net loss of generation $n$ (field plus bank)\\
+$k^{\rm bal}_n$ & per-generation balance estimate $f_n/L_n$\\
+$k_{n+1}$ & iteration eigenvalue, $\sum_mf_m/\sum_mL_m$ over generations $m\ge39$\\
+$T_1,\dots,T_4$ & the four terms of the residual's split (Section~\ref{sec:split})\\
+$W_0,\ W,\ \eta$ & injected weight, bank weight, inflation $W/W_0$\\
+$\nrm r,\ \varepsilon_{\rm inj}$ & true residual size and injection excess $W_0/\nrm r$\\
+$D,\ x$ & bank balance score and per-flight score $p-ka$\\
+$V_{\rm ind},\ V_{\rm clu}$ & characteristic (independent-flight) variance of $D$, and the same with flights grouped by identical parent state\\
+$N_B$ & bank size after resampling\\
+$K$ (lanes) & energies per forward ray (4); not to be confused with the kernel $K$\\
+$M,\ J$ & incident directions per backward state (64); cosines of the add-back quadrature (128)\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Problem and low-order field}\label{sec:field}
+
+\subsection{The graphite pincell}
+
+The test problem is a single square cell of pitch 1.26 cm and height 2 cm, reflective on all six faces, with a UO$_2$ pin of radius 0.4096 cm (3.1 wt\% enrichment, 10.4 g/cm$^3$) in graphite (1.7 g/cm$^3$, no $S(\alpha,\beta)$). The physics is matched between the reference and every residual estimator: no probability tables, no inelastic scattering in the data used (the ``no-inelastic'' library), and a stationary target for elastic scattering at all energies (OpenMC's free-gas threshold is set so low that the target is treated as at rest everywhere). This last choice matters for the backward estimator, because it makes each nuclide's elastic kinematics a one-to-one map between incident and outgoing energy at fixed scattering cosine (Section~\ref{sec:images}). The analog reference is $k=0.71134$ from three OpenMC replicas of 120 batches (20 inactive) of 20{,}000 particles, with a per-replica standard deviation of 43 pcm in 398 s.
+
+The FSRs are 60 cells of a square mesh over the pin's bounding square, clipped by the pin surface, and 112 cells of a $12\times12$ mesh in the graphite, 172 regions in all (Figure~\ref{fig:geometry}). Since the problem is two-dimensional in effect (reflective in $z$), maps in this report are projections onto the $x$--$y$ plane.
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=0.36\textwidth]{figs/geometry.pdf}
+\caption{Flat-source regions. Fuel cells are blue, graphite cells gray (shades distinguish neighbouring cells). The fuel cells at the pin surface are clipped squares of varying volume.}\label{fig:geometry}
+\end{figure}
+
+\subsection{The band field}
+
+The field is the 128$\times$16 \emph{band field}. It was built once by a low-order iteration that alternates band sweeps (ray sweeps of each band with the band's lethargy-mean total cross section, $\Sigma_{t,k}^{m}=\int_k\Sigma_t^m\,du/m_k$ in material $m$) with a collision step that maps band fluxes to emission through tabulated CE emission laws: the stationary-target elastic kernel from OpenMC's angular distributions, and fission production with each nuclide's $\chi$. A group rebalance sets $k$ and removes the slow spectral mode of the graphite. The band flux is averaged over the last 25 iterations. The result is $k_F=0.71146$, the stored emission $\QF_s,\QF_f$ on 172 regions $\times$ 8 groups, and lifts $h_s,h_f,h_\phi$ per region on the 6000 fine bins. The field's band fluxes $\Phi^F$ (172 regions $\times$ 10{,}408 bands) are kept and used as the control.
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{figs/bands.pdf}
+\caption{Left: the fuel's CE total cross section in the resonance group. Right: the union-grid points around the 6.67 eV resonance of U-238, coloured by the lethargy-mean $\Sigma_t$ of the band they belong to (blue low, yellow high). Dashed lines are window edges. The levels slice each window by $\log\Sigma_t$, so the resonance peak, its shoulders and the wings of neighbouring windows fall into different bands, while the two wings of one resonance inside one window share a band.}\label{fig:bands}
+\end{figure}
+
+Two properties of the bands matter later. First, a band groups energies by the fuel's total cross section within a window, which is a subgroup (or multiband) representation: it resolves how the flux depends on $\Sigma_t$, and the width of a window (5.6\% in energy in the resonance group, 0.37 eV at 6.67 eV) sets how far apart two energies of one band can be. It does not resolve the flux's variation within a band, which is assumed flat per lethargy. Second, the bands are defined by the fuel's total cross section only. Inside a band the CE elastic and capture cross sections, the U-235 and U-238 contributions, and the graphite's cross section all still vary. The CE flux at one energy of a band can therefore differ from the band's flat value, and this difference is the residual term $T_1$.
+
+\subsection{Self-shielding in the field}
+
+Figure~\ref{fig:ss-energy} shows the field's flux per unit lethargy at four locations, built from the group flux and the flux lift. In the fuel the flux has deep dips at the U-238 resonances (6.67, 20.9, 36.7 eV and above), the \emph{energy self-shielding}: the flux at a resonance peak is depressed because neutrons at that energy are absorbed or scattered out before they penetrate. The dips are much deeper at the pin centre than at the rim, and in the graphite they are shallow, which is the \emph{spatial self-shielding}: the depression is strongest where a neutron at the resonance energy must cross the most fuel to arrive.
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{figs/selfshield_energy.pdf}
+\caption{Flux per unit lethargy per unit volume of the field (group flux times the flux lift) at the fuel centre, the fuel rim, the graphite next to the pin and the graphite corner. Right: the 4--300 eV detail. The thermal flux is larger in the graphite and at the rim, and the resonance dips are deepest at the fuel centre.}\label{fig:ss-energy}
+\end{figure}
+
+The band fluxes show the same effect band by band. Figure~\ref{fig:ss-space} maps two bands of the 6.67 eV resonance and one of the 36.7 eV resonance, each normalized to its volume mean. In the band at the resonance peak ($\Sigma_t\approx158$/cm) the flux at the pin centre is 0.4\% of the graphite value, while a band of the same window off the resonance ($\Sigma_t=1.5$/cm) is depressed by only 25\% (Figure~\ref{fig:ss-radial}). Between resonances the depression is a few percent.
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{figs/selfshield_space.pdf}
+\caption{Band flux per unit volume, relative to its volume mean, for the band at the 6.67 eV peak, a band at 6.0 eV between resonances, and the band at the 36.7 eV peak. The pin outline is drawn.}\label{fig:ss-space}
+\end{figure}
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=0.48\textwidth]{figs/selfshield_radial.pdf}
+\caption{Band flux per unit volume against distance from the pin axis for four bands of the window containing 6.67 eV, from the lowest to the highest level. The vertical line is the pin surface.}\label{fig:ss-radial}
+\end{figure}
+
+These figures explain where the residual lives. The CE flux inside a band varies with energy as the cross section does (energy self-shielding within a band), and with direction near the pin surface, because a neutron at a resonance energy that has just entered the fuel has not yet been depleted while one that has crossed the pin has (angular and spatial self-shielding within a region). The control is flat in a region and isotropic. Both effects are strongest in the fuel between 1 eV and 10 keV and at the fuel surface, which is where Section~\ref{sec:observed} finds the residual's heaviest weights.
+
+\subsection{Field masses and collision counts}\label{sec:masses}
+
+With the normalization $\langle\nu\Sigma_f,\phi^F\rangle=1$, the field's scattering emission has mass $M_s=\int\QF_s=79.71$ and its fission emission $M_f=\int\QF_f=1/k_F=1.4056$. A unit of fission production therefore corresponds to 1.4056 source neutrons, each of which scatters $79.71/1.4056=56.7$ times on average before it is absorbed, and makes 57.7 collisions in all (the problem has no leakage). The total emission, $M_s+M_f=81.1$, is what the earlier reports called $\nrm Q$. These numbers enter the cost of a fission generation in collision generations, the inflation a bank would have without cancellation, and the ceiling of Section~\ref{sec:ceiling}.
+
+\begin{correction}
+An earlier report quoted $\nrm Q\approx87$ and a mean number of collisions $\Lambda\approx37$, which do not multiply out (one would expect $\nrm Q\approx\Lambda/k$). The 87 belonged to an earlier field and normalization. The 37 was $1/(1-\bar c)$ with $\bar c=0.973$ an unweighted average of the scattering ratio over materials and energies, which is not the mean number of collisions. That mean is the ratio of total collisions to total absorptions, weighted by where collisions actually happen, and for this field it is 57.7. The value $\Lambda\approx37$ should be discarded.
+\end{correction}
+
+\section{The iteration}\label{sec:iteration}
+
+\subsection{What is iterated}
+
+The angular flux of the eigenvalue problem is written as the field's flux at the current amplitudes plus a correction,
+$$\psi=\psi[a_s\QF_s+a_f\QF_f]+\psi_B,$$
+and the correction is carried by the bank. The emission balance $Q=BQ$ then becomes a fixed-point iteration on the bank alone: in each generation the bank's particles make one flight and collide, which advances $\psi_B$ by one collision, and the field contributes its residual $r$, the part of its emission that it does not itself claim. If the field were exact the residual would vanish, the bank would stay empty, and $k$ would be the field's $k_F$. The bank therefore holds only the correction, and the noise of any estimate is the noise of that correction. This is the premise of residual Monte Carlo: the variance is set by the size of the correction, not by the size of the flux.
+
+One generation of the iteration is one collision, not one fission generation. A fission generation is about 57 collision generations here, and the correction carried by a particle persists for as many generations as its weight survives collisions and cancellation.
+
+\subsection{One generation, step by step}\label{sec:onegen}
+
+\begin{algorithm}[!htbp]
+\caption{One generation $n$ of the residual iteration (examples/rmc/driver.py, \texttt{generation})}\label{alg:gen}
+\begin{algorithmic}[1]
+\Require bank $\mathcal B_n$ ($N_B$ signed particles), amplitudes $a_n$, eigenvalue $k_n$, balance sums since generation 39
+\State $b_n\gets$ amplitude rule$(a_n,k_n)$ \Comment{Section~\ref{sec:amplitudes}; uses only earlier generations}
+\State $\mathcal C\gets$ residual particles of tag $s$ and tag $f$ at $(a_n,b_n,k_n)$ \Comment{Sections~\ref{sec:forward}--\ref{sec:hybrid}}
+\State fly every particle of $\mathcal B_n$ to its next collision; record $p_f,a_f$ at the collision; append its children to $\mathcal C$
+\State cancel: grouped fission cancellation and two-collision cancellation on $\mathcal C$ \Comment{Section~\ref{sec:cancel}}
+\State $f_n\gets a_{s}X_s+a_{f}X_f+P_B$ \Comment{field production from running constants, bank production by the collision estimator}
+\State $L_n\gets a_{s}\Lambda_s+a_{f}\Lambda_f+A_B$ \Comment{field net loss from running constants, bank absorption by the collision estimator}
+\State $k_{n+1}\gets\sum_{m=39}^{n}f_m\big/\sum_{m=39}^{n}L_m$ \Comment{balance eigenvalue, cumulative}
+\State scale tag $s$ of $\mathcal C$ by $1/f_n$ and tag $f$ by $k_n/(k_{n+1}f_n)$; $a_{n+1}\gets(b_{s}/f_n,\ b_{f}k_n/(k_{n+1}f_n))$
+\State $\mathcal B_{n+1}\gets$ systematic comb of $\mathcal C$ to $N_B$ particles \Comment{each kept particle ${\rm sgn}(w)\,W_c/N_B$}
+\end{algorithmic}
+\end{algorithm}
+
+Steps 8 and 9 deserve a comment. Step 8 normalizes the whole source, field and bank together, to unit fission production, so the amplitudes absorb the normalization: if the bank produced more than its share, $f_n>1$ and the field's amplitudes shrink. The fission tag is also rescaled by $k_n/k_{n+1}$, because its emission was divided by $k_n$ when it was drawn and the next generation divides by $k_{n+1}$. Step 9 is the only place where particles are copied or removed outside cancellation, and it is where the clusters of Section~\ref{sec:noise} come from.
+
+\subsection{Amplitude rules}\label{sec:amplitudes}
+
+The residual $r=B(a\cdot\QF)-b\cdot\QF$ depends on two amplitude vectors. Any $b$ chosen before the generation's samples gives an unbiased iteration, because $b\cdot\QF$ is subtracted from the residual and added back as the field's part of the next source (step 8). The choice of $b$ controls only how much weight the residual carries.
+
+\paragraph{The \texttt{kratio} rule.} $b=(1,\ k_F/k_n)$. The field's fission emission has mass $1/k_F$ per unit production while the CE source it represents has $1/k_n$, so $b_f=k_F/k_n$ makes the field's fission emission carry the CE mass and removes a systematic net weight $(1/k_n-1/k_F)$ from the tag-$f$ residual. It leaves $b_s=1$.
+
+\paragraph{The \texttt{matched} rule (used in every run of this report).} The field's first-flight flux from tag $u$ at unit amplitude produces fission at the rate $X_u$ (CE $\nu\Sigma_f$ collision rate) and has net loss $\Lambda_u$ (absorption minus the gain of multiplying scatterings). Because there is no leakage, every first-flight collision of that flux either scatters or is absorbed, so the scattering emission it causes has mass $M_u-\Lambda_u$ ($M_u$ the tag's source mass) and the fission emission it causes has mass $X_u/k$. The matched rule sets the field's emitted amplitudes so that each tag's field emission has exactly the mass its source causes,
+$$b_s=\frac{a_s(M_s-\Lambda_s)+a_f(M_f-\Lambda_f)}{M_s},\qquad b_f=\frac{a_sX_s+a_fX_f}{k_n\,M_f},$$
+with $X_u,\Lambda_u$ the running means of Section~\ref{sec:running} over earlier generations only. The residual of each tag then has zero net mass in expectation, so it carries no part proportional to the field itself. This answers the first question of the attached discussion: yes, the matched rule centres the scattering production of the bank as well as its fission production, which the \texttt{kratio} rule does not. The map $a\mapsto b$ is a $2\times2$ linear map with a Perron root near one (fixed by the normalization of step 8) and a second root near the difference between the fractions of scattering emitted from scattering and of fission emitted from scattering, so the split between tags is anchored rather than free to drift.
+
+In practice $a$ and $b$ stay within 1.5\% of $(1,1)$ and within 0.1\% of each other throughout every run (Figure~\ref{fig:kseries}), so the residual is dominated by the field's shape error, not by its amplitude. The amplitudes fluctuate together because every generation's normalization divides by the noisy $f_n$, and this common fluctuation cancels in the balance ratio (Section~\ref{sec:noise}).
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{figs/k_series.pdf}
+\caption{Top: per-generation balance estimate $k^{\rm bal}_n$. Middle: the iteration's eigenvalue $k_{n+1}$, the cumulative ratio of production to net loss, restarted at generation 39 (dashed). Bottom: the amplitudes of the forward run.}\label{fig:kseries}
+\end{figure}
+
+\subsection{Production, loss and the balance eigenvalue}\label{sec:balance}
+
+\paragraph{Why not the production estimate.} The natural update is $k_{n+1}=k_nf_n$, with $f_n$ the production of a unit source. It was used first and failed: a generation's noise in $f_n$ changes $k_{n+1}$, which changes the division of the next fission emission, and the restoring force that pulls $k$ back is weak, because a change in $k$ changes the source only through the fission tag, which is 1.7\% of the emission. The error in $k$ therefore performs a slowly damped random walk with a correlation time of order the neutron lifetime in collision generations. In replicas this showed as a spread of 104 pcm between replica means where their internal estimates predicted 22 pcm. This is a property of updating $k$ from a one-collision step, not of residual Monte Carlo as such: OpenMC's batch $k$ is computed from complete fission generations, where a neutron's whole life has been simulated before $k$ is updated.
+
+\paragraph{The balance estimate.} The eigenvalue is instead taken from the balance of production and loss,
+$$k^{\rm bal}=\frac{\text{production}}{\text{net loss}}=\frac{\langle\nu\Sigma_f,\phi\rangle}{\langle\Sigma_a-\Sigma_{\rm mult},\phi\rangle},$$
+which holds for the fundamental mode of a problem without leakage. Each generation contributes a production $f_n$ and a net loss $L_n$, and the iteration uses the cumulative ratio from generation 39 onward (the \emph{balance reset}, chosen after the start-up transient):
+$$k_{n+1}=\frac{\sum_{m=39}^nf_m}{\sum_{m=39}^nL_m}.$$
+A generation's noise enters these sums once and is diluted by every later generation, instead of being carried forward by $k$ for a neutron lifetime. The reported eigenvalue is $k$ at the last generation, so the active average is built into the iteration.
+
+\paragraph{The field's part.} The field's production and loss at amplitudes $a$ are $a_sX_s+a_fX_f$ and $a_s\Lambda_s+a_f\Lambda_f$ with the running constants of Section~\ref{sec:running}. They are not tallied from the bank, because the field's flux is known in closed form along any characteristic.
+
+\paragraph{The bank's part: collision estimator.} The bank's production and net loss are computed from each flight's collision: a flight of weight $w$ that collides at a point with cross sections $\Sigma_t,\nu\Sigma_f,\Sigma_a$ scores $w\,\nu\Sigma_f/\Sigma_t$ to production and $w\,\Sigma_a/\Sigma_t$ to absorption, whatever the collision's sampled outcome. The alternative, the \emph{analog} count, would add the weights of the fission children actually produced. The two have the same expectation, and the collision estimator has less variance because it replaces the Bernoulli outcome of the reaction by its probability. This answers the second question of the attached discussion. OpenMC's own collision, absorption and track-length estimators of $k$ (and their combination) estimate the production of a complete fission generation per source neutron. Here the source is the field plus a signed bank, a generation is one collision, and what is needed is the production and loss of one collision step of the bank. The collision estimator above is OpenMC's collision estimator applied to that one step. A track-length estimator of the bank's one flight would also be possible, and the absorption estimator is the analog count, so the combination of all three would bring at most the usual modest gain of OpenMC's combined estimator, and it would not touch the clustered composition noise that Section~\ref{sec:noise} identifies.
+
+\subsection{Normalization and resampling}
+
+The comb of step 9 is systematic: one uniform offset, $N_B$ equally spaced teeth on the cumulative $|w|$ of the candidates. It preserves each candidate's expected weight and sign, it is unbiased, and it bounds the bank's size. Its side effect is that a candidate whose weight exceeds the unit weight $W_c/N_B$ is copied, and the copies share the candidate's state. A copied candidate is the largest source of correlation in the bank (Section~\ref{sec:noise}).
+
+\section{The residual and its four terms}\label{sec:split}
+
+\subsection{The split}
+
+Let $\psi_{\rm CE}$ be the CE uncollided angular flux of the field's emission $a\cdot\QF$, $\psi_b$ the same flux transported band by band (each energy attenuated with its band's lethargy-mean total cross section, then multiplied by the band shape $g_k$), and $\wt\phi$ the control, a band flux per region. The residual is split into four terms,
+\begin{align*}
+r&=\underbrace{K(\psi_{\rm CE}-\psi_b)}_{T_1}+\underbrace{K\big(\psi_b-\lambda\wt\phi/4\pi\big)}_{T_2}+\underbrace{(K-K_{\rm low})\lambda\wt\phi/4\pi}_{T_3}+\underbrace{K_{\rm low}\lambda\wt\phi/4\pi-b\cdot\QF}_{T_4},
+\end{align*}
+where $K_{\rm low}$ is the band field's own collision step (the tabulated band-to-fine-bin emission of Section~\ref{sec:field}), and $\lambda=(b_sM_s+b_fM_f)/(M_s+M_f)$ scales the control to the emitted amplitudes. The four terms telescope to $r$ for any control, so the split is an identity, and it stays unbiased as long as the control is fixed before the generation's samples are drawn.
+
+\begin{table}[!htbp]\centering\small
+\caption{The four terms. ``Sampled'' terms are estimated by random samples each generation; ``deterministic'' terms are computed exactly (to the stated precision) and placed as particles of known law.}\label{tab:terms}
+\begin{tabularx}{\textwidth}{@{}l L L L@{}}
+\toprule
+term & what it measures & how it is obtained & what makes it small\\
+\midrule
+$T_1$ & CE versus band transport of the same source along a characteristic (energy self-shielding inside a band) & sampled on rays & band resolution of $\Sigma_t(E)$ and of the source\\
+$T_2$ & the band angular flux versus the flat, isotropic control in a region (angular and spatial self-shielding inside a region) & sampled on rays (forward), integrated at common states (backward) & a control that resolves $\psi_b$ in angle and space\\
+$T_3$ & CE collision of the control versus the band field's tabulated collision (the data term) & deterministic, tabulated on 24{,}000 sub-bins and placed & resolution of the emission tables\\
+$T_4$ & the band field's collision of the control versus the field's stored emission (the booked term) & deterministic on the 6000 fine bins and placed & the control being the field's own flux\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+With $\wt\phi=\Phi^F$ and $\lambda=b$-weighted, $T_4$ is almost zero (0.004 against $W_0\approx2.5$) because the control is the flux whose collision the field stores. $T_3$ weighs 0.29 and sits mostly in the fuel (Figure~\ref{fig:inj-fwd-space}). $T_1$ (0.72--0.78) and $T_2$ (1.79--1.96) carry the rest, which is why every estimator in this report is judged by how it handles $T_1+T_2$.
+
+\begin{correction}[Precision of $T_3$]
+Earlier reports called $T_3$ exact. Its tabulation is a quadrature of the CE collision of the band shape, stored as a mass per sub-bin (one quarter of a fine bin), and its particles are placed flat in energy within a sub-bin, isotropic, and uniform in the region. The angular and spatial placement is exact (the control is isotropic and flat in a region, so its collision is too). The energy placement is not: the CE emission's energy shape inside a sub-bin, 0.045\% in lethargy, is replaced by a flat one. This is a representation error of the source below sub-bin resolution, not a statistical one, and no bias of this size is visible at the present noise. It should still be listed as the one approximation in an otherwise exact scheme. $T_4$ is exact by construction, because both of its parts are piecewise constant on fine bins.
+\end{correction}
+
+\subsection{Which terms each estimator samples}
+
+The three estimators differ in how they obtain $T_1+T_2$, and in what they do with $T_3,T_4$.
+
+\begin{itemize}
+\item \textbf{Forward (long rays).} $T_1$ and $T_2$ are sampled at points along long rays, with the outgoing state drawn from OpenMC's collision routines at each point. $T_3$ and $T_4$ are placed as separate particles. Section~\ref{sec:forward}.
+\item \textbf{Backward.} At a sampled outgoing state $z$, the whole residual of tag $s$, $r_s(z)=\int K\psi_{\rm CE}-b_s\QF_s(z)$, is estimated by integrating the CE flux over incident directions, with the control as a control variate. The four terms are summed at $z$ before a weight is assigned, so their signs cancel at a common state. Fission stays on forward rays. Section~\ref{sec:backward}.
+\item \textbf{Hybrid.} Forward rays with a better control (a depth-limited band flux and its tangent-linear CE correction) and a backward estimate of that control's add-back at common states. Section~\ref{sec:hybrid}.
+\end{itemize}
+
+\section{Forward estimator}\label{sec:forward}
+
+The forward estimator samples $T_1$ and $T_2$ the way an analog collision would produce them: it picks incident states $(x,\Omega,E)$ along rays, evaluates the two flux differences there, and draws the outgoing state from OpenMC's own collision physics. It needs no image energies and no backward tracing, and it handles fission and scattering with the same code. Its weakness is that each sampled incident state contributes its own signed weight, so contributions of opposite sign that land at nearby outgoing states are not combined before they become particles.
+
+\subsection{Algorithm}
+
+\begin{algorithm}[!htbp]
+\caption{Forward residual of one generation (src/rmc/forward.cpp, \texttt{long\_ray\_residual}; examples/rmc/long\_ray.py)}\label{alg:forward}
+\begin{algorithmic}[1]
+\For{each of $N_{\rm ray}=500$ rays}
+  \State start $x_0$ uniform in the box, $\Omega$ isotropic; the tracer reflects at the boundary
+  \State draw $K=4$ lane energies $E_1..E_4$ stratified from $p_E$ (one uniform offset, four strata of the CDF), uniform within the fine bin
+  \State dead length $d=\min\!\big(d_{\max},\ \max_k\ \tau_{\rm dead}/\min_m\Sigma_{\min}^{m}(E_k)\big)$, the smallest of the CE and band total cross sections over materials
+  \State trace $d+L_{\rm act}$ cm ($L_{\rm act}=200$) into segments (length, material, region)
+  \For{each lane $k$ (energy $E_k$, band $\kappa(E_k)$, shape $g_\kappa(E_k)$)}
+    \State integrate $\psi_{\rm CE}$ and $\psi_\kappa$ segment by segment from zero: $\psi_{\rm out}=q/\Sigma+(\psi_{\rm in}-q/\Sigma)e^{-\Sigma l}$, with the field's CE source $q_{\rm CE}=a\cdot\QF(E_k)$ and band source $q_\kappa$
+    \State segment mass on the scored part: $m_j=(\Sigma_s+\nu\Sigma_f/k)\big(|I^{\rm CE}_j|+g_\kappa|I^\kappa_j|+|\wt\phi_\kappa g_\kappa/4\pi|\,l_j\big)$, $I_j=\int_j\psi\,ds$
+    \State draw $n_{\rm site}=8$ sites stratified on $\sum_jm_j$; position uniform in the segment; density $p_s$
+    \For{each site and each tag $t\in\{s,f\}$ with production $S_t$ ($\Sigma_s$ or $\nu\Sigma_f/k$)}
+      \State $C=4\pi V_{\rm box}\big/\big(L_{\rm act}N_{\rm ray}K\,p_E(E_k)\,n_{\rm site}\,p_s\big)$
+      \State $w_1=C\,S_t\,(\psi_{\rm CE}-g_\kappa\psi_\kappa)$, \quad $w_2=C\,S_t\,(g_\kappa\psi_\kappa-\lambda\wt\phi_\kappa g_\kappa/4\pi)$
+      \If{${\rm sgn}\,w_1\ne{\rm sgn}\,w_2$} draw one outgoing state, weight $w_1+w_2$
+      \Else\ draw two independent outgoing states, weights $w_1$ and $w_2$
+      \EndIf
+      \State outgoing state: OpenMC's nuclide, reaction and secondary sampling at $E_k$ with incident direction $\Omega$
+    \EndFor
+  \EndFor
+\EndFor
+\State place $T_3$ (sub-bins) and $T_4$ (fine bins) as particles of the same mean $|w|$ as the ray points (Section~\ref{sec:placement})
+\end{algorithmic}
+\end{algorithm}
+
+\paragraph{Why the weight is right.} A ray that starts uniformly in the box with an isotropic direction visits phase space uniformly: the expected track length it scores in a volume $dV$ and solid angle $d\Omega$ is $L_{\rm act}\,dV\,d\Omega/(4\pi V_{\rm box})$. Summing over $N_{\rm ray}$ rays and $K$ lanes, and dividing by the lane-energy density and the site density, turns $\sum$ over sites of $S_t\,\Delta\psi$ into an unbiased estimate of $\int dV\,d\Omega\,dE\;S_t\,\Delta\psi$, the integrated rate at which the flux difference causes emission. The outgoing state then follows the collision physics at the site, so the particle's state is distributed as the emission of $S_t\Delta\psi$.
+
+\paragraph{The flux integration is exact.} Along a segment the source of the field is constant (flat-source regions, energy fixed), so the uncollided flux has the closed form above and its integral $I_j$ is exact. The rays carry no tracking noise in the flux, only the sampling of where the sites go. The dead length lets the integration forget its zero initial value: after 30 optical depths at the smallest cross section, $e^{-30}\approx10^{-13}$. The mean dead length is 145 cm, set by graphite at high energy ($\Sigma_t\approx0.2$/cm).
+
+\begin{table}[!htbp]\centering\small
+\caption{Forward parameters, their values and why they were chosen.}\label{tab:fwdpar}
+\begin{tabularx}{\textwidth}{@{}l l L@{}}
+\toprule
+parameter & value & reason\\
+\midrule
+rays per generation & 500 & enough sites (about 33{,}000 ray points over both tags) that the injection is not limited by the number of distinct states; cost $\approx$1.1 s\\
+lanes per ray $K$ & 4 & a ray's tracing (segments) is shared by its lanes; more lanes per ray amortize tracing, fewer give more independent rays\\
+lane-energy proposal $p_E$ & $\tfrac12$ field emission per fine bin $+\ \tfrac12$ log-uniform within each group in proportion to its emission & the first half follows where collisions happen; the second half is a defensive mixture so that resonance troughs, where the emission is small and the residual is not, are still visited\\
+dead optical depth $\tau_{\rm dead}$ & 30 (both lanes, all materials) & $e^{-30}$ initial-value error, i.e. none\\
+active length $L_{\rm act}$ & 200 cm & long enough that a ray samples every region many times, so sites are spread\\
+sites per lane $n_{\rm site}$ & 8, stratified & sites in proportion to the lane's emission magnitude; stratification removes between-site clustering on a lane\\
+site density & $\propto$ flux magnitude $(|\psi_{\rm CE}|+|\psi_b|+|\wt\phi|)$ & keeps $|w|/(C S)$ bounded by about one; a residual-proportional alternative is tested in Section~\ref{sec:fixes}\\
+merge rule & one draw if signs differ & $T_1$ and $T_2$ share the outgoing law at a site, so their opposite-sign parts cancel at no cost\\
+control & $\Phi^F$, flat, isotropic, fixed & exactness needs a control fixed before the samples; the field's own band flux makes $T_4\approx0$\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Placement of the deterministic terms}\label{sec:placement}
+
+$T_3$ (per region and sub-bin) and $T_4$ (per region and fine bin) are signed masses per cell. They are converted to particles at the same mean absolute weight $w_0$ as the ray points of the same tag: about $|T|/w_0$ particles are distributed over cells in proportion to $|c|$ with stochastic rounding, each placed uniformly in the region (rejection on the region's bounding box), uniformly in energy within its cell, isotropic, with weight $c/\mathbb E[n_{\rm cell}]$. Using the ray points' mean weight puts placed particles and sampled particles on the same footing in the comb, so neither dominates the clusters. Placed particles have a known birth law given their cell, so their children could join a one-collision cancellation (the \texttt{x1-placed} option). It is disabled in all runs here, because the hybrid and backward particles, whose weight depends on their exact state within a cell, must not be marked as placed (Section~\ref{sec:cancel}).
+
+\subsection{Fission}
+
+Fission is handled on the same rays: a site's tag-$f$ weights use $S_f=\nu\Sigma_f/k$, and the outgoing energy comes from the sampled nuclide's fission spectrum at $E_k$. Every lane energy at a fuel site therefore produces a fission point, which is the ``same-site energies'' of earlier reports. The tag-$f$ injection is small, 0.053 of the 2.45 of $W_0$, because the band field's fission emission is already accurate.
+
+\subsection{Variants added for this report}\label{sec:fwdvariants}
+
+Four options were added to test hypotheses about the heavy weights of Section~\ref{sec:noise}. All keep the estimator exact.
+
+\begin{itemize}
+\item \textbf{Exponential sites} (\texttt{--site-expo}). Within a segment, the site position is drawn from a mixture of a uniform part and the two exponentials $e^{-\Sigma_{\rm CE}t}$ and $e^{-\Sigma_bt}$ that make up the flux on the segment, each weighted by its integral, instead of uniformly. In a resonance-level lane in the fuel the CE flux falls by $e^{-100\times0.8}$ across the pin, so uniform positions overweight the few sites near the entry point.
+\item \textbf{Residual sites} (\texttt{--site-res}). The segment mass and the within-segment density are proportional to a bound on the residual integrand, $|\psi_{\rm CE}-\psi_b|+|\psi_b-\wt\phi|\le|c_1-c_2|+|c_2-c_3|+|B_1|e^{-\Sigma t}+2|B_2|e^{-\Sigma_bt}$ (with $c$ the segment's asymptotic values and $B$ the transients), plus 5\% of the flux bound so that the density is positive wherever the flux is. Sites then go where $T_1+T_2$ is large rather than where the flux is large.
+\item \textbf{Adaptive lane energies} (\texttt{--lane-adapt $\beta$}). A site's weight is proportional to its lane's total mass over $p_E(E_k)$, so the sum of squared weights is smallest for $p_E(E)\propto\sqrt{\mathbb E[M^2\mid E]}$. The option replaces a fraction $\beta$ of $p_E$ with a running estimate of $\sqrt{\mathbb E[M^2]}$ per fine bin from earlier generations' lanes (exported per lane by the C++ code).
+\item \textbf{Splitting heavy points} (\texttt{--split-f $s$}). A site weight above $s$ times the previous generation's mean point weight is drawn as $\lceil|w|/(s\bar w)\rceil$ independent outgoing states, each with an equal share of the weight. The comb would otherwise turn such a point into copies at one outgoing state.
+\end{itemize}
+
+\section{Backward estimator}\label{sec:backward}
+
+The backward estimator reverses the order of sampling. It first chooses an outgoing state $z=(x,\Omega',E')$, then estimates the whole scattering residual at that state by integrating over the incident states that could have produced it. Every incident direction contributes to the same $z$ before a weight is assigned, so contributions of opposite sign cancel inside the estimate rather than becoming separate particles. That is why its injected weight is 0.62--0.72 against the forward estimator's 2.45. The price is a proposal for $z$ that must be designed, and an incident-energy integral that must be computed by tracing backward.
+
+\subsection{Image energies}\label{sec:images}
+
+For elastic scattering off a nuclide of mass ratio $A$ at rest, a neutron of energy $E$ scattered through the laboratory cosine $\mu_0=\Omega\cdot\Omega'$ leaves with
+$$E'=\gamma_A(\mu_0)\,E,\qquad \gamma_A(\mu_0)=\left(\frac{\mu_0+\sqrt{A^2-1+\mu_0^2}}{A+1}\right)^2\qquad(A>1).$$
+At a fixed outgoing state and a fixed incident direction, the incident energy is therefore determined, nuclide by nuclide, as the \emph{image energy} $E_j=E'/\gamma_{A_j}(\mu_0)$. The scattering kernel is $\Sigma_j(E,\Omega\to E',\Omega')=N_j\sigma_{{\rm el},j}(E)\,p_{\rm lab}(\mu_0\mid E)\,\delta(E'-\gamma_{A_j}(\mu_0)E)/(2\pi)$, and integrating the delta function over $E$ gives the image weight
+$$\kappa_j(\mu_0)=\frac{N_j\,\sigma_{{\rm el},j}(E_j)\;p_{\rm cm}(\mu_{\rm cm}\mid E_j)\,\big|d\mu_{\rm cm}/d\mu_0\big|}{2\pi\,\gamma_{A_j}(\mu_0)},$$
+so that the scattering emission at $z$ is
+$$(K\psi)(z)=\int_{4\pi}d\Omega\;\sum_j\kappa_j(\Omega\cdot\Omega')\;\psi\big(x,\Omega,E_j(\Omega\cdot\Omega')\big).$$
+The stationary-target physics of Section~\ref{sec:field} is what makes this exact. The function \texttt{elastic\_stationary} computes $E_j$ and $p_{\rm cm}|d\mu_{\rm cm}/d\mu_0|/\gamma$ from OpenMC's own centre-of-mass angular distributions, interpolated in incident energy as OpenMC samples them.
+
+\paragraph{Sampling a nuclide.} The outgoing state fixes the material but not the nuclide. A neutron leaving $z$ may have scattered off U-238, U-235, U-234 or O-16 in the fuel, and each has its own image energy for a given incident direction. Since the fuel's cross sections at those energies differ, each image needs its own backward trace. Tracing all of them made the cost per direction proportional to the number of nuclides. The estimator instead picks one image $J$ with probability $\kappa_J/\kappa_{\rm tot}$ and scores $\kappa_{\rm tot}\,\psi(E_J)$, which is unbiased for $\sum_j\kappa_j\psi(E_j)$. In the graphite there is one nuclide and nothing changes. This is what ``sampling a nuclide per direction'' meant, and it answers the third question of the attached discussion. Together with caching (along a backward line the energy is fixed, so the CE cross section is looked up once per material crossed rather than once per segment, and the field's source per region is cached) and the roulette below, it brought the cost per direction down by roughly an order of magnitude from the first implementation.
+
+\paragraph{Fission has no image.} The fission kernel $\chi(E')\nu\Sigma_f(E)/(4\pi k)$ does not depend on the incident direction, and its outgoing energy does not depend on the incident energy except through $\chi$'s weak variation. An outgoing state therefore fixes neither, and the fission residual at $z$ is $\chi(E')/(4\pi k)$ times the full fission rate density at $x$, an integral over every incident energy and direction. A backward fission estimate would sample incident energies from a proposal and trace each, which is what the forward rays already do more cheaply. Fission therefore stays on forward rays (500 per generation, with their own $T_3$ and $T_4$) in the backward and hybrid estimators. Its injected weight is 0.05, so this choice does not affect the comparisons.
+
+\subsection{Algorithm}
+
+\begin{algorithm}[!htbp]
+\caption{Backward scattering residual (src/rmc/forward.cpp, \texttt{backward\_residual\_s}; examples/rmc/long\_ray.py)}\label{alg:backward}
+\begin{algorithmic}[1]
+\State proposal over cells (region, sub-bin): $q=\alpha\,|T_3+T_4|/\nrm{T_3+T_4}+(1-\alpha)\,|F_s|/\nrm{F_s}$, $\alpha=0.5$
+\State draw $N_z=1000$ states: cells by stochastic rounding of $N_zq$; $x$ uniform in the region, $E'$ uniform in the sub-bin, $\Omega'$ isotropic
+\For{each state $z$}
+  \State $M=64$ incident directions $\Omega_m$, stratified on the sphere
+  \For{each $\Omega_m$}
+    \State images $\{E_j,\kappa_j\}$ for $\mu_0=\Omega_m\cdot\Omega'$; pick $J\propto\kappa_j$; band $\kappa(E_J)$, shape $g$
+    \State trace backward from $x$ along $-\Omega_m$ at fixed energy $E_J$: accumulate $\psi_{\rm CE}=\sum_{\rm seg}T\,q_{\rm CE}(1-e^{-\Sigma l})/\Sigma$, $T\gets Te^{-\Sigma l}$
+    \State every $\tau_{rr}=2$ band optical depths: with probability $p=0.5$ continue (add $T\,c\,(1-1/p)$, weight $/p$), else stop (add $T\,c$); $c$ = control angular flux of the region there
+    \State $s\mathrel{+}=\kappa_{\rm tot}\,(\psi_{\rm CE}-g\wt\phi_{r_0}/4\pi)\cdot4\pi/M$
+  \EndFor
+  \State add-back $\sum_j\int d\Omega\,\kappa_j\,g\wt\phi/4\pi$ by $J=128$ stratified cosines, all nuclides
+  \State $\hat r_s(z)=s+\text{add-back}-b_s\QF_s(z)$; \quad weight $w=\hat r_s(z)\,|{\rm cell}|/\big(\mathbb E[n_{\rm cell}]\big)$, $|{\rm cell}|=4\pi V_r\Delta E$
+\EndFor
+\end{algorithmic}
+\end{algorithm}
+
+\paragraph{The control-variate roulette.} A backward line could be traced until the transmission $T$ is negligible, which in graphite at high energy means tens of centimetres. Instead, at checkpoints every 2 band optical depths, the remaining tail $\int_{\rm beyond}T\,q\,e^{-\tau}ds$ is approximated by $T\,c$, the transmission times the control's angular flux at that point. With probability $1-p$ the line stops and adds $Tc$, and with probability $p$ it continues with weight $1/p$ after adding $Tc(1-1/p)$. The expected contribution of a checkpoint is $(1-p)Tc+p\,[Tc(1-1/p)+\mathbb E\,{\rm tail}/p]=\mathbb E\,{\rm tail}$, so the roulette is unbiased whatever $c$ is, and its variance is small when the control is close to the CE flux arriving from beyond. With $p=0.5$ a line crosses on average 4 band optical depths, about 10 cm in graphite at low $\Sigma_b$ and much less in a resonance band in the fuel.
+
+\paragraph{Why the add-back and field term are summed at $z$.} The add-back $K\wt\phi(z)$ and the field term $b_s\QF_s(z)$ are each of the size of the full scattering emission at $z$ and nearly equal. In the fixed-state test below, each has a second moment of 2.08 (in the units of the test) while their sum with the traced part has $4\times10^{-4}$. Placing them as separate particles would inject weight 70 times larger than the residual.
+
+\begin{table}[!htbp]\centering\small
+\caption{Backward parameters.}\label{tab:bwpar}
+\begin{tabularx}{\textwidth}{@{}l l L@{}}
+\toprule
+parameter & value & reason\\
+\midrule
+states $N_z$ & 1000 & cost; the fixed-state test (below) shows that more states at fewer directions is the better trade\\
+directions $M$ & 64, stratified & the within-state noise falls as $1/M$; 64 directions cost 31 \textmu s each on the shared machine\\
+add-back cosines $J$ & 128, all nuclides & exact quadrature of a smooth integrand; costs about 19 directions' worth per state\\
+roulette & every 2 band optical depths, $p=0.5$ & unbiased truncation with a control-variate tail\\
+proposal mix $\alpha$ & 0.5 & half the deterministic terms (where the booked parts of the residual are), half the field's scattering emission (where collisions are)\\
+fission & forward rays, 500 & no image energy for fission\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{How the outgoing-state proposal is built}
+
+The proposal is a density over (region, sub-bin) cells, uniform in space within the region, flat in energy within the sub-bin, and isotropic. Its first half is $|T_3+T_4|$, the deterministic part of the residual. Its second half is $|F_s|$, the field's scattering emission on the fine bins (spread evenly over the four sub-bins of each fine bin), which carries the lift's resonance structure. Neither part knows $T_1+T_2$, the CE-versus-control part that dominates the residual, because those terms are not available as a tabulated function: they are what the backward trace computes. The attached discussion proposed sampling from a mixture of $K\wt\phi$ and $K_{\rm low}\wt\phi$, the CE and tabulated collisions of the control. That mixture is close to the present $|F_s|$ half (both collisions of the field's own flux have the field's emission shape at fine-bin resolution), and it would follow $T_3=(K-K_{\rm low})\wt\phi$ well. It would not follow $T_1+T_2$, whose size depends on how far the CE flux at the image energies is depressed below the control, which depends on position within a region and on direction, below the resolution of any cell-based proposal.
+
+\begin{correction}[The ``lifted proposal'' test]
+The previous report compared the proposal above with one drawn from the lifted scattering emission $V_rQ_{s,r,g}h_{s,r}(E)\Delta E$ on the 6000 fine bins, and found no change. Since $|F_s|$ in the proposal is already the field's scattering emission at the same fine-bin resolution, the two proposals were nearly the same function, and the test did not probe a resonance-aware proposal at all.
+\end{correction}
+
+\subsection{Fixed-state diagnostic}\label{sec:fixedstate}
+
+The attached discussion proposed a diagnostic that separates the two sources of variance in a common-state estimator. For $N_z=4000$ states drawn once from the proposal, the residual is estimated twice with independent incident-direction samples, giving weights $w^{(1)},w^{(2)}$ at each state. Then $\sum w^{(1)}w^{(2)}$ is an unbiased estimate of $\sum_z(r(z)/q(z))^2$ (the \emph{between} part, the variation of the true residual under the proposal), and $\tfrac12\sum(w^{(1)}-w^{(2)})^2$ estimates the noise of evaluating $r$ at a fixed state (the \emph{within} part). Table~\ref{tab:fixed} gives both by method and their split by stratum.
+
+\begin{table}[!htbp]\centering\small
+\caption{Fixed-state diagnostic, 4000 states, $a=b=1$ (units: $10^{-5}$ of squared weight). ``Between share'' is between/(between+within).}\label{tab:fixed}
+\begin{tabularx}{\textwidth}{@{}L C C C C C C@{}}
+\toprule
+quantity & backward $M{=}64$ & backward $M{=}16$ & backward carve-out & add-back $M{=}64$ & add-back $M{=}16$ & add-back carve-out\\
+\midrule
+between & 29.9 & 30.0 & 5.7 & 44.9 & 48.2 & 2.8\\
+within & 13.1 & 52.0 & 9.6 & 8.9 & 46.4 & 4.1\\
+between share & 0.70 & 0.37 & 0.37 & 0.83 & 0.51 & 0.41\\
+$\sum|w|$ & 0.665 & 0.936 & 0.517 & 0.504 & 0.785 & 0.281\\
+largest stratum (share of total) & fuel 0.1--1 keV (0.43) & fuel 0.1--1 keV (0.28) & graphite 1--10 keV (0.29) & fuel 0.1--1 keV (0.57) & fuel 0.1--1 keV (0.41) & graphite 1--10 keV (0.20)\\
+between share in that stratum & 0.96 & 0.74 & 0.15 & 0.94 & 0.88 & 0.00\\
+time per state (ms, shared machine) & 2.6 & 1.1 & 2.7 & 3.7 & 0.7 & 2.6\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The diagnostic settles two questions.
+
+\begin{enumerate}
+\item \textbf{In the fuel's resonance range the outgoing proposal is the problem.} With the full energy range, 43\% of the second moment comes from fuel states at 0.1--1 keV, and 96\% of that is between-state variation, so the evaluation at a fixed state is precise and the proposal puts too few states where $|r|$ is large (or too many where it is small). The adaptive proposal tried earlier, a lagged per-cell RMS of $|r|$, did not help, which places the mismatch below cell resolution, in the position within a fuel region and the direction (the self-shielding at the pin surface of Section~\ref{sec:field}). The ideal proposal $q\propto|r|$ would give a between part of $(\sum|w|)^2/N_z\le11\times10^{-5}$, so the proposal costs at least a factor of 2.7 there.
+\item \textbf{With the carve-out, the proposal is close to ideal and the directions limit.} Moving fuel incident states at 1 eV--10 keV to the forward rays removes that stratum, the total second moment falls by a factor of 2.8, the between part ($5.7\times10^{-5}$) is at its ideal value $(\sum|w|)^2/N_z=6.7\times10^{-5}$ to within noise, and the remaining 63\% is within-state noise, mostly in the graphite at 1--10 keV.
+\end{enumerate}
+
+The within part scales as $1/M$ (13.1 at $M=64$ against 52.0 at $M=16$). The time per state is $a+bM$ with $b=31$ \textmu s per direction and $a\approx0.6$ ms for the add-back and setup. For a fixed cost the variance per unit time, $(B+cM^{-1})(a+bM)/N_z$ with $c$ the within part at $M=1$, is smallest at $M^\ast=\sqrt{ca/(Bb)}$, which is about 45 for the carve-out estimator and 25 for the full range. The present $M=64$ is therefore near optimal for the injection's second moment. Section~\ref{sec:noise} shows that the eigenvalue noise depends also on how many distinct states carry the injection, which favours more states at fewer directions.
+
+\subsection{The carve-out}\label{sec:carve}
+
+The \emph{carve-out} partitions the incident states. Scattering sites in the fuel whose (incident) lane energy lies in 1 eV--10 keV are emitted by the forward rays, with the ordinary flat control ($w=C\,S\,(\psi_{\rm CE}-\wt\phi g/4\pi)$). The backward trace skips every image that falls in the fuel at 1 eV--10 keV. The add-back $K\wt\phi$ and the field term at $z$ stay complete. The sum of the rays' carved part and the backward estimate is then exactly $K\psi_{\rm CE}-b_s\QF_s$, because the incident states are split into two disjoint sets each handled by one estimator, and the control is added back once in full. The placed $T_3,T_4$ of tag $s$ are not used in this mode, because the backward estimate already contains them.
+
+\textbf{Why it helps.} In the carved range the residual at a fixed outgoing state varies most with position inside the fuel and with direction, which is the between-state variation of Table~\ref{tab:fixed}. A forward ray samples incident states continuously in position and direction along its path and transports them with the CE cross section, so it follows that variation without needing a proposal for it. The backward proposal cannot, because it is uniform in a region and isotropic. The carve-out therefore uses each estimator where its sampling matches the residual. It is not that the carved range has ``no control variate'': the rays there use the flat control, as the plain forward estimator does.
+
+\paragraph{``Full range''.} The \emph{full-range} backward estimator is the one without the carve-out: every incident state, including the fuel's resonance range, is integrated by backward tracing. The term answers the ninth question of the attached discussion.
+
+\paragraph{Different estimators for different reactions.} The scattering and fission residuals are separate terms of $r$ and each may use its own estimator. In the backward and hybrid modes scattering is estimated backward (or by the hybrid) and fission forward. Within scattering, the carve-out splits the incident states between the two estimators. The phrase ``carve-out in the elastic estimator'' in earlier reports referred to this split of the elastic (scattering) residual only. It does not touch fission, which is estimated forward in every mode.
+
+\section{Hybrid estimator}\label{sec:hybrid}
+
+The hybrid keeps the forward rays but gives them a better control than the flat $\wt\phi$, and then adds that control back by a backward estimate at common states. The idea is to make the rays' sampled difference small (so the rays inject little weight) while confining backward tracing to short lines.
+
+\subsection{The depth-limited control}
+
+At a ray site at distance $s$ along the ray, the hybrid control is the band lane swept over the last $d$ cm of the ray from the flat control of the region where that stretch begins,
+$$\wt\psi_d(s)=g\,\psi_\kappa\big(s;\ \psi_\kappa(s-d)=\wt\phi_{r(s-d)}/4\pi\big),$$
+which reproduces the band flux's dependence on direction and position over the last $d$ cm (the spatial and angular self-shielding of Section~\ref{sec:field}) while forgetting everything farther back. With the tangent-linear option the control also carries the first-order change of that swept lane toward CE, $\delta\psi_d$, obtained by differentiating the segment solution $\psi_{\rm out}=q/\Sigma+(\psi_{\rm in}-q/\Sigma)e^{-\Sigma l}$ with respect to the cross section ($\Sigma_{\rm CE}-\Sigma_b$), the source ($q_{\rm CE}-gq_b$) and the inflow, along the same $d$ cm. The rays' weights become
+$$w_1=C\,S\,(\psi_{\rm CE}-g\psi_\kappa-\delta\psi_d),\qquad w_2=C\,S\,(g\psi_\kappa-\wt\psi_d),$$
+so the rays sample $K(\psi_{\rm CE}-\wt\psi_d-\delta\psi_d)$ instead of $K(\psi_{\rm CE}-\wt\phi)$.
+
+\subsection{The add-back}
+
+The rays have subtracted $K(\wt\psi_d+\delta\psi_d)$, which must be added back. Write it as $K(\wt\psi_d+\delta\psi_d-\wt\phi)+K\wt\phi$. The second part is already in $T_3+T_4$, which are placed as in the forward estimator. The first part is estimated at common states: $N_z=1000$ outgoing states drawn from $|F_s|$ on (region, sub-bin) cells, and at each one $M=64$ incident directions with one image each (as in Algorithm~\ref{alg:backward}), each followed by a backward line of length exactly $d$ along which the band lane and its tangent-linear correction are swept toward $x$ from the flat control at the far end. The add-back weight at $z$ is $\kappa_{\rm tot}\,(g\psi_\kappa+\delta\psi_d-g\wt\phi_{r_0}/4\pi)\cdot4\pi/M$ summed over directions and divided by the proposal. No roulette is used, because the line has a fixed length.
+
+\begin{algorithm}[!htbp]
+\caption{Hybrid residual (forward.cpp with \texttt{hyb\_d}$>0$; long\_ray.py)}\label{alg:hybrid}
+\begin{algorithmic}[1]
+\State forward rays as in Algorithm~\ref{alg:forward}, dead length at least $d$; at each site sweep the band lane and $\delta\psi$ over the last $d$ cm; weights $w_1,w_2$ above
+\State carve-out (optional): sites in the fuel at lane energy 1 eV--10 keV use the flat control instead
+\State place $T_3,T_4$ as in the forward estimator
+\State draw $N_z$ states from $|F_s|$; at each, $M$ directions, one image each (skipping carved images), backward line of length $d$; weight as above
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{What the hybrid does to the injection}
+
+Table~\ref{tab:hybinj} compares hybrid variants with the forward and backward estimators over four generations at $a=b=1$.
+
+\begin{table}[!htbp]\centering\small
+\caption{Injection of tag $s$ by method and component ($|W|$ per generation; $\sum w^2$ in $10^{-4}$). ``Rays'' are the forward points, ``placed'' $T_3+T_4$, ``common'' the backward estimate or hybrid add-back.}\label{tab:hybinj}
+\begin{tabularx}{\textwidth}{@{}L C C C C C C C@{}}
+\toprule
+quantity & forward & backward & backward carve-out & hybrid $d{=}4$ & hybrid $d{=}8$ & hybrid $d{=}16$ & hybrid $d{=}8$ carve-out\\
+\midrule
+$|W|$ rays & 2.17 & --- & 0.66 & 0.41 & 0.13 & 0.04 & 0.77\\
+$|W|$ placed & 0.29 & --- & --- & 0.29 & 0.29 & 0.29 & 0.29\\
+$|W|$ common & --- & 0.72 & 0.53 & 0.50 & 0.51 & 0.52 & 0.26\\
+$W_0^s$ total & 2.46 & 0.72 & 1.19 & 1.19 & 0.93 & 0.84 & 1.32\\
+$\sum w^2$ rays & 21 & --- & 10 & 0.5 & 0.08 & 0.01 & 11\\
+$\sum w^2$ common & --- & 30 & 6.7 & 66 & 67 & 67 & 2.5\\
+effective sample fraction & 0.107 & 0.170 & 0.181 & 0.005 & 0.002 & 0.001 & 0.039\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The hybrid control works on the rays: at $d=8$ the rays' weight falls from 2.17 to 0.13 and at $d=16$ to 0.04, so the depth-limited band lane with its tangent-linear correction reproduces the CE flux along a ray very closely. Without the tangent-linear part ($d=8$) the rays keep 0.84. The weight does not disappear, though. It moves into the add-back, which carries 0.51 at every depth and has a second moment more than twice that of the full-range backward estimator, concentrated in the fuel at 0.1--1 keV (Table~\ref{tab:fixed}, 57\% of the add-back's second moment there, 94\% of it between-state). The add-back is a common-state estimate with the same cell-based proposal as the backward estimator, and it fails in the same place for the same reason. With the carve-out the add-back's second moment falls to $2.5\times10^{-4}$, and the rays take the fuel's resonance range back with the flat control, which is why the carve-out hybrid's rays weigh 0.77.
+
+\subsection{Cost of a hybrid line}\label{sec:hybcost}
+
+The fifth question of the attached discussion noted that a hybrid add-back line costs more than a backward direction. The fixed-state timings confirm it: on the shared machine a hybrid line of $d=8$ cm costs 62 \textmu s and a backward direction 31 \textmu s. Three things make the shorter-looking line more expensive.
+
+\begin{enumerate}
+\item \textbf{It is not shorter.} The backward line stops by roulette after 4 band optical depths on average, which in the fuel's resonance bands is a few millimetres and in graphite about 10 cm. The hybrid line always runs its full 8 cm, and every add-back line is traced (none stops early).
+\item \textbf{It does two sweeps per segment.} The band lane and the tangent-linear CE correction are both advanced on every segment, each with an exponential, and the tangent-linear step needs the CE and band cross sections and both sources.
+\item \textbf{It looks up the band source per region crossed.} The band source of a region is fetched from a hash map keyed by (region, tag, group) for both tags whenever the line enters a new region, while the backward line only needs the field's CE source, which is a direct array lookup.
+\end{enumerate}
+
+The first point is structural, the other two are implementation costs that could be reduced by a flat array for the band sources. A hybrid add-back is therefore not a cheap substitute for backward tracing. Its possible advantage lies elsewhere: the rays it keeps can also provide the running MG sweeps and field tallies of the MG-field mode (tandem sweeps, Section~\ref{sec:running}), which the backward estimator does not need for itself but would then have to run separately.
+
+\subsection{The ordered-path control (not implemented)}
+
+The sixth question of the attached discussion proposed a control expanded on a basis of ordered fuel and moderator path lengths, $f(\ell_1,\ell_2,\dots)$, with expansion coefficients of the incident-state production laws precomputed once by a deterministic calculation. It was not implemented, and the following is an assessment rather than a result.
+
+What such a control must provide is the band (or CE) angular flux at a point as a function of direction, which along a characteristic depends on the sequence of materials and lengths crossed and on the sources in them. For a fixed lattice geometry, the sequence of chord lengths through fuel and moderator is a function of position and direction, so a basis in those lengths is a geometric basis in disguise and could be tabulated once per geometry. It would replace the on-the-fly sweep of the depth-limited control by a lookup, and it would be material agnostic in the sense that the coefficients for each band could be recomputed by a cheap deterministic pass when compositions change (for example between depletion steps). Its add-back, $K$ of that control at a common state, still requires an integral over incident directions and image energies at that state. If the coefficients are stored per incident direction, that integral becomes a quadrature over stored values instead of a trace, which is the attraction. The difficulties are the dimension of the basis (two lengths suffice only for the last fuel and moderator crossing, and a resonance flux at the fuel surface remembers more than one crossing at low $\Sigma$), and the fact that the fixed-state diagnostic shows the add-back's variance is mostly between-state, a proposal problem that a cheaper control would not remove. This remains a plausible way to make the hybrid's add-back trace-free, and it should be judged by the injected weight of the add-back it produces in the carve-out configuration.
+
+\paragraph{Does the tangent-linear add-back need backward tracing?} Yes. The tangent-linear correction depends on the CE cross section and source along the last $d$ cm before the site, so its add-back at a common state needs those $d$ cm for each sampled incident direction, which is the short backward line.
+
+\section{Exact cancellation}\label{sec:cancel}
+
+\subsection{Why cancellation is needed}
+
+A signed particle's weight survives each collision with the scattering probability, so without cancellation a unit of weight injected in one generation is still in the bank after an average of 57 generations, and the bank would weigh $\eta\approx57$ times the injection. Positive and negative particles that sit at nearby states represent a correction close to zero, but as separate particles each contributes its full $|w|$ to the noise. Cancellation combines them. It must not move weight between states, or it biases the result, which is what the earlier binned netting did (it replaced the within-bin distribution by an assumed shape, with a bias of $-75$ to $-113$ pcm).
+
+\subsection{The mixture reweighting}
+
+Exact cancellation works on children whose birth density, given a known record of an ancestor, can be evaluated. Let a group $G$ of records $j$ (signed weights $w_j$) each produce children from a density $p_j(z)$. The children actually drawn are a sample from the absolute mixture $\sum_j|w_j|p_j/\sum_j|w_j|$, each child carrying ${\rm sgn}(w_j)\sum_j|w_j|/n$ for the record $j$ that produced it. The \emph{signed} density the children represent is $\sum_jw_jp_j$. Reweighting each child $c$ by
+$$w_c'=|w_c|\;\frac{\sum_{j\in G}w_j\,p_j(z_c)}{\sum_{j\in G}|w_j|\,p_j(z_c)}$$
+keeps the expectation of every tally unchanged, because it is the importance ratio of the target signed density to the absolute mixture the child was drawn from, evaluated at the child's own state. Where children of positive and negative records overlap, the ratio has $|w_c'|<|w_c|$ and the absolute weight falls. Where only one sign contributes, $|w_c'|=|w_c|$. No weight moves between states, so the result is unbiased for any grouping chosen before the children are drawn.
+
+\subsection{Two-collision cancellation of scattered children}
+
+The densities must be proper densities in the child's full state. One collision is not enough when the record's direction is fixed: a child born at the end of one flight lies on the record's line, so its position density is singular. Two collisions are: a record at position $r_j$, direction $u_j$, energy $E_j$ makes an elastic collision at a point $x$ on its line (within $s_{\max}=6$ cm), then its child flies to $y$ (within $d_{\max}=3$ cm) and makes a second elastic collision there, producing the candidate at $(y,E_2,\Omega_2)$. The density of that outcome is
+$$p_j(y,E_2,\Omega_2)=\sum_{\rm roots\ s}\frac{\Sigma_{\rm el}(E_j)\,e^{-\tau_1}\,p(\mu_1)}{2\pi}\cdot\frac{e^{-\tau_2}}{|y-x|^2}\cdot\frac{\Sigma_{\rm el}(E')\,p(\mu_2)}{2\pi}\cdot\frac1{|dE_2/ds|},$$
+with $E'=E_j\gamma(\mu_1)$, $E_2=E'\gamma(\mu_2)$, stationary targets, and the first site $x$ on the record's path. With image labels (\texttt{--x2-label}) each candidate carries the unfolded position of its own first collision (its parent's start plus its parent's flight, across reflective faces), and the density is evaluated jointly in the state and that image, which removes the root search and makes the reweighting cheaper and less noisy.
+
+\begin{algorithm}[!htbp]
+\caption{Two-collision cancellation in generation $n$ (stage8.py \texttt{\_two\_collision\_g}; correction.cpp \texttt{two\_collision\_group\_sums})}\label{alg:x2}
+\begin{algorithmic}[1]
+\State \emph{records}: the bank flown in generation $n-1$, grouped in groups of $G=32$: sorted by energy key (10 per decade), then by FSR, then at random
+\State \emph{candidates}: children of generation $n$ whose own parent was born in generation $n-1$ by an elastic collision after a flight shorter than $s_{\max}$, and who were born by an elastic collision after a flight shorter than $d_{\max}$ (tag $s$, $E>10^{-5}$ eV)
+\For{each candidate $c$, with $q$ the group of its grandparent}
+  \State $N=\sum_{j\in q}w_jp_j(z_c)$, \ $D=\sum_{j\in q}|w_j|p_j(z_c)$ (each record's reflected path traced once and reused)
+  \State $w_c\gets|w_c|N/D$ if $D>0$
+\EndFor
+\State group this generation's bank for the next generation
+\end{algorithmic}
+\end{algorithm}
+
+\paragraph{Parameters and reasons.} The group size $G=32$ balances the number of density evaluations ($G$ per candidate) against the chance that a group holds records of both signs whose children overlap. The grouping by energy key and then FSR puts records that can produce children at the same energy and place in one group. The limits $s_{\max}=6$ cm and $d_{\max}=3$ cm keep the path integral short and the density smooth. With these values about 40\% of the children's weight is eligible as candidates (Figure~\ref{fig:wevol}), and 45--47\% of the candidates' weight is removed, about 2.4 units per generation in the forward estimator, or 19\% of the bank's weight each generation.
+
+\paragraph{What limits it.} Sign-balanced groups (records of each sign interleaved by mass within each stratum, so each group holds both signs in the stratum's proportion) changed nothing: the groups already held 41--42\% of their weight in the minority sign, close to the maximum of one half. The removed fraction is set by how much the children's densities from opposite-sign records overlap, which depends on how close the records are in position, direction and energy. Across groups the removed fraction correlates with the minority share (0.33) and hardly with the spatial spread (0.07). Larger or finer groups are the remaining levers, and they cost density evaluations, which are already 48\% of a generation's time (Section~\ref{sec:cost}).
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{figs/cancel_groups.pdf}
+\caption{Two-collision cancellation in the three groups with the most candidate weight at generation 70 (forward estimator). Each column is one group. Top: the records (squares) and the candidates before (open circles) and after (filled circles) reweighting, in position projected on $x$--$y$, coloured by sign (red positive, blue negative) and sized by $|w|$. Bottom: the same in $\log_{10}E$ against $x$. Several records of a group sit at one state: they are comb copies of one particle. The children spread over the whole cell, because a 6+3 cm two-collision path in graphite at keV energies crosses the reflective cell several times, so the overlap of opposite-sign densities is decided by energy and direction rather than position. Right: removed share against minority-sign share for all groups of that generation (correlation 0.36).}\label{fig:cancel}
+\end{figure}
+
+\subsection{Grouped fission cancellation}
+
+Fission children of the bank are cancelled in groups of 8 records within $d_{\max}=3$ cm. Here the record is a bank particle's emission, whose direction has a known density, and the child's density at the candidate's position and energy integrates over the record's flight: the angular density of the record's emission toward the candidate's position, the attenuation $e^{-\tau}/d^2$, the fission cross section of the nuclide at the arriving energy, and $\chi$ of that nuclide at the candidate's energy. In the forward run the fission children weigh 0.34 per generation and 0.27 after cancellation.
+
+\subsection{Placed particles}
+
+Particles placed with a known law given their cell ($T_3$, $T_4$) could join a one-collision cancellation of their children (\texttt{x1-placed}): their birth position is uniform in the region and their direction isotropic, so their children's density is proper after one collision. It is disabled in all runs here. Earlier backward runs had marked the backward particles as placed, which is wrong: a backward particle's weight depends on its exact state within the cell, so its birth law is not ``uniform with constant weight'' and the mixture densities would be misstated. The backward and hybrid particles are now never marked placed.
+
+\section{Running averages}\label{sec:running}
+
+Several quantities that the iteration needs are properties of the frozen field, not of the bank, and are estimated by Monte Carlo. Each is accumulated over generations as a running mean, so that its statistical error falls with the run's length instead of entering every generation afresh. The rule that keeps the iteration exact is that a quantity used to construct a generation's samples (a control, an amplitude, a proposal) may only use estimates from earlier generations. A quantity used only to score the generation (the field's production and loss in $f_n$ and $L_n$) may use the current generation's estimate as well, since it does not affect what is sampled.
+
+\begin{table}[!htbp]\centering\small
+\caption{Running quantities. All means weight each generation equally unless stated.}\label{tab:running}
+\begin{tabularx}{\textwidth}{@{}l L L L@{}}
+\toprule
+quantity & estimator per generation & accumulation & used for\\
+\midrule
+$X_s,X_f$ & CE $\nu\Sigma_f$ collision rate of the field's first-flight flux per tag, from 20{,}000 backward points drawn from the field's lifted fission rate (\texttt{field\_production}) & mean over all generations from the start, including the current one & field production in $f_n$; matched $b_f$ (earlier generations only)\\
+$\Lambda_s,\Lambda_f$ & net loss of the same flux, from 100{,}000 forward rays with analytic first-collision rates (\texttt{field\_first\_flight\_rates}) & as above & field loss in $L_n$; matched $b_s$ (earlier generations only)\\
+$\sum f_m,\ \sum L_m$ & this generation's production and net loss & cumulative from generation 39 & $k_{n+1}$\\
+control $\wt\phi$ (band mode) & none: the field's own band flux $\Phi^F$ & fixed & $T_2,T_3,T_4$ and the roulette\\
+control $\wt\phi$ (MG mode) & MG lanes on the residual's own rays (track integrals and realized length per region) & ratio of cumulative track integrals to cumulative length, from a 500-ray prior, lagged one generation, split into bands by the flux lift & as above\\
+$X,\Lambda$ (MG mode) & CE tallies of the rays' lanes per tag & cumulative mean, lagged & field production and loss, amplitudes\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Precision reached.} Figure~\ref{fig:running} shows the band-mode constants over a 100-generation run. Per generation, $X_s$ has a relative standard deviation of 0.09\%, $X_f$ 0.54\%, $\Lambda_s$ 0.15\% and $\Lambda_f$ 1.8\%. After 100 generations the means are four to ten times more precise than that. Propagated to $k$ through $\delta k/k=\delta X/f-\delta\Lambda/L$, the error of the constants at the end of a 100-generation run is 12--15 pcm (126 pcm for a single generation's estimates, divided by the square root of the number averaged). It is common to all generations (it does not average out against the bank's noise), but it is small beside the bank's contribution of about 80 pcm (Section~\ref{sec:noise}), and it shrinks with run length like the bank's part. A refinement would be to recompute the final $k$ with the final constants applied to every generation's amplitudes, so that early generations, which used less precise means, carry the final precision too.
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{figs/running_constants.pdf}
+\caption{Running constants of the band field over the forward run (gray: each generation's estimate; blue: running mean; band: $\pm$ one standard deviation of the mean at that generation, centred on the final value).}\label{fig:running}
+\end{figure}
+
+\paragraph{The multigroup mode.} When the field is multigroup with band-resolved lifts (rather than the band field), the control is not available from a band solve, and it is built during the run from MG sweeps of the frozen field on the residual's own rays. Each generation's rays add their MG track integrals per region and group, and their realized scored length per region, to cumulative sums, and the control is their ratio split into bands by the flux lift. Because these sums are lagged by one generation, the control of generation $n$ never depends on generation $n$'s rays, and the iteration stays exact. Every ray counts equally in proportion to its scored length, which is the usual random-ray ratio estimator accumulated over generations. Figure~\ref{fig:mgrunning} shows the sweep eigenvalue of the accumulated MG flux and the lanes' CE production and loss for a forward and a backward run.
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{figs/mg_running.pdf}
+\caption{Multigroup mode (earlier runs on the 8-group field). Left: eigenvalue of the accumulated MG sweep minus the stored field's $k_{\rm MG}$. Middle, right: per-generation lane estimates of the field's CE production and net loss (thin) and their running means (thick). The backward run carries only its 100 fission rays, so its lane estimates are noisier.}\label{fig:mgrunning}
+\end{figure}
+
+\paragraph{Is MG averaging implemented for the backward method?} Yes, in the MG mode. The backward estimator keeps forward rays for fission, and those rays carry the MG lanes, so the control and the constants are accumulated from them in the same way as in the forward method, weighted by realized track length. With 100 fission rays per generation the accumulated control converges more slowly (Figure~\ref{fig:mgrunning}), which is why later backward runs used 500. In the band mode no sweeps run at all, for any method, because the control is the field's own band flux.
+
+\section{The residual and the bank as observed}\label{sec:observed}
+
+This section shows what each estimator injects and what the bank looks like in equilibrium. The injection figures use four generations of each estimator at $a=b=1$ and $k=k_F$ (the data script \texttt{gates/report\_data.py}). The bank figures use snapshots at generations 45, 70 and 99 of the instrumented end-to-end runs.
+
+\subsection{Where the residual is}
+
+Figure~\ref{fig:inj-fwd-energy} splits the forward injection by term, material and outgoing energy. Three features stand out.
+
+\begin{itemize}
+\item \textbf{The residual lives between 1 eV and 10 keV and above 100 keV.} Below 1 eV the band field is nearly exact (the thermal cross sections are smooth, so a band is a good average), and the injection there is negligible. Between 1 eV and 10 keV the fuel's resonances make the CE flux inside a band differ from flat ($T_1$) and make the band flux differ from the flat, isotropic control near the pin surface ($T_2$). Above 100 keV the residual comes from the fission source's spectrum and the anisotropy of fast elastic scattering, which the isotropic control does not represent.
+\item \textbf{$T_2$ is the largest term and it sits at the pin surface.} Figure~\ref{fig:inj-fwd-space} shows $|T_2|$ concentrated in a ring on both sides of the fuel surface, where the band angular flux depends most strongly on direction (a neutron entering the fuel has not been depleted, one leaving it has). $T_1$ is spread through the fuel, and $T_3$ is confined to the fuel, where the CE elastic kernel of the resonance nuclides differs from its tabulation.
+\item \textbf{The net residual is a few percent of the injected weight.} The signed injection per unit lethargy (lower row of Figure~\ref{fig:inj-fwd-energy}) fluctuates around zero with amplitude 0.003--0.01, against $|w|$ of 0.1--0.2 per unit lethargy. Most of $W_0$ is the spread of the estimator around a much smaller true residual, which is the injection excess $\varepsilon_{\rm inj}$ of Section~\ref{sec:ceiling}.
+\end{itemize}
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{figs/inj_forward_energy.pdf}
+\caption{Forward injection per unit lethargy of outgoing energy, by term, in the fuel (left) and graphite (right). Top: $|w|$. Bottom: net signed weight (symmetric log scale, coarser bins), averaged over four generations.}\label{fig:inj-fwd-energy}
+\end{figure}
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{figs/inj_forward_space.pdf}
+\caption{Forward injection per unit area in the $x$--$y$ plane by term (tag $s$, four generations averaged). Top: $|w|$; bottom: signed weight. The fourth column shows the ray points as drawn ($T_1+T_2$ merged when their signs differ). $T_4$ is omitted because it weighs 0.004.}\label{fig:inj-fwd-space}
+\end{figure}
+
+\subsection{How the estimators compare}
+
+Figure~\ref{fig:inj-methods} compares the scattering injection of the five main configurations. The backward estimators inject 30--50\% of the forward estimator's weight below 1 keV in the graphite and at all energies above 10 keV, because they combine incident directions at a common state. In the fuel between 10 eV and 10 keV all estimators inject about the same weight: the backward ones because their proposal fails there (Table~\ref{tab:fixed}) and the carve-out ones because they use forward rays there.
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{figs/inj_methods_energy.pdf}
+\caption{Scattering injection $|w|$ per unit lethargy by method, fuel (left) and graphite (right).}\label{fig:inj-methods}
+\end{figure}
+
+The weights' distribution matters as much as their sum. Figure~\ref{fig:inj-tails} shows the tail of $|w|$ relative to its mean and how concentrated $\sum w^2$ is. In every estimator the heaviest 1\% of the particles carry 52--90\% of $\sum w^2$, and in the hybrid without carve-out they carry 99.9\%. Table~\ref{tab:w2} locates the second moment: the fuel at 10 eV--10 keV holds 54\% for the forward estimator, 80\% for the full-range backward, and 97\% for the hybrid without carve-out. The carve-out reduces the backward's and hybrid's concentration there and moves part of the second moment to the graphite at 1--10 keV, which the fixed-state test identified as direction-sampling noise.
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{figs/inj_weight_tails.pdf}
+\caption{Left: fraction of injected particles (tag $s$) with $|w|$ above a multiple of the mean. Right: share of $\sum w^2$ carried by the heaviest particles.}\label{fig:inj-tails}
+\end{figure}
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=0.8\textwidth]{figs/inj_w2_table.pdf}
+\caption{Share of each injection's $\sum w^2$ (tag $s$) by material and outgoing energy decade.}\label{tab:w2}
+\end{figure}
+
+\subsection{The bank in equilibrium}
+
+\paragraph{Weight and inflation.} The bank's weight settles within 20 generations (Figure~\ref{fig:wevol}) at $W=12.8$ for the forward estimator and 7.4 for the hybrid with carve-out, against injections of 2.5 and 1.4, so both have $\eta\approx5.2$. The age distribution of the bank weight (Figure~\ref{fig:bankage}) is geometric with a ratio of about 0.8 per generation: 2\% of a lineage's weight is lost to absorption at each collision and about 18\% to cancellation. The mean age, about 4.5 flights, is the inflation: $W=W_0\sum_a\rho^a=W_0/(1-\rho)$ with $\rho\approx0.8$. A particle's weight survives on average 5 of the 57 collisions of a neutron lifetime.
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{figs/weights_evolution.pdf}
+\caption{Left: bank weight $W$ (solid) and injected weight $W_0$ (dots) by generation. Middle: share of the two-collision candidates' $|w|$ removed by cancellation. Right: share of the children's $|w|$ that is eligible as candidates.}\label{fig:wevol}
+\end{figure}
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=0.48\textwidth]{figs/bank_age.pdf}
+\caption{Share of the bank's $|W|$ by age (flights since injection), averaged over the three snapshots.}\label{fig:bankage}
+\end{figure}
+
+\paragraph{Energy and lineage.} Figure~\ref{fig:bankspec} shows the bank's $|w|$ by lineage and by age. The ray points of tag $s$ and their descendants carry 84\% of the forward bank, the placed $T_3$ particles 13\%, fission 4\%. The bank holds almost nothing below 1 eV: particles slowing down in graphite lose their weight to cancellation within a few collisions, long before they thermalize, so the correction to the thermal flux is carried by the field.
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{figs/bank_spectra.pdf}
+\caption{Bank $|w|$ per unit lethargy at generation 99 by lineage (left; totals in parentheses) and by age (right).}\label{fig:bankspec}
+\end{figure}
+
+\paragraph{Space.} The bank's signed weight per unit area (Figure~\ref{fig:bankmap}) shows no visible structure in any energy range: the net weight in each range is 1\% of $|W|$, and the map is dominated by sign noise. This is what the bank is: a nearly sign-balanced cloud whose net carries the correction, with $|W|$ about 100 times the net.
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{figs/bank_map_fwd_i.pdf}
+\caption{Forward bank at generation 99: signed weight per unit area in four energy ranges, with each range's $|W|$ and net weight.}\label{fig:bankmap}
+\end{figure}
+
+\section{Runtime}\label{sec:cost}
+
+\subsection{Where the time goes}
+
+Table~\ref{tab:cost} breaks down a generation of each method, from 16-generation runs on an otherwise idle machine. The field constants were timed separately (on the shared machine, and scaled by the ratio of shared to quiet timings of the same rays).
+
+\begin{table}[!htbp]\centering\small
+\caption{Time per generation (s, quiet machine, $N_B=40{,}000$). ``Two-collision'' is the density evaluations of exact cancellation; ``constants'' the 20{,}000 backward points for $X$ and 100{,}000 rays for $\Lambda$.}\label{tab:cost}
+\begin{tabularx}{\textwidth}{@{}L C C C C C@{}}
+\toprule
+component & forward & hybrid $M{=}64$, carve-out & hybrid $M{=}32$, carve-out & backward, carve-out & backward, full range\\
+\midrule
+long rays (500, 4 lanes) & 1.10 & 1.13 & 1.14 & 1.06 & 1.08\\
+common-state estimate & --- & 1.92 & 0.99 & 1.85 & 2.10\\
+data term and placement & 0.29 & 0.31 & 0.31 & 0.23 & 0.24\\
+flights & 0.28 & 0.31 & 0.33 & 0.30 & 0.33\\
+two-collision cancellation & 3.34 & 3.40 & 3.39 & 3.52 & 3.55\\
+constants and bookkeeping & 1.93 & 2.15 & 2.07 & 2.17 & 2.14\\
+\midrule
+total & 6.94 & 9.22 & 8.23 & 9.13 & 9.44\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Three facts follow. Exact cancellation is about half of every generation (3.3--3.6 s), and it is the same for all methods because it acts on the bank, which has the same size. The field constants are the second largest item (about 2 s), although they are properties of the frozen field and could be computed once before the run (the \texttt{--field-constants} option reads them from a file). The residual itself costs 1.4 s forward and 3--3.4 s with a common-state estimate. An analog history of this problem costs 166 \textmu s, or 2.9 \textmu s per collision, and a generation of the residual iteration (one collision of 40{,}000 particles plus the residual) costs 175 \textmu s per bank particle.
+
+\subsection{Unit costs}
+
+\begin{table}[!htbp]\centering\small
+\caption{Unit costs (quiet machine unless marked).}\label{tab:unit}
+\begin{tabularx}{\textwidth}{@{}L l L@{}}
+\toprule
+operation & cost & note\\
+\midrule
+forward ray, 345 cm traced, 4 lanes, 8 sites per lane & 2.2 ms & dead length 145 cm on average, 42\% of the tracing\\
+backward direction (state with $M=64$, $J=128$) & 29--33 \textmu s & including the state's add-back and setup; 31 \textmu s per direction plus 0.6 ms per state on the shared machine\\
+hybrid add-back line, $d=8$ cm, carve-out & 30 \textmu s & equal to a backward direction with the carve-out; 62 against 31 \textmu s without it (shared machine)\\
+two-collision density (one record, one candidate) & 6.5 \textmu s & 16{,}000 candidates $\times$ 32 records per generation\\
+flight of one bank particle & 7 \textmu s & to the next collision, with its records\\
+field production estimate, 20{,}000 points & $\approx$1.7 s & per generation; 0.09\% precision on $X_s$\\
+field loss estimate, 100{,}000 rays & $\approx$0.55 s & per generation; 0.15\% on $\Lambda_s$\\
+analog history & 166 \textmu s & 57.7 collisions\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{How the costs scale}
+
+\paragraph{With the problem size.} For a lattice of $n_c$ cells with the same field quality per cell, the true residual and the bank weight grow in proportion to $n_c$, and so must $N_B$ and the number of rays to keep the same relative precision per cell. Rays, flights and cancellation then scale linearly, as analog Monte Carlo does. Two quantities scale worse. The band field's storage is regions $\times$ bands, 10{,}408 numbers per region here, which is affordable for an assembly and not for a core. The MG field with band-resolved lifts stores 8 numbers per region plus lifts per material, and replaces the band control by running MG sweeps on the residual's own rays (Section~\ref{sec:running}). The second is the dead length of the forward rays, which is set by the thinnest cross section (graphite at high energy) and is independent of the problem size, so it is a fixed overhead per ray.
+
+\paragraph{With the number of nuclides.} The backward estimator samples one image per direction, so its cost per direction does not grow with the number of nuclides, but the image computation does (every nuclide's $E_j$ and $\kappa_j$ are computed to sample one), and the add-back computes all images at $J$ cosines. In a depleted fuel with 300 nuclides, of which a few dozen have resolved resonances, the image computation would dominate, and a precomputed table of $\kappa_{\rm tot}(\mu_0,E')$ per material would be needed. Two-collision densities carry a nuclide pair per candidate and are not affected.
+
+\paragraph{With depletion.} The frozen field must be rebuilt at each depletion step, together with the data term (the tabulated $T_3$), the band tables and the constants. The data term and band tables depend on the composition only through the cross sections and could be updated incrementally. The constants are cheap if computed once per step.
+
+\paragraph{With parallelism.} Rays, backward states and flights are independent and parallelize trivially. The two-collision cancellation is local to a group (32 records and their candidates) and parallelizes over groups. The comb is a prefix sum. Nothing in the iteration requires communication beyond the end-of-generation reductions ($f_n$, $L_n$, $W$) that analog Monte Carlo also has.
+
+\section{Noise of the eigenvalue}\label{sec:noise}
+
+\subsection{What fluctuates}
+
+The per-generation balance estimate is $k^{\rm bal}_n=f_n/L_n$ with $f_n=a\cdot X+P_B$ and $L_n=a\cdot\Lambda+A_B$. Linearizing about the true eigenvalue,
+$$\delta k^{\rm bal}_n=\frac{1}{L_n}\Big[a\cdot(\delta X-k\,\delta\Lambda)+(\delta a)\cdot(X-k\Lambda)+D_n\Big],\qquad D_n=P_B-kA_B=\sum_fw_f\,(p_f-k\,a_f).$$
+The first term is the error of the running constants, which changes slowly and is common to many generations (Section~\ref{sec:running}). The second is the amplitude's fluctuation times the field's own balance defect, $X-k\Lambda=0.003$, which is negligible: the field's production and loss move together with the amplitude and cancel in the ratio, as the previous report found. What is left is the bank's balance score $D_n$. In every run its correlation with $k^{\rm bal}_n$ is 1.00, and ${\rm sd}(D_n)/L$ equals the per-generation standard deviation of $k^{\rm bal}$ to within 1\%. The per-generation noise of the eigenvalue \emph{is} the noise of $D$, the net of the bank's one-collision production and $k$ times its one-collision absorption.
+
+\subsection{The bank's characteristic noise}
+
+Suppose the bank's $n$ flights were independent draws, each of weight $\pm W/n$, colliding with score $x=p-ka$. Then $D$ would have variance
+$$V_{\rm ind}=\sum_fw_f^2x_f^2=\frac{W^2\,\overline{x^2}}{n},$$
+the \emph{characteristic noise} of a bank of weight $W$ and size $n$. In the forward run, $W=12.8$, $\overline{x^2}=0.0036$ (dominated by collisions in the fuel, where $x^2$ is 0.012 at 1 eV--10 keV and 0.007 elsewhere, against $5\times10^{-6}$ in graphite) and $n=40{,}000$ give $\sqrt{V_{\rm ind}}/L=272$ pcm. The observed noise is 468 pcm, so the variance is 3.0 times the characteristic value. This excess is the quantity to explain, and it is the answer to the question whether the noise in $k$ can exceed the bank's characteristic noise: it can, by a factor that Table~\ref{tab:charnoise} shows ranges from 2.6 to 44 in variance.
+
+Two refinements of $V_{\rm ind}$ group the flights before squaring. $V_{\rm par}$ groups flights by bank entry, which captures the multinomial repeats of the flight sampling (several flights of one bank particle). $V_{\rm clu}$ groups them by identical parent state, which also captures comb copies (several bank particles at one state, copies of one heavy candidate). If the clusters were independent units with random sign, ${\rm Var}(D)$ would equal $\mathbb E[V_{\rm clu}]$.
+
+\begin{table}[!htbp]\centering\small
+\caption{Per-generation noise of $k^{\rm bal}$ (pcm) against the bank's characteristic noise, over active generations 40--99.}\label{tab:charnoise}
+\begin{tabularx}{\textwidth}{@{}L C C C C C C@{}}
+\toprule
+quantity & forward & forward, systematic flights & forward, $N_B=80{,}000$ & hybrid, carve-out & backward, full range & backward, carve-out\\
+\midrule
+bank weight $W$ & 12.8 & 12.8 & 12.9 & 7.4 & 4.4 & 6.5\\
+distinct states / bank size & 0.60 & 0.93 & 0.58 & 0.58 & 0.55 & 0.56\\
+$\sqrt{V_{\rm ind}}/L$ & 272 & 273 & 196 & 172 & 101 & 154\\
+$\sqrt{V_{\rm par}}/L$ & 345 & 273 & 249 & 219 & 128 & 198\\
+$\sqrt{V_{\rm clu}}/L$ & 442 & 385 & 378 & 364 & 622 & 381\\
+observed sd of $k^{\rm bal}$ & 468 & 438 & 388 & 437 & 667 & 398\\
+observed / characteristic (variance) & 3.0 & 2.6 & 3.9 & 6.5 & 44 & 6.7\\
+observed / clustered (variance) & 1.1 & 1.3 & 1.1 & 1.4 & 1.2 & 1.1\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{figs/noise_vs_characteristic.pdf}
+\caption{Per-generation noise of the balance eigenvalue (fourth bar of each group) against the bank's characteristic noise with flights treated as independent, grouped by bank entry, and grouped by identical parent state.}\label{fig:charnoise}
+\end{figure}
+
+The table supports one conclusion throughout: the observed noise is explained by flights grouped by identical state (ratio 1.1--1.4), and not by independent flights. The excess is correlation within clusters of particles that share a state, and the next subsection shows what they share.
+
+\subsection{Where the clusters come from}
+
+\paragraph{Flight sampling is a minor part.} The bank flies 40{,}000 flights from its entries by multinomial sampling, so an entry can be flown more than once. Systematic flight sampling (each entry flown in proportion to its weight with one uniform offset) removes those repeats ($V_{\rm par}=V_{\rm ind}$, distinct states 0.93 instead of 0.60) and lowers the noise from 468 to 438 pcm, a 12\% reduction in variance.
+
+\paragraph{Fresh injections are the major part.} Figure~\ref{fig:noiseage} splits the variance of $D$ by the age of the flown particle. Particles on their first flight (age 0) carry 51\% of ${\rm Var}(D)$ in the forward run, 58\% with systematic flights, 72\% in the hybrid and 73\% in the backward estimator with carve-out, and their contribution's variance is 5.8, 5.6, 14.5 and 16 times its independent-flight value. Older particles contribute with excess factors of 1.1--3.5. The heavy injected particles sit in the fuel at 0.1--10 keV (Figure~\ref{tab:w2}), where flights collide in the fuel's resonances and $x^2$ is largest, and the excess is concentrated in exactly those collisions: in the forward run the ray points colliding in the fuel at 1 eV--10 keV have a standard deviation of 0.0053 against an independent value of 0.0030, and in the full-range backward run the backward particles there have 0.0089 against 0.0011, a factor of 65 in variance.
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{figs/noise_by_age.pdf}
+\caption{Left: share of the variance of $D$ carried by flights of each age (covariance of the age class's part with $D$, over ${\rm Var}(D)$). Right: variance of each age class's part over its independent-flight value.}\label{fig:noiseage}
+\end{figure}
+
+\paragraph{The unit of correlation is the injected site, not the copy.} A freshly injected particle heavier than the unit weight is copied by the comb into several bank entries at one state, and these copies are what $V_{\rm clu}$ groups. Splitting heavy forward points into independent outgoing draws removes the copies (the age-0 particles' clustering by identical state falls from 2.6 to 1.2, Table~\ref{tab:clusters}) but leaves the variance unchanged or larger, because the siblings of one split point still share its position, its weight, and an outgoing energy within 2\% of the incident one: they enter the same resonance at the same place and their first collisions are correlated as strongly as the copies' were. Grouping the age-0 particles by position instead of full state gives a clustering factor ($\sum_cW_c^2/\sum w^2$ over positions) that tracks the observed excess across methods: 2.9 forward, 7.1 hybrid, 8.8 backward with carve-out, 27 full-range backward. What reduces this factor is fewer heavy sites: residual-proportional sites with adaptive lanes (1.7) or four times as many rays (1.4), and these are the variants whose age-0 excess falls by half.
+
+\begin{table}[!htbp]\centering\small
+\caption{Clustering of the age-0 particles at generation 70 (factor $\sum_cW_c^2/\sum w^2$ with particles grouped by identical state or by position) and the age-0 part of ${\rm Var}(D)$.}\label{tab:clusters}
+\footnotesize\begin{tabularx}{\textwidth}{@{}L C C C C C C C@{}}
+\toprule
+quantity & forward & forward, split & forward, split + residual sites + adaptive lanes & forward, 2000 rays & hybrid, carve-out & backward, carve-out & backward, full range\\
+\midrule
+clustering by state & 2.6 & 1.2 & --- & --- & 6.5 & 8.0 & 27\\
+clustering by position & 2.9 & 3.1 & 1.7 & 1.4 & 7.1 & 8.8 & 27\\
+age-0 share of ${\rm Var}(D)$ & 0.51 & 0.35 & 0.29 & 0.40 & 0.72 & 0.73 & ---\\
+age-0 excess over independent & 5.8 & 4.3 & 2.7 & 2.8 & 14.5 & 16 & ---\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{The bank size does not remove it.} Doubling the bank to 80{,}000 halves $V_{\rm ind}$ (272 to 196 pcm) but lowers the observed noise only from 468 to 388 pcm (variance ratio 0.69 instead of 0.5), because the injection, and with it the number of heavy sites, is unchanged, and the copies of each heavy site double. At about 1.5 times the time per generation the FOM does not change.
+
+\paragraph{Why a lighter bank can be noisier.} The full-range backward estimator has the lightest bank of all ($W=4.4$) and the largest noise (667 pcm). Its scattering injection is 1000 states per generation carrying $W_0^s=0.72$, so each weighs on average 6.5 unit weights and the heaviest several hundred. Its characteristic noise is 101 pcm, and its clusters multiply the variance by 44. This resolves the puzzle of the attached discussion: the absolute bank size bounds the characteristic noise, but the eigenvalue's noise is set by how many sites carry that weight. A poorly sampled residual does not show up as a heavier bank, because $\mathbb E[W_0]=\int|$integrand$|$ does not depend on the proposal. It shows up as concentration of $W_0$ in few heavy sites, whose particles collide together.
+
+\subsection{Hypothesis}
+
+The per-generation noise of $k$ is, for its larger part, the composition noise of the fresh injection: which incident sites (or, for the common-state estimators, which outgoing states) were sampled with which weight, seen through the fuel's resonance absorption at their first collisions, and carried for a few more generations by their descendants. The comb's copies make the correlation visible as clusters of identical states, but the unit of correlation is the heavy injected site. The evidence is: (i) ${\rm Var}(D)\approx\mathbb E[V_{\rm clu}]$ in every run without splitting; (ii) half to three quarters of ${\rm Var}(D)$ comes from first flights, with 6--16 times their independent value; (iii) the excess sits in collisions in the fuel at 1 eV--10 keV, where the heavy injected weights are; (iv) doubling $N_B$ helps half as much as independent particles would, while four times as many rays (four times as many, four times lighter sites) lowers the variance by 34\%; (v) splitting siblings out of a site does not help, while spreading the weight over more sites does; (vi) the backward estimator with 1000 heavy states is the worst case. The noise is therefore not a physical floor. The physics sets $\overline{x^2}$, but the excess of 2--44 over the characteristic noise comes from how the injection's weight is distributed over sites, and the remaining excess after the injection is spread (about 2) comes from lineages that persist over several generations.
+
+\subsection{Fixes tested}\label{sec:fixes}
+
+Table~\ref{tab:fixes} reports the injection-level effect of the forward variants of Section~\ref{sec:fwdvariants}, from the weight-tail gate (eight generations at $a=b=1$; the adaptive variants after eight warm-up generations).
+
+\begin{table}[!htbp]\centering\small
+\caption{Forward injection of tag $s$ (ray points and placed $T_3,T_4$) by variant: effective sample fraction, share of $\sum w^2$ in the heaviest 1\%, largest weight over the mean, and $\sum w^2$ per generation ($10^{-3}$).}\label{tab:fixes}
+\begin{tabularx}{\textwidth}{@{}L C C C C C C C@{}}
+\toprule
+quantity & uniform sites & exponential sites & adaptive lanes 0.5 & adaptive 0.9 + exp. sites & residual sites & residual sites + adaptive 0.9 & split at 4$\bar w$\\
+\midrule
+particles per generation & 26{,}957 & 26{,}977 & 27{,}057 & 26{,}958 & 26{,}988 & 27{,}070 & 28{,}317\\
+effective sample fraction & 0.116 & 0.122 & 0.135 & 0.123 & 0.090 & 0.213 & 0.324\\
+heaviest 1\% share & 0.74 & 0.72 & 0.70 & 0.74 & 0.81 & 0.58 & 0.13\\
+max / mean & 243 & 114 & 123 & 101 & 206 & 96 & 6.6\\
+$\sum w^2$ & 1.93 & 1.82 & 1.55 & 1.75 & 2.47 & 1.02 & 0.65\\
+$|W|$ & 2.45 & 2.44 & 2.38 & 2.41 & 2.45 & 2.43 & 2.44\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The variants confirm the structure of the weights. A site's weight is the lane's total mass over the lane-energy density, times the ratio of the residual to the site density at the site. Exponential sites improve the second factor within a segment, and adaptive lanes the first, each by 6--20\%. Residual-proportional sites make the second factor nearly constant but spread the first, because lanes now differ by their residual mass rather than their flux, so they only help together with adaptive lanes (47\% less $\sum w^2$). Splitting heavy points into independent outgoing draws leaves $W_0$ unchanged, adds 5\% more points, and cuts the per-particle $\sum w^2$ by a factor of three and the maximum weight by a factor of 37, but, as the previous subsection showed, it does not reduce the weight per site, which is what matters. The end-to-end effects are in Table~\ref{tab:e2efix}.
+
+\begin{table}[!htbp]\centering\small
+\caption{End-to-end effect of the fixes (one replica each, seed 61000, generations 40--99). Quiet times are estimated from the forward run's components (the runs shared the machine). FOM is relative to the forward run, asymptotic, with AR(1) $\tau$; single replicas resolve differences of about 30\%.}\label{tab:e2efix}
+\begin{tabularx}{\textwidth}{@{}L C C C C C C@{}}
+\toprule
+quantity & forward & systematic flights & split & split + residual sites + adaptive lanes & 2000 rays & $N_B=80{,}000$\\
+\midrule
+per-generation sd of $k^{\rm bal}$ (pcm) & 468 & 438 & 532 & 440 & 381 & 388\\
+observed / characteristic (variance) & 3.0 & 2.6 & 3.8 & 2.6 & 2.1 & 3.9\\
+lag-one correlation & 0.26 & 0.21 & 0.46 & 0.36 & 0.29 & 0.24\\
+$\sigma_{\hat k}$ (pcm, AR(1)) & 79 & 70 & 113 & 82 & 66 & 64\\
+$\hat k-k_{\rm ref}$ (pcm) & $+83$ & $+6$ & $-63$ & $-30$ & $+96$ & $+27$\\
+time per generation (s, quiet, est.) & 6.94 & 6.94 & 7.0 & 7.2 & 10.2 & 10.6\\
+FOM relative to forward & 1 & 1.28 & 0.49 & 0.89 & 0.97 & 1.00\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Two conclusions survive the single-replica noise. Spreading the injection over more and lighter sites reduces the per-generation noise as the hypothesis predicts (34\% less variance with four times the rays), but the rays cost as much as they save, so the FOM is unchanged. Systematic flight sampling is free and gave the best FOM of the set, at the edge of what one replica resolves. None of the injection-level fixes changes the picture of Section~\ref{sec:ceiling} by more than its clustering factor, and the larger factors (the injection excess and the inflation) are untouched by them. This is what motivates the importance control of Section~\ref{sec:adjoint}, which removes the lineage part of the noise instead of thinning the injection.
+
+\subsection{Active averaging, formally}\label{sec:activeavg}
+
+The reported eigenvalue is $\hat k=\sum_{n\in A}f_n/\sum_{n\in A}L_n$ over $N$ active generations. With $\mathbb E[f_n-kL_n]=0$ in the stationary iteration,
+$$\hat k-k\approx\frac{1}{N\bar L}\sum_{n\in A}\Big[D_n+a_n\cdot(\bar X_n-k\bar\Lambda_n)-a_n\cdot(X-k\Lambda)\Big],$$
+so
+$${\rm Var}(\hat k)\approx\frac{\tau_D\,{\rm Var}(D)}{N\bar L^2}+\sigma_c^2,\qquad\tau_D=1+2\sum_{j\ge1}\rho_D(j),$$
+with $\rho_D(j)$ the autocorrelation of $D_n$ at lag $j$ and $\sigma_c$ the error of the running constants (12--15 pcm after 100 generations, falling like the bank's part). Three things follow.
+
+\begin{enumerate}
+\item The active average does reduce the reported eigenvalue's error, as $1/\sqrt N$. What does not fall is ${\rm Var}(D)$, a property of one generation's bank. The earlier phrase ``noise floor'' meant this per-generation level, and it is the right quantity to reduce, since the FOM is proportional to $1/[\tau_D{\rm Var}(D)\,t]$.
+\item The autocorrelation $\tau_D$ comes from the bank's persistence: a cluster injected in one generation keeps flying, with its weight decaying by 20\% per generation (Figure~\ref{fig:bankage}), so its contributions to successive $D_n$ share a sign. With lag-one correlations of 0.09--0.46 in the 100-generation runs, an AR(1) model gives $\tau_D$ of 1.2--2.7. The 300-generation run shows that this underestimates it: the autocorrelation of $k^{\rm bal}_n$ is 0.41 at lag one but stays at 0.14--0.22 out to lag six and only vanishes beyond lag eleven (Figure~\ref{fig:qoi}), the signature of lineages that persist for about $\eta\approx5$ generations, and batch means give $\tau_D\approx3.2$ against 2.4 from AR(1) for the same run. The FOMs of the 100-generation runs, which use AR(1), are therefore optimistic by about a third.
+\item A better $k_n$ feeds back into the bank only through the division of the fission emission (the fission tag is 1.7\% of the emission) and through the score $x=p-k_na$ (the bank's net absorption $A_B$ is $-0.01$ per generation, so $\delta k\,A_B$ is negligible). The bank's noise is therefore not reduced by averaging $k$ better, and averaging $k$ better is not limited by the bank's noise in any way beyond the formula above.
+\end{enumerate}
+
+\subsection{Other quantities of interest}\label{sec:qoi}
+
+A 300-generation forward run (260 active) with a regional tally answers whether the eigenvalue's noise predicts the noise of other quantities. The tally of the $\nu$-fission rate in each of the 60 fuel regions is $R_i=(a\cdot X_i+B_i)/f_n$ per generation, where $X_i$ is the field's regional production, re-estimated every generation from 20{,}000 fresh backward points (the \texttt{--tally-points} option), and $B_i$ is the bank's collision estimate in the region. The regional shape agrees with the analog reference ($\chi^2$ per degree of freedom 1.00 over the 60 regions, largest deviation 3.4\% in a small clipped cell at the pin surface).
+
+\begin{table}[!htbp]\centering\small
+\caption{Eigenvalue and pin-region $\nu$-fission rates, 300-generation forward run against one analog replica (RMS over the 60 fuel regions of the relative standard deviation of the estimate).}\label{tab:qoi}
+\begin{tabularx}{\textwidth}{@{}L C C@{}}
+\toprule
+quantity & residual MC (260 active generations) & analog (100 active batches, 398 s)\\
+\midrule
+$k$: per-generation (per-batch) sd (pcm) & 529 & 435\\
+$k$: integrated autocorrelation $\tau$ & 3.2 (batch means) & $\approx1$\\
+$k$: sd of the estimate (pcm) & 59 & 44\\
+$k$: estimate minus reference (pcm) & $-43$ & ---\\
+pin rate: per-generation relative sd, total & 20\% & ---\\
+\quad field part $a\cdot X_i$ (fresh points) & 21\% & ---\\
+\quad bank part $B_i$ & 11.8\% & ---\\
+pin rate: relative sd of the estimate, total & 1.23\% & 0.074\%\\
+\quad bank part alone & 0.79\% & ---\\
+pin rate: autocorrelation at lag one & 0.00 & ---\\
+FOM/analog, $k$ (asymptotic) & 0.10 & 1\\
+FOM/analog, pin rates (total, with the tally's cost) & $6\times10^{-4}$ & 1\\
+FOM/analog, pin rates (bank part only, field part free) & $1.7\times10^{-3}$ & 1\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{figs/qoi.pdf}
+\caption{Left: autocorrelation of the per-generation balance eigenvalue and of the pin-region rates (mean over regions) in the 300-generation run. Right: relative standard deviation of the pin-region $\nu$-fission rate estimates against the region's distance from the pin axis, for the residual iteration (total and bank part) and one analog replica. The outermost cells are clipped by the pin surface and small.}\label{fig:qoi}
+\end{figure}
+
+\paragraph{The eigenvalue's noise does not predict the pin rates'.} For the eigenvalue the residual iteration reaches a tenth of the analog FOM, for pin rates less than a five-hundredth, and the two have different causes.
+
+\begin{itemize}
+\item \textbf{The field's regional tally is re-estimated every generation.} The field's production per region is a property of the frozen field times the amplitude, like $X_u$, but the tally draws fresh points each generation and does not average them across generations, so 21\% per generation (about 330 points per region) becomes 1.3\% after 260 generations. It should be a running mean or a precomputed constant, exactly as $X_u$ is. This part is an implementation defect, not a property of the method.
+\item \textbf{The bank's regional production has no internal cancellation.} The eigenvalue sums the balance score $p-ka$, in which a flight's production and $k$ times its absorption largely offset, and in which the field carries the mean. A pin's rate sums the production $p$ alone over the flights that collide in it. The bank's absolute weight per collision step, 12.8, is nine times the weight of the analog population at one collision step (1.4, the source neutrons per unit production), and its per-pin contribution fluctuates by 11.8\% of the pin's rate per generation. The bank's mean contribution to a pin is itself 0.8\% of the rate, so at this noise the correction to the pin rates is not even resolved.
+\item \textbf{The pin rates have no autocorrelation} (lag-one 0.00), because they are dominated by the fresh field points, and the bank's part adds little correlation. The eigenvalue's autocorrelation comes from lineages, the pin rates' noise from the bank's weight.
+\end{itemize}
+
+Formally, the active average of a regional tally has variance $\big[\tau_X{\rm Var}(a\cdot X_i)+\tau_B{\rm Var}(B_i)+2\,{\rm Cov}\big]/(Nf^2)$, with the first term removable by averaging the field part across generations (or precomputing it). The second term is the bank's regional noise, which for depletion quantities is what must fall. The importance control of Section~\ref{sec:adjoint} applies to any linear functional, with that functional's own importance, but one importance per pin is expensive. The more general lever for pin rates is the bank's weight itself: at the ceiling ($W=\nrm r\approx0.35$) the bank part would fall by $(12.8/0.35)^2\approx1300$ in variance, which would put the pin rates near the analog FOM. The pin-rate problem is therefore the same as the eigenvalue's problem with fewer offsetting terms: the injection excess and the inflation.
+
+\subsection{An importance control for the eigenvalue}\label{sec:adjoint}
+
+The attached discussion asked whether an adjoint importance would help. The analysis above suggests where it should act. The eigenvalue estimator sums $D_n$, the one-collision balance of every bank particle, over all generations. A particle injected at $z$ contributes, through itself and its descendants, the \emph{balance importance}
+$$h(z)=\mathbb E\Big[\sum_{\text{flights of the lineage}}w\,(p-ka)\Big]\quad\text{per unit weight at }z,$$
+which satisfies $h=x+\mathcal Kh$, where $x(z)$ is the expected one-collision score of a flight from $z$ and $\mathcal K$ is the one-generation transfer of weight (flight, collision, emission with fission divided by $k$, and the normalization). Because the fundamental mode has zero net balance without leakage, the equation is solvable and $h$ is determined up to a multiple of the fundamental adjoint $\phi^\dagger$.
+
+Given an approximation $\tilde h$, the estimator can score each operation of the iteration with a telescoping control:
+\begin{itemize}
+\item at injection, $\sum_iw_i\tilde h(z_i)$;
+\item at each flight from $z$ with children $\{c\}$, $w\,[x+\sum_cw_c\tilde h(z_c)/w-\tilde h(z)]$;
+\item at cancellation and at the comb, $\sum_{\rm after}w\tilde h-\sum_{\rm before}w\tilde h$.
+\end{itemize}
+The sum of these terms equals the present estimator plus $\sum w\tilde h$ over the final bank (a boundary term whose contribution per generation vanishes as the run lengthens), so the estimator stays consistent and unbiased in the limit, for any $\tilde h$. When $\tilde h=h$, the flight terms have zero mean and small variance, and the copies or siblings of a heavy site contribute nothing beyond its injection term, so the eigenvalue's noise reduces to the injection's composition seen through the importance, ${\rm Var}\big(\sum_iw_i\tilde h(z_i)\big)$, independent of the bank's inflation $\eta$, of its clusters and of the lineages' persistence. When $\tilde h$ is crude, the estimator is no worse than the present one by much more than the noise of the control's own terms.
+
+This is the use of an adjoint that the evidence points to. Importance sampling the outgoing states with $\phi^\dagger$ would move particles toward important states but would not by itself stop heavy sites from acting as units. The control removes the transport, cancellation and comb noise from the eigenvalue estimator altogether. Its requirement is an evaluable $\tilde h(z)$. A multigroup adjoint of the field with the one-collision score as its source is the natural candidate: $x$ is known per region and band from the band field's cross sections, the adjoint sweep reuses the band or MG machinery on the same rays (a backward sweep along each ray is the adjoint sweep), and a band-resolved $\tilde h$ would follow the resonance absorption where $x^2$ is largest. Its value can be measured before an implementation by computing ${\rm Var}(\sum_iw_i\tilde h(z_i))$ on saved injections, which is the noise the controlled estimator would have.
+
+\section{The ceiling and how it is lost}\label{sec:ceiling}
+
+\subsection{An accounting identity}
+
+The figure of merit relative to analog Monte Carlo can be written exactly in terms of measured quantities. Per generation the residual iteration has a variance $\sigma_R^2=c\,V_{\rm ind}/L^2$ in $k^{\rm bal}$, an integrated autocorrelation $\tau$, and a cost $t_R$. Per batch the analog run has $\sigma_a=430$ pcm and $t_a=3.32$ s (20{,}000 histories). Then
+$$\frac{\rm FOM_R}{\rm FOM_a}=\frac{\sigma_a^2\,t_a}{\sigma_R^2\,\tau\,t_R}=\frac{\sigma_a^2\,t_a\;n\,L^2}{W^2\,\overline{x^2}\;c\;\tau\;t_R},\qquad W=\varepsilon_{\rm inj}\,\eta\,\nrm r,$$
+with $n=N_B$ the number of flights per generation, $\overline{x^2}$ the mean squared balance score per flight, $c={\rm Var}(D)/V_{\rm ind}$ the clustering excess, $\varepsilon_{\rm inj}=W_0/\nrm r$ the injection excess and $\eta=W/W_0$ the inflation. Every factor is measured except $\nrm r$, the true residual size, which earlier netting experiments placed at 0.3--0.4 per generation for the band field (the weight left after combining all injected samples within fine bins, a lower bound on what point-level combination could reach).
+
+The ceiling is the FOM at $\varepsilon_{\rm inj}=\eta=c=\tau=1$, i.e. a bank that holds exactly the true residual, flown as independent particles, with no memory between generations. It is the speedup the residual's size promises. For the 300-generation forward run the measured factors are $W_0=2.50$, $\varepsilon_{\rm inj}\approx7.1$, $\eta=5.1$, $c=3.75$, $\tau=3.2$ (batch means) and $t_R=6.94$ s, against a minimum of about 5.0 s without the per-generation field constants. The measured asymptotic FOM/analog is 0.10. (The 100-generation runs, with AR(1) estimates of $\tau$, gave 0.17--0.24.)
+
+\begin{table}[!htbp]\centering\small
+\caption{From the ceiling to the observed FOM, forward estimator. Each row divides the FOM by the factor shown.}\label{tab:waterfall}
+\begin{tabularx}{\textwidth}{@{}L C C L@{}}
+\toprule
+step & factor on variance$\times$time & FOM/analog after the step & cause\\
+\midrule
+ceiling ($W=\nrm r=0.35$, independent, $t=5.0$ s) & --- & 2200 & the residual's size\\
+injection excess $\varepsilon_{\rm inj}^2$ & 50 & 44 & each sampled incident state carries its own signed estimate; nothing is combined before $|\cdot|$ ($T_2$ at the pin surface, $T_1$ in the fuel)\\
+inflation $\eta^2$ & 26 & 1.7 & a particle's weight survives 5 flights on average; cancellation removes 18\% per generation\\
+clustering $c$ & 3.75 & 0.44 & heavy injected sites (copied by the comb) collide together in the fuel's resonances\\
+autocorrelation $\tau$ & 3.2 & 0.14 & lineages of heavy sites persist for about five generations\\
+cost of the field constants & 1.39 & 0.10 & 2 s per generation for constants of the frozen field, which a tenth of that time would estimate well enough\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=0.75\textwidth]{figs/waterfall.pdf}
+\caption{The ceiling and the factors that reduce it to the observed FOM (forward estimator), on a logarithmic scale.}\label{fig:waterfall}
+\end{figure}
+
+\subsection{Reading the waterfall}
+
+\paragraph{The two weight factors cost a factor of 1300.} The injection excess and the inflation enter squared, because the noise is proportional to the bank's weight. Together they make the bank 36 times heavier than the true residual. The previous reports concentrated on these two factors and reduced them substantially (the injected weight from 3.1 to 2.5 forward and 0.7--1.2 backward; the inflation from 57 to 5), which is why the method reached 0.2 of analog at all.
+
+\paragraph{Clustering and correlation cost a factor of twelve.} These are the factors this report identifies. They do not depend on the bank's weight but on how many injected sites carry it and how long their lineages persist, and they are a sampling artifact (Section~\ref{sec:noise}). Spreading the injection over four times as many sites removed about a third of the variance in a test, at a cost that cancelled the gain, so this factor is better attacked through the estimator than through the injection.
+
+\paragraph{Why the bank's small size did not deliver a speedup.} The question in the request was why a bank of absolute weight 12.8 (or 4.4 for the backward estimator) has not given even a fraction of the variance reduction its size suggests. The answer has three parts. First, the right comparison is not $W$ against the analog population, because a generation here is one collision while an analog batch is 57 collisions per history: the analog batch scores 1.15 million collisions to reach 430 pcm, the residual iteration 40{,}000 to reach 470--530 pcm, so per collision the residual iteration is already 19--24 times more precise in variance, which is the residual's advantage at work. Second, each of those collisions costs 175 \textmu s against 2.9 \textmu s for an analog collision, 60 times more, because a generation also samples the residual, cancels, and estimates the constants. Third, the bank's size bounds only the characteristic noise, and the clustering and the correlation between generations multiply it by twelve.
+
+\subsection{Projections}
+
+The identity makes it possible to state what each improvement would be worth, under the stated assumptions.
+
+\begin{itemize}
+\item \textbf{Removing the clustering and rebalancing the constants.} With $c\approx1.2$ and $\tau\approx1.3$ (independent fresh injections and short-lived lineages, which the importance control below would deliver for $k$) and the constants given their optimal tenth of the time ($t_R\approx5.5$ s), the forward estimator would reach about 1.0 times analog. The backward estimator with carve-out ($W_0=1.2$, $\eta=5.6$, $t_R\approx7.7$ s) would reach about 2.4.
+\item \textbf{Halving the inflation.} At $\eta=2.5$ these become 4.0 and 12, at the cost of more cancellation.
+\item \textbf{The importance control of Section~\ref{sec:adjoint}.} If the eigenvalue were scored at injection with an accurate balance importance, $\eta$, $c$ and $\tau$ would leave the eigenvalue's variance, and the remaining noise would be the injection's composition weighted by importance. If the importance's second moment over the injection is between $\eta$ and $\eta^2$ times $\overline{x^2}$ (its terms partly cancel along a lineage, partly add), the gain over the present estimator is $c\tau$ to $c\tau\eta$, a factor of 12 to 60, before any reduction of the injected weight.
+\end{itemize}
+
+These projections are only as good as the assumption that the factors are independent. They are, to the extent that $\varepsilon_{\rm inj}$ and $\eta$ set the weight, $c$ and $\tau$ set how the weight is distributed, and $t_R$ sets the cost, which the measurements across methods support (Section~\ref{sec:compare}).
+
+\section{Comparison of the methods}\label{sec:compare}
+
+\subsection{Metrics}
+
+Table~\ref{tab:compare} compares the methods on one replica each (seed 61000, 100 generations, 40 inactive, $N_B=40{,}000$), all with the matched amplitudes, the collision-estimated production, and exact fission and two-collision cancellation. FOM is reported two ways: for the whole run (100 generations, so 40\% of the time is inactive, against 17\% for the analog run's 20 of 120 batches), and asymptotically from the active phase's per-generation noise, correlation and time, which is what a long run approaches. Times are quiet-machine times per generation from Table~\ref{tab:cost}. With one replica, a standard deviation from 60 generations is uncertain by about 9\% and $\tau$ by about 0.3, so FOM differences below about 30\% are not resolved. The previous report's pooled replicas are given in the last rows for that reason. Finally, the AR(1) model underestimates $\tau$ (Section~\ref{sec:activeavg}): the 300-generation forward run has $\tau=3.2$ and an asymptotic FOM of 0.10, against 0.24 from the 100-generation run, so the FOMs here are best read relative to each other.
+
+\begin{table}[!htbp]\centering\small
+\caption{Method comparison (one replica each; pooled values from the previous report at the bottom).}\label{tab:compare}
+\begin{tabularx}{\textwidth}{@{}L C C C C@{}}
+\toprule
+quantity & forward & hybrid, carve-out & backward, carve-out & backward, full range\\
+\midrule
+injected weight $W_0$ (tag $s$ + tag $f$) & 2.50 & 1.38 & 1.22 & 0.74\\
+bank weight $W$ & 12.8 & 7.4 & 6.5 & 4.4\\
+inflation $\eta$ & 5.1 & 5.4 & 5.3 & 6.0\\
+removed share of candidate weight & 0.47 & 0.45 & 0.43 & 0.41\\
+injection effective sample fraction (tag $s$) & 0.11 & 0.04 & 0.18 & 0.17\\
+scattering injection particles (of which common-state) & 27{,}000 (0) & 34{,}000 (1000) & 4{,}600 (1000) & 1000 (1000)\\
+characteristic noise $\sqrt{V_{\rm ind}}/L$ (pcm) & 272 & 172 & 154 & 101\\
+clustering excess $c$ & 2.95 & 6.5 & 6.7 & 44\\
+per-generation sd of $k^{\rm bal}$ (pcm) & 468 & 437 & 398 & 667\\
+lag-one correlation & 0.26 & 0.09 & 0.16 & 0.39\\
+$\sigma_{\hat k}$ (pcm, AR(1)) & 79 & 62 & 60 & 130\\
+$\hat k-k_{\rm ref}$ (pcm) & $+83$ & $+79$ & $+65$ & $-131$\\
+time per generation (s, quiet) & 6.94 & 9.22 & 9.13 & 9.44\\
+FOM/analog, whole run & 0.17 & 0.21 & 0.23 & 0.05\\
+FOM/analog, asymptotic (AR(1) $\tau$) & 0.24 & 0.30 & 0.31 & 0.07\\
+\midrule
+pooled: replicas & 4 & 3 & 2 & 4\\
+pooled: $\sigma_{\hat k}$ (pcm) & 82 & 79 & 73 & 136\\
+pooled: FOM relative to forward & 1 & 0.81 & 0.96 & 0.26\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The bias row is consistent with zero: the deviations of the unbiased runs in this report ($+83$, $+79$, $+65$, $-131$, and in the variants $+6$, $-63$, $-30$, $+96$, $+27$, $-43$ pcm) have a mean of $+9$ pcm and a spread of 75 pcm, which their standard errors (60--130 pcm, larger with the batch-means $\tau$) account for, although several runs share a seed and are partly correlated.
+
+\subsection{How the trends arise}
+
+\paragraph{Injected weight.} $W_0$ is set by how much is combined before the absolute value. The forward estimator combines nothing across incident states (each site's two terms are merged only at that site), so its $W_0$ is the integral of $|$the per-site estimate$|$. The backward estimator combines 64 incident directions and all images at each outgoing state, and its $W_0$ is a third of the forward one. The carve-out estimators hand the fuel's resonance range back to the rays and land in between.
+
+\paragraph{Inflation.} $\eta$ is 5--6 for every method, because it is set by what happens to the bank, not to the injection: absorption (2\% per collision) and cancellation (18\% of the bank's weight per generation, 41--47\% of the candidates' weight). The backward estimator's slightly higher $\eta$ and lower removed share reflect its heavier particles, whose copies are records of the same state and whose children overlap less with opposite-sign records.
+
+\paragraph{Noise.} The per-generation noise is ordered by clustering, not by weight. The forward estimator's 27{,}000 lighter points give the smallest excess ($c=2.95$). The hybrid moves part of its weight into 1000 add-back states and its excess doubles. The full-range backward estimator puts all its scattering weight into 1000 states and its excess is 44, so the lightest bank is the noisiest. This is the trade between combining (fewer states, less weight) and diversity (more states, more weight): the common-state estimators combine better but, at equal cost, sample fewer distinct outgoing states.
+
+\paragraph{Cost.} The common-state estimate adds 2 s to a 7 s generation. Cancellation and the constants dominate all methods equally.
+
+\paragraph{Outgoing against incident proposals.} The forward estimator samples incident states and gets the outgoing state from the analog collision law, which is exactly right given the incident state, so its only proposal is over incident states, and it is continuous in position and direction along each ray. The backward estimator needs an outgoing proposal, which is cell-based (uniform in a region, isotropic), and the fixed-state diagnostic shows that in the fuel's resonance range this proposal is the weak point. The carve-out recognizes this and uses each estimator where its proposal matches the residual.
+
+\subsection{What this says for the choice of method}
+
+The earlier diagnostics tried to decide between forward and backward by the injected weight, and were inconclusive because the injected weight is not what limits the eigenvalue's noise. With the accounting of Section~\ref{sec:ceiling}, the comparison can be made by factors.
+
+\begin{itemize}
+\item The backward estimator with carve-out has the smallest $W_0$ among methods that avoid the resonance proposal problem (1.2 against 2.5), worth a factor of four in variance if its clustering is brought to the forward estimator's level or below. That requires more distinct states at fewer directions ($N_z=4000$ at $M=16$ costs the same as 1000 at 64, and the fixed-state test shows the within-state noise it adds is smaller than the clustering it removes). This is the method with the most headroom.
+\item The forward estimator is the simplest and the cheapest, and its rays naturally provide the MG sweeps of the MG-field mode. It is the right baseline and the right vehicle for testing estimator-level changes (the importance control, precomputed constants) that apply to all methods.
+\item The hybrid has no measured advantage over the backward estimator with carve-out, and its add-back is not cheaper. It is worth keeping only if the ordered-path control makes its add-back trace-free.
+\item The choice of method matters less than three changes that apply to all of them: the distribution of the injected weight over sites (more backward states, systematic flights), precomputed field constants, and an eigenvalue estimator that does not see the bank's clusters (the importance control).
+\end{itemize}
+
+\section{Chronology}\label{sec:history}
+
+Table~\ref{tab:history} lists the main stages of the project on this problem, what each established, and what it left open. FOM is relative to the analog OpenMC run unless stated.
+
+\begin{table}[!htbp]\centering\small
+\caption{What has been tried, what worked, and what was learned.}\label{tab:history}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.3cm} >{\raggedright\arraybackslash}p{4.2cm} L@{}}
+\toprule
+stage & result & learning\\
+\midrule
+backward records without a partner (rounds 1--6) & incident directions integrated at a state with no low-order flux to subtract & without a paired low-order partner the estimate is emission-scale, whatever the field's quality\\
+forward bins and binned netting (7--8, 14--15, 20--27) & pairing CE and low-order transport on one ray; netting of the injection and bank in bins; FOM 3.7--5.7 & first speedups, but biased by $-75$ to $-113$ pcm because the bin's internal shape is assumed; rejected as a reference method\\
+partners: MG and bands (9--13) & the CE-minus-partner term $T_1$ falls with the partner's transport fidelity, to a floor of 0.13 for groups and 0.012 for bands & band transport is necessary for a small $T_1$; a band field is not (an MG field can drive band lanes)\\
+long rays and the four-term split (20--27) & exact flux integration, $T_1$--$T_4$, control fixed before samples & unbiased residual with $W_0\approx2.5$; $T_2$ (control representation) is the largest term\\
+exact cancellation (16--27) & mixture reweighting of fission children and two-collision scattered children; unbiased; FOM 0.03--0.07 on the MG field & cancellation holds the bank at $\eta\approx5$ instead of 57; its cost is half a generation\\
+balance eigenvalue & $k$ from cumulative production over net loss instead of $k_{n+1}=k_nf_n$ & the production update random-walks over a neutron lifetime (replica spread 104 against 22 pcm); the balance removes the drift\\
+matched amplitudes & $b$ from running per-tag production and loss & each tag's residual has zero net mass; amplitudes stay within 1.5\% of one and 0.1\% of each other\\
+band field 128$\times$16 & $\nrm r\approx0.3$--0.4; FOM about 0.23 forward & the field's quality is no longer the limit; $\varepsilon_{\rm inj}\eta\approx35$ is\\
+fast backward trace & sampled nuclide, cached cross sections, control-variate roulette; 140 to about 30 \textmu s per direction & the common-state estimate cuts $W_0$ to 0.7 but makes heavy weights in the fuel resonances; FOM 0.26 of forward\\
+forward controls, hybrid & depth-limited band control with tangent-linear correction & the control removes the rays' weight but moves it to an add-back with the backward estimator's weakness\\
+carve-out & fuel resonance range to the rays & backward and hybrid reach 0.8--0.96 of forward; none beats forward\\
+lifted proposal, cosine IS, sign-aware groups, lane boost & no gain & the lifted proposal was the same function as the old one; cancellation is limited by density overlap, not sign balance\\
+this report & noise $\equiv$ bank balance $D$; clustered fresh injection; fixed-state diagnostic; splitting, residual sites, adaptive lanes & the per-generation noise is set by how the fresh injection's weight is distributed over sites and by lineage persistence, not by the bank's absolute weight\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The thread through these results is that the injected weight and the bank weight have come down by large factors, while the eigenvalue's noise per generation has stayed near 450 pcm. Section~\ref{sec:noise} explains why.
+
+\section{Answers to the questions of the attached discussion}\label{sec:qa}
+
+The questions are grouped as they were asked. Each answer is short and points to the section that develops it. Where the attached discussion (or an earlier report) stated something inaccurate, the answer says so.
+
+\subsection*{First round}
+
+\textbf{Is the correction's $\delta k$ and the field's production active-averaged?} Yes. The reported $k$ is the cumulative ratio of production to net loss from generation 39, so every generation's field and bank contributions are averaged, and the field constants are running means over all generations (Sections~\ref{sec:balance} and \ref{sec:running}). What does not fall with the number of generations is the noise of a single generation's $k^{\rm bal}_n$, which is what earlier reports called the ``noise floor''. The word was misleading: the floor is a per-generation noise level, and the mean's error falls as $\sqrt{\tau/N}$ from it.
+
+\textbf{Is this noise related to the reason for the balance $k$?} No. The balance $k$ replaced the production update because the production update carries a generation's error forward for a neutron lifetime (a slowly damped random walk). The per-generation noise of $k^{\rm bal}$ is the composition noise of the bank's single-collision balance, which enters the cumulative sums once (Sections~\ref{sec:balance}, \ref{sec:noise}).
+
+\subsection*{Second round}
+
+\textbf{1. Matched amplitudes.} The exact rule is $b_s=[a_s(M_s-\Lambda_s)+a_f(M_f-\Lambda_f)]/M_s$ and $b_f=(a_sX_s+a_fX_f)/(k_nM_f)$, with running means from earlier generations. It centres both tags, scattering included, whereas $b=(1,k_F/k_n)$ centres only fission (Section~\ref{sec:amplitudes}).
+
+\textbf{2. Collision-estimated production.} Each flight scores $w\nu\Sigma_f/\Sigma_t$ at its collision instead of counting the fission children produced. It has the same expectation and less variance. OpenMC's batch estimators estimate a full fission generation's production per source neutron, which is not the quantity needed when a generation is one collision of a signed bank. The collision estimator here is OpenMC's collision estimator applied to one step, and a combination with a track-length estimate of the same flight would give at most a modest gain because the dominant noise is the bank's composition, not the flight (Sections~\ref{sec:balance}, \ref{sec:noise}).
+
+\textbf{3. Sampling a nuclide, caching, fission.} The outgoing state fixes the material, not the nuclide, so each nuclide of the fuel has its own image energy per direction. Sampling one image in proportion to its kernel weight replaces up to six traces per direction by one. Caching the CE cross section per material crossed (the energy is fixed along a line) and the source per region, and stopping lines by control-variate roulette, together brought the cost from 140 \textmu s to about 30 \textmu s per direction. Fission has no image energy because its kernel does not depend on the incident state, so it stays on forward rays and nothing is traced backward for it (Section~\ref{sec:images}).
+
+\textbf{4. Large weights in the fuel resonances, and the lift.} Two different objects were conflated. The band field resolves the flux's dependence on $\Sigma_t$ by levels within windows (a subgroup representation), and within a band the flux is flat per lethargy: the ``subgroup lift'' $g_k=1/(Em_k)$ has no structure inside a band. The fine-bin lift $h(E)$ of the field's emission and flux has 4000 bins in 4 eV--5.53 keV, whose width (0.2 eV at 100 eV, 1.8 eV at 1 keV) exceeds the Doppler-broadened resonance widths above about 100 eV. Neither is the reason for the heavy weights, though. The fixed-state diagnostic shows that in the fuel at 0.1--1 keV the backward estimate at a given state is precise, and the variance is between states: the residual varies with position inside a fuel region and with direction (self-shielding at the pin surface) below the resolution of any cell-based outgoing proposal, and the proposal does not contain $T_1+T_2$ at all (Sections~\ref{sec:fixedstate}, \ref{sec:field}). In the forward estimator the heavy weights come from the same region and from the comb's copies of them (Section~\ref{sec:noise}).
+
+\textbf{5. Why a hybrid line costs more than a backward direction.} It is not shorter (the backward line stops by roulette after 4 band optical depths, a few millimetres in a fuel resonance band, the hybrid line always runs 8 cm), it sweeps two quantities per segment, and it looks up band sources in a hash map per region. With the carve-out both cost about 30 \textmu s; without it 62 against 31 \textmu s (Section~\ref{sec:hybcost}).
+
+\textbf{6. The ordered-path control, short traces, the tangent-linear add-back.} The ordered-path basis was not implemented. It would make the hybrid's add-back a quadrature over stored coefficients instead of a trace, and could be recomputed cheaply per composition. It would not remove the add-back's between-state variance, which is a proposal problem. The tangent-linear add-back does need backward lines of length $d$, because it depends on the CE cross section along them (Section~\ref{sec:hybrid}).
+
+\textbf{7. Why the carve-out helps.} The carved range is not left without a control: forward rays handle it with the flat control. It helps because rays sample incident position and direction continuously and transport with the CE cross section, so they follow the residual's variation within a fuel region, which the backward proposal cannot (Section~\ref{sec:carve}).
+
+\textbf{8. $Q\approx87$ and $\Lambda\approx37$.} The field's total emission is 81.1 per unit production (79.7 scattering, 1.41 fission), so a source neutron scatters 56.7 times. The 87 was from an earlier field, and $\Lambda\approx37$ was an incorrect estimate of the number of collisions (Section~\ref{sec:masses}).
+
+\textbf{9. Backward ``full range''.} The backward estimator without the carve-out, integrating every incident state by tracing (Section~\ref{sec:carve}).
+
+\textbf{10. Active averaging, other QOIs, feedback.} Formalized in Section~\ref{sec:activeavg}. The reported $k$ is an active average whose variance is $\tau\,{\rm Var}(D)/(NL^2)$ plus the constants' error. The per-generation noise does not fall because it belongs to one generation's bank. For pin-wise rates the analogue of $D$ is the bank's regional production, which has no internal cancellation between production and absorption, plus the field's regional tally. Section~\ref{sec:qoi} measures both against the analog: the eigenvalue reaches a tenth of the analog FOM, the pin rates less than a five-hundredth, so the noise in $k$ is not predictive of the pin rates' noise. A better $k$ changes the bank only through the fission tag's division (1.7\% of the emission) and through $x=p-ka$, and both effects are second order.
+
+\textbf{11. What causes the noise and is it artificial?} The per-generation noise is the bank's single-collision balance $D$, and 51--72\% of its variance comes from the first flight of freshly injected particles, whose variance is 6--15 times what independent particles would give: a heavy injected site puts several particles (comb copies, or split siblings) at one place and nearly one energy, and they collide together in the fuel's resonances. It is artificial in the sense that it comes from how the injection's weight is distributed over sites and from the persistence of lineages, not from the physics of absorption. Spreading the injection over more sites removes part of it (34\% of the variance with four times the rays) but costs as much as it saves. The fix that acts on the cause is an eigenvalue estimator that does not see lineages, the importance control (Sections~\ref{sec:noise}, \ref{sec:adjoint}).
+
+\subsection*{Third and fourth rounds}
+
+\textbf{Where does the noise come from, if not from an undersampled residual (which would show as a larger bank)?} A poorly sampled residual does not necessarily make the bank heavier: $W_0=\sum|w|$ has the same expectation for any proposal (it is $\int|$estimator integrand$|$, fixed by what is combined before the absolute value), and only $\sum w^2$ depends on the proposal. What a poor proposal does is concentrate $W_0$ in a few heavy sites, whose particles collide together, so the bank's balance is correlated within clusters. The large residual regions also produce large absorption (the fuel resonances), which is physical, but the excess over the bank's characteristic noise is not physical (Section~\ref{sec:noise}).
+
+\textbf{Would adjoint (long-run production) importance help, and how would it be built cheaply?} Importance sampling the outgoing state by the adjoint would redistribute injected particles toward states that matter for $k$, but the measured problem is the clustering of heavy particles, which an importance function does not address by itself. A more effective use of an adjoint is as a control on the eigenvalue estimator: score the injection directly with an approximate balance importance and let the bank carry only the remainder, which decouples $k$ from the bank's inflation. Section~\ref{sec:adjoint} derives it and discusses how the importance could be computed from the MG field by an adjoint sweep, or by backward tracing on the same lines.
+
+\textbf{How do we know the noise isn't poor outgoing-state sampling rather than balance importance?} For the common-state estimators, the fixed-state diagnostic measures exactly this, and in the fuel's resonance range it is the outgoing proposal (96\% between-state). For the forward estimator the outgoing state is drawn from the analog collision law, which is the right law given the incident state, and the excess comes from the incident sampling (site and lane weights) and from copies. The natural importance for an eigenvalue is the fundamental adjoint, and for the balance estimator it is the balance importance (the expected future sum of $p-ka$ along a particle's descendants), which solves an adjoint equation with the one-collision score as its source and is determined up to a multiple of the fundamental adjoint (Section~\ref{sec:adjoint}).
+
+\textbf{How is the outgoing proposal built, and would a $K+K_0$ mixture work?} Half $|T_3+T_4|$, half the field's lifted scattering emission $|F_s|$, on (region, sub-bin) cells, flat within a cell and isotropic. A mixture of the CE and tabulated collisions of the control would be close to its second half and would not follow $T_1+T_2$ (Section~\ref{sec:backward}).
+
+\textbf{How is the full residual sampled?} Not term by term with $T_3$ and $T_4$ combined through grouping. In the forward and hybrid modes, $T_1$ and $T_2$ are sampled on rays (merged at a site when their signs differ), $T_3$ and $T_4$ are placed as separate particles, and the hybrid adds a common-state add-back. In the backward mode all four terms are summed at a common state before a weight is assigned. Placing $T_3$ particles at states drawn from $T_4$ (or vice versa) with the signed ratio of their densities, as proposed, would be an exact common-state combination of the two deterministic terms. It was not done because $T_4$ weighs 0.004, so the pair carries nothing to cancel (Sections~\ref{sec:split}, \ref{sec:forward}, \ref{sec:hybrid}).
+
+\subsection*{Fifth round}
+
+\textbf{1. Different estimators per reaction.} Yes: scattering and fission are separate terms, and in backward and hybrid modes scattering is estimated by common states (with the carved range on rays) and fission by forward rays (Section~\ref{sec:carve}).
+
+\textbf{2. ``Carve-out in the elastic estimator''.} It refers to splitting the elastic residual's incident states between the two estimators. Fission is unaffected.
+
+\textbf{3. Forward carve-out against a backward proposal built from the lifted $Q$, and the flat sub-bins.} The backward proposal built from the lift is uniform in position within a region and isotropic, while a forward ray samples position and direction continuously, which is where the residual varies in the carved range. ``Sub-bin'' is one quarter of a fine bin of the lift (24{,}000 in all), the cells of the tabulated $T_3$ and of the outgoing proposals. The band shape $g_k$ is the incident flux's shape inside a band, not the outgoing residual's shape, and it is flat by construction. An outgoing energy within a sub-bin is drawn flat because the proposal is tabulated per sub-bin, and the forward rays draw lane energies flat within a fine bin but evaluate every cross section exactly at the drawn energy.
+
+\textbf{4. Is the hybrid add-back cheaper, and what is the hybrid's benefit?} It is not cheaper (answer 5 above). Its measured benefit over the backward estimator is none (FOM 0.81--0.84 of forward against 0.96 for backward with carve-out). Its potential benefit is that it keeps forward rays that can also provide tandem MG sweeps, which the backward estimator would need separately in the MG-field mode.
+
+\textbf{5. MG averaging in the backward method.} Implemented in the MG mode through the forward fission rays, weighted by realized track length and lagged by one generation (Section~\ref{sec:running}).
+
+\section{Recommended next steps}\label{sec:next}
+
+The steps are ordered by expected gain per effort, with the measurement that would decide each.
+
+\begin{enumerate}
+\item \textbf{Rebalance the field constants.} $X_u$ and $\Lambda_u$ are properties of the frozen field, and their running means reach 12--15 pcm after 100 generations while costing 28\% of the time. Their contribution to the variance of $\hat k$ is 2.5\% of the bank's. The variance per unit time is smallest when the constants get about $\sqrt{B/A}\approx0.1$ of the bank's time (with $A$ and $B$ the bank's and the constants' variance-time products), which here means a quarter of the present points per generation, or the same number of points computed once before the run (\texttt{--field-constants}). The gain is about 20\% in FOM.
+\item \textbf{Systematic flights and more backward states.} Systematic flight sampling is free and removes the multinomial repeats. For the backward estimator with carve-out, $N_z=4000$ states at $M=16$ directions instead of $1000$ at $64$, at equal cost, spreads the common-state weight over four times as many states, where the forward test showed a third less variance for four times as many sites. The decisive measurement is the clustering factor by position of the age-0 particles, which should approach 1.5.
+\item \textbf{The importance control for $k$} (Section~\ref{sec:adjoint}). First measure ${\rm Var}(\sum_iw_i\tilde h(z_i))$ on saved injections with $\tilde h$ from an MG adjoint of the field with the one-collision balance score as its source. If it is several times below $\tau{\rm Var}(D)$, implement the telescoping control in the driver (injection, flight, cancellation and comb terms).
+\item \textbf{Cheaper cancellation.} Half of every generation is two-collision densities at 6.5 \textmu s each. A density table per (energy key, region) pair, or restricting candidates to the strata where opposite signs overlap, would cut it. Its value is the factor $\eta^2$: without it the inflation would approach the 57 collisions of a neutron's life. (An ablation run without the general two-collision cancellation fell back to a much slower legacy path and was stopped.)
+\item \textbf{A resonance-aware outgoing proposal for the common-state estimators}, which would make the carve-out unnecessary. Since the residual's variation in the fuel's resonance range is below cell resolution (position within a region and direction), a proposal that is not uniform within a fuel region (for example, radial and directional moments of $|r|$ per cell from the previous generations) is the candidate. The fixed-state between part in the fuel at 0.1--1 keV is the measure.
+\item \textbf{Average the field's regional tallies.} The field's part of every regional tally is a property of the frozen field and should be a running mean (or precomputed), as $X_u$ is. It is now the larger part of the pin rates' noise.
+\item \textbf{The MG field with band lanes} (the design decision of November). Everything above applies unchanged, with the control from running MG sweeps. The comparison with the band field should be made by the factors of Section~\ref{sec:ceiling}, not by $W_0$ alone.
+\end{enumerate}
+
+\end{document}

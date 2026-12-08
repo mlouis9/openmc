@@ -1,0 +1,183 @@
+\section{The residual and the bank as observed}\label{sec:observed}
+
+\subsection{Where the injection is}
+Figure~\ref{fig:injgroups} resolves the add-back's absolute injection by material and outgoing energy group on each lattice. The thermal lattices inject most of their weight in the moderator, in the lowest group and in the resonance and fast groups, while the fuel's share is small everywhere except in the resonance group. The current-carrying field removes 37\% of water's injection below 0.058\,eV and leaves the other groups nearly unchanged, which places the thermal moderator defect in the streaming of the thermal flux toward the pin. Graphite at 3.0\,cm injects more than water in the moderator's resonance and fast groups, where the heavy scatterer's narrow elastic window keeps the energy structure of the incident flux in the emission (Section~\ref{sec:defect}). The fast lattice injects an order of magnitude less in every group.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.95\textwidth]{injection_groups.pdf}
+\caption{Absolute add-back injection per generation by material and outgoing group (CASMO-8 for the thermal lattices, FAST-8 for the fast lattice, plotted on the same eight slots), mean over the last half of each production run.}
+\label{fig:injgroups}
+\end{figure}
+
+Table~\ref{tab:waterinj} gives the water numbers by energy range. The first-moment control of the add-back that patch 0088 tested (subtracting the anisotropic part at every state and booking it back as dipoles) removed 22\% of the states' weight but added dipoles worth 60\% of it, which illustrates the general point of Proposition~\ref{prop:corr} that a correction only pays when its image is carried by an exact term whose own noise is small.
+
+\begin{table}[h]
+\centering\small
+\caption{Water add-back injection by region and outgoing energy (absolute weight per generation, last 20 generations) for production with the isotropic field and with the add-back dipole control of patch 0088, and the current-carrying field's values for comparison.}
+\label{tab:waterinj}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{5.2cm} C C C}
+\toprule
+quantity & isotropic field & dipole control (rejected) & current-carrying field\\
+\midrule
+fuel, 4\,eV--5.5\,keV & 0.022 & 0.026 & --\\
+fuel, other energies & 0.025 & 0.023 & --\\
+moderator, below 0.058\,eV & 0.088 & 0.053 & 0.056\\
+moderator, 0.058--4\,eV & 0.026 & 0.017 & --\\
+moderator, 4\,eV--5.5\,keV & 0.056 & 0.049 & --\\
+moderator, above 5.5\,keV & 0.051 & 0.042 & --\\
+states, total & 0.269 & 0.210 & 0.223\\
+dipoles & -- & 0.162 & --\\
+injection, total & 0.269 & 0.374 & 0.223\\
+pin $s$ per generation (\%) & 0.757 & 0.866 & 0.629\\
+pin FOM & 0.37 & 0.30 & 0.47\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{The add-back's states}
+The states' weights are far from uniform. Their effective sample fraction $(\sum|w|)^2/(N_z\sum w^2)$ is 0.23 in water (0.18 with the current-carrying field, whose removal of smooth defect leaves the remaining weight more concentrated), 0.18 on graphite at 3.0\,cm and 0.32 on the fast lattice, and the heaviest state of a generation carries about $10^{-3}$ of the injection in water and $5\times10^{-3}$ on graphite at 3.0\,cm. On the thermal lattices the variance is concentrated further than the weight. A dump of the fresh states on graphite at 3.0\,cm showed a handful of states per generation below 10\,meV, in the fuel and in the moderator next to it, each contributing up to 3.6\% of a region's rate in one generation and together 70--88\% of that region's absolute contribution (Importance Add-back round). Their first-flight response is two orders of magnitude larger than that of the epithermal states that dominate a proposal following $|D|$, which is the observation behind the importance table.
+
+\subsection{The bank in equilibrium}
+Figure~\ref{fig:weights} shows the bank's absolute weight and the injection per generation. The weight settles within 10--20 generations, alternates between the values after a reweighting and after a skip, and follows Eq.~\eqref{eq:wmodel}. The water bank of 2.5--2.9 carries 6--7 times its injection, the graphite 3.0\,cm bank of 3.8--4.3 about 7 times and the fast bank of 0.9 about 12 times, because the fast lattice's removed fraction is the smallest.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.95\textwidth]{weights.pdf}
+\caption{Bank absolute weight $W$ (after the comb) and absolute injection (add-back and rays of both tags) per generation in the three production runs.}
+\label{fig:weights}
+\end{figure}
+
+\section{Runtime}\label{sec:runtime}
+
+\subsection{Where the time goes}
+Figure~\ref{fig:time} splits the time per generation of the production runs into the residual (rays, add-back with its lattice control variate and correction slot, placed terms), the flights with the expected-value tally, the two-collision reweighting averaged over the alternation, and the rest (constants, tallies, comb and Python bookkeeping). Water is the most expensive lattice, mainly because it uses 16\,000 states and 300\,000 flights against 6000 and 100\,000 for the others, and its reweighting costs 22--24\,s per application for 197\,000 candidates.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.62\textwidth]{time.pdf}
+\caption{Time per generation (one core) of the production runs: water baseline and current-carrying field (same session), graphite 3.0\,cm, fast lattice. The reweighting is averaged over the alternation.}
+\label{fig:time}
+\end{figure}
+
+\begin{table}[h]
+\centering\small
+\caption{Time per generation (s) by component. Water and graphite 1.26\,cm from profiled runs (\texttt{RMC\_PROF}, 22 and 8 generations; the water profile ran in a faster session than the production runs of Figure~\ref{fig:time}), the others from the production rows. Graphite 1.26\,cm is the Unit Cost round's configuration with 500 rays and groups of 8.}
+\label{tab:budget}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{5.6cm} C C C C}
+\toprule
+component & graphite 1.26\,cm & water & graphite 3.0\,cm & fast\\
+\midrule
+add-back (trace, images, sweep, cone) & 7.3 & 9.2 & \multirow{3}{*}{10.5} & \multirow{3}{*}{6.3}\\
+lattice control variate & 3.7 & 2.8 & & \\
+long rays & 6.4 & 2.5 & & \\
+flights with expected-value tally & 3.0 & 2.6 & 1.1 & 2.5\\
+two-collision reweighting (average) & 3.4 & 9.0 & 3.1 & 1.7\\
+\quad per application & 10.8 & 19.8 & 6.1 & 3.4\\
+constants, bookkeeping & 4.7 & 1.6 & 0.1 & 0.3\\
+total & 28.5 & 27.7 & 14.9 & 11.0\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Unit costs}
+The variance model of Section~\ref{sec:model} makes two unit costs decisive, that of an add-back state, $c_z$, and that of a flight with its share of the cancellation and the comb, $c_\delta$. On graphite 1.26\,cm the profile gave $c_z=0.84$\,ms (sweep 0.34, trace 0.17, control variate 0.25, images 0.05\,ms, with the cone's lines inside the sweep) and $c_\delta=33\,\mu$s (flight with the expected-value tally 17, cancellation 16\,$\mu$s). In water $c_z$ is 0.75\,ms per state including the control variate and the slot, and the reweighting's share of $c_\delta$ is 30\,$\mu$s, of which 87\% is the integration of each record's first-flight density along its path (\texttt{X2T on\_path}), so a cheaper cancellation must bound or tabulate that integral rather than reduce the number of pairs. The long rays are a fixed cost of about 10\,ms per ray.
+
+\subsection{Scaling and the plateau}
+With $t=t_0+c_zN_z+c_\delta N_\delta$ and the variance model, minimizing $s^2t$ over $N_z$ and $N_\delta$ at large scale gives by the Cauchy--Schwarz inequality
+\begin{equation}\label{eq:plateau}
+\min s^2t\to\big(\sqrt{V_zc_z}+\sqrt{\beta W^2c_\delta}\big)^2,\qquad\frac{N_\delta}{N_z}=\sqrt{\frac{\beta W^2c_z}{V_zc_\delta}},
+\end{equation}
+the same argument as the injection floor's. On graphite 1.26\,cm $\sqrt{V_zc_z}=0.229$ and $\sqrt{\beta W^2c_\delta}=0.280$ at $W=5.7$, the bound is 0.26\,\%$^2$s against 0.40 for the best run of that round, and doubling every count halved the variance and doubled the time (pin FOM 3.56 and 3.75), so the iteration is at the plateau where its FOM is set by unit costs. The bound is about 5.5 times analog there with the present kernels and 11 at half of both unit costs. The ratio $N_\delta/N_z\approx19$ that Eq.~\eqref{eq:plateau} prescribes is the reason the bank's flights were raised from 40\,000, fixed by a separate parameter in every earlier run, to 300\,000, which halved the pin noise per generation and doubled the FOM (Flight Count round).
+
+\section{Noise}\label{sec:noise}
+
+\subsection{What fluctuates}
+The pin shape's per-generation variance is the variance of $L_j+D_j+B_j$ normalized. $L_j$ is the field's low-order rate at fixed amplitudes and fluctuates only through them, so the variance is shared between the difference term $D_j$ and the bank part $B_j$. Figure~\ref{fig:varparts} shows their shares in the production runs. The bank part carries 0.85--0.92 of the variance in water and on the fast lattice and 0.54 on graphite at 3.0\,cm, where the difference term still carries 0.46 with 250 rays. The shares sum to more than one because the normalization correlates the parts negatively.
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.6\textwidth]{var_parts.pdf}
+\caption{Shares of the per-generation pin-shape variance carried by the bank part $B$ and the difference term $D$ (each part's variance over the total's), production runs.}
+\label{fig:varparts}
+\end{figure}
+
+\subsection{Lineage split}
+The bank part is a sum over the bank's lineage classes, and flying each class separately (\texttt{RMC\_B\_SPLIT}, patch 0071) gives each class's variance share and its covariance with the rest. Table~\ref{tab:split} is the central measurement of this period. In every lattice the fresh add-back states' first flight alone accounts for the whole variance of $B$, the aged bank contributes a share of 0.29--0.67 that is anticorrelated with it, and the long rays' fresh points contribute almost nothing.
+
+\begin{table}[h]
+\centering\small
+\caption{Share of the per-generation variance of the bank's pin tally carried by each lineage class (variance of the class over the variance of the total, mean over fuel regions) and the class's absolute weight (Spectrum Dependence round, production configurations of that round).}
+\label{tab:split}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{6.0cm} C C C}
+\toprule
+quantity & graphite 1.26\,cm & water & graphite 3.0\,cm\\
+\midrule
+fresh add-back states, variance share & 0.905 & 1.024 & 0.965\\
+fresh add-back states, $|W|$ & 0.467 & 0.289 & 0.371\\
+fresh long-ray points, variance share & 0.063 & 0.003 & 0.009\\
+age 1, variance share & 0.564 & 0.317 & 0.250\\
+ages 2--7, variance share & 1.450 & 0.417 & 0.359\\
+ages 8 and above, variance share & 0.209 & 0.026 & 0.074\\
+all but the fresh add-back, variance share & 0.672 & 0.291 & 0.375\\
+correlation of fresh add-back with the rest & $-0.34$ & $-0.21$ & $-0.17$\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The anticorrelation has a simple origin. A fresh state of positive weight in the fuel produces a positive first-flight contribution to its pin, and its descendants, combed and reweighted, carry part of that sign into the next generations while the field's amplitude, normalized to unit production, absorbs the excess of the current one. On graphite 1.26\,cm, where histories are long and the aged classes' shares are large, the bank's weight matters through the term $\beta W^2/N_\delta$ of the variance model. On the thermal lattices the aged bank contributes little, and the fission-tag current demonstrated that directly, removing 16\% of the water bank's weight with no change in the pin variance.
+
+\subsection{Fresh-state variance}\label{sec:fresh}
+Let a state $z$ be drawn from a proposal $q$ and carry the weight $w(z)=\hat D(z)/(N_zq(z))$, where $\hat D(z)$ estimates the defect $D(z)$ with conditional variance $\sigma^2_\ell(z)$ from the lines, and let $h_j(z)$ be the expected first-flight contribution of a unit particle at $z$ to the rate of pin $j$.
+
+\begin{proposition}[Fresh-state variance]\label{prop:fresh}
+The fresh states' contribution to the variance of pin $j$'s bank part is
+\begin{equation}\label{eq:vz}
+N_z\,\mathrm{Var}\Big[\sum_{i=1}^{N_z}w(z_i)h_j(z_i)\Big]=V_z=\int\frac{h_j(z)^2\big(D(z)^2+\sigma^2_\ell(z)\big)}{q(z)}\,dz-\Big(\int h_jD\,dz\Big)^2,
+\end{equation}
+which over proposals is minimized by $q^\ast\propto|h_j|\sqrt{D^2+\sigma^2_\ell}$, with the minimum $V_z^\ast=\big(\int|h_j|\sqrt{D^2+\sigma^2_\ell}\,dz\big)^2-\big(\int h_jD\,dz\big)^2$.
+\end{proposition}
+
+\emph{Derivation.} For one state, $\mathbb E[w^2h_j^2]=N_z^{-2}\int q\,h_j^2\,\mathbb E[\hat D^2\mid z]/q^2\,dz$ with $\mathbb E[\hat D^2\mid z]=D^2+\sigma^2_\ell$, and the mean is $N_z^{-1}\int h_jD$. Summing $N_z$ independent states gives Eq.~\eqref{eq:vz}. The minimization of $\int g^2/q$ subject to $\int q=1$ gives $q\propto|g|$ by the Cauchy--Schwarz inequality, with $g=h_j\sqrt{D^2+\sigma^2_\ell}$.
+
+The proposition explains several measured facts at once. A proposal that follows $|D|$ alone, as the add-back did before patch 0072, wastes states where $|h_j|$ is small, and in thermal lattices $|h_j|$ varies by two orders of magnitude between epithermal states and states below 10\,meV next to the pin, so the importance factor raised the thermal pin FOM two- to sixfold. Tripling the states without the importance left the pin noise unchanged at 15\,s more per generation, as Eq.~\eqref{eq:vz} predicts when the extra states go where $h_j$ is small. For several pins the bound holds for the RMS over pins with $|h|$ replaced by the RMS response, which is what the importance table approximates (Algorithm~\ref{alg:imp}). The two remaining levers are $D$ itself, which only a better field reduces, and $\sigma_\ell$, the noise of the lines, which was 38--41\% of the second moment in water before the current-carrying field (Table~\ref{tab:pn}) and is a larger share now.
+
+\subsection{Variance model}\label{sec:model}
+The lineage split and the flight-count round established a model that predicts every configuration measured since to within its sampling error,
+\begin{equation}\label{eq:model}
+s^2\approx\frac{V_z}{N_z}+\frac{\beta\,W^2}{N_\delta}+\frac{V_D}{N_r}+s_0^2,
+\end{equation}
+with $N_z$ states, $N_\delta$ flights of a bank of weight $W$, $N_r$ rays and a small floor $s_0^2$ from the amplitudes and constants. On graphite 1.26\,cm eleven runs fitted $V_z=62.5$, $\beta=72$ and $s_0^2+V_D/N_r=0.0014$ in per-cent squared (Table~\ref{tab:fit}). On the thermal lattices the first term dominates and the second is small, as the lineage split requires.
+
+\begin{table}[h]
+\centering\small
+\caption{Measured and modelled pin-shape variance per generation (\%$^2$) on graphite 1.26\,cm (Flight Count round). The configurations vary $N_z$ (12\,000--32\,000 states of 16 lines), $N_\delta$ (40\,000--600\,000) and the record group (8--32).}
+\label{tab:fit}
+\begin{tabularx}{\textwidth}{l C C C C C C C}
+\toprule
+quantity & cheap states & flights 100k & flights 300k & group 8 & group 16 & best, long & doubled\\
+\midrule
+measured & 0.0331 & 0.0174 & 0.0098 & 0.0132 & 0.0125 & 0.0128 & 0.0064\\
+model & 0.0330 & 0.0170 & 0.0101 & 0.0144 & 0.0101 & 0.0132 & 0.0070\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Heavy tails}
+A variance estimated from 40--150 generations is trustworthy only if the generations are not heavy-tailed. On the fast lattice before patch 0084 a median generation deviated from the mean shape by 0.06--0.07\% and one generation in 20--40 by 0.5--1.5\%, and those few set the variance. The outliers came from proposals adapted to the residual that left thin coverage where the integrand was not small, the tally-only energies in the starved lowest group and the add-back states in the fission spectrum's tail above 10\,MeV. Defensive mixtures fixed before the draws remove such tails at a cost bounded by the mixture weight, and the general lesson is that every adaptive proposal needs a floor wherever the integrand's ratio to the proposal can be large, since the second moment, not the mean, decides the efficiency. On the thermal lattices the generations are Gaussian with the present proposals.
+
+\subsection{Line noise}
+The noise of the $M$ lines at a state enters Eq.~\eqref{eq:vz} through $\sigma^2_\ell$. In water with 16 lines and the lattice control variate it was 41\% of the fresh states' second moment over all states and 38\% in the thermal moderator (Table~\ref{tab:pn}). The current-carrying field removes defect and leaves the line noise, so its share has grown, and since more lines per state cost proportionally, a state-dependent line count on the important thermal states, or a deterministic quadrature of the slot's contribution, which is a known table, are the levers that act on it directly (Section~\ref{sec:next}).
+
+\subsection{Eigenvalue noise}
+The per-generation noise of $k$ is the bank's one-collision balance $P_B-kA_B$ (correlation 1.00 in every run of patch 0050), with fixed constants removing the common noise that the running constants added. Its integrated autocorrelation time is 4--7 generations on graphite 1.26\,cm in the bank part itself, which short runs underestimate, and its FOM with fixed constants is 2.9 on that lattice and 0.71 on graphite at 3.0\,cm (both applied after the fact to finished runs), 0.31 in water and 0.12 on the fast lattice. Unlike the pins, the balance has an offsetting absorption term, so the aged bank's persistent net weight, which the cancellation acts on, matters more for $k$ than for the pins. An importance-scored eigenvalue estimator, which scores the injection with an approximate balance importance (Improvements round), had a variance ratio between 0.64 by the autocorrelation sum and 1.10 by batch means, so it was not adopted.
+
+\subsection{Pins against analog}
+Figure~\ref{fig:pinz} shows the per-region deviations of the RMC pin shape from the analog reference in units of the combined standard error. They are consistent with a unit normal in the bulk, with $\chi^2$ per degree of freedom of 1.44--1.57 on the thermal lattices and 1.38 on the fast lattice. The excess was traced to the eight small fuel regions cut by the pin surface, whose within-run error is underestimated by about a factor of two because their noise is dominated by rare heavy rim states (Importance Add-back round), so independent runs agree with each other and with analog there although each run's own error is too small. Two runs had a larger $\chi^2$ for identified reasons, the current-carrying field without its births (1.85, a real bias) and the graphite 3.0\,cm baseline at one seed (2.13, the cut regions).
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.62\textwidth]{pin_z.pdf}
+\caption{Histogram of per-region deviations of the RMC pin shape from analog, divided by the combined standard error (RMC error from the run's autocorrelation-corrected per-generation noise, analog error from the reference replicas), for the production runs, with the unit normal.}
+\label{fig:pinz}
+\end{figure}

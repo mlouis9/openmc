@@ -1,0 +1,204 @@
+\documentclass[11pt]{article}
+\usepackage[a4paper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Common-state diagnostics and the multigroup field}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcommand{\nrm}[1]{\lVert #1\rVert_1}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Common-State Diagnostics and the Multigroup Field}\\[4pt]
+{\large Results of diagnostics A0--A5 and of the same-ray multigroup design}\\[6pt]
+{\small Matthew Louis \;$\bullet$\; 23 November 2026 \;$\bullet$\; companion to \emph{Residual Monte Carlo: a unified framework}}
+\end{center}
+
+\begin{keypoints}[Summary]
+\begin{enumerate}[leftmargin=1.3em]
+\item Summing incident directions at a common outgoing state removes the excess weight of the forward estimator as the framework predicted. On the band field, the elastic $T_1+T_2$ falls from $1.93$ at $M=1$ to $0.76$ at $M=16$ and $0.46$ at $M=64$, and $T_2$ approaches a floor of about $0.12$ consistent with its binned true norm.
+\item The inherited directional structure of $T_2$ decays with depth along the unfolded line with an e-folding length of about 3--4 cm: a control traced 8 cm upstream leaves a ray-side remainder of $0.10$, and one stopped near the first reflection leaves most of $T_2$ in place.
+\item $T_1$ is almost entirely first order in the within-band deviations: a tangent-linear control propagated along each lane removes 97\% of its sampled weight at both band fidelities, and $T_1$ itself scales with the partner's fidelity while $T_2$ does not.
+\item The multigroup field with band lifts and same-ray multigroup tallies works and needs no band solve or precomputed constants. The multigroup update of the averaged sweep reproduces the field to about 0.2\%, so the booked $T_4=1.17$ of the forward run is not a defect. It is the difference between the band-table kernel used in the $T_4$ builder and the multigroup transfer that built the field, which belongs with $T_3$. The penalty of the multigroup field has still to be measured with all four terms assembled at common outgoing states.
+\item A backward trace costs 140 µs per direction today with every nuclide's image energy. With that cost the common-state estimators project to 0.2--0.9 of analog. Cutting it to about 15 µs per direction (labels and a closure at moderate depth), together with a cancellation efficiency of $\eta\approx2.5$, gives 1--2.6.
+\end{enumerate}
+\end{keypoints}
+
+\section{Setup}
+
+\paragraph{Environment.} Patches 0044 and 0045 on \texttt{rmc-continuous-forward}. ENDF/B-VII.1 HDF5 data from the \texttt{openmc-data-storage} repository (the same source as the earlier sessions), with the no-inelastic library rebuilt by \texttt{make\_noinel.py}. The full precompute took 2015 s on this machine, against 1555 s before. Analog OpenMC: $k=0.71134$, 44 pcm per replica in 398 s (3 replicas), identical to the earlier reference.
+
+\paragraph{New code (patch 0045).}
+\begin{itemize}[leftmargin=1.1em]
+\item \texttt{stage8 --mg-field}: the long-ray residual on the multigroup random-ray field with resolved lifts. The band lanes take the field's group emission split into bands by the lifts. Multigroup lanes on the residual's own rays sweep the frozen field per tag at unit amplitude, with no source update, and tally track integrals and realized track length per region. Their running sums (lagged by one generation) give the control $\bar\phi_{R,g}$ split into bands by the flux lift, the sweep's production, absorption and $k$, and through them $T_3$ and $T_4$. The field constants $X$ and $L$ are running means of the rays' per-tag CE tallies.
+\item \texttt{rmc.backward\_quadrature\_diag}: at outgoing states $z=(x,E',\Omega')$ it sums $M$ stratified incident directions, with every nuclide's elastic image energy, full-depth CE and band lanes on the backward line, and the stationary-target kernel. It returns the weights of $T_1$, $T_2$ and their sum, and the ray-side remainder and add-back of a control truncated at depth $d$. With $M=1$ it reproduces the forward weights: $T_1$ $0.71\pm0.02$ against $0.74$ forward, $T_2$ $1.57\pm0.10$ against $1.85$, within the heavy tail of $M=1$.
+\item A tangent-linear tally of $T_1$ along each lane, and a timing gate for the backward traces.
+\end{itemize}
+
+\section{The multigroup field (A0 and the design)}
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.6cm} L L@{}}
+\toprule
+ & band field ($128\times16$) & multigroup field, band lifts\\
+\midrule
+field's own $k$ & 0.71146 & 0.71191 (sweep on the rays: 0.71213)\\
+precompute needed & band solve, bracket, constants & multigroup random ray, lifts, band tables\\
+$T_1$ (elastic, sampled) & 0.76 & 0.81\\
+$T_2$ (elastic, sampled) & 2.58 & 4.26\\
+$T_3$ & 0.29 & 0.36\\
+$T_4$ (booked) & 0.005 & 1.16\\
+injected $W_0$ & 3.2 & 6.1\\
+bank $W$ & 16.1 & 29.2\\
+noise per generation & 950 pcm & 1779 pcm\\
+time per generation & 4.5 s (residual 1.3, flights and cancellation 3.2) & 6.5 s (sharing a core)\\
+FOM / analog (one replica, predicted $\sigma$) & 0.11 & 0.017\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+The multigroup lanes reproduce the field's normalization (sweep production $1.00003$ per unit production) and its eigenvalue to 22 pcm, so the same-ray tallies are consistent with the stored field.
+
+\paragraph{What $T_4$ measures here.} Write $\mathcal T_{MG}$ for the multigroup sweep, $C_{MG}$ for the multigroup collision transfer on group coefficients, and $L_Q$ for the outgoing source lift, so that the multigroup update in the continuous source representation is $A_{MG}Q^F=L_QC_{MG}\mathcal T_{MG}Q^F$. If the running average converges to $\phi_*=\mathcal T_{MG}Q^F$ in group coefficients and $K_0$ applies exactly $L_QC_{MG}$, then $K_0\phi_*=A_{MG}Q^F$ by construction, and $T_4$ is only the field's defect and the running average's error. A direct check (\texttt{t4\_check.py}) confirms the premise. $C_{MG}$ applied to the field's random-ray flux reproduces $Q^F$ to $10^{-18}$, and applied to the averaged lane flux it reproduces $Q^F$ to about 0.2\% after the loader's uniform normalization (a ratio of $1.4048\pm0.0021$ across all regions and groups). The builder used in these runs does not apply $L_QC_{MG}$, though. It applies the band tables (a band-condensed CE kernel) to the multigroup flux split into bands by the flux lift, so its $T_4=1.17$ is stable from 250 to 4000 averaged rays and equal to the band-table-minus-multigroup kernel difference on the control. That difference belongs with $T_3$. Netted per cell, $T_3+T_4$ is $1.28$ either way, against $0.36+1.17$ placed separately.
+
+The self-shielding that the multigroup field and an MG-shaped control lack is real, and it shows in $T_2$: its forward weight rises from 2.6 to 4.3, and in the common-state diagnostic $T_1+T_2$ has a signed mean of $-0.87\pm0.17$ per generation. Whether that mean cancels against the deterministic terms at a common outgoing state is the measurement still missing. It requires all four terms assembled at the birth state.
+
+\section{Common-state integration (A2)}
+
+Weights per generation of the elastic terms, band field, 3000 outgoing states (standard errors from four batches):
+
+\begin{center}\small
+\begin{tabular}{@{}lcccccccc@{}}
+\toprule
+$M$ & 1 & 2 & 4 & 8 & 16 & 32 & 64 & 128\\
+\midrule
+$T_1$ & 0.71 & 0.60 & 0.45 & 0.34 & 0.28 & 0.22 & 0.19 & 0.16\\
+$T_2$ & 1.57 & 1.42 & 1.13 & 0.86 & 0.67 & 0.52 & 0.39 & 0.34\\
+$T_1+T_2$ & 1.93 & 1.68 & 1.28 & 0.98 & 0.76 & 0.58 & 0.46 & 0.40\\
+$T_2$, multigroup field & 3.21 & 2.56 & 2.40 & 1.86 & 1.55 & 1.37 & 1.25 & 1.17\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+On the band field, $T_2$ follows $0.12+2.2/\sqrt M$ between $M=16$ and $64$, with an asymptote consistent with its binned true norm of about $0.13$. $T_1$ falls more slowly, roughly as $M^{-0.4}$ beyond $M=8$, towards a true norm of $0.02$. Stratification helps most at small $M$: $M=4$ already removes 43\% of $T_2$ and 37\% of $T_1$. On the multigroup field, $T_2$ levels off near 1.2 because its true mean, the self-shielding, is large in this diagnostic, which omits $T_4$ from the common-state sum.
+
+\section{Depth of the control (A1)}
+
+Ray-side remainder $K(\psi_b-\widetilde\psi_d)$ at $M=1$, and the add-back $K(\widetilde\psi_d-\phi_R/4\pi)$ at $M_a$ directions, for a control traced to depth $d$ on the unfolded line and closed by the flat flux of the region where it stops (band field):
+
+\begin{center}\small
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+$d$ (cm) & 0.25 & 0.5 & 1 & 2 & 4 & 8 & 16\\
+\midrule
+remainder, $M=1$ & 1.34 & 1.24 & 0.99 & 0.65 & 0.32 & 0.10 & 0.017\\
+add-back, $M_a=16$ & 0.39 & 0.49 & 0.55 & 0.64 & 0.65 & 0.66 & 0.67\\
+add-back, $M_a=64$ & 0.35 & 0.38 & 0.36 & 0.37 & 0.38 & 0.39 & 0.39\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Here and below a \emph{remainder} is what is left after subtracting a specified approximation. In this section it is the part of the band flux left after the finite-depth control, $\psi_b-\widetilde\psi_d$, and in Section~5 it is the part of the CE-minus-band flux difference left after the first-order prediction, $\psi_{\rm CE}-\psi_b-\delta\psi^{(1)}$. The tables give the absolute emission weights of those flux remainders.
+
+The remainder decays with an e-folding length of about 3--4 cm of unfolded path, a few graphite mean free paths, which confirms the inherited-flux picture quantitatively. A control stopped near the first reflection (0.3--1.3 cm here) leaves 60--85\% of $T_2$ on the rays, consistent with the 14\% of the pooled-face control. At 8 cm the remainder is 0.10. The add-back, being a common-state integral, behaves like $T_2(M_a)$ itself. A hybrid at $d=8$ cm and $M_a=64$ therefore carries about $0.10+0.39=0.49$ for $T_2$, against $0.39$ for the backward estimator at $M=64$. The hybrid's traces stop at 8 cm, while the backward estimator's need the full depth.
+
+\paragraph{The forward--reverse comparison is available on the rays.} A traced path arranged as dead zone, active segment, dead zone can be swept from both ends, so every point of the active segment has the band flux of both orientations. The extra geometric tracing is the far-end dead zone. The segment list of the active part is shared, and for the same segment and band the cross section and attenuation factor are reused, while the two fluxes still need two directional recursions because they arrive from opposite ends. At a common outgoing elastic state the two orientations need different image energies, and if both sweeps carry the corresponding bands those energies select values the sweeps already computed. Evaluating $\psi_b-\widetilde\psi_d$ in each orientation, mapping each through the elastic kernel and summing before the particle's weight is assigned gives a direct $M=2$ test of the forward remainder. That comparison was not run.
+
+\section{$T_1$ (A3 and A4)}
+
+\begin{center}\small
+\begin{tabular}{@{}lcc@{}}
+\toprule
+ & $128\times16$ & $32\times16$\\
+\midrule
+ray-wise mismatch $\rho_\mathcal{T}$ (earlier) & 0.012 & 0.019\\
+forward $T_1$ (elastic) & 0.765 & 1.114\\
+tangent-linear remainder (elastic) & 0.020 & 0.031\\
+forward $T_1$ (fission) / remainder & 0.018 / 0.0004 & 0.038 / 0.0013\\
+common-state $T_1$, $M=64$ & 0.19 & 0.28\\
+common-state $T_2$, $M=64$ & 0.39 & 0.46\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{The first-order prediction.} The cross-section difference at the sampled energy is known, and the first-order term predicts what it does to the flux after transport down the whole ray, including the change in the source along the ray. For one segment of length $\ell$ the flux update is
+\[
+\psi_{\rm out}=a(\Sigma)\,\psi_{\rm in}+q\,f(\Sigma),\qquad a(\Sigma)=e^{-\Sigma\ell},\quad f(\Sigma)=\frac{1-e^{-\Sigma\ell}}{\Sigma}.
+\]
+Perturbing the band values by $\delta\Sigma=\Sigma_{\rm CE}(E)-\Sigma_b$ and by the source difference $\delta q$, with the source expressed at the same sampled energy, and keeping first-order terms,
+\[
+\delta\psi^{(1)}_{\rm out}=a_b\,\delta\psi^{(1)}_{\rm in}-\ell\,a_b\,\psi_{b,\rm in}\,\delta\Sigma+q_b\,f_b'\,\delta\Sigma+f_b\,\delta q ,
+\]
+where the terms carry the upstream correction, change the attenuation of the incoming flux, and change this segment's own source contribution. The recurrence is propagated alongside the band lane, and the tangent-linear remainder is $\psi_{\rm CE}-\psi_b-\delta\psi^{(1)}$.
+
+$T_1$ scales with the partner's fidelity (a factor 1.46 against 1.58 in $\rho_\mathcal{T}$), at every $M$, while $T_2$ is nearly independent of it. This is the operator-versus-representation distinction of the framework report, now measured. The first-order part of $T_1$ in the within-band deviations of $\Sigma_t$ and of the source carries 97\% of its weight. Its add-back is the conditional expectation over the lane energy within its band, which needs band-moment tables (cross moments of the site material's production with each segment material's $\Sigma_t$ deviation, and with each region's source deviation). They were not built, so the add-back's weight is not measured. The mean of $\delta\Sigma(E)$ over a band can vanish while its mean weighted by the CE emission kernel does not, so the add-back is a genuine outgoing source whose signed weight and cost are still open. The tangent-linear control is worth pricing, and the number that decides it is the weight after the first-order source is added back.
+
+\section{Cost (A5)}
+
+A backward direction costs 310 µs traced to optical depth 30 and 140 µs traced to depth 8, with identical $T_1$ and $T_2$. That is with every nuclide's image energy on the line, up to six lanes in the fuel. At depth 4 the zero starting flux biases the result, so the line needs a closure (the control value, or a roulette tail). Three changes should bring the cost to 10--20 µs per direction: a sampled nuclide label per direction (one lane instead of up to six), closure at moderate depth, and per-region source caches instead of map lookups per segment. The lattice and vacuum microbenchmarks of A5 were not run. The per-direction cost depends on segments per mean free path, not on the problem's size or boundaries, so it carries to larger problems unchanged.
+
+\section{Projections}
+
+Relative to today's measured exact run, with the calibrated noise model, measured weights and measured or targeted costs ($T_3$ kept at its forward value 0.29 as an upper bound, fission terms at 0.06):
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}L c c c c@{}}
+\toprule
+scheme & $W_0$ & \shortstack{FOM/today\\ $\eta=5$} & \shortstack{FOM/today\\ $\eta=2.5$} & FOM/analog\\
+\midrule
+today (forward, band field) & 3.2 & 1 & --- & 0.05--0.11\\
+backward $M=16$, 140 µs/direction & 1.1 & 2.8 & 8.0 & 0.14--0.9\\
+backward $M=64$, $N_z=1000$, 140 µs & 0.81 & 3.8 & 7.1 & 0.19--0.8\\
+backward $M=16$, 15 µs & 1.1 & 8.1 & 23 & 0.4--2.6\\
+backward $M=64$, $N_z=1000$, 15 µs & 0.81 & 11 & 21 & 0.55--2.3\\
+hybrid $d=8$ cm, $M_a=64$, 5 µs, $T_1$ control & $\approx1.1$ & 7.1 & 26 & 0.35--2.8\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+The hybrid row assumes the $T_1$ tangent control's add-back weighs 0.2, which is not measured. Both families reach parity only with a cheaper trace and a lower $\eta$, so the two engineering items (trace cost and sign-aware cancellation) are now as important as the estimator.
+
+\section{Summary and direction}
+
+The main result is that integrating several incident directions at a common outgoing state substantially reduces the weight injected into the bank, which makes the paired backward estimator the strongest next test. The forward hybrid remains viable, but its best figures exclude the cost and weight of restoring the tangent-linear $T_1$ term.
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}L L@{}}
+\toprule
+result & implication\\
+\midrule
+Common-state integration works: on the band field, elastic $T_1+T_2$ fell from 1.93 with one incident direction to 0.76 with 16 and 0.46 with 64. & Much of the forward injection is weight that can cancel before birth. The number of directions should be chosen by weight reduction per second.\\
+A finite-depth control captures most of the inherited $T_2$ variation: at 8 cm the one-direction remainder is 0.10 and the 64-direction add-back 0.39. & The hybrid can approach the full-depth backward result for $T_2$ with shorter traces. The forward--reverse remainder comparison is still missing.\\
+The first-order prediction captures most of $T_1$: the elastic ray weight fell from 0.765 to 0.020 after subtracting it. & The tangent-linear control is worth pricing. The deciding number is the weight after adding the first-order source back, which was not measured.\\
+The multigroup penalty has not been tested with all terms assembled: the forward multigroup run injected 6.1 against 3.2 for the band field, and its $T_4=1.17$ is the band-table-versus-multigroup kernel difference, not a field defect. & Measure the combined $T_1+T_2+T_3+T_4$ at common outgoing states. The separate weights cannot settle whether the multigroup field is a good retained field.\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+The next steps, in order, are:
+\begin{enumerate}[leftmargin=1.3em]
+\item \textbf{Make the backward trace cheaper and verify the mean.} Test one sampled nuclide per direction, source caching and a correctly accounted tail, against the 140 µs per direction measured here. 15 µs is a target, and much of the projected speedup depends on reaching it.
+\item \textbf{Run the paired backward estimator end to end on the band field,} with all four terms combined at the birth state. Measure the absolute injection, the steady bank weight, the time by stage and the replica variance, and track them over the run so that the effect of the running averages is visible.
+\item \textbf{Repeat with the frozen multigroup field.} This tests the original premise: keep a cheap multigroup source, use band attenuation for pairing, and recover the cancellation that separate $T_2$ and $T_4$ populations leave behind.
+\item \textbf{Work on descendant cancellation in parallel.} The favourable projections need both cheaper residual evaluation and lower bank inflation, roughly $W/W_0=2.5$ instead of 5. The forward hybrid stays a competing option if the measured tangent-linear add-back is small and cheap.
+\end{enumerate}
+
+The projections say that the backward method could beat analog with cheaper traces and better descendant cancellation. The measurements establish a way to make the injection lighter. They have not yet established an end-to-end speedup, or shown that a band-resolved retained field is necessary.
+
+\end{document}

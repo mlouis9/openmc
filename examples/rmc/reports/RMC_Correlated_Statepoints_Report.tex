@@ -1,0 +1,126 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: correlated statepoints, a first test}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+\newtcolorbox{correction}[1][Correction to an earlier statement]{colback=orange!4,colframe=orange!50!black,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=orange!12}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo on the water pincell}\\[4pt]
+{\Large Correlated statepoints: a first test with common random numbers}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0091 \textbullet{} 7 December 2026}
+\end{center}
+
+\begin{abstract}
+\noindent The generating-function report proposed computing burnup steps and sensitivities as correlated differences of residual Monte Carlo runs, and recommended measuring first how much correlation the production iteration keeps under a composition change. This round made that measurement on the water pincell with a 2\% increase of the U-235 atom density, by rerunning the production iteration with the same seeds under the perturbed composition, and compared it with analog power iteration run the same way. Before any difference could be measured, the perturbed runs injected 35 times the node's weight, because the subgroup band partition on which the fixed control and the field are stored was rebuilt from the runtime composition and switched its reference material between a 0.8\% and a 1.3\% change. The iteration stayed exact, but its control lost its meaning, and freezing the partition removes the effect with the node's runs reproduced bit for bit. With the frozen partition the common-random-number difference has a variance 4.8 and 1.1 times smaller than that of two independent runs for $k$ at the two seeds and 1.32 and 1.40 times smaller for the pin shape, while the independent controls give 0.8--1.0 and analog with shared seeds gives 0.85--1.07, since its fission source desynchronizes in the first batch. The correlation is high where the estimator is a smooth function of the composition along fixed paths (the rays' difference term at 0.98, the fission-tag rays at 0.95) and low where the samples are selected adaptively or by position, the add-back's net injection at 0.09--0.31 and the bank's pin part at 0.09--0.11. For the development of the method this means that two runs with shared seeds are not a correlated-statepoint method, that the decisive gains of the generating-function proxies require one population carried under both physics, with the add-back's states and the bank's selection shared between them, and that the composition dependence of the band partition is a defect any depletion or multi-material use would have met. The cheapest next step shares the lagged proposals between the two runs, and the full design evaluates every kernel under both physics at roughly twice the cost of a generation.
+\end{abstract}
+
+\begin{keypoints}
+\begin{enumerate}
+\item \textbf{Defect found and fixed.} The band partition depended on the composition through a reference material chosen per group by the largest range of $\Sigma_t$. Above a U-235 change of about 1\% the control became meaningless and the injection rose from 0.23 to 7.9. \texttt{RMC\_BAND\_PARTITION} freezes it, exactly.
+\item \textbf{Run-level CRN.} Variance gains on $\Delta k$ of 4.8 and 1.1 at two seeds, on the pin shape 1.32 and 1.40. Independent pairs give 0.8--1.0, analog with shared seeds 0.85--1.07.
+\item \textbf{Where correlation is lost.} Rays stay correlated (0.95--0.98). The add-back's states, drawn from adaptive lagged proposals, and the bank, combed and flown by position, decorrelate within a few generations (0.09--0.31).
+\item \textbf{$\Delta k$.} $+563\pm16$ and $+508\pm39$\,pcm (RMC, two seeds) against $+478\pm65$\,pcm (analog, three seeds).
+\end{enumerate}
+\end{keypoints}
+
+\section{Setup}
+The node is the production water run with the current-carrying field (\texttt{wfpb}, 16 inactive and 40 active generations, seeds 70\,000 and 72\,000). The step multiplies the fuel's U-235 atom density by 1.02 and keeps every other atom density (\texttt{RMC\_NUC\_SCALE=U235:1.02}), which raises $k$ by about 500\,pcm. The step keeps the node's field, control, lifts, importance and cone tables, which is exact because the residual's split telescopes for any fixed field and control and only the CE parts are evaluated at runtime. Each step run uses the seed base of its node, so that every per-generation seed, every flight index's stream and every ray's stream are shared. The analog comparison runs OpenMC power iteration batch by batch (\texttt{gates/analog\_crn.py}, 20\,000 neutrons per batch, 20 inactive and 200 active batches) for both compositions at three hashed seeds and differences the per-batch $k$ and pin $\nu$-fission. \texttt{gates/crn\_pair.py} gives the error of each difference from its own per-generation series, $\mathrm{sd}\sqrt{\tau/n}$, and the error of the same difference from two independent runs of the same length, $\sqrt{e_r^2+e_t^2}$. Their variance ratio is the gain of the shared seeds at equal cost.
+
+\section{The band partition}
+The first step runs injected 35 times the node's weight in their first generation (Table~\ref{tab:band}) and the eigenvalue diverged within a few generations. With the same states, the add-back's defect values were 2 to 100 times larger in every group, uncorrelated with the node's, and the rays' band term $T_2$ grew sevenfold, while a 0.1\% and a 0.77\% change left everything in place. The cause is \texttt{resolve\_basis.build\_subgroup}, which builds the long rays' band library at startup from the runtime cross sections. Each group's points are cut into windows and levels of $\log\Sigma_t$ of a reference material, and the reference is the material with the largest ratio of maximum to minimum $\Sigma_t$ in the group. Between a 0.8\% and a 1.3\% U-235 change that choice switches in at least one group, the partition changes wholesale, and the fixed control and the field's sources, stored per band of the node's partition, are read against different bands. The split remains exact, since every term uses the same control, but the control no longer approximates the flux and the injection's variance explodes. \texttt{RMC\_BAND\_PARTITION=FILE} saves the partition in the first run that names it and loads it in every later run, with the band cross sections and elastic weights recomputed for the runtime composition. The node's runs are reproduced bit for bit with the frozen partition, and the perturbed run's first generation injects 0.224, as the node does.
+
+\begin{table}[h]\centering\small
+\caption{First generation at seed 70\,000 (absolute weights).}\label{tab:band}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.6cm} C C C C}
+\toprule
+quantity & node & U-235 $+0.77\%$ & U-235 $+1.3\%$ & U-235 $+2\%$, frozen partition\\
+\midrule
+add-back injection & 0.224 & 0.235 & 7.93 & 0.224\\
+add-back net & $-0.008$ & $-0.011$ & $-2.81$ & $-0.015$\\
+fission-tag rays & 0.161 & 0.161 & 0.323 & 0.161\\
+heaviest state & 0.002 & 0.002 & 0.183 & --\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Results}
+Table~\ref{tab:crn} lists the differences. The common-random-number (CRN) pairs share the seed, the independent pairs combine a node and a step of different seeds and serve as controls, which should give a gain of one. At seed 70\,000 the CRN gain on $k$ is 4.8, though the per-generation correlation is only 0.47. Most of the gain comes from the slow components (the bank's persistent net weight and the field amplitude), which are shared and cancel in the difference, so that the difference's autocorrelation time is 1.0 against 2--3 for each run. At seed 72\,000 the per-generation correlation is 0.08 and the gain 1.1. With 40 active generations an autocorrelation time is uncertain by about 30\%, so the $k$ gain is somewhere between one and five and the two seeds do not narrow it further. The pin gains of 1.32 and 1.40 are consistent with each other and with the controls' 0.96--0.99.
+
+\begin{table}[h]\centering\small
+\caption{Differences between the step (U-235 $\times1.02$) and the node. Errors are run errors of the difference. ``Gain'' is the variance ratio of two independent runs of the same length to the pair.}\label{tab:crn}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.8cm} C C C C C}
+\toprule
+quantity & RMC CRN 70k & RMC CRN 72k & RMC ind.\ 72k/70k & RMC ind.\ 70k/72k & analog CRN, 3 seeds\\
+\midrule
+$\Delta k$ (pcm, final ratio) & $+563$ & $+508$ & $+476$ & $+594$ & $+478$\\
+error of $\Delta k$ (pcm) & 16 & 39 & 35 & 47 & 65 (pooled)\\
+per-generation correlation of $k$ & 0.47 & 0.08 & 0.09 & 0.21 & 0.04--0.06\\
+autocorrelation of $\Delta k$ & 1.0 & 2.6 & 2.7 & 4.3 & 1.0\\
+gain on $k$ & 4.8 & 1.06 & 0.79 & 0.89 & 0.85--1.07\\
+error of $\Delta$ pin shape (\%, RMS) & 0.127 & 0.129 & 0.153 & 0.151 & 0.32--0.33\\
+gain on the pin shape & 1.32 & 1.40 & 0.96 & 0.99 & 0.96--1.03\\
+cost of the pair (s) & 3990 & 3910 & 3960 & 3940 & 470--520\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Analog with shared seeds gains nothing. OpenMC seeds each history by its index in the batch, and the fission bank of the first batch already differs between the compositions, so from the second batch on every index starts from a different site. Against analog's independent difference at equal cost, the RMC CRN pair has a $\Delta k$ efficiency 5.6 times analog's at seed 70\,000 and 1.0 times at seed 72\,000, and a $\Delta$ pin-shape efficiency of about 0.8 of analog's at both seeds.
+
+The two RMC estimates of $\Delta k$ agree with each other within $1.3\sigma$ and with analog within $1.2\sigma$ and $0.4\sigma$, so the frozen partition and the shared field leave the difference unbiased within these errors.
+
+\section{Where the correlation is lost}
+Table~\ref{tab:comp} gives the per-generation correlation between node and step of the estimator's parts. The parts evaluated along fixed paths stay correlated, the rays' difference term $D$ of the pins at 0.98 and the fission-tag rays at 0.95, because a ray's origin, direction and sites are drawn from the same streams and its weight is a smooth function of the cross sections along it. The add-back's net injection keeps a correlation of 0.09--0.31, although the first generation's states were identical, because the state proposal adapts to the lagged statistics of each run's own history, so the states differ from the second generation on. The bank's pin part keeps 0.09--0.11. A flight draws its parent by a systematic comb over the cumulative absolute weight and its random numbers by its position in that comb, so a small change of any earlier weight shifts every later flight to a different parent and a different stream. In water the bank part carries about 90\% of the pin variance, which bounds the pin gain at about the 1.35 measured.
+
+\begin{table}[h]\centering\small
+\caption{Per-generation correlation between node and step (active generations).}\label{tab:comp}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{6.4cm} C C}
+\toprule
+quantity & seed 70\,000 & seed 72\,000\\
+\midrule
+pins: rays' difference term $D$ & 0.98 & 0.98\\
+fission-tag rays, absolute weight & 0.95 & 0.95\\
+fission-tag net weight of the new population & 0.88 & 0.91\\
+scattering-tag net weight of the new population & 0.58 & 0.18\\
+add-back net injection & 0.09 & 0.31\\
+pins: bank part $B$ & 0.11 & 0.09\\
+balance eigenvalue & 0.47 & 0.08\\
+bank absolute weight & 1.00 & 0.99\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Implications}
+Two runs that share seeds keep only the correlation of the parts whose samples do not depend on the history, and in this iteration those are the rays. The parts that carry the pin variance, the add-back's states and the bank, are selected adaptively or by position and decorrelate within a few generations. The large step gains of the slab proxies (on the order of a thousand at fixed physics) came from one set of histories scored under both physics, with no selection that depends on the physics. A correlated-statepoint RMC therefore needs one population carried under both physics, and the measured breakdown ranks the pieces.
+\begin{enumerate}
+\item \textbf{Shared proposals.} The step reads the node's lagged proposal statistics (state proposal, lane energies, site allocation, tally energies) generation by generation instead of its own. A proposal fixed before the step's draws from another run's history is exact, and with identical proposals the add-back's states coincide, so its injection becomes a smooth function of the composition like the rays'. Cost: none beyond saving the statistics.
+\item \textbf{Position-free bank sampling.} Seeding each flight by its parent's lineage key instead of its position in the comb, and replacing the systematic comb by stochastic rounding keyed per particle, keeps the bank's selection unchanged under small weight changes. Both are exact. The reweighting groups, cut by count in a sorted order, need boundaries fixed by key ranges for the same reason.
+\item \textbf{Two weights per particle.} The full design carries one population with the node's weight and the step's weight, combs on the node's weight with the step's ratio, multiplies the step's flight weight by $\exp(-\int\Delta\Sigma_t)$ and its collision yields by the ratio of the reaction cross sections, evaluates the rays' and add-back's integrands under both physics on the same samples, and reweights the step's candidates by $|w_r|N_t/D_r$ with the step's two-collision densities. Every piece is exact. The cost is about twice a generation, with the two-collision kernel and the add-back's lines evaluated twice.
+\end{enumerate}
+The first item is cheap and tests most of the remaining question, since the add-back's states and the bank's first flight carry nearly all of the water pin variance. The band partition finding stands on its own: any change of composition between runs, any depletion step and any core with many fuel compositions would have met it, and every such use must now freeze the partition or rebuild the field.
+
+\section{Conclusions}
+Correlated sampling is exact in the residual iteration as it is in analog, but correlation survives only in estimator parts whose samples do not depend on the physics or on the population's history. The production iteration's rays have that property, while its add-back and its bank do not, because their sampling adapts to the run's own past and selects by position. The measured gains of two runs with shared seeds, 1.1--4.8 on $k$ and 1.3--1.4 on the pins, are therefore a floor set by the design of the sampling and not by the physics of the perturbation. Methods meant for correlated statepoints should keep every proposal and every selection independent of the physics being compared, which in the residual iteration means sharing the lagged statistics and keying every stream to lineage rather than to position, before carrying two weights through the kernels. The composition dependence of the band partition is a second lesson of the same kind. A fixed control is meaningful only together with the basis it is stored on, so the basis must be frozen with the control.
+\end{document}

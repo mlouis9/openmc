@@ -1,0 +1,144 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{adjustbox}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: exact fast tracer and the eigenvalue check}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo on the graphite pincell}\\[4pt]
+{\Large An exact fast tracer, the eigenvalue check and the two noise components}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0061}\\[2pt]
+{\normalsize November 2026}
+\end{center}
+
+\begin{abstract}
+\noindent The previous round moved the injection into the traced hybrid's add-back and halved the bank's absolute weight, at nearly twice the time per generation and with a 100 pcm eigenvalue offset in two short runs. This round built an exact fast path of the characteristic tracer for axially invariant single-pin cells, which steps analytically between mesh lines, the cylinder and the reflective faces and reproduces the CSG tracer's segments to $10^{-12}$ cm on a million segments, so that the laboratory injection is unchanged to $10^{-6}$ while the add-back's time falls by 41\%. Three seeds of 40 inactive and 60 active generations then compare the carved baseline with the traced, uncarved hybrid and its resonance-shadow proposal against the reference $k=0.71134\pm0.00016$. Both agree with the reference ($+26\pm21$ and $+31\pm46$ pcm), so the earlier offset was a short-run artifact. The bank's absolute weight falls from 8.57 to 3.85, but the per-generation variance falls only by 27\% for $k$ and the pins, and by 44\% for the pins' run error, at 1.52 times the time per generation, which leaves both figures of merit between 0.9 and 1.2 of the baseline's. The noise separates into a fast component, which follows the bank's weight and falls by 41--45\% in variance, and a slow, autocorrelated component, which is unchanged and whose excursions follow the generations with the heaviest add-back states. For the development of the method this means that halving the absolute weight has converted the problem from one of weight to one of clustering, so the next gains come from the add-back's states and their children rather than from a smaller weight, with 4000 states of 128 lines reaching the carved configuration's clustering at 1.8 times the add-back's present cost as the first measure, and records for the add-back's backward lines as the exact cancellation of the children that now carry 90\% of the injection.
+\end{abstract}
+
+\begin{keypoints}
+\begin{enumerate}
+\item \textbf{Fast tracer.} Exact on $1.06\times10^6$ segments (largest length difference $1.4\times10^{-12}$ cm, no region mismatch). Laboratory $W_s$ identical to $10^{-6}$, add-back time $-41\%$, generation $-27\%$.
+\item \textbf{Eigenvalue.} Three seeds each: baseline $+26\pm21$ pcm, traced with shadow $+31\pm46$ pcm against the reference. No bias.
+\item \textbf{Weight against noise.} $W_B$ $8.57\to3.85$, per-generation variance $-27\%$ ($k$ and pins), fast component $-41$ to $-45\%$, slow component unchanged. FOM 0.9--1.2 of the baseline at $\times1.52$ time.
+\item \textbf{Clustering.} The slow excursions follow the generations with the heaviest add-back states (correlation 0.37--0.40), and 4000 states of 128 lines reach the carved baseline's $\sum w^2$ in the laboratory.
+\end{enumerate}
+\end{keypoints}
+
+\section{Exact fast tracer}\label{sec:tracer}
+
+The add-back spent about 60\% of its time in the characteristic tracer, which finds the cell of each crossing by a CSG search, evaluates every surface's distance, and splits each cell crossing at the mesh lines with a separate grid traversal. For a geometry that is invariant along $z$, made of one z-cylinder in a box with reflective faces and covered by a regular $n_x\times n_y$ mesh of source regions, the same path is a sequence of crossings of four kinds, the mesh lines $x=x_0+i\,p_x$ and $y=y_0+j\,p_y$, the cylinder, and the $z$ faces. From a point $\bm r$ with direction $\bm u$ in mesh cell $(i,j)$ the distances are
+\[
+t_x=\frac{x_0+(i+[u_x>0])\,p_x-r_x}{u_x},\qquad t_y=\frac{y_0+(j+[u_y>0])\,p_y-r_y}{u_y},\qquad t_z=\frac{z_{[u_z>0]}-r_z}{u_z},
+\]
+and, with $a=u_x^2+u_y^2$, $b=(\bm r-\bm c)_\perp\!\cdot\bm u_\perp$ and $c=|\bm r-\bm c|_\perp^2-R^2$, the cylinder's $t_c=(-b+\sqrt{b^2-ac})/a$ from inside and $t_c=(-b-\sqrt{b^2-ac})/a$ from outside when $b<0$ and $b^2>ac$. The segment to the nearest of them belongs to the piece (mesh cell, inside or outside), and the crossing updates the piece, or reflects the direction at a box face. The breakpoints are exactly those of the CSG tracer, which ends a step at every surface (the faces and the cylinder) and splits it at the mesh lines, so the segment lists agree up to rounding. The region, material, temperature and density multiplier of each piece are read once from the CSG tracer at interior points (\texttt{fast\_pin\_setup}), and every \texttt{CharacteristicTracer} path, for the rays, the hybrid sweeps, the add-back and the lane kernels, uses the fast path when it is on.
+
+\begin{table}[ht]\centering\small
+\caption{Gate of the fast tracer against the CSG tracer (3000 random paths, \texttt{fast\_pin\_check}), and the laboratory at traced $d=16$, $1000\times256$ lines with the shadow proposal.}\label{tab:tracer}
+\begin{tabular}{lcc}
+\toprule
+quantity & CSG tracer & fast tracer\\
+\midrule
+segments compared, paths of 5 / 30 cm & \multicolumn{2}{c}{247{,}616 / 1{,}056{,}256}\\
+region or material mismatches & \multicolumn{2}{c}{0}\\
+largest length / start difference (cm) & \multicolumn{2}{c}{$1.4\times10^{-12}$ / $1.4\times10^{-12}$}\\
+time for 3000 paths of 30 cm (s) & 0.098 & 0.043\\
+laboratory $W_s$ & 0.455941 & 0.455940\\
+laboratory $\sum w^2$ & $1.0637\times10^{-3}$ & $1.0637\times10^{-3}$\\
+add-back time per generation (s) & 11.4 & 6.7\\
+laboratory generation (s) & 17.7 & 12.9\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Eigenvalue and noise}\label{sec:iter}
+
+Each configuration ran three seeds (61000, 71000, 81000) of the exact alternate iteration with 40 inactive and 60 active generations, $N_B=40{,}000$, the expected-value bank tally and the fast tracer. The baseline is the previous configuration (tabulated hybrid $d=4$, $4000\times64$, fuel carve-out), the new one the traced hybrid at $d=16$ without carve-out, $2000\times128$ lines, the adaptive proposal and the shadow proposal with $\beta=0.3$. Table~\ref{tab:iter} lists means over the seeds, with the uncertainty of the eigenvalue offset taken from the spread between seeds, which exceeds the runs' own estimates by a factor of two to three.
+
+\begin{table}[ht]\centering\small
+\caption{Exact iteration, three seeds of 60 active generations each (means over seeds). Pin noise is relative, per region, rms over the 60 fuel regions. The fast component is the standard deviation of first differences divided by $\sqrt2$.}\label{tab:iter}
+\begin{tabular}{lcc}
+\toprule
+quantity & table $d=4$, carved & traced $d=16$, shadow, $2000\times128$\\
+\midrule
+$k-k_{\rm ref}$ per seed (pcm) & $-13$, $+31$, $+60$ & $-61$, $+71$, $+84$\\
+mean $k-k_{\rm ref}$ (pcm, seed spread) & $+26\pm21$ & $+31\pm46$\\
+run uncertainty $\sigma_c$ (pcm) & 18.6 & 15.6\\
+bank weight $W_B$ & 8.57 & 3.85\\
+per-generation sd of $k_{\rm bal}$ (pcm) & 259 & 221\\
+\quad fast component (pcm) & 197 & 151\\
+autocorrelation time of $k_{\rm bal}$ & 3.5 & 4.2\\
+pins: bank part per generation (\%) & 0.512 & 0.433\\
+\quad fast component (\%) & 0.421 & 0.313\\
+pins: difference term per generation (\%) & 0.234 & 0.236\\
+pins: total per generation (\%) & 0.578 & 0.494\\
+pins: run error per region (\%) & 0.068 & 0.051\\
+time per generation (s) & 9.18 & 13.93\\
+pin FOM ratio (per generation, run error) & 1, 1 & 0.90, 1.17\\
+$k$ FOM ratio (per generation, $\sigma_c$) & 1, 1 & 0.90, 0.94\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Both configurations agree with the reference, so the 100 pcm offset of the previous round's 30-generation runs, which had 6 inactive generations and shared one seed, does not persist. The two runs of each configuration that share seed 61000 also show how far a single 60-generation eigenvalue can lie from the mean, $-61$ and $-13$ pcm.
+
+The bank's weight falls by 55\%, and the fast component of the noise follows it, with variance ratios of 0.59 for $k$ and 0.55 for the pins' bank part, close to the weight ratio of 0.45 once the difference term and the field part are counted. The total per-generation variance falls only by 27\% because a slow, autocorrelated component is unchanged. It appears as excursions of the bank's net scattering weight that persist over several generations, in both configurations, and in the traced runs it follows the add-back's clustering. In the seed-81000 run (where the iteration records it) the add-back's per-generation $\sum w^2$ has a median of $4.3\times10^{-4}$ and its heaviest state 1--3.5\% of the add-back's weight, and both correlate with the next generation's deviation of the pin rates and of $k_{\rm bal}$ (correlation 0.37 and 0.40). The baseline's slow component was not instrumented this round, and its candidates are the heavy ray sites of the carved range that earlier reports located at the pin surface at U-238 resonances.
+
+\subsection{Clustering at the new cost}
+
+With the fast tracer the laboratory gives the trade between states and lines at the same depth and proposal (Table~\ref{tab:trade}). Four thousand states of 128 lines reach the carved baseline's clustering ($2.6\times10^{-4}$) at an add-back weight 10\% above the $1000\times256$ configuration's and 5 s more per laboratory generation than $2000\times128$.
+
+\begin{table}[ht]\centering\small
+\caption{Laboratory, traced $d=16$, shadow $\beta=0.3$, fast tracer, three replicas.}\label{tab:trade}
+\begin{tabular}{lccc}
+\toprule
+quantity & $1000\times256$ & $2000\times128$ & $4000\times128$\\
+\midrule
+$W_s$ & 0.456 & 0.483 & 0.500\\
+$\sum w^2$ ($10^{-4}$) & 10.6 & 4.64 & 2.55\\
+add-back time (s) & 6.7 & 6.1 & 11.1\\
+laboratory generation (s) & 12.9 & 10.9 & 15.8\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Further methods}\label{sec:methods}
+
+The previous round asked how to reduce the injected weight, and the answer, the traced hybrid, now leaves a bank with half the weight whose remaining variance is governed by clustering and its persistence. The levers follow from that.
+
+\paragraph{More add-back states.} The add-back's clustering scales as $W_{\rm add}^2/(N_z\,{\rm ESS})$, and the shadow proposal has already removed the resonance tail that set its ESS. $4000\times128$ reaches the carved configuration's clustering at about 5 s more per generation, and $4000\times64$ at the present cost gives $3.2\times10^{-4}$ at $W_s=0.57$. The iteration will show whether the slow component follows the clustering as the correlation suggests.
+
+\paragraph{Records for the add-back lines.} The add-back now carries 90\% of the injection, and its particles enter the bank without a record, so their children carry the leading term of the inflation uncancelled. Each add-back state was built from $M$ backward lines whose integrand is known along every line, which makes each line a record of the lane kind, and the lane kernel of the earlier round applies with the line's integrand in place of the ray's. The lane kernel removed 35\% of the ray children's weight when rays were 80\% of the injection, and the same kernel on the add-back lines acts on the population that now dominates.
+
+\paragraph{The floor.} With weight no longer the binding limit, the floor of the add-back (0.37) matters through the clustering it implies at fixed $N_z$, and the decomposition of the previous round still applies: a quarter of it is the outgoing-direction dependence that a linear-anisotropic field emission would absorb, and in the fuel most of the rest is fine-energy structure on the U-238 elastic window.
+
+\section{Conclusions}\label{sec:concl}
+
+\paragraph{Exact speed for regular geometry.} A lattice cell with axial invariance and a regular source-region mesh admits an analytic tracer that reproduces the general tracer's segments exactly, and this is the safe form of geometric acceleration for residual estimators, which need every line to be the true line. The earlier path table bought speed by sharing lines among neighbours and lost the decay of the far part. The analytic tracer gains a similar factor without that loss.
+
+\paragraph{Weight and clustering.} The bank's absolute weight governs the part of the noise that is renewed every generation, and halving it halves that part. The part that persists across generations is fed by the injection's heaviest particles, and once the weight is halved it is the larger share, so the next investments are in how many states carry the add-back and in cancelling their children, rather than in the size of the add-back itself.
+
+\paragraph{Checking the eigenvalue.} Single runs of 60 generations scatter by 40--80 pcm about the reference, two to three times their own reported uncertainty, so an eigenvalue offset at that level needs several seeds and the analog reference before it is read as a bias.
+\end{document}

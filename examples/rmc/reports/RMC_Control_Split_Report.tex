@@ -1,0 +1,285 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array,longtable}
+\usepackage{enumitem}
+\usepackage{graphicx}
+\usepackage{adjustbox}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\titleformat{\subsubsection}{\normalsize\itshape}{\thesubsubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: the MG control split and ray tallies}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+\newtcolorbox{correction}[1][Correction to an earlier statement]{colback=orange!4,colframe=orange!50!black,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=orange!12}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newcommand{\nrm}[1]{\lVert #1\rVert}
+\newcommand{\QF}{Q^{F}}
+\newcommand{\wt}{\widetilde}
+\newcommand{\PEND}[1]{\textcolor{red}{[pending: #1]}}
+\renewcommand{\algorithmicrequire}{\textbf{Input:}}
+\renewcommand{\algorithmicensure}{\textbf{Output:}}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo on the graphite pincell}\\[4pt]
+{\Large The MG control's band split, ray tallies and the density scan}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patches 0052--0053}\\[2pt]
+{\normalsize November 2026}
+\end{center}
+
+\begin{abstract}
+\noindent This report records the measurements made after the improvements report, which asked why the multigroup (MG) field injects twice the weight of the band field and how the residual estimator's weight could be reduced by a better field or control. A fixed-state laboratory measures the injected weight of every term of the residual and the binned $L_1$ norm of the true residual for the band field and for MG fields with several controls. It shows that the MG field's excess came from a single quantity, the band split with which the control distributes each group's MG flux over the band lanes. The per-material split taken from the fine flux lift misplaces 2--7\% of each group's flux across the lanes, because the fine bins cannot resolve self-shielding at the band level, and the ray term $T_2$ is so sensitive to this error that it doubles. A per-material split tallied from a 10-ray band sweep of the field's own emission, with emission lifts recomputed to be consistent with it, brings the MG field to the band field's injection at a precompute of 3 s and a memory of materials times lanes. In the iteration this halves the bank's weight and raises the eigenvalue's figure of merit (FOM) from 0.11 to 0.23 of analog Monte Carlo at unchanged cost. The same laboratory shows that the field part of the pin-wise reaction rates should be tallied on the residual rays themselves: the tandem MG sweeps carry 0.02\% noise per generation and region, and a band-lane control reduces the continuous-energy correction to 0.15\%, against 19\% per sample for the separate point estimator used so far, so the pin rates' error becomes the bank's alone. A density scan shows that exact cancellation keeps its efficiency over a sixteen-fold reduction of the bank's density while the noise per particle grows by a factor of 2.8. For the development of the method the results mean that the MG field is no longer the limiting choice once its control is tallied from band sweeps of the field itself, that every frozen-field quantity, constants and pin rates alike, belongs on the residual rays with a band control, and that the bank's inflation and the estimator's excess over the true residual, about 25 for the hybrid, are what remain between the method and analog Monte Carlo for pin-wise rates.
+\end{abstract}
+
+\begin{keypoints}
+\begin{enumerate}
+\item \textbf{The MG field's loss was its control's band split.} Spatial self-shielding plays almost no role: per-region splits differ from their material average by 0.3--0.8\%. The flux-lift split differs from the field's actual band flux by 2--7\%, which doubles $T_2$.
+\item \textbf{A swept split fixes it at negligible cost.} Ten band-sweep rays of the field's own emission (3.3 s) give a per-material split with which the MG field injects 2.67 (forward) and 1.84 (hybrid), against 2.43 and 1.62 for the band field and 4.48 and 3.24 before.
+\item \textbf{Iteration.} Bank weight 17.4 to 10.1, noise 645 to 447 pcm per generation, FOM for $k$ 0.11 to 0.23 of analog at the same time per generation.
+\item \textbf{The true residual is small.} The binned residual norm is 0.07 per generation for the band field and about 0.2 for the corrected MG field, so the hybrid's injection is about 25 times the band field's residual.
+\item \textbf{Pin rates belong on the rays.} With the field part tallied on the residual rays the pin rates' error is the bank's (0.42\%), the pin-rate FOM rises from $3\times10^{-3}$ to about $2\times10^{-2}$ of analog, and the separate point estimator, which cost a third of the run, is unnecessary.
+\item \textbf{Cancellation is robust to density}, but the per-particle noise grows by 2.8 at a sixteenth of the density.
+\end{enumerate}
+\end{keypoints}
+
+\tableofcontents
+\clearpage
+
+\section{Definitions}\label{sec:defs}
+
+\paragraph{Lanes.} The band library divides each group $g$ into 128 windows in lethargy and, within each window, sorts the union-grid energies of the fuel into 16 bands by their total cross section. A \emph{lane} $\ell$ is one non-empty (window, band) cell, so it is the set of energies of one window whose fuel total cross section lies in one band. The pincell's eight groups have 10{,}408 lanes in all. The lanes are defined by the fuel and shared by every material of a group, and each material has its own band cross sections per lane. A lane's \emph{band mass} $m_\ell$ is the lethargy measure of its energy set, and its energy density is $g_\ell(E)=1/(E\,m_\ell)$, uniform in lethargy over the set.
+
+\paragraph{Band flux and band split.} The band flux $\phi_{r,\ell}$ of a region $r$ is the scalar flux carried by the energies of lane $\ell$. The \emph{band split} of group $g$ in region $r$ is the fraction of the group's flux in each lane,
+$$\beta_{r,g,\ell}=\frac{\phi_{r,\ell}}{\sum_{\ell'\in g}\phi_{r,\ell'}},\qquad\sum_{\ell\in g}\beta_{r,g,\ell}=1 .$$
+In a resonance group the split puts less flux into high-cross-section lanes than their band mass alone would, which is self-shielding resolved at the band level.
+
+\paragraph{Control.} The residual rays subtract a flat, isotropic control from the band angular flux at every site. With the band field the control is the band field's own region-integrated band flux per lane. With the MG field it is
+$$\wt\phi_{r,\ell}=\lambda\,\phi^{\rm MG}_{r,g}\,\beta_{m(r),g,\ell}\,\mu_{m(r),g},$$
+where $\phi^{\rm MG}_{r,g}$ is the running MG flux of the field's emission from the tandem MG lanes on the residual rays, $\beta$ the band split of the region's material $m(r)$, $\mu$ the collision-matching factor that makes the band collision of the control reproduce the MGXS scattering rate of each (material, group), and $\lambda$ the control's amplitude. At a site of energy $E$ in lane $\ell$ the control's angular flux is $g_\ell(E)\,\wt\phi_{r,\ell}/(4\pi V_r)$.
+
+\paragraph{Emission lifts.} The field's emission in continuous energy (CE) is the MG emission times a lift, $\QF(\mathbf x,E)=\sum_gQ_{r,g}\,h_{m(r),g}(E)$, with $h$ a normalized shape per material on the 6000 fine bins, one for scattering and one for fission. A lift is \emph{consistent} with the control when it is the shape of the control's own band collision: the band fluxes $\wt\phi_{r,\ell}$ are collided with the band tables, the emission is summed over the material's regions and normalized within each group. The \emph{relift} of the improvements report built consistent lifts for the flux-lift split.
+
+\paragraph{Terms.} The residual $r=\mathcal B(a\QF)-b\QF$ splits into the rays' $T_1=K(\psi_{\rm CE}-\psi_b)$ (CE minus band angular flux along the ray), $T_2=K(\psi_b-\wt\phi)$ (band flux minus the control), the booked $T_3=(K-K^{\rm low})\wt\phi$ (CE minus band collision of the control) and $T_4=K^{\rm low}\wt\phi-b\QF$ (the control's band collision minus the field's emission), and, for the hybrid, the add-back of its depth-limited control. The injected weight of a term is its $\sum|w|$ per generation.
+
+\section{Field laboratory}\label{sec:lab}
+
+\subsection{Procedure}
+
+\texttt{gates/field\_lab.py} builds the long-ray residual for a given field and control and draws 24 independent generations of its injection at fixed amplitudes $a=b=1$, without flights, cancellation or feedback. The amplitudes in the iteration are $a_s=1.005$, $a_f=0.999$ with $|a-b|<10^{-5}$ (matched amplitudes), so the fixed state is the iteration's operating point to within 1\%, and holding it fixed makes the configurations comparable without the noise of the iteration. For each generation it records the injected weight of every term, the second moment, and the signed injection binned in 172 regions by 60 logarithmic energy bins.
+
+The \emph{binned residual norm} is the $L_1$ norm of the mean signed injection over those bins. The finite-sample norm is dominated by noise and falls as $1/\sqrt n$ with the number $n$ of generations averaged, so it is evaluated at $n=6,12,24$ (random subsets) and extrapolated linearly in $1/\sqrt n$ to $n\to\infty$. The extrapolation is uncertain by about $\pm0.1$ (three configurations with the same MG field gave 0.45--0.64), and binning cancels the residual's structure within a bin, so the number is a lower bound on the true residual's norm. The value 0.3--0.4 quoted in the earlier reports was the unextrapolated norm of a finite sample.
+
+\subsection{Splits compared}
+
+\begin{enumerate}
+\item \textbf{Flux-lift split} (the MG mode so far): per material, $\beta_{m,g,\ell}=\sum_jA_g(j,\ell)\,h^\phi_m(E_j)\Delta E_j$, the fine flux lift $h^\phi$ distributed over the lanes in proportion to each lane's energy overlap with each fine bin. The emission lifts are the relift of this split.
+\item \textbf{Oracle split}: per region, the band field's own band flux normalized within each group.
+\item \textbf{Material-average split}: the oracle averaged over each material's regions with volume weights.
+\item \textbf{Narrow-resonance split}: the flux-lift split reweighted per (region, group) by the narrow-resonance shape, $\beta\propto\beta^{\rm lift}_{\ell}\,(\Sigma_\ell+c_{m,g})/(\Sigma_\ell+\sigma_{0,r,g})$ with $\Sigma_\ell$ the lane's band total cross section, $c$ fitted per (material, group) and the dilution $\sigma_0$ per (region, group), both by least squares to the oracle on a logarithmic grid.
+\item \textbf{Swept split}: per material, the band flux of $n$ rays of \texttt{band\_sweep} of the MG field's own emission (all lanes, both tags), summed over the material's regions and normalized within each group (Algorithm~\ref{alg:sweep}).
+\end{enumerate}
+
+Every split except the first comes with emission lifts recomputed to be consistent with it, per region (\texttt{relift\_region.py}), and every split is collision-matched before use (\texttt{LongRayResidual.set\_mg\_split}).
+
+\begin{algorithm}[ht]
+\caption{Swept band split and consistent lifts (\texttt{relift\_region.py})}\label{alg:sweep}
+\begin{algorithmic}[1]
+\Require MG field (emission $Q_{r,g}$, flux $\phi^{\rm MG}_{r,g}$), band library and tables, number of rays $n$
+\State $\Phi_{r,\ell}\gets$ \texttt{band\_sweep}($n$ rays, both tags): region-integrated uncollided band flux of the field's emission
+\For{each material $m$ and group $g$}
+\State $\beta_{m,g,\ell}\gets\sum_{r\in m}\Phi_{r,\ell}\big/\sum_{r\in m}\sum_{\ell'\in g}\Phi_{r,\ell'}$
+\EndFor
+\State $P_{r,\ell}\gets V_r\,\phi^{\rm MG}_{r,g(\ell)}\,\beta_{m(r),g,\ell}$; collide $P$ with the band tables to the fine bins
+\State per region and group: $h_s,h_f\gets$ the normalized scattering and fission emission shapes of the collision
+\State write the lift file (material rows plus one row per region) and the split
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Results}
+
+\begin{table}[ht]\centering\small
+\caption{Injection of tag $s$ at $a=b=1$ (24 generations each; $\sum w^2$ in $10^{-3}$). Forward estimator above, tabulated hybrid ($d=4$ cm, carve-out) below. The oracle row with material lifts shows the same split without consistent lifts.}\label{tab:lab}
+\begin{adjustbox}{max width=\textwidth}
+\begin{tabular}{lccccccc}
+\toprule
+quantity & band field & MG, flux-lift & MG, oracle, material lifts & MG, oracle & MG, material average & MG, narrow-resonance & MG, swept (10 rays)\\
+\midrule
+\multicolumn{8}{l}{\emph{forward}}\\
+injected $|W|$ & 2.43 & 4.48 & 4.22 & 2.62 & 2.48 & 3.86 & 2.67\\
+$T_1$ & 0.76 & 1.03 & 1.03 & 0.76 & 0.76 & 0.86 & 0.75\\
+$T_2$ & 1.77 & 3.86 & 2.29 & 1.77 & 1.82 & 3.16 & 2.03\\
+$T_3$ & 0.29 & 0.35 & 0.29 & 0.29 & 0.29 & 0.32 & 0.28\\
+$T_4$ & 0.000 & 0.031 & 1.21 & 0.20 & 0.012 & 0.16 & 0.058\\
+$\sum w^2$ & 2.0 & 10.1 & 2.6 & 2.1 & 2.2 & 5.3 & 2.3\\
+binned residual norm & 0.07 & 0.51 & 0.64 & 0.19 & 0.22 & 0.45 & 0.21\\
+\multicolumn{8}{l}{\emph{hybrid}}\\
+injected $|W|$ & 1.62 & 3.24 & -- & 1.83 & 1.69 & 2.69 & 1.84\\
+$T_2$ & 0.89 & 2.17 & -- & 0.89 & 0.94 & 1.55 & 1.05\\
+add-back & 0.26 & 0.62 & -- & 0.26 & 0.27 & 0.54 & 0.30\\
+$\sum w^2$ & 1.3 & 8.6 & -- & 1.4 & 1.5 & 4.0 & 1.6\\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\end{table}
+
+\paragraph{The split is the whole difference.} With the oracle split and consistent lifts the MG field injects exactly what the band field does in $T_1$ and $T_2$, and its second moment is within 5\%. The remaining difference to the band field is a $T_4$ of 0.20, the mismatch between the MG group emissions and the band collision of the MG flux, which the band field does not have because its emission is its own collision.
+
+\paragraph{The split is not a spatial effect.} The material-average split is as good as the per-region oracle ($T_2$ 1.82 against 1.77), because the oracle varies within a material by only 0.3--0.8\% in $L_1$ per group. The improvements report attributed the MG field's loss to spatial self-shielding that a per-material split cannot express, and that attribution was wrong.
+
+\begin{correction}
+The MG field's excess injection is not caused by missing spatial self-shielding in the per-material split. It is caused by an error of 2--7\% (in $L_1$, per group) of the per-material split built from the fine flux lift. In the fuel's group 5, for example, the lanes with the lowest half of the cross sections carry 86.4\% of the flux in the flux-lift split and 87.6\% in the swept split: the lift's fine bins cannot see the flux dip within a fine bin at energies of high cross section, so the split puts too much flux into the high-cross-section lanes.
+\end{correction}
+
+\paragraph{Why so small an error matters.} $T_2$ is the difference between the band flux at each site and the control. The control's expectation must match the band flux's expectation lane by lane, and a mismatch of a few percent in a lane is a systematic error shared by every site of that lane, so it adds to $T_2$'s weight coherently instead of averaging out. In the forward estimator the flux-lift split's error adds about 1.8 to the 1.8 of the band field's $T_2$, more than doubling it.
+
+\paragraph{Consistency matters as much.} The oracle split with the old material lifts reduces $T_2$ to 2.29 but raises $T_4$ to 1.21, because the field's emission no longer matches the control's collision. With consistent lifts $T_4$ falls to 0.20, and the total from 4.22 to 2.62.
+
+\paragraph{A one-parameter self-shielding model is not enough.} The narrow-resonance reweighting fits the oracle to 2--7\% in $L_1$, about the flux-lift split's own error, and recovers only a fifth of the gap ($T_2$ 3.16). The narrow-resonance shape changes the split smoothly with the cross section, while the error to be corrected is the redistribution among lanes that the flux lift's fine bins cannot represent.
+
+\paragraph{The swept split is the scalable fix.} Ten sweep rays (3.3 s) converge the per-material split (160 rays give the same injection), and the MG field then injects 2.67 forward and 1.84 with the hybrid. The swept split matches the field's own band flux, which is what the rays' $\psi_b$ sweeps, so it is also the right target rather than the band field's. Its memory is materials (or pin-type zones) times lanes and its cost one short sweep, both of which scale to a full core.
+
+\paragraph{The field's residual is small and the estimator dominates.} The binned residual norm is 0.07 for the band field and about 0.2 for the MG field with consistent lifts, against 0.5 for the old MG field. The injected weights are 10--35 times larger, so the estimator's excess, not the field's residual, sets the injection.
+
+\section{Iteration with the swept split}\label{sec:iter}
+
+The iteration was run with the swept split and its lifts (\texttt{--mg-split}, \texttt{--mg-lifts}) in the combined configuration of the improvements report: tabulated hybrid $d=4$ with carve-out, running MG control refreshed every 5 generations, MG lanes on every fourth ray, load-balanced constants. Quiet times were measured the same day for both runs.
+
+\begin{table}[ht]\centering\small
+\caption{Iteration, MG field, combined configuration, 40 inactive and 60 active generations.}\label{tab:iter}
+\begin{tabular}{lcc}
+\toprule
+quantity & flux-lift split & swept split\\
+\midrule
+injected $|W|$ per generation & 3.42 & 1.93\\
+bank $|W|$ & 17.4 & 10.1\\
+inflation $\eta$ & 5.1 & 5.3\\
+sd per generation (pcm) & 645 & 447\\
+$\tau$ & 1.52 & 1.48\\
+$\sigma$ after 60 generations (pcm) & 102 & 70\\
+$k-k_{\rm ref}$ with final constants (pcm) & $-128$ & $-65$\\
+quiet time per generation, $k$ only (s) & 6.55 & 6.66\\
+FOM relative to analog, $k$ & 0.11 & 0.23\\
+pin rates, relative sd: bank part (\%) & 0.68 & 0.42\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The bank's weight follows the injection with an unchanged inflation, and the eigenvalue's variance halves. The band-field hybrid reaches about 0.42 of analog on the same day's timing, so the MG field with the swept split closes most but not all of the gap; the rest is the larger $T_2$ (1.05 against 0.89) and $T_4$.
+
+A generation of this configuration costs 6.66 s: 2.73 s for the residual (rays, MG lanes, data term, hybrid add-back), 2.99 s for the general two-collision cancellation, about 0.45 s for the field constants (the gate samples them in a third of the generations, 7\% of the bank's time) and about 0.2 s for the rest. The flights themselves take about 0.2 s; the stage reported as ``flights'' is almost entirely the cancellation kernel.
+
+\section{Tallies on the residual rays}\label{sec:tally}
+
+\subsection{The estimator used so far}
+
+The field part of a regional rate is $\mathbf a\cdot\mathbf X_i$, the CE production that the field's first-flight flux causes in region $i$. It was estimated by \texttt{field\_tally}, 20{,}000 fresh points per sample, which leaves about 110 points per fuel region and a relative standard deviation of 19\% per sample and region. Even with 429 samples in the active average its error (0.93\%) exceeded the bank's (0.42\%), and in the long runs the sampling took about a third of the run's time. The pin-rate FOM of about $3\times10^{-3}$ quoted in the improvements report is that of this estimator.
+
+\subsection{Ray tallies}
+
+The residual rays already sweep the field's emission along their tracks: every lane carries the CE angular flux $\psi_{\rm CE}$ at its sampled energy $E$ (drawn with density $p(E)$) and the band flux $\psi_b$, and the rays carrying MG lanes (every ray in this measurement, every fourth in the combined configuration) also sweep all groups. \texttt{long\_ray\_residual} now also returns, per (lane, region), the CE production $F_{\rm CE}=\int\nu\Sigma_f(E)\psi_{\rm CE}\,ds$, the band-controlled $F_b=\int\nu\Sigma_f(E)\,g_\ell\psi_b\,ds$ and the flat-controlled $F_c=\int\nu\Sigma_f(E)\,g_\ell\wt\phi\,ds/(4\pi V)$, each weighted by $1/p(E)$ (\texttt{gates/tally\_lab.py}). Four estimators of the fuel regions' field production per generation follow:
+\begin{itemize}
+\item \textbf{MG}: $\sum_g\nu\Sigma_{f,g}^{\rm MG}\phi^{\rm MG}_{r,g}$ from the generation's tandem MG lanes;
+\item \textbf{CE}: $\sum F_{\rm CE}$, the plain CE tally;
+\item \textbf{CE minus band}: $\sum(F_{\rm CE}-F_b)$, the CE correction to the band production on the same lane;
+\item \textbf{CE minus flat}: $\sum(F_{\rm CE}-F_c)$, the CE correction to the flat control, whose expectation is deterministic.
+\end{itemize}
+
+\begin{table}[ht]\centering\small
+\caption{Noise per generation of the field part of the 60 fuel regions' $\nu$-fission rates (root mean square over regions of the relative standard deviation), MG field with the swept split, 500 rays all carrying MG lanes, 24 generations.}\label{tab:tally}
+\begin{tabular}{lcccc}
+\toprule
+quantity & MG & CE & CE minus band & CE minus flat\\
+\midrule
+relative sd per generation (\%) & 0.018 & 4.0 & 0.15 & 21\\
+mean relative to the CE production & 0.990 & 1 & $-0.0005$ & 0.043\\
+after 100 generations (\%) & 0.002 & 0.40 & 0.015 & 2.1\\
+added cost & none & none & none & none\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The MG part is almost noise-free, because the MG lanes integrate every group along long tracks. The plain CE tally on the rays is noisy (4\% per generation) because the lanes' energies follow the residual's proposal rather than the production, but after 100 generations it is already as precise as the bank part, at no cost. With the band lane as control the CE correction falls to 0.15\% per generation. The flat control is worse than no control, most likely because it ignores the angular structure of the band flux along the track that is also $T_2$'s structure.
+
+\paragraph{An exact estimator.} The MG part alone is biased by the MG-minus-CE difference of the field's production (1.0\% here), because the decomposition tallies the field's CE transport. An exact ray tally is therefore the CE production written as a chain of controls,
+$$\mathbf a\cdot\mathbf X_i=\underbrace{\mathbb E[F_{\rm CE}-F_b]}_{\text{rays, 0.15\%}}+\underbrace{\mathbb E[F_b]}_{\text{band production}},$$
+where the second term needs the band flux of the field's emission per region and lane. For the eigenvalue's constants that term is a sum over each material and is supplied by the same band sweep as the swept split, so the constants can move onto the rays and drop their 7\% of the bank's time, provided the sweep's own noise, not measured yet, stays below the bank's. For pin-wise rates the band flux per (region, lane) does not scale to a full core, and the natural control is instead the MG lanes' own angular flux along the same track times the swept split, whose expectation is the MG tally; that control is not yet implemented. Until it is, the plain CE ray tally gives the field part at 0.40\% after 100 generations at no cost.
+
+\subsection{Pin-rate FOM}
+
+\begin{table}[ht]\centering\small
+\caption{Fuel-region $\nu$-fission rates, MG field with the swept split (bank part 0.42\% after 60 active generations), against one analog replica (0.074\% in 398 s).}\label{tab:pinfom}
+\begin{tabular}{lccc}
+\toprule
+quantity & point estimator (as run) & plain CE ray tally & band-controlled ray tally\\
+\midrule
+field part (\%) & 0.93 & 0.40 & 0.015\\
+total relative sd (\%) & 1.02 & 0.58 & 0.42\\
+time of 100 generations (s) & 650 (plus the samples) & 666 & 666\\
+FOM relative to analog & $3\times10^{-3}$ & $1.0\times10^{-2}$ & $1.9\times10^{-2}$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{The bank's pin noise compared with its eigenvalue noise.} The bank part of the pin rates is 5.7 times analog's standard deviation (0.42\% against 0.074\%), and the eigenvalue's error is 1.6 times analog's (70 against 44 pcm). FOM scales with the variance and the time, so the same bank reaches 0.23 of analog for $k$ and 0.019 for pin rates. The difference is not an artifact of the tally: the balance score $\nu\Sigma_f-k\Sigma_a$ of a flight largely cancels between production and absorption, while a pin's production rate is the production alone, so the bank's weight enters the pin rates without that cancellation. Pin-rate parity therefore needs the bank's weight to fall by about $\sqrt{50}\approx7$, through the estimator's excess and the inflation.
+
+\section{Density scan}\label{sec:density}
+
+To emulate the lower bank density of a full core, the band forward configuration was run with the bank, the flights and the residual rays scaled down together by 4 and 16.
+
+\begin{table}[ht]\centering\small
+\caption{Band field, forward estimator, 40 inactive and 60 active generations. The normalized sd is the per-generation sd times $\sqrt{N_B/40{,}000}$, constant if the variance per particle is.}\label{tab:density}
+\begin{tabular}{lccc}
+\toprule
+quantity & $N_B=40{,}000$ & $N_B=10{,}000$ & $N_B=2{,}500$\\
+\midrule
+residual rays & 500 & 125 & 32\\
+injected $|W|$ & 2.50 & 2.54 & 2.51\\
+bank $|W|$ & 12.8 & 13.4 & 13.9\\
+share of the children's weight removed by cancellation (\%) & 19.4 & 18.8 & 17.7\\
+sd per generation (pcm) & 438 & 1121 & 2950\\
+normalized sd (pcm) & 438 & 561 & 737\\
+variance per particle, relative & 1 & 1.64 & 2.83\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Exact cancellation keeps its efficiency: at a sixteenth of the density it removes 17.7\% of the children's weight per generation instead of 19.4\%, and the bank's weight grows by only 9\%. The variance per particle nevertheless grows by 2.8, which the weight does not explain. The likely cause is clustering, since each injected site is sixteen times heavier at the lowest density and the comb's copies of heavy sites collide together, but this was not isolated. A full core at about 200 bank sites per pin would lie another factor of ten below the lowest density tested.
+
+\section{Notes on the review's questions}\label{sec:notes}
+
+\paragraph{Nuclide selection in the backward estimators.} The backward estimator and the hybrid add-back pick, for every incident direction, one nuclide label. For each nuclide $j$ of the material they compute the stationary-target elastic image energy $E_j$ that scatters into the outgoing state at the direction's cosine and the kernel share $\kappa_j=N_j\sigma_{{\rm el},j}(E_j)\,\rho_j/(2\pi)$, with $N_j$ the atom density and $\rho_j$ the kinematic density of the image. Each $\kappa_j$ is obtained from a full macroscopic cross-section evaluation of the material at $E_j$, so a direction costs $O(n_{\rm nuc}^2)$ nuclide lookups, and the label is drawn with probability $\kappa_j/\sum\kappa$ and weighted by $\sum\kappa$. That choice adds no variance from the label and was cheap with four nuclides, which is why it was kept, but it scales badly with the hundreds of nuclides of a depleted fuel.
+
+The label can be drawn first from a proposal $q_j$ and weighted by $\kappa_J/q_J$, which is exact whenever $q_j>0$ wherever $\kappa_j>0$. A proposal tabulated per (material, outgoing energy bin), either the lagged average of $\kappa_j$ or that average times the nuclide's lagged share of the residual's magnitude, makes a direction cost one image energy and one single-nuclide cross section, $O(1)$ in the number of nuclides, and lets the estimator spend its directions on the nuclides that carry the residual rather than on trace fission products. A defensive mixture with the plain shares bounds the weights. This is not implemented.
+
+\paragraph{The amplitudes of the laboratory.} The laboratory holds $a=b=1$ because the matched amplitudes keep the iteration within 1\% of it ($a_s=1.005$, $a_f=0.999$, $|a-b|<10^{-5}$). The residual is linear in the amplitudes, and at $a=b$ the field-shaped term $(a-b)\QF$ vanishes, so the fixed state reproduces the iteration's injection without its feedback.
+
+\section{Conclusions}\label{sec:conclusions}
+
+\paragraph{A control must match its own sweep lane by lane.} The ray term $T_2$ compares the band flux of the field's emission with the control at every site, so any lane-level bias of the control is paid at every site of that lane. Errors of a few percent in the control's band split doubled the MG field's injection, while spatial resolution of the split mattered little. The general design rule is to tally a control's band structure from sweeps of the very emission the rays sweep, aggregated as coarsely as the data allow, rather than to derive it from a fine-energy lift or a self-shielding model.
+
+\paragraph{The field must be the collision of its control.} A consistent emission lift, the shape of the control's own band collision, removes the booked term $T_4$, and an inconsistent one can cost more than the control gains. Whenever the control changes, the lifts should change with it.
+
+\paragraph{Every frozen-field quantity belongs on the residual rays.} The tandem MG lanes give the low-order tallies almost free of noise, and the CE correction on the same lanes with a band control costs nothing and carries a fraction of a percent per generation. Constants and pin rates should both be tallied there, active-averaged, with the work-allocation rule deciding whether any separate sampling is still worth its cost.
+
+\paragraph{What remains is the bank.} With the field's noise and the MG field's excess removed, the pin rates' error is the bank's, at about 0.02 of analog in FOM, and the eigenvalue's is at 0.23. The bank's weight is the estimator's excess over a residual that is already small (about 25 for the hybrid) times an inflation of about 5, and these two factors, together with the per-particle noise that grows at low density, are where the remaining effort has to go.
+\end{document}

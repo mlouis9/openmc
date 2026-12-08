@@ -1,0 +1,243 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array,longtable}
+\usepackage{enumitem}
+\usepackage{graphicx}
+\usepackage{adjustbox}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\titleformat{\subsubsection}{\normalsize\itshape}{\thesubsubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: injection clustering and the pin-rate low part}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+\newtcolorbox{correction}[1][Correction to an earlier statement]{colback=orange!4,colframe=orange!50!black,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=orange!12}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newcommand{\nrm}[1]{\lVert #1\rVert}
+\newcommand{\QF}{Q^{F}}
+\newcommand{\wt}{\widetilde}
+\newcommand{\PEND}[1]{\textcolor{red}{[pending: #1]}}
+\renewcommand{\algorithmicrequire}{\textbf{Input:}}
+\renewcommand{\algorithmicensure}{\textbf{Output:}}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo on the graphite pincell}\\[4pt]
+{\Large Paired rays, injection clustering and the pin-rate low part}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0054}\\[2pt]
+{\normalsize November 2026}
+\end{center}
+
+\begin{abstract}
+\noindent This report follows the control-split report and records four studies made with the multigroup (MG) field and its swept band split. Paired residual rays, which trace a dead, an active and a second dead section once and sweep the active section in both orientations with shared lane energies, were implemented and measured. Cancellation of the injection against the reverse orientation of the same ray was examined and shown to be exact only for fission emission, which carries a small share of the injection. Several ways of reducing the ray term $T_2$ were measured, among them a deeper hybrid add-back that lowers the injected weight by 18\%, and none of them lowered the eigenvalue's noise per generation. The controlling quantity turned out to be the clustering of the injection, the sum of its squared site weights, rather than its total weight. Placing 16 collision sites per lane record instead of 8 leaves the injected weight unchanged, cuts the squared-weight sum by 40\% at no measurable cost, and lowers the eigenvalue's variance per generation by a factor of 1.44 in 200-generation runs, which raises the eigenvalue's figure of merit (FOM) from 0.32 to 0.48 of analog Monte Carlo. These runs, with a new seed base, also show no eigenvalue bias ($+28\pm40$ and $-1\pm33$ pcm), which resolves the negative offsets of the earlier runs as an artifact of their shared seeds. Pairing gives a similar reduction of the clustering at eight sites but costs 20\% more time, and it adds nothing once the sites are doubled. For pin-wise reaction rates, the continuous-energy (CE) correction tallied on the rays against a band-lane control carries 0.15\% noise per generation and pin, but the low part it corrects is the band field's own production over every lane, which the MG reaction rate misses by about 1\% and which costs a band sweep to evaluate. For the development of the method these results mean that the bank's per-generation noise should be engineered through the number and weight of injected sites, which is cheap, before the injected weight itself, which is expensive, that pairing is best reserved for situations in which the lane sweeps are cheap compared with the geometry, and that the low part of every reaction-rate tally must be the exact expectation of the control it is paired with, evaluated once per refresh of the control.
+\end{abstract}
+
+\begin{keypoints}
+\begin{enumerate}
+\item \textbf{Clustering, not weight, sets the eigenvalue noise.} The injection's squared-weight sum $\sum w^2$ predicts the noise per generation and its total weight $|W|$ does not. A deeper add-back cuts $|W|$ by 18\% with no change of the noise, and doubling the sites per lane leaves $|W|$ unchanged while cutting the variance per generation by 1.44.
+\item \textbf{Sixteen sites per lane.} At the same time per generation (6.15 s against 6.24 s), the per-generation sd falls from 418 to 349 pcm over 200 active generations and the FOM for $k$ rises from 0.32 to 0.48 of analog. Beyond 16 sites the comb to the bank size undoes further splitting.
+\item \textbf{Paired rays.} Implemented with shared lane energies and independent site seeds. At eight sites the per-generation variance falls by 40\% for 20\% more time (FOM $\times1.38$), at sixteen sites it does not fall at all, and the field tallies gain nothing because the two orientations are fully correlated at a shared energy.
+\item \textbf{Reverse-direction cancellation is exact only for fission.} The elastic kernels of $\pm\Omega$ at one incident energy are mutually singular, so scattering sites of the two orientations cannot be merged pointwise, and the exact route is the outgoing-first integration that the hybrid add-back already performs.
+\item \textbf{The pin-rate low part is the band field's production.} The MG reaction rate is 0.8--1.3\% below the CE first-flight production, more than the bank's 0.42\% error, so the low part must be $\sum_\ell\langle\nu\Sigma_f\rangle_\ell\Phi^b_\ell$ over every lane, which a band sweep per refresh supplies at 0.7\% per pin and sweep.
+\end{enumerate}
+\end{keypoints}
+
+\section{Definitions}\label{sec:defs}
+
+\paragraph{Injection and its clustering.} Each generation the residual estimator deposits signed collision sites $i$ with weights $w_i$, normalized per unit source. The injected weight is $|W|=\sum_i|w_i|$, and the \emph{clustering} of the injection is $\sum_i w_i^2$. For $N$ sites of equal magnitude, $\sum w^2=|W|^2/N$, so at fixed $|W|$ the clustering falls inversely with the number of sites. Each injected site becomes, after transport and the next generation's comb, a cluster of correlated descendants, and the variance that the next generation's eigenvalue inherits from the injection is proportional to $\sum w^2$ times the variance of one site's contribution, while $|W|$ governs the bias-free cancellation balance and the bank's size. The bank weight is $W_{\rm bank}=\eta\,|W|$, with $\eta\approx5$ the inflation of the earlier reports.
+
+\paragraph{Sites per lane.} A residual ray samples $K$ lane energies, and for each lane record (a ray at one lane energy) the estimator places $n_s$ collision sites along the record's active section, drawn from the record's integrand. The default was $n_s=8$. Placing more sites splits each record's weight into more, lighter sites and changes no expectation.
+
+\paragraph{Paired rays.} A paired ray traces a dead section of length $d$, an active section of length $a$ and a second dead section of length $d$ once. The forward orientation sweeps $[0,d+a]$ and the reverse orientation sweeps $[d,2d+a]$ in the opposite direction, so both build their angular fluxes over a dead section and both score the same active section, each with half the ray's normalization $C_0$. The two orientations share the lane energies and use independent seeds for their site placement.
+
+\paragraph{Figures of merit.} The per-generation FOM is $1/(s^2T)$, with $s$ the per-generation sd of the balance eigenvalue and $T$ the quiet time per generation (gens 4--12 of a separate run alone on the machine, all compared runs in one batch). It equals the ratio of run FOMs when the autocorrelation time $\tau$ is common. The run FOM is $1/(\sigma^2T_{\rm run})$, with $\sigma=s\sqrt{\tau/N}$ and $\tau=(1+\rho_1)/(1-\rho_1)$ from the lag-1 correlation $\rho_1$, reported relative to one analog replica (43.5 pcm in 398 s).
+
+\section{Paired rays}\label{sec:pair}
+
+\paragraph{Implementation.} The option \texttt{--lr-pair} (\texttt{rmc.long\_ray\_set\_pair}) makes \texttt{long\_ray\_residual} clip the traced segment list to each orientation's window, reverse the second copy (start points moved to the segment ends and directions negated) and run the unchanged body of the ray twice with $C_0/2$. Every tally, the lane controls and the injection see two half-weight orientations, and an unpaired run is recovered exactly when the option is off. Geometry tracing is a negligible share of a ray, so a paired ray costs about two unpaired rays' lane sweeps, and the attached suggestion's gain $2/(r(1+\rho))$, with $r$ the cost ratio and $\rho$ the correlation of the two orientations' scores, decides its value per quantity.
+
+\begin{table}[ht]\centering\small
+\caption{Paired rays at the fixed state ($a=b=1$, swept split, hybrid $d=4$ with a 32-cell path table, 8 sites per lane) and in the iteration (40 inactive and 60 active generations). Field tallies are per generation and fuel region, relative to the mean CE rate.}\label{tab:pair}
+\begin{tabular}{lcc}
+\toprule
+quantity & unpaired & paired\\
+\midrule
+injected $|W|$ (laboratory) & 1.84 & 1.84\\
+clustering $\sum w^2$ (laboratory, $10^{-3}$) & 1.61 & 1.03\\
+time per generation (laboratory, s) & 3.90 & 5.52\\
+MG field tally noise (\%) & 0.018 & 0.016\\
+CE minus band tally noise (\%) & 0.149 & 0.149\\
+per-generation sd of $k$, 8 sites (pcm) & 447 & 347\\
+quiet time per generation, 8 sites (s) & 5.80 & 6.96\\
+per-generation FOM, 8 sites (relative) & 1 & 1.38\\
+per-generation sd of $k$, 16 sites (pcm) & 274 & 276\\
+quiet time per generation, 16 sites (s) & 6.15 & 7.34\\
+per-generation FOM, 16 sites (relative) & 1 & 0.84\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The pairing leaves the injected weight unchanged and cuts the clustering by 36\%, which at eight sites lowers the eigenvalue's variance per generation by 40\%. Read through $2/(r(1+\rho))$ with $r=1.2$, that is an effective correlation of about 0.2 between the orientations' contributions to the bank noise. The field tallies behave in the opposite way, because at a shared lane energy the forward and reverse sweeps of one ray see the same emission along the same chord, so $\rho\approx1$ and the gain is $1/r<1$. Section~\ref{sec:sites} shows that the eight-site gain comes from the clustering alone, and doubling the sites per lane removes the same clustering at no cost, after which pairing only adds its 20\%.
+
+\section{Reverse-direction cancellation}\label{sec:reverse}
+
+The suggestion was to cancel the injection of one orientation against that of the other along the same ray, and to tally the MG sweep in the reverse direction. The latter is part of the paired rays above and changes the MG field tally's noise from 0.018\% to 0.016\%, because the MG lanes cover every group on every ray and their noise is already that of the chord sampling.
+
+Cancellation between signed sites is exact only when the merged sites have the same distribution of children. A site of the forward orientation at $(\mathbf{x},E,\Omega)$ and one of the reverse orientation at $(\mathbf{x},E,-\Omega)$ emit by scattering with the kernels $f(E',\Omega'\mid E,\Omega)$ and $f(E',\Omega'\mid E,-\Omega)$. For elastic scattering from a target at rest, each outgoing energy $E'$ fixes the cosine $\mu_0(E,E')$ between $\Omega$ and $\Omega'$, so at given $E'$ the first kernel is supported on the cone $\Omega\cdot\Omega'=\mu_0$ and the second on $\Omega\cdot\Omega'=-\mu_0$. The two kernels are mutually singular except on the set $\mu_0=0$ of measure zero, and with thermal motion they overlap only through the target's velocity distribution, never pointwise. Positive and negative weights can therefore cancel only after the outgoing state has been integrated over the incident direction, which is the outgoing-first construction of the hybrid add-back. Fission emission is isotropic and independent of $\Omega$, so fission sites of the two orientations at one point and energy can be merged exactly, but the fission tag carries about 0.06 of the injection, and the existing two-collision cancellation already merges such sites. Nothing further was implemented.
+
+\section{The ray term $T_2$}\label{sec:t2}
+
+$T_2$ is the ray term comparing the band flux of the field's emission with the control at each site, and it is the largest term of the hybrid's injection. The ideas of the earlier round were a deeper hybrid add-back, which moves more of the near-site comparison into the exact outgoing-first integral, a finer path table for the add-back's ordered paths, the traced paths instead of the table, and the group size of the two-collision cancellation, which trades the cancelled share against its cost.
+
+\begin{table}[ht]\centering\small
+\caption{Hybrid variants with the swept split, at the fixed state (laboratory) and in the iteration (8 sites per lane). Times of the iteration are quiet times of one batch, relative to the $d=4$ table hybrid (5.80 s).}\label{tab:t2}
+\begin{tabular}{lcccc}
+\toprule
+quantity & $d=4$, table 32 & $d=8$, table 32 & $d=8$, table 48 & $d=8$, traced\\
+\midrule
+$T_2$ (laboratory) & 1.05 & 0.93 & 0.85 & 0.72\\
+injected $|W|$ (laboratory) & 1.84 & 1.71 & 1.63 & 1.51\\
+clustering $\sum w^2$ (laboratory, $10^{-3}$) & 1.61 & 1.55 & 1.54 & 1.46\\
+injected $|W|$ (iteration) & 1.93 & --- & 1.74 & 1.61\\
+per-generation sd of $k$ (pcm) & 447 & --- & 432 & 488\\
+quiet time, relative & 1 & --- & 1.03 & 1.14\\
+per-generation FOM, relative & 1 & --- & 1.04 & 0.74\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The traced $d=8$ add-back lowers $T_2$ by 31\% and the injected weight by 18\%, which is the largest reduction of $|W|$ measured in this session, yet the eigenvalue's noise per generation does not fall, within its sampling error of about 15\%, and the table-48 variant's 3\% lower sd is within the same error. The clustering falls by only 9\%, since the add-back replaces near-site ray sites by add-back sites of similar weight. The two-collision group size $G$ behaves similarly. With the traced $d=8$ hybrid, $G=16$ is cheaper (5.89 s) at a higher inflation ($\eta=6.2$) and $G=64$ cancels more but costs 9.13 s, and both reach a lower per-generation FOM than $G=32$ (0.79 and 0.54). Within this range of injected weights, reducing $T_2$ buys less than its cost.
+
+\section{Sites per lane}\label{sec:sites}
+
+\begin{table}[ht]\centering\small
+\caption{Sites per lane record, swept split, hybrid $d=4$ with a 32-cell path table. Laboratory at the fixed state, iteration with 40 inactive and 60 active generations (seed base 61000), quiet times of one batch.}\label{tab:sites}
+\begin{tabular}{lccccc}
+\toprule
+quantity & 8 sites & 16 sites & 32 sites & 64 sites & 16 sites, paired\\
+\midrule
+injected $|W|$ (laboratory) & 1.84 & 1.86 & 1.85 & --- & ---\\
+clustering $\sum w^2$ (laboratory, $10^{-3}$) & 1.61 & 0.97 & 0.62 & --- & ---\\
+bank before the comb (iteration) & 81{,}000 & 123{,}000 & 205{,}000 & 372{,}000 & 123{,}000\\
+bank $|W|$ & 10.15 & 10.06 & 9.96 & 9.91 & 9.98\\
+share removed by cancellation (\%) & 18.8 & 19.0 & 19.2 & 19.3 & 19.2\\
+per-generation sd of $k$ (pcm) & 447 & 274 & 297 & 354 & 276\\
+lag-1 correlation & 0.19 & 0.20 & 0.37 & 0.42 & 0.19\\
+quiet time per generation (s) & 6.24 & 6.15 & 6.15 & 6.56 & 7.34\\
+per-generation FOM, relative & 1 & 2.70 & 2.30 & 1.52 & 2.23\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Doubling the sites per lane leaves the injected weight, the bank's weight and the cancelled share unchanged and lowers the clustering by 40\%. In these 60-generation runs the eigenvalue's variance per generation falls by 2.7, but a per-generation sd from 60 correlated generations carries a sampling error of about 15\%, and the 200-generation runs below give the more reliable factor of 1.44. A variance of the form $A+B\sum w^2$ that falls by 1.44 when $\sum w^2$ falls by 40\% has three quarters of its 8-site value in the clustering term, and the remaining part, about a third of the variance at 16 sites, comes from elsewhere, presumably the comb and the transport of the bank itself. Beyond 16 sites the bank before the comb exceeds three times the bank size of 40{,}000, so the comb's resampling restores clusters of about the bank's mean weight and the splitting is undone. The 32- and 64-site runs are no better than the 16-site run, within the 15\% sampling error of a per-generation sd from 60 generations. The site placement is a small share of a ray, so the time per generation is unchanged up to 32 sites.
+
+\paragraph{Long runs.} Two runs with 40 inactive and 200 active generations and a new seed base (71000) compare 8 and 16 sites in Section~\ref{sec:fom}. The per-generation sd is 418 and 349 pcm, the autocorrelation times from batch means of 10 generations are 1.5 and 1.7, and the eigenvalue errors relative to the reference are $+28\pm40$ and $-1\pm33$ pcm. All MG runs of the previous sessions used the seed base 61000, and their offsets of $-50$ to $-150$ pcm, each within two to three of its own $\sigma$, were correlated through those common seeds rather than independent evidence of a bias.
+
+\section{Pin reaction rates}\label{sec:pins}
+
+\subsection{The exact low part}
+
+The field part of a fuel region's $\nu$-fission rate is $R_r=\int_r\nu\Sigma_f\,\phi_F$, with $\phi_F$ the CE first-flight flux of the frozen field's emission. The residual rays carry, at each lane energy, the CE flux $\psi_F$ and the band flux $\psi_b$ of the same emission transported with the lane's band cross section, so the rate splits exactly as
+\begin{equation}
+R_r=\underbrace{\sum_\ell\langle\nu\Sigma_f\rangle_{m,\ell}\,\Phi^b_{r,\ell}}_{P^b_r}+\underbrace{\int_r\nu\Sigma_f\,(\phi_F-\phi_b)}_{D_r},\qquad
+\langle\nu\Sigma_f\rangle_{m,\ell}=\int_\ell\nu\Sigma_{f,m}(E)\,g_\ell(E)\,dE,
+\end{equation}
+where $\Phi^b_{r,\ell}$ is the region-integrated band flux in lane $\ell$ and $\langle\nu\Sigma_f\rangle_{m,\ell}$ the lane average of material $m$'s production cross section over the lane density $g_\ell$. The difference $D_r$ is tallied on the rays at the sampled energies, where the CE and band fluxes are almost fully correlated. The low part $P^b_r$ is the expectation of the subtracted term, and only this choice makes the sum unbiased. The MG reaction rate $\sum_g\nu\Sigma_{f,g}\phi^{\rm MG}_{r,g}$ is the expectation of a different control, so pairing it with $D_r$ leaves the difference $P^b_r-P^{\rm MG}_r$ uncorrected, which is the first-flight difference $T_{\rm CE}(\Sigma_{\rm MG}-\Sigma_{\rm CE})T_{\rm MG}$ of the earlier discussion evaluated with the band control.
+
+The lane constants are computed from the transport code's own cross sections (\texttt{rmc.xs} at each material's temperature, four-point Gauss--Legendre in lethargy per union-grid bin of the lane), and the rays export per lane record the factor $C_0k/p(E)$ with which the subtracted term is weighted, so that the constants can be checked against the ray tallies record by record.
+
+\begin{table}[ht]\centering\small
+\caption{Field-part tallies of the fuel regions' $\nu$-fission rates at the fixed state ($a=b=1$, swept split, 500 rays per generation). Noise per generation and region, relative to the mean CE rate.}\label{tab:pins}
+\begin{tabular}{lcc}
+\toprule
+estimator & noise per generation (\%) & mean relative to CE\\
+\midrule
+MG tandem sweeps, $P^{\rm MG}_r$ & 0.016--0.018 & 0.987--0.992\\
+plain CE on the rays & 3.7--4.0 & 1\\
+CE minus band, $D_r$ & 0.15--0.19 & $-0.0005$ to $-0.00005$\\
+$P^b_r$ from the ray records & 2.5--3.4 & $1.0025\pm0.004$ (with $D_r$)\\
+$P^b_r$ from a 10-ray band sweep (dead 40 cm) & 0.68--0.80 per sweep & ray/sweep 1.016\\
+$P^b_r$ from a 10-ray band sweep (dead 160 cm) & 0.72 per sweep & ray/sweep $1.009\pm0.006$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The constants reproduce the ray tallies: the low part evaluated on the ray records plus $D_r$ equals the CE rate to $0.25\pm0.4\%$, so the decomposition and the constants are consistent. That evaluation is unbiased but noisy, because a ray samples $K$ of the 10{,}408 lanes and a region's production is spread over all of them. The band sweep evaluates every lane on every ray and gives 0.7\% per pin and sweep. With a dead length of 40 cm it underestimates the flux of the weakly attenuated fast lanes, and at 160 cm it agrees with the ray's band flux within its noise. The MG reaction rate is 0.8--1.3\% below the CE rate, which is the self-shielding within a group that the band lanes resolve and the MG constants average over.
+
+\begin{correction}
+The control-split report paired the MG reaction rate with the CE-minus-band ray tally and reported a field part of 0.015\% and a pin-rate FOM of $1.9\times10^{-2}$ of analog. That estimator is biased by $P^b_r-P^{\rm MG}_r$, about 1\% per pin, more than twice the bank's statistical error. The field part's noise of the unbiased estimator is set by the band sweep that evaluates $P^b_r$.
+\end{correction}
+
+\subsection{Projected pin-rate FOM}
+
+The band field changes only when the control is refreshed (every 5 generations), so one band sweep per refresh, active-averaged, evaluates $P^b_r$ and the CE-minus-band tally supplies $D_r$ every generation. A 10-ray sweep with a 160 cm dead length costs 4.8 s, or 0.96 s per generation, and over 60 active generations its 12 sweeps give $0.72/\sqrt{12}=0.21\%$ per pin.
+
+\begin{table}[ht]\centering\small
+\caption{Fuel-region $\nu$-fission rates after 60 active generations, MG field with the swept split and 8 sites per lane (bank part 0.42\%), against one analog replica (0.074\% in 398 s). The last column is projected from the measured components.}\label{tab:pinfom}
+\begin{tabular}{lccc}
+\toprule
+quantity & point estimator (as run) & MG low part, $D_r$ & band-sweep low part, $D_r$\\
+\midrule
+bias of the field part (\%) & 0 & about 1 & 0\\
+field part, statistical (\%) & 0.93 & 0.015 & 0.21\\
+total relative sd (\%) & 1.02 & 0.42 & 0.47\\
+time of 100 generations (s) & 650 + samples & 666 & 762\\
+FOM relative to analog & $3\times10^{-3}$ & biased & $1.3\times10^{-2}$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The pin rates' bank part was not measured with 16 sites per lane. If it falls with the eigenvalue's per-generation sd in the 200-generation runs, from 0.42\% to about 0.35\%, the projected pin-rate FOM becomes about $1.8\times10^{-2}$ of analog, with the band sweep's 0.21\% then a quarter of the variance. A stratified sweep that carries a few lanes per group per ray (\texttt{n\_sample}) and a control of the sweep by the tandem MG flux are the two ways to make $P^b_r$ cheaper, and neither has been measured.
+
+\section{Figures of merit}\label{sec:fom}
+
+\begin{table}[ht]\centering\small
+\caption{Eigenvalue and pin rates with the MG field, swept split and $d=4$ table hybrid, 40 inactive and 200 active generations, seed base 71000. Quiet times of one batch. The pin-rate row is projected as in Table~\ref{tab:pinfom}, with the bank part scaled by the eigenvalue's per-generation sd.}\label{tab:fom}
+\begin{tabular}{lcc}
+\toprule
+quantity & 8 sites per lane & 16 sites per lane\\
+\midrule
+injected $|W|$ & 1.91 & 1.91\\
+bank $|W|$ & 10.0 & 9.9\\
+per-generation sd of $k$ (pcm) & 418 & 349\\
+lag-1 correlation & 0.28 & 0.28\\
+$\sigma_k$ after 200 generations (pcm) & 39.5 & 32.8\\
+error relative to the reference (pcm) & $+28\pm40$ & $-1\pm33$\\
+quiet time per generation (s) & 6.24 & 6.15\\
+FOM for $k$ relative to analog & 0.32 & 0.48\\
+projected FOM for pin rates relative to analog & $1.3\times10^{-2}$ & $1.8\times10^{-2}$\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The 60-generation baseline of the control-split report (0.23, here 0.25 with the batch's quiet time) was low by its sampling error, and the 200-generation runs place the 8-site configuration at 0.32 and the 16-site configuration at 0.48 of analog for the eigenvalue. The pin rates remain about 25 times below the eigenvalue in FOM because a region's production does not cancel against its absorption, as the control-split report explained, and the band sweep for the exact low part adds 15\% to the time.
+
+\section{Conclusions}\label{sec:conclusions}
+
+\paragraph{Engineer the injection's clustering before its weight.} The eigenvalue's noise per generation follows the squared-weight sum of the injected sites, so the number of sites per unit of injected weight is a first-class design parameter, bounded above by the bank's size through the comb. Splitting a lane record's weight over more sites is nearly free, while every measured reduction of the weight itself (deeper add-back, finer tables, more cancellation) cost more than it returned. In a full core, where the bank per pin is small, the same rule suggests keeping the injection's site count near the bank's size and spending effort on the injected weight only once that is reached.
+
+\paragraph{Pairing pays only where clustering or geometry dominates.} Two orientations of one chord at shared energies are fully correlated for every flux tally and decorrelated only in their site placement, which more sites per lane achieve more cheaply. Pairing becomes useful when the geometry tracing, which it shares, is a large share of a ray, as it may be in a full core with many surfaces per chord.
+
+\paragraph{Cancellation must integrate the outgoing state.} Signed sites of different incident directions do not cancel pointwise under scattering, so exact cancellation between orientations, or any other pair of incident states, has to be built into an outgoing-first integral such as the hybrid add-back.
+
+\paragraph{A control's low part is its own expectation.} The CE correction against a band control is almost noise-free, but it corrects toward the band field's production and not toward the MG reaction rate. Every reaction-rate tally that uses a control must add that control's exact expectation, here a band sweep per refresh, and a cheaper low-order solution such as the MG rate can enter only as a control for that expectation, never in its place.
+\end{document}

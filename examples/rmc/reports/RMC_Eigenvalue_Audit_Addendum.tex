@@ -1,0 +1,133 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: eigenvalue audit, addendum}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}\setlength{\emergencystretch}{2em}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Eigenvalue audit, addendum}\\[4pt]
+{\Large References, start-up and the production field}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0087}\\[2pt]
+{\normalsize December 2026}
+\end{center}
+
+\begin{abstract}
+\noindent The audit report left a pooled fast-lattice offset of $-32\pm13$\,pcm and the thermal offsets of water and of graphite at 3.0\,cm untested against independent references. This addendum extends the audit to all three lattices. Hashed-seed analog runs confirm the water reference ($1.31958\pm0.00013$ against $1.31963\pm0.00023$) and move the graphite reference up by 25\,pcm ($1.12675\pm0.00014$). The graphite offset was a start-up effect. The balance eigenvalue of that lattice approaches its stationary value over 30--40 generations, starting about 250\,pcm low, while the earlier runs averaged generations 10 to 34. Two long runs with 30 inactive generations read $+21$ and $+31$\,pcm ($+25\pm41$ with the constants and the reference), against about $-73$\,pcm for the short runs. Water's short runs, with honest batch errors, give $-20\pm18$\,pcm. On the fast lattice a six-point data-term quadrature ($-46\pm15$), the hybrid's placed instead of absorbed $T_3+T_4$ together with every adaptive proposal switched off ($-45\pm28$), running instead of fixed constants ($-60\pm23$) and a fifth seed ($-50$) all leave the production field's offset in place. A 16-million-point backward estimate of the constants shifts it by $+13\pm10$\,pcm. The fast transient lasts about 15 generations, and the offset is stationary afterwards. The production field therefore reads $-52\pm16$\,pcm over five seeds, while the sixth RESOLVE iterate of the same lattice reads $-17\pm18$\,pcm. Every other problem and field is consistent with zero. For practical use, eigenvalue runs need at least 30 inactive generations on the thermal lattices, and their errors must come from runs long enough for batch means. The one remaining deviation is tied to a particular field and not to the method's sampling. It should be searched for in the consistency of that field's control between the rays and the placed terms.
+\end{abstract}
+
+\begin{keypoints}
+\begin{itemize}
+\item \textbf{References.} Water confirmed. Graphite 3.0\,cm moves $+25$\,pcm. Fast unchanged at $1.66178$.
+\item \textbf{Graphite 3.0\,cm.} Short runs sat in a 30--40-generation start-up transient. Long runs read $+25\pm41$\,pcm. Resolved.
+\item \textbf{Water.} $-20\pm18$\,pcm with batch errors. Not significant.
+\item \textbf{Fast, production field.} $-52\pm16$\,pcm over five seeds, stationary, unchanged by quadrature, $T_3+T_4$ placement, adaptivity and running constants.
+\item \textbf{Fast, other field.} $-17\pm18$\,pcm. The deviation is field-specific.
+\end{itemize}
+\end{keypoints}
+
+\section{References}
+Each new reference uses 100\,000 neutrons per batch, 50 inactive and 150 active batches and seeds drawn from hashes (Table~\ref{tab:ref}). The fast reference is the one of the audit report.
+
+\begin{table}[h]
+\centering\small
+\caption{Analog eigenvalues. Errors of the hashed-seed references are from the spread of their runs.}
+\label{tab:ref}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.6cm} C C C}
+\toprule
+quantity & fast lattice & water & graphite 3.0\,cm\\
+\midrule
+earlier reference & $1.66205$ & $1.31963\pm0.00023$ & $1.12650\pm0.00017$\\
+earlier replicas (consecutive seeds) & 9 & 8 & 12\\
+hashed-seed reference & $1.66178\pm0.00009$ & $1.31958\pm0.00013$ & $1.12675\pm0.00014$\\
+hashed-seed runs & 7 & 3 & 3\\
+change (pcm) & $-27$ & $-5$ & $+25$\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Start-up}
+The graphite runs behind the earlier offset used 10 inactive and 24 active generations. Two runs with 30 inactive and 120 active generations, at the cheap generation size of the fast lattice, record the balance eigenvalue from the first generation (Table~\ref{tab:start}). The bank starts empty, so the first generations carry the field's own error of about $-390$\,pcm, and the deficit decays over 30--40 generations. The short runs averaged exactly that interval, which explains their bank's share of the field's correction of 0.75--0.81 against 1.05--1.08 in the long runs. Their per-run errors were also understated. Twenty-generation windows of the long runs scatter by about 100\,pcm, while the short runs' own batch errors were 4--41\,pcm.
+
+\begin{table}[h]
+\centering\small
+\caption{Balance eigenvalue of graphite at 3.0\,cm by ten-generation windows from the first generation (pcm from the hashed-seed reference), and run offsets.}
+\label{tab:start}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{5.0cm} C C}
+\toprule
+quantity & seed 93\,000 & seed 95\,000\\
+\midrule
+generations 0--9 & $-216$ & $-265$\\
+generations 10--19 & $-121$ & $-143$\\
+generations 20--29 & $-104$ & $-98$\\
+generations 30--39 & $-7$ & $-145$\\
+generations 40--49 & $-86$ & $+18$\\
+active offset (120 generations) & $+21$ & $+31$\\
+batch-means error (pcm) & 43 & 59\\
+bank's share of the field's correction & 1.05 & 1.08\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The fast lattice's transient is shorter. Averaged over its seven long runs, the first 15 generations read $-103$\,pcm and every later 15-generation window lies between $-26$ and $-74$\,pcm without a trend, so its offset is stationary. Water's runs used 16 inactive generations, and their three seeds give $-45$, $-7$ and $-15$\,pcm, $-20\pm18$\,pcm in all, so a start-up share cannot be separated there, and the result is not significant either way.
+
+\section{Fast production field}
+Table~\ref{tab:fast} lists the tests of this round. The six-point data term changes the quadrature of the elastic and fission tables' incident energies, which the audit report named as untested. The simplified run places $T_3+T_4$ as particles instead of absorbing them into the add-back states and switches off the adaptive add-back proposal, the adaptive lane energies and the mass-proportional site counts. The running-constants run uses the production field with the constants sampled in the run and without the cone, exactly as the runs on the sixth iterate do.
+
+\begin{table}[h]
+\centering\small
+\caption{Fast lattice, production field, 150 active generations unless noted, offsets from $1.66178$ (pcm).}
+\label{tab:fast}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.3cm} C C C C}
+\toprule
+quantity & six-point data term (seed 78\,000) & placed $T_3+T_4$, no adaptivity (78\,000) & running constants, 120 generations (98\,000) & production (96\,000)\\
+\midrule
+offset & $-46$ & $-45$ & $-60$ & $-50$\\
+error (pcm) & 15 & 28 & 23 & 4\\
+bank's share & 0.82 & 0.83 & 0.78 & 0.81\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The six runs at seed 78\,000 with the configuration changes of both reports lie between $-36$ and $-46$\,pcm, and the five seeds of the production configuration give $-54$, $-72$, $-40$, $-50$ and $-44$\,pcm (the last with the file's constants applied to the running-constants run). Their spread of 12\,pcm agrees with the batch errors, and their mean of $-52\pm5$\,pcm becomes $-52\pm16$\,pcm with the constants and the reference. The backward-point estimate of the constants at 16 million points per tag (\texttt{RMC\_XL\_BACK}, hashed seeds) moves the file's eigenvalue by $+13\pm10$\,pcm, mostly through the fission tag's loss, which differs from the file's forward value by 2.4 standard deviations. The earlier round judged the backward loss estimator inexact on some fields, so the file is kept.
+
+\begin{table}[h]
+\centering\small
+\caption{Offsets by problem and field after this round (pcm), with errors that include the constants and the reference.}
+\label{tab:all}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.4cm} C C C C C}
+\toprule
+quantity & fast, production field & fast, sixth iterate & water & graphite 3.0\,cm & graphite 1.26\,cm\\
+\midrule
+offset & $-52\pm16$ & $-17\pm18$ & $-20\pm18$ & $+25\pm41$ & $-11\pm18$\\
+independent seeds & 5 & 2 & 3 & 2 & --\\
+inactive generations & 30 & 30 & 16 & 30 & 10\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Conclusions}
+Two of the three discrepancies were artifacts of how the comparison was made. The fast reference lay 27\,pcm high, and the graphite runs averaged a start-up transient with errors that understated the slow fluctuations of the balance. With references from hashed seeds, enough inactive generations and runs long enough for batch means, the water lattice, the graphite lattices and a second fast field agree with analog. The one significant deviation left is $-52\pm16$\,pcm for the fast lattice's production field. It is stationary and independent of the sample sizes, the data term's quadrature and sub-bins, the placement of $T_3+T_4$, every adaptive proposal and the constants' estimator. Because a second field of the same lattice does not show it, the search should compare that field's control as the rays use it with the control behind the placed terms and the band tables. A gate that sums the control's contributions to $T_2$, $T_3$ and $T_4$ with the field's emission set to zero, whose expectation is exactly zero, would isolate it. In practice, eigenvalues from this method are now reliable on the thermal lattices and on fast lattices with a field whose own runs agree with analog. For any new field, one long run against a hashed-seed reference is a sufficient acceptance test.
+
+\end{document}

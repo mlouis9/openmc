@@ -1,0 +1,281 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array,longtable}
+\usepackage{enumitem}
+\usepackage{graphicx}
+\usepackage{adjustbox}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\titleformat{\subsubsection}{\normalsize\itshape}{\thesubsubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: lowering the bank weight}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+\newtcolorbox{correction}[1][Correction to an earlier statement]{colback=orange!4,colframe=orange!50!black,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=orange!12}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newcommand{\nrm}[1]{\lVert #1\rVert}
+\newcommand{\QF}{Q^{F}}
+\newcommand{\wt}{\widetilde}
+\newcommand{\PEND}[1]{\textcolor{red}{[pending: #1]}}
+\renewcommand{\algorithmicrequire}{\textbf{Input:}}
+\renewcommand{\algorithmicensure}{\textbf{Output:}}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo on the graphite pincell}\\[4pt]
+{\Large Lowering the bank's absolute weight}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0056}\\[2pt]
+{\normalsize November 2026}
+\end{center}
+
+\begin{abstract}
+\noindent The previous report found that the eigenvalue's per-generation noise sits on a floor that follows the bank's absolute weight $W_B$ and not its particle count. This report pursues the levers on that weight. A balance of the absolute weight injected, carried and cancelled per generation gives the bank as the injected weight $W_0$ times an inflation $\eta=(1+eq)/(eq-\beta)$, with $q$ the share of the children eligible for the exact two-collision cancellation, $e$ the share of their weight it removes and $\beta\approx0$ the net change from transport, and the measured inflation follows it to within 1.2\% in every configuration. The inexpensive levers are on the inflation. Ordering the cancellation's records on 40 energy keys per decade raises $e$ from 0.48 to 0.53 at no cost, a longer candidate flight raises $q$ from 0.50 to 0.72 for about a second per generation, and the longer record flight that achieves the same costs twice as much. Direction-ordered groups, the placed one-collision kernel and sign-balanced groups do not change the removal. On the injected weight, booking $T_3$ and $T_4$ onto the hybrid add-back's states nets them exactly with the add-back (gate $\chi^2$ per bin 0.37) and removes 8\% of $W_0$ for nothing, while every proposal tried for the hybrid control in the carved resonance range leaves a near-part second moment thirty times the carve-out's, and a RESOLVE low order could remove at most 8\% of the bank at the present field. In 200-generation runs the bank falls from 9.7 to 6.6, the per-generation sd from 231 to 176 pcm, the autocorrelation time from 2.4 to 1.9, and the eigenvalue's FOM rises by 1.7 for 16\% more time, to 0.91 of analog on this batch's timing. The per-generation variance is $(126\ {\rm pcm})^2+(20\ {\rm pcm})^2W_B^2$ across five configurations, so the bank's weight now carries 42--70\% of the noise rather than all of it. For the development of the method this means that the bank's weight is cheapest to lower through the cancellation's eligibility and energy resolution rather than through longer or deeper transport, that netting deterministic terms with sampled ones on shared states is a free reduction of the injected weight wherever their laws coincide, that the carve-out is a hard limit of the current field rather than a proposal problem, and that a further halving of the bank would gain less than this one, so the weight-independent part of the noise (the injection's clustering and the flights' sampling) becomes the next target alongside the bank.
+\end{abstract}
+
+\begin{keypoints}
+\begin{enumerate}
+\item \textbf{Weight balance.} $W_B=\eta W_0$ with $\eta=(1+eq)/(eq-\beta)\approx1+1/(eq)$. The 1 is the injected particles' own uncancelled first generation, and $1/(eq)$ is the lifetime in generations of the remaining weight. Every configuration removes the same 1.9 units per generation, and efficiency only lowers the bank needed to do so.
+\item \textbf{Inflation.} 40 energy keys per decade ($e$: 0.48 to 0.53, free) and $d_{\max}=9$ cm ($q$: 0.50 to 0.72, +0.8 s) take $\eta$ from 5.07 to 3.71. Direction ordering, the placed kernel and $G=64$ do not pay.
+\item \textbf{Injected weight.} $T_3+T_4$ absorbed into the add-back: $-8\%$ of $W_0$, exact. The hybrid control in the carved range: $W_0$ $-15\%$ but $\sum w^2$ $\times30$ for every proposal. Traced $d=8$: $-18\%$ at 35\% more time. RESOLVE: at most $-8\%$.
+\item \textbf{Iteration.} FOM $\times1.72$ (0.53 to 0.91 of analog in this batch), run error 27.2 to 19.3 pcm. The noise's bank part falls from 70\% to 42\% of the per-generation variance over the measured range.
+\end{enumerate}
+\end{keypoints}
+
+\paragraph{Scope.} The plan for this round listed three groups of levers on $W_B=\eta W_0$, the inflation (cancellation reach, group size, record ordering, the lane and placed kernels), the injected weight (the hybrid control in the carved range, netting $T_3$ and $T_4$, the deeper add-back, a RESOLVE low order) and their combination in the iteration. Section~\ref{sec:theory} derives the balance, Section~\ref{sec:inflation} measures the inflation's levers, Section~\ref{sec:inject} the injected weight's, and Section~\ref{sec:iter} the combinations over 200 generations. The configuration is the previous report's best iteration throughout (MG field with fine lifts, 8 groups, band lanes as the rays' low-order transport, 16 sites per lane with residual sites, adaptive lane energies and mass-proportional site counts, the $d=4$ cm tabulated hybrid with 4000 add-back states, and the fuel carve-out between 1 eV and 10 keV).
+\section{Weight balance of the bank}\label{sec:theory}
+
+\paragraph{Quantities.} Each generation $n$ transports a bank of signed particles whose absolute weight after the comb is $W_B=\sum_i|w_i|$. The bank consists of the survivors of the previous generation's children, after the exact cancellations and the comb, together with the particles injected by the residual estimator in this generation, whose absolute weight is the injected weight $W_0$ (the rays' sites, the hybrid add-back, the placed $T_3$ and $T_4$ and the fission tag). Transport and collisions turn the bank into children whose absolute weight is $(1+\beta)W_B$, with $\beta$ the relative change of the absolute weight in one generation from everything other than the two-collision cancellation (absorption and production at the running eigenvalue, the grouped fission cancellation and the normalization). The two-collision cancellation reweights the \emph{candidates}, the children born by an elastic collision after a flight shorter than $d_{\max}$ whose parent was itself born by an elastic collision after a flight shorter than $s_{\max}$ from a recorded grandparent. A child of an injected particle has no grandparent record and is never a candidate. Write $q$ for the share of the non-injected children's absolute weight that is eligible,
+\[
+q=\frac{W_{\rm cand}}{(1+\beta)(W_B-W_0)}\approx\frac{W_{\rm cand}}{W_B-W_0},
+\]
+and $e$ for the share of the candidates' absolute weight that the reweighting removes,
+\[
+e=\frac{W_{\rm cand}-W'_{\rm cand}}{W_{\rm cand}},
+\]
+with $W'_{\rm cand}$ the candidates' absolute weight after the reweighting. The reweighting is exact for any grouping of the records, so $e$ measures only how much the children's densities from opposite-sign records overlap within a group.
+
+\paragraph{Balance.} In a stationary iteration the bank's absolute weight is the same in consecutive generations, so
+\[
+W_B=(1+\beta)W_B-e\,q\,(W_B-W_0)+W_0 ,
+\]
+which gives the inflation
+\begin{equation}\label{eq:eta}
+\eta=\frac{W_B}{W_0}=\frac{1+eq}{eq-\beta}\ \xrightarrow{\ \beta\to0\ }\ 1+\frac{1}{e\,q}.
+\end{equation}
+The removed weight per generation equals the injected weight, $eq(W_B-W_0)=W_0+\beta W_B$, which is why every configuration of Section~\ref{sec:inflation} removes about the same 1.9 units per generation however efficient its cancellation is. The efficiency shows up only in the bank that is needed to remove it. The two terms of $\eta$ have distinct origins. The leading 1 is the injected particles themselves, whose children carry their weight uncancelled for one generation because they have no grandparent record. The second term $1/(eq)$ is the number of generations a unit of non-injected weight survives before the cancellation removes it. In the present configuration $\beta\approx-0.003$, so $\beta$ plays no role and $\eta$ is set by the product $eq$ alone.
+
+\paragraph{Levers and limits.} Equation~\eqref{eq:eta} names three levers on $W_B=\eta W_0$, namely the injected weight $W_0$, the eligible share $q$ and the removal efficiency $e$. The eligible share rises toward one as $s_{\max}$ and $d_{\max}$ grow and more of the children qualify, at a cost that grows with the length of the record paths searched. The removal efficiency is bounded by the overlap of the children's densities from opposite-sign records in a group, and it rises with the group size $G$ and with the resolution of the records' grouping in the variables the children's densities depend on most. With perfect eligibility and complete overlap ($e=q=1$) the bank would carry $2W_0$, and with perfect eligibility at the present efficiency ($q=1$, $e=0.49$) it would carry $3.0\,W_0$. Lowering $W_0$ at fixed $e$ and $q$ lowers $W_B$ in proportion.
+
+\paragraph{From the bank's weight to the noise.} The previous report found a per-generation floor of about 200 pcm that does not change when the bank doubles in size and that follows $W_B$. If the per-generation standard deviation scales as $\sigma_n=c\,W_B$, a change of configuration multiplies the eigenvalue's figure of merit by
+\begin{equation}\label{eq:fomratio}
+\frac{\rm FOM'}{\rm FOM}=\left(\frac{W_B}{W'_B}\right)^2\frac{T}{T'}\,\frac{\tau}{\tau'},
+\end{equation}
+with $T$ the time per generation and $\tau$ the autocorrelation time. A reduction of $W_B$ by a factor $f$ pays only if it raises the cost by less than $f^2$, and Section~\ref{sec:iter} tests the proportionality $\sigma_n\propto W_B$ on which this rests.
+\section{Inflation}\label{sec:inflation}
+
+All runs of this section share the configuration of the previous report's best iteration (MG field, 16 sites per lane, residual sites with adaptive lane energies and mass-proportional site counts at $f=0.25$, the $d=4$ cm tabulated hybrid with 4000 add-back states and the fuel carve-out), with 40 inactive and 20 active generations from the seed base 71000. The quantities are averages over the active generations. The times were measured with two runs sharing the machine and are therefore comparable only within this section; Section~\ref{sec:iter} gives quiet times. The two-collision parameters are written $s_{\max}/d_{\max}$ in cm, followed by the group size $G$ and the number of energy keys per decade used to order the records.
+
+\subsection{Reach}
+
+\begin{table}[ht]\centering\small
+\caption{Reach of the two-collision cancellation, $G=32$, 10 energy keys per decade.}\label{tab:reach}
+\begin{adjustbox}{max width=\textwidth}\begin{tabular}{lcccccc}
+\toprule
+quantity & 6/3 (baseline) & 9/4.5 & 12/6 & 16/8 & 12/3 & 6/6\\
+\midrule
+bank weight $W_B$ & 9.69 & 7.71 & 6.90 & 6.52 & 8.26 & 8.13\\
+inflation $\eta$ & 5.07 & 4.01 & 3.63 & 3.41 & 4.31 & 4.26\\
+eligible share $q$ & 0.50 & 0.67 & 0.77 & 0.84 & 0.58 & 0.65\\
+removal efficiency $e$ & 0.484 & 0.489 & 0.489 & 0.483 & 0.509 & 0.462\\
+two-collision time (s) & 2.9 & 5.1 & 7.0 & 9.8 & 5.7 & 3.5\\
+time per generation (s) & 8.8 & 11.8 & 13.5 & 16.3 & 11.4 & 9.2\\
+\bottomrule
+\end{tabular}\end{adjustbox}
+\end{table}
+
+Longer flights make more children eligible at an unchanged removal efficiency, and $\eta$ follows \eqref{eq:eta} through $q$ alone, from 5.07 at the baseline to 3.41 at 16/8 cm (Table~\ref{tab:reach}). The two limits differ sharply in cost. The record flight $s_{\max}$ sets the length of the path that every record traces and that every candidate's density searches for roots, so the cost grows with it, while the candidate flight $d_{\max}$ only widens the window of labels that a record path can reach. Doubling $d_{\max}$ alone (6/6) gains 0.15 in $q$ for 0.6 s, whereas doubling $s_{\max}$ alone (12/3) gains 0.08 for 2.8 s. The eligibility is limited mostly by the children's own flights, and the inexpensive direction is a long candidate flight at the baseline's record flight.
+
+\subsection{Record grouping}
+
+\begin{table}[ht]\centering\small
+\caption{Record grouping at the baseline reach (6/3 cm), and the candidate flight at 40 energy keys per decade.}\label{tab:group}
+\begin{adjustbox}{max width=\textwidth}\begin{tabular}{lcccccccccc}
+\toprule
+quantity & $G$=64 & 20/dec & 40/dec & 4/dec, direction & 10/dec, direction & 6/6, 40/dec & 6/9, 40/dec & 6/12, 40/dec & 9/9, 40/dec & 12/6, $G$=64\\
+\midrule
+bank weight $W_B$ & 8.64 & 9.29 & 9.01 & 10.93 & 9.65 & 7.57 & 7.09 & 6.98 & 6.49 & 6.24\\
+inflation $\eta$ & 4.51 & 4.85 & 4.73 & 5.73 & 5.09 & 3.96 & 3.71 & 3.63 & 3.38 & 3.24\\
+eligible share $q$ & 0.49 & 0.50 & 0.50 & 0.51 & 0.50 & 0.65 & 0.72 & 0.75 & 0.80 & 0.76\\
+removal efficiency $e$ & 0.572 & 0.514 & 0.532 & 0.410 & 0.482 & 0.515 & 0.505 & 0.500 & 0.521 & 0.575\\
+two-collision time (s) & 5.2 & 3.1 & 3.1 & 2.2 & 2.8 & 3.8 & 4.1 & 4.4 & 6.1 & 12.3\\
+time per generation (s) & 11.3 & 8.4 & 8.7 & 7.5 & 8.4 & 9.5 & 9.8 & 10.4 & 12.5 & 18.8\\
+\bottomrule
+\end{tabular}\end{adjustbox}
+\end{table}
+
+The removal efficiency depends on how closely the records of a group agree in the variables that the grandchildren's densities depend on, and Table~\ref{tab:group} separates them. Energy is the dominant one. Ordering the records on 40 energy keys per decade instead of 10 raises $e$ from 0.484 to 0.532 at no cost, because the sort is done once per generation and the density evaluations per candidate do not change, and coarsening to 4 keys per decade lowers it to 0.410. Runs at 80 and 320 keys per decade were stopped by the memory limit after 10 active generations, with bank weights of 8.89 and 8.80 against 8.99 at 40 keys over the same generations, so the gain saturates near 40 keys. Ordering by direction within each energy key and flat-source region (eight azimuthal sectors, then the polar cosine) changes nothing, and neither did the sign-balanced groups of the Floor and Carve report. The two elastic collisions between a record and its grandchildren redistribute the direction twice, while the kinematic factors $\gamma_{A}(\mu)$ confine the grandchildren's energies to a window fixed by the record's energy, so the overlap of two records' grandchildren depends far more on their energies than on their directions, and opposite-sign records at nearby energies already share a group in the proportion of the stratum. Doubling the group to $G=64$ raises $e$ to 0.57 but doubles the density evaluations per candidate.
+
+With 40 keys per decade the candidate flight is the efficient lever. At $s_{\max}=6$ cm, $d_{\max}=9$ cm reaches $q=0.72$ and $W_B=7.09$ for a two-collision time of 4.1 s, close to the 12/6 configuration's bank (6.90) at 60\% of its cancellation cost, and beyond 9 cm the gain is small (6.98 at 12 cm). Extending the record flight to 9 cm on top of this lowers the bank to 6.49 for 2 s more. Figure~\ref{fig:infl} shows every configuration in the plane of cost and bank weight, and in the plane of $q$ and $e$ with the contours of \eqref{eq:eta}.
+
+\begin{figure}[ht]\centering
+\includegraphics[width=\textwidth]{figs/inflation.pdf}
+\caption{Left: bank weight against the two-collision time per generation (shared machine). Right: the eligible share and the removal efficiency with contours of $\eta=1+1/(eq)$. Labels give $s_{\max}/d_{\max}$ in cm. Grey: $G=32$ and 10 energy keys per decade; blue: 20 or 40 keys per decade; orange: $G=64$. The measured $\eta$ agrees with $(1+eq)/(eq-\beta)$ from the measured $e$, $q$ and $\beta$ to within 1.2\% in every run.}\label{fig:infl}
+\end{figure}
+
+\subsection{Placed parents and combined terms}
+
+The placed one-collision kernel (\texttt{--x1-placed}) cancels the children of the placed $T_3$ and $T_4$ particles, whose parent law is known in closed form. It removed 0.005 of 0.21 units of candidate weight and left the bank at 9.68. The placed particles of one cell carry the cell's sign, and a group sorted by cell and energy holds particles of one sign, so the reweighting has nothing to cancel. Placing $T_3$ and $T_4$ of each tag as one netted amplitude per cell (\texttt{--lr-combine-t34}), which is exact because both are flat within a cell, lowers the bank from 9.69 to 9.48 for nothing. The incident-first lane kernel was not run, because its densities assume the old ray sites and cannot be combined with the hybrid's far part, the residual sites or the mass-proportional site counts that the current configuration relies on.
+\section{Injected weight}\label{sec:inject}
+
+The injected weight of the baseline is $W_0=1.84$ in the laboratory, made of the rays (1.19, the shared draws of $T_1=0.39$ and $T_2=1.04$ in the far part of the hybrid), the add-back (0.30), the placed $T_3$ (0.28) and $T_4$ (0.06), and the fission tag (0.07). The laboratory measurements below use 12 generations at the fixed state of the field (\texttt{gates/field\_lab.py}, 16 sites per lane, the same ray proposals as the iteration). Their times are for one laboratory generation on the shared machine.
+
+\subsection{Hybrid control in the carved range}
+
+In the fuel between 1 eV and 10 keV the rays use the flat control and carry $T_1+T_2$ in full, and the previous report traced the heavy weights of the injection to the pin surface in this range. Extending the hybrid control into it (\texttt{--noskip}) halves the rays' weight, but the near part must then estimate the resonance-resolved add-back there.
+
+\begin{table}[ht]\centering\small
+\caption{The hybrid control with and without the carve-out (laboratory, 12 generations). Add-back proposals: uniform within region and sub-bin (4000 or 16000 states), the defensive adaptive mixture, the lifted energy proposal on the resonance-resolved lift bins, the within-cell depth--cosine shape, and the incident-first near part with the chord-exponential position proposal ($\alpha=0.2$, 16000 states of 4 rotations with reflection).}\label{tab:noskip}
+\begin{adjustbox}{max width=\textwidth}\begin{tabular}{lcccccccc}
+\toprule
+quantity & carve-out & uniform & adaptive & adaptive, lifted & adaptive, lifted, shape & adaptive, lifted, 16000 & incident-first, chord\\
+\midrule
+injected $W_0$ & 1.835 & 1.563 & 1.573 & 1.595 & 1.630 & 1.608 & 2.209\\
+injection $\sum w^2$ ($10^{-4}$) & 1.81 & 54.4 & 55.8 & 133 & 132 & 28.3 & 109\\
+rays $W$ & 1.194 & 0.621 & 0.621 & 0.621 & 0.621 & 0.621 & 0.621\\
+rays $\sum w^2$ ($10^{-4}$) & 1.08 & 4.39 & 4.39 & 4.39 & 4.39 & 4.39 & 4.39\\
+near part $W$ & 0.298 & 0.598 & 0.608 & 0.630 & 0.664 & 0.644 & 1.244\\
+near part $\sum w^2$ ($10^{-4}$) & 0.70 & 50.0 & 51.4 & 129 & 128 & 23.9 & 104\\
+time per generation (s) & 5.8 & 5.8 & 5.9 & 5.8 & 5.9 & 10.1 & 7.7\\
+\bottomrule
+\end{tabular}\end{adjustbox}
+\end{table}
+
+Without the carve-out the injected weight falls by 15\%, and its second moment grows thirty-fold (Table~\ref{tab:noskip}). Two effects add. The near part's add-back in the carved range has a between-state variance that no proposal tried here reduces. The adaptive mixture follows the lagged cell RMS and changes nothing, the lifted energy proposal places states at the resonances and more than doubles the second moment, as the Floor and Carve report found for the backward estimator, and the within-cell shape does not help. Four times more states reduce the near part's second moment by 5.4, close to the factor 4 of plain averaging, which identifies it as the variance of the CE flux at the image energy across states rather than a tail that a proposal could remove. The rays' own second moment also grows fourfold in the carved range, almost all of it in the fuel between 30 eV and 30 keV, because the hybrid's far part subtracts a control at the image energy whose resonance structure the band lanes resolve only on average. The chord-exponential proposal, which places the incident-first near part's positions by the attenuation along a chord of the region, is exact (gate $\chi^2$ per bin 1.09 and 1.24) and injects twice as much as the uniform add-back. The carve-out stays.
+
+\subsection{Absorbing $T_3$ and $T_4$ into the add-back}
+
+Outside the carve-out the placed $T_3+T_4$ of tag $s$ and the add-back are both flat-in-cell emissions of the same outgoing states, and they can be booked on the same particles. The add-back draws $N_z$ states from a cell proposal $p_c$, and each state in cell $c$ receives, in addition to its add-back estimate, the weight
+\[
+\frac{(T_3+T_4)_c}{n\,p_c},\qquad n=\frac{N_z}{\sum_{c'}p_{c'}},
+\]
+which is unbiased whenever $p_c>0$ wherever $(T_3+T_4)_c\neq0$. The proposal is the mixture $p=(1-b)\,|F_s|/\nrm{F_s}_1+b\,|T_3+T_4|/\nrm{T_3+T_4}_1$ with $b=0.5$, fixed before the draws (\texttt{--hybrid-t34}). The add-back's estimate and the placed amplitude then net on each state, and no $T_3$ or $T_4$ particles of tag $s$ are placed.
+
+The first implementation booked the amplitude onto the previous generation's states and lost it, and the gate caught it ($\chi^2$ per bin 12.7 over 25 material--energy bins, with a $12\sigma$ deficit in one graphite bin). With the booking after this generation's draws the gate passes: over 16 generations the net emission of the add-back, $T_3$ and $T_4$ is $0.0235\pm0.0031$ against $0.0218\pm0.0040$ for the placed terms, with $\chi^2$ per bin 0.37.
+
+\begin{table}[ht]\centering\small
+\caption{Absorbing $T_3+T_4$ of tag $s$ into the add-back (laboratory).}\label{tab:t34}
+\begin{adjustbox}{max width=\textwidth}\begin{tabular}{lcccc}
+\toprule
+quantity & $d=4$, placed & $d=4$, absorbed & $d=8$ traced, placed & $d=8$ traced, absorbed\\
+\midrule
+injected $W_0$ & 1.835 & 1.689 & 1.505 & 1.353\\
+injection $\sum w^2$ ($10^{-4}$) & 1.81 & 2.27 & 1.79 & 2.26\\
+add-back $W$ (with $T_3+T_4$ if absorbed) & 0.298 & 0.496 & 0.315 & 0.507\\
+add-back $\sum w^2$ ($10^{-4}$) & 0.70 & 1.18 & 0.78 & 1.27\\
+time per generation (s) & 5.8 & 5.8 & 8.8 & 8.9\\
+\bottomrule
+\end{tabular}\end{adjustbox}
+\end{table}
+
+The netting removes 0.15 of the 0.64 units that the add-back, $T_3$ and $T_4$ carried separately, and the injected weight falls by 8\% at no cost (Table~\ref{tab:t34}). The second moment rises by a quarter, because the placed terms were spread over about 58{,}000 particles of the rays' mean weight and are now concentrated on 4000 states. In the iteration the comb spreads every particle's weight over the bank's equal weights in any case, so the bank weight is expected to decide, which Section~\ref{sec:iter} tests.
+
+\subsection{Deeper add-back}
+
+The traced add-back to depth $d=8$ cm lowers the far part's $T_2$ from 1.04 to 0.72 and the injected weight by 18\% (Table~\ref{tab:t34}), with a second moment unchanged, at 52\% more laboratory time. A $48^2\times96$ path table at $d=8$ gives $W_0=1.63$ at 8\% more time. The Pairing and Clustering report measured the same trade at 8 sites per lane, when the injection's clustering still dominated the noise, and found that the lower weight did not pay for the time. With the bank's weight now setting most of the noise, a cut of $W_0$ by 18\% lowers $W_B$ by the same fraction at fixed $\eta$, and \eqref{eq:fomratio} says it pays if it costs less than 49\% more per generation. Section~\ref{sec:iter} runs it in the iteration on top of the other levers.
+
+\subsection{RESOLVE low order}
+
+A RESOLVE low order in place of the band lanes would replace $\mathcal T_0$ by a transport closer to $\mathcal T$, and so act on $T_1=K(\mathcal T-\mathcal T_0)\QF$. In the laboratory $T_1$ carries 0.39 and $T_2$ 1.04, and the rays' shared draws net them to 1.19. With $T_1$ removed entirely and $T_2$ unchanged, the rays would carry at least $|T_2|=1.04$, so the most a perfect $\mathcal T_0$ can remove is 0.15 of the injected 1.84, or 8\% of $W_B$. A RESOLVE solve would also change the control and therefore $T_2$, and in that form it amounts to replacing the field and the control together, which this round did not attempt. As a lever on the bank's weight at the present field it is the smallest of those measured.
+\section{Iteration}\label{sec:iter}
+
+Four configurations were run for 40 inactive and 200 active generations from the seed base 71000, two at a time, and compared with the previous report's best run. The two-collision settings 6/9 cm with $G=32$ and 40 energy keys per decade were chosen from Section~\ref{sec:inflation} as the smallest product $W_B^2T$. Quiet times are the mean of generations 4--12 of separate short runs, all in one batch with nothing else on the machine, and the baseline was timed at the start and the end of the batch (7.75 and 8.21 s, averaged). The baseline's quiet time in the previous report's batch was 6.65 s, so the machine was about 20\% slower in this batch, and the figures of merit relative to analog, which use the analog replica's time from the earlier batch (43.5 pcm in 398 s), are lower than the previous report's by that factor. The ratios between the configurations of this batch are not affected.
+
+\begin{table}[ht]\centering\small
+\caption{Eigenvalue, 16 sites per lane, ray proposals of the previous report, add-back with 4000 states and the fuel carve-out. ``Reach'' is the two-collision cancellation at 6/9 cm with 40 energy keys per decade, ``absorbed'' books $T_3+T_4$ of tag $s$ on the add-back states. Run errors are batch means over 20 batches of 10 generations combined with the constants' error.}\label{tab:iter}
+\begin{adjustbox}{max width=\textwidth}\begin{tabular}{lccccc}
+\toprule
+quantity & baseline & reach & reach, absorbed & reach 9/9, absorbed & reach, absorbed, traced $d=8$\\
+\midrule
+injected $W_0$ & 1.92 & 1.92 & 1.77 & 1.77 & 1.43\\
+bank weight $W_B$ & 9.71 & 7.09 & 6.56 & 5.98 & 5.36\\
+inflation $\eta$ & 5.07 & 3.70 & 3.71 & 3.38 & 3.74\\
+per-generation sd of $k$ (pcm) & 231 & 192 & 176 & 182 & 161\\
+autocorrelation time (batch means) & 2.36 & 2.17 & 1.86 & 2.04 & 1.80\\
+$\sigma_k$, batch means (pcm) & 25.1 & 20.0 & 17.0 & 18.4 & 15.2\\
+constants' error (pcm) & 10.3 & 9.2 & 9.0 & 8.5 & 7.9\\
+total $\sigma_k$ (pcm) & 27.2 & 22.0 & 19.3 & 20.3 & 17.1\\
+error relative to the reference (pcm) & $-46$ & $-53$ & $-33$ & $-29$ & $-27$\\
+quiet time per generation (s) & 7.98 & 8.87 & 9.25 & 11.33 & 12.52\\
+FOM relative to the baseline & 1 & 1.37 & 1.72 & 1.27 & 1.60\\
+FOM relative to analog (this batch) & 0.53 & 0.73 & 0.91 & 0.68 & 0.85\\
+\bottomrule
+\end{tabular}\end{adjustbox}
+\end{table}
+
+\paragraph{The noise follows the bank's weight.} The per-generation variance of the five runs is fitted to within 5\% by
+\begin{equation}\label{eq:fit}
+{\rm Var}(k_n)\approx(126\ {\rm pcm})^2+(19.97\ {\rm pcm})^2\,W_B^2 ,
+\end{equation}
+so at the baseline's bank 70\% of the per-generation variance scales with $W_B^2$ and 30\% does not. A pure power law gives $\sigma_n\propto W_B^{0.58}$ over this range. The bank-weight part is the floor that the previous report identified, and the constant part is what remains at zero bank weight, which includes the injection's own clustering ($A_0+B_0\sum w^2$ of the variance model) and the sampling of the bank's flights. With $W_B$ cut from 9.71 to 5.36 the bank's part has fallen from 70\% to 42\% of the variance, so the next halving of $W_B$ would buy less than this one did.
+
+\paragraph{The autocorrelation falls with the bank.} The autocorrelation time falls from 2.36 to 1.80 as the bank lightens, which multiplies the gain in the run error. A heavy bank carries its signed lineages for $1/(eq)$ generations before the cancellation removes them (Section~\ref{sec:theory}), and $1/(eq)$ falls from 4.1 at the baseline to 2.7 with the reach, so the correlated part of the noise decays faster in addition to being smaller. Together the run error falls from 27.2 to 19.3 pcm with the reach and the absorbed terms, for 16\% more time per generation.
+
+\paragraph{Configurations.} The reach alone gives 1.37 times the baseline's FOM and the absorption of $T_3+T_4$ another 1.25, for 1.72 overall, the best of the set. Extending the record flight to 9 cm lowers the bank by a further 9\% but costs 2.1 s per generation and loses. The traced $d=8$ add-back has the lightest bank and the lowest noise of all, but its 3.3 s per generation leave it at 1.60, behind the tabulated $d=4$. With 20 batches each run error has a relative uncertainty of about 16\%, so FOM ratios carry about 45\%, and the ranking among the last three columns is not resolved, whereas the per-generation standard deviations (about 5\% each) and the fit \eqref{eq:fit} are. The eigenvalue errors of the five runs, which share the seed base and therefore much of the field's and the constants' sampling, lie between $-27$ and $-53$ pcm, at 1.6 to 2.4 run errors. Earlier runs of the same estimator with other configurations at this seed base gave $+6$, $+7$ and $+42$ pcm, so a common offset of this size is not established, but runs at a second seed base should precede any claim of a figure of merit at the level of analog.
+\section{Synthesis}\label{sec:synth}
+
+\begin{table}[ht]\centering\small
+\caption{Levers on the bank's weight, each against the configuration it was added to. Costs are in the iteration's quiet time where measured, otherwise from the laboratory or the shared-machine scans.}\label{tab:levers}
+\begin{tabularx}{\textwidth}{@{}L C C C L@{}}
+\toprule
+lever & acts on & change of $W_B$ & cost per generation & status\\
+\midrule
+40 energy keys per decade & $e$ & $-7\%$ & none & adopted\\
+candidate flight 3 to 9 cm & $q$ & $-21\%$ & +0.8 s & adopted\\
+record flight 6 to 9 cm & $q$ & $-9\%$ & +2.1 s & loses\\
+group size 32 to 64 & $e$ & $-11\%$ & +2.3 s & loses\\
+direction-ordered records & $e$ & 0 & none & no effect\\
+placed one-collision kernel & placed children & 0 & none & no effect\\
+$T_3+T_4$ netted per cell & $W_0$ & $-2\%$ & none & superseded\\
+$T_3+T_4$ absorbed into the add-back & $W_0$ & $-8\%$ & +0.4 s & adopted\\
+hybrid control in the carved range & $W_0$ & $-15\%$ & $\sum w^2\times30$ & rejected\\
+traced add-back, $d=8$ & $W_0$ & $-18\%$ & +3.3 s & loses narrowly\\
+RESOLVE low order (bound) & $T_1$ & $\ge-8\%$ & not built & smallest lever\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{The balance organizes the levers.} Every exact cancellation in the method removes, in a stationary iteration, exactly the absolute weight that the residual injects, so improving a cancellation does not remove more weight per generation. It lowers the bank at which the removal balances the injection, through the product $eq$ of how much of the bank qualifies and how much of what qualifies cancels. The injected weight enters linearly, and a fixed 1 in $\eta$ is owed to the injected particles' first generation regardless of the cancellation. With $eq=0.37$ after this round the bank is 3.7 times the injection, and the bound at complete eligibility and the present efficiency is 3.0.
+
+\paragraph{What the cancellation responds to.} The removal efficiency is a property of the overlap of the grandchildren's densities from records of opposite sign, and energy proximity of the records is what sets it, because two elastic collisions confine the grandchildren's energies to a window fixed by the record's energy while they scatter its direction twice. The eligibility is a property of the flights that the kernel admits, and the candidate's own flight is nearly free to lengthen while the record's flight sets the length of every root search.
+
+\paragraph{The injection's remaining weight is in the rays' far part and the carved range.} Netting deterministic terms with sampled ones on the add-back's states removed the overlap between $T_3$, $T_4$ and the add-back, and the rays' $T_1+T_2$ is now 70\% of the injection. Moving it into the exact near part through the hybrid control is blocked in the fuel's resonance range, where the near part's add-back inherits the CE flux's variation at the image energy across states, and the rays' far part inherits the band lanes' averaging of the resonances. Both are properties of the field and the low-order transport in that range, not of a proposal.
+
+\section{Conclusions}\label{sec:concl}
+
+\paragraph{Lowering the bank is an accounting problem first.} The bank's weight is the injected weight times a lifetime set by the product of the cancellation's eligibility and efficiency, and measuring $q$ and $e$ separately identifies which knob of a cancellation scheme to turn before any run of the iteration. In this round it pointed to two settings that cost almost nothing and delivered most of the gain.
+
+\paragraph{Share states before assigning weight.} Booking several terms with the same law onto shared states nets their signs before a weight is assigned, which is free and exact whenever the laws coincide. The add-back and the placed $T_3$ and $T_4$ were such a case, and the same reasoning applies to any future term that is tabulated on cells and emitted with the add-back's law.
+
+\paragraph{The noise now has two parts of comparable size.} With the bank at 5.4--6.6 the bank-weight part is 42--55\% of the per-generation variance, and the autocorrelation time has fallen to 1.8--1.9. Further reductions of $W_B$ will gain less than this round did unless the weight-independent part, which includes the injection's clustering and the bank flights' sampling, falls with it. The eigenvalue's FOM is now within reach of analog on this problem, and runs at a second seed base are needed before stating it, since the five runs here share one seed base and their errors are all negative.
+
+\paragraph{The carved range is the method's structural limit at this field.} Every proposal for the hybrid control in the fuel's resonance range failed for the same reason, the variance of the CE flux at the image energy across states, and a field or low-order transport that resolves the resonance self-shielding within the pin, rather than a better proposal, is what would let the near part and its lower injected weight extend there.
+\end{document}

@@ -1,0 +1,325 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array,longtable}
+\usepackage{enumitem}
+\usepackage{adjustbox}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: the injected weight}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcommand{\wt}{\widetilde}
+\newcommand{\nrm}[1]{\lVert #1\rVert}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo on the graphite pincell}\\[4pt]
+{\Large The injected weight: depth, the add-back floor and its proposal}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0060}\\[2pt]
+{\normalsize November 2026}
+\end{center}
+
+\begin{abstract}
+\noindent The injected weight $W_0$ of the exact residual Monte Carlo iteration had resisted every improvement of the field, including RESOLVE, whose true residual is 2.5 times smaller than the multigroup field's. A common-state quadrature diagnostic shows why. A ray site samples one incident direction and one energy, and the absolute weight of a single-direction sample is set by the angular variation of the flux about any scalar control, about 2.1 per unit of scattering source for the multigroup, consistent and RESOLVE fields alike. A better scalar field lowers only the floor that remains once many incident directions are combined at a common outgoing state, and in the previous configuration that combination was confined to the hybrid's add-back, which carried a fifth of the injection. The angularly resolved part of the control, the depth-$d$ hybrid sweep, should have moved the rays' weight into the add-back as $d$ grew, and the tabulated ordered paths stopped it, because the nearest tabulated path drifts from the true backward line and the far part no longer decays. Tracing the backward lines in the true geometry lets it decay, and with $d=16$ cm and no fuel carve-out the rays inject 0.04 against 1.11, so that $W_0$ falls from 1.39 to 0.46--0.57 in the laboratory. The remainder is the add-back, a floor of about 0.37 plus line noise that falls as $M^{-1/2}$ with the number of backward lines per state. Summing all elastic images per line, importance-sampling the incident cosine and exchanging the field leave it unchanged, and the floor is region-level and angular structure of the control's residual, with fine-energy structure on the scale of the U-238 elastic window in the fuel. The add-back's clustering, concentrated at outgoing energies just below U-238 resonances, is removed by a new exact proposal that follows the fuel's elastic resonance shadow, which lowers $\sum w^2$ by 2.9 at equal weight and stabilizes the eigenvalue. In 30 active generations of the exact iteration the bank's absolute weight falls from 8.3 to 3.7, the per-generation noise of $k$ from 283 to 160 pcm and the bank part of the pin rates from 0.48\% to 0.28\%, at 1.9 times the time per generation, so the figures of merit rise by 1.2--1.6 for $k$ and by 1.0--1.2 for the pins. For the development of the method these results mean that the injected weight is now set by the add-back's floor and by the cost of its backward lines, so further gains come from a field with angular and fine-energy structure where the floor lives, and from a cheaper exact line tracer, while the pin rates need the noise of their difference term reduced before the halved bank weight shows up in their figure of merit.
+\end{abstract}
+
+\begin{keypoints}
+\begin{enumerate}
+\item \textbf{Why RESOLVE did not lower $W_0$.} A single incident direction carries $T_1+T_2\approx2.1$ for every field, and only the floor of the angle-combined integrand ($0.23$--$0.30$) depends on the field.
+\item \textbf{Depth.} The path table capped the hybrid's gain. Traced lines at $d=16$ cm reduce the rays from 1.11 to 0.04 and $W_s$ from 1.39 to 0.46 ($M=256$) or 0.57 ($M=64$).
+\item \textbf{The add-back.} Floor 0.37 plus $c\,M^{-1/2}$. All-image sums, cosine importance sampling and other fields do not move it. The floor is region-level (70\%) and angular (25\%) at fixed energy, nearly flat in space within an FSR, and in the fuel fine-structured on the U-238 elastic window.
+\item \textbf{Shadow proposal.} An exact add-back proposal from the fuel's elastic resonance shadow cuts $\sum w^2$ by 2.9 and removes the eigenvalue excursions of the uncarved hybrid.
+\item \textbf{Iteration} (30 active generations). $W_B$ $8.25\to3.74$, per-generation sd of $k$ $283\to160$ pcm, pins' bank part $0.48\to0.28\%$, time $\times1.94$. FOM $\times1.2$--$1.6$ for $k$ and $\times1.0$--$1.2$ for the pins, limited by the cost of the lines and the pins' difference term.
+\item \textbf{Open.} The two shadow runs end about 100 pcm below the baseline. A paired gate finds no inconsistency of the proposal but cannot exclude an effect of that size, so a multi-seed comparison with the reference is required.
+\end{enumerate}
+\end{keypoints}
+
+\paragraph{Scope.} The previous round made the alternate-generation reweighting exact, and this round asked why the injected weight had barely changed when the field moved from multigroup to RESOLVE, and what exact methods reduce it further. Section~\ref{sec:theory} sets out the anatomy of the injection and the methods tried, Section~\ref{sec:impl} the implementation, Section~\ref{sec:results} the measurements, Section~\ref{sec:why} the answer to the question, and Section~\ref{sec:methods} the levers that remain. The configuration is the consistent field of the previous round (\texttt{res/cc3}, the CE collision of the fixed RESOLVE control) with MG lanes on every ray, 16 sites per lane with residual sites, adaptive lane energies and mass-proportional site counts, $T_3+T_4$ absorbed into the add-back, two-collision cancellation at 6/9 cm with 40 energy keys per decade, the exact alternate-generation reweighting and the expected-value bank tally, unless stated.
+
+\section{Theory}\label{sec:theory}
+
+\subsection{Anatomy of the injection}
+
+The scattering part of the injection is the collision of the difference between the transported flux and the control, evaluated at outgoing states $z=(x,\Omega',E')$,
+\[
+r_s(z)=\int\!d\Omega\,\kappa(\Omega\!\cdot\!\Omega';z)\,\big[\psi(x,\Omega,E(\mu))-C(x,\Omega,E(\mu))\big],\qquad
+\kappa=\sum_j N_j\,\sigma_{{\rm el},j}(E_j)\,\rho_j/2\pi ,
+\]
+where $E(\mu)$ is the image energy of nuclide $j$ for the cosine $\mu=\Omega\cdot\Omega'$ and $C$ the control. Two estimators share the integral. A ray site samples one incident state $(\Omega,E)$ per emitted particle, so its absolute weight is $\mathbb E\,|\psi-C|$ over the incident distribution. The add-back samples an outgoing state and combines $M$ incident directions by quadrature before it assigns a weight, so its absolute weight is $\mathbb E\,|\hat r_s(z)|$ with $\hat r_s$ the $M$-line estimate. With a scalar control $C=\wt\phi/4\pi$ the single-direction weight is bounded below by the angular variation of $\psi$ about its own angular mean,
+\[
+\mathbb E_\Omega\,\big|\psi(\Omega)-\wt\phi/4\pi\big|\ \ge\ \mathbb E_\Omega\,\big|\psi(\Omega)-\bar\psi\big|-\big|\bar\psi-\wt\phi/4\pi\big| ,
+\]
+and in a heterogeneous lattice the first term is of the order of the flux itself at every energy where the fuel and moderator fluxes differ. A scalar field of any quality reaches only the second term. The hybrid control replaces $C$ on the rays by the depth-$d$ band sweep $\wt\psi_d(x,\Omega,E)$ of the control toward $x$ along $-\Omega$, which carries the angular structure of the near field, and returns $K(\wt\psi_d-\wt\phi/4\pi)$ through the add-back, so that the rays inject the far part $\psi-\wt\psi_d$, of order $e^{-\tau_d}$, and the angular structure is combined before weighting.
+
+\subsection{Depth and the path table}
+
+The rays' far part decays as $e^{-\tau_d}$ only if the swept control follows the true backward line. The path table (\texttt{path\_table.h}) traces one backward path per bin centre of $32\times32$ positions and 64 azimuths and returns, for any $(x,\Omega)$, the nearest bin's path scaled by $1/\sin\theta$. The tabulated path leaves the true line by up to half a bin in position and azimuth, a lateral offset that grows linearly with the distance travelled, so that beyond a few pin pitches the swept control describes a neighbouring line and the far part stops decaying. The traced hybrid (\texttt{+h16tr}, stage8 without \texttt{--hybrid-table}) uses the characteristic tracer on the exact geometry for both the rays' sweep and the add-back lines, at the cost of one trace per line.
+
+\subsection{The add-back}
+
+The add-back's absolute weight per generation is
+\[
+W_{\rm add}=\mathbb E\sum_i\frac{|\hat r_s(z_i)|}{N_z\,q(z_i)}=\int\!dz\ \mathbb E\,|\hat r_s(z)|,
+\]
+independent of the state proposal $q$, which sets only the clustering $\sum w^2$. For a quadrature of $M$ stratified directions with per-line variance $\sigma^2(z)$ and mean $r_s(z)$,
+\[
+W_{\rm add}(M)\approx\int\!dz\,\big|r_s(z)\big|+c\,M^{-1/2}=\nrm{r_s}_1+c\,M^{-1/2}
+\]
+once the line noise is small against $|r_s|$, so the add-back has a floor equal to the true angle-combined residual of the control, and a noise term reduced by more lines or by a lower per-line variance. Two exact variance reductions of the line estimator were built. The first replaces the image label of each direction, drawn in proportion to $\kappa_j$, by the sum over all elastic images of the material at $x$ swept along the same traced geometry (\texttt{hyb\_all\_images}), the conditional expectation of the one-label estimator. The second draws the incident cosines from a defensive mixture with the kernel $\kappa_{\rm tot}(\mu)$ tabulated on $J$ bins (\texttt{mu\_is}), which follows image energies that fall on elastic resonances.
+
+\subsection{A proposal from the resonance shadow}
+
+The clustering of the uncarved add-back sits in a few states in the fuel whose outgoing energy lies just below a U-238 resonance, where the U-238 image $E_j(\mu)\in[E',E'/\alpha]$ meets the resonance for a range of cosines and $\kappa$ is large while the band control sees the flux depression in the fuel and the undepressed moderator flux in the directions that leave it. The state proposal, the field's emission $|F_s|$ on the 24{,}000 sub-bins mixed with $|T_3+T_4|$ and a lagged cell RMS, follows the flux-weighted in-scatter, in which the resonance's flux depression cancels the cross section's peak. The shadow of a flat flux,
+\[
+S(E')=\sum_j N_j\int_{E'}^{E'/\alpha_j}\frac{\sigma_{{\rm el},j}(E)}{(1-\alpha_j)E}\,dE ,
+\]
+keeps the peak, with plateaus 30--70 times the background of width $1-\alpha_{238}=1.7\%$ below each U-238 resonance. The proposal over (region, sub-bin) cells becomes
+\[
+q=(1-\beta)\,q_0+\beta\,\frac{V_r\int_{\rm bin}S(E')\,dE'/E'}{\sum_{r\in{\rm fuel}}V_r\int S\,dE'/E'}\,\mathbb 1[r\in{\rm fuel}],
+\]
+fixed before each generation's draws, so that every weight $\hat r_s/(N_zq)$ remains exact. $S$ is computed once from the evaluated elastic cross sections of U-238, U-235 and O-16 at 294 K on $4\times10^5$ logarithmic points between 0.5 eV and 20 keV (\texttt{shadow\_fuel.npz}).
+
+\section{Implementation}\label{sec:impl}
+
+\begin{itemize}
+\item \sloppy\textbf{All-image add-back} (\texttt{forward.cpp}, \texttt{backward\_\allowbreak residual\_s}). The backward line's geometry is traced once per direction and every elastic image is swept along it with its own energy, lane and kernel weight when \texttt{hyb\_all\_images} is set (\texttt{openmc\_rmc\_set\_\allowbreak hybrid\_all\_images}, \texttt{rmc.set\_hybrid\_all\_images}, hybrid key \texttt{allimg}, \texttt{field\_lab --hy-allimg}, \texttt{stage8 --hybrid-allimg}). The one-label path is unchanged.
+\item \textbf{Shadow proposal} (\texttt{long\_ray.py}, \texttt{\_shadow\_prop}, hybrid key \texttt{shadow}=(\,$\beta$, file)). \texttt{field\_lab --hy-shadow}, \texttt{stage8 --hybrid-shadow}.
+\item \textbf{Laboratory options} (\texttt{field\_lab.py}). \texttt{--hy-mu-is} (cosine importance sampling in the add-back), \texttt{--hy-skip} (custom carve-out), the common-state quadrature diagnostic \texttt{--bq-nz}, \texttt{--bq-Ms}, \texttt{--bq-depths}, \texttt{--bq-only}, the add-back weight before $T_3+T_4$ absorption in the log, and a fix of the binned-norm fit for fewer than four replicas.
+\item \textbf{Floor decomposition} (\texttt{gates/floor\_split.py}). Intercepts the laboratory's first add-back call and evaluates, for $n_0$ of its states with $M=2048$ lines, the add-back at $K$ positions in the state's FSR, $K$ outgoing directions, both jointly, and $K$ energies within $\pm\epsilon$ in lethargy, recording the mean and mean absolute value of each set.
+\end{itemize}
+
+\section{Results}\label{sec:results}
+
+Laboratory measurements use \texttt{gates/field\_lab.py} at the fixed state of the consistent field, four replicas of 500 rays with 16 sites per lane, the adaptive add-back proposal, and the time of one laboratory generation on the shared machine. $W_s$ is the absolute weight of tag $s$ (rays $T_1+T_2$ plus the add-back with $T_3+T_4$ absorbed).
+
+\subsection{Common-state quadrature}
+
+The diagnostic \texttt{backward\_quadrature\_diag} evaluates, at 2400 outgoing states drawn uniformly in the box and from the lane-energy density, the elastic residual with $M$ stratified incident directions combined at the state (all images summed), and fits $W(M)=W_\infty+c\,M^{-p}$. Table~\ref{tab:bq} shows that the single-direction weight is the same for every field and that the fields differ only in the floor.
+
+\begin{table}[ht]\centering\small
+\caption{Common-state quadrature of $T_1+T_2$ (absolute weight per unit scattering source).}\label{tab:bq}
+\begin{tabular}{lccc}
+\toprule
+quantity & MG & consistent & RESOLVE r3\\
+\midrule
+$M=1$ & 2.13 & 2.12 & 1.95\\
+$M=128$ & 0.52 & 0.42 & 0.43\\
+fitted floor $W_\infty$ & 0.30 & 0.23 & not resolved\\
+exponent $p$ & 0.45 & 0.45 & 0.45\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Depth}
+
+With the path table, the carved configuration's $W_s$ saturates beyond $d=8$ cm, at 1.24 for the consistent field and 1.51 for MG (Table~\ref{tab:depth}). Uncarved with the table at $d=16$, the rays still carry $T_1=0.065$ and $T_2=0.41$. Traced lines remove the saturation. At $d=8$ the rays carry 0.15 and at $d=16$ 0.043, and the add-back becomes the whole injection.
+
+\begin{table}[ht]\centering\small
+\caption{Injection of tag $s$ against depth (consistent field). Carved: fuel 1 eV--10 keV with the flat control on the rays.}\label{tab:depth}
+\begin{adjustbox}{max width=\textwidth}\begin{tabular}{lcccccc}
+\toprule
+quantity & table $d=4$, carved & table $d=16$, carved & table $d=16$ & traced $d=8$ & traced $d=16$ & traced $d=16$, $M=256$\\
+\midrule
+rays (net $T_1+T_2$) & 1.11 & 0.95 & 0.40--0.48 & 0.14 & 0.04 & 0.04\\
+add-back & 0.27 & 0.30 & 0.50--0.77 & 0.52 & 0.53 & 0.42\\
+$W_s$ & 1.38 & 1.24 & 0.95 & 0.66 & 0.57 & 0.46\\
+$\sum w^2$ ($10^{-4}$) & 2.6 & 3.0 & -- & 34.9 & 31.2 & 32.8\\
+time per generation (s) & 7.5 & 9.6 & -- & 7.2 & 7.8 & 13.8\\
+\bottomrule
+\end{tabular}\end{adjustbox}
+\end{table}
+
+\subsection{Line noise}
+
+Table~\ref{tab:line} lists the attempts on the add-back's line noise at $d=16$ traced. Summing all elastic images lowers $W_s$ by 4\% at $M=64$ and not at all at $M=256$, at 1.2--1.5 times the add-back's time, so the image label was a minor part of the per-line variance. Cosine importance sampling with 256 or 2048 bins changes nothing, so the per-line variance does not come from resonant kernel peaks that a stratified quadrature misses. The add-back of one replica's states, evaluated with 64, 256, 1024 and 4096 lines, gives 0.549, 0.409, 0.384 and 0.375, a floor of about 0.37 approached as $M^{-1/2}$. Of the noise at $M=64$ (0.175), 0.12 is in the moderator, where the 16 cm lines cross many pins.
+
+\begin{table}[ht]\centering\small
+\caption{Add-back estimators at $d=16$ traced, 1000 states.}\label{tab:line}
+\begin{adjustbox}{max width=\textwidth}\begin{tabular}{lccccc}
+\toprule
+quantity & one label, $M=64$ & all images, $M=64$ & cosine IS 256, $M=64$ & one label, $M=256$ & all images, $M=256$\\
+\midrule
+$W_s$ & 0.570 & 0.544 & 0.566 & 0.459 & 0.458\\
+add-back & 0.529 & 0.503 & 0.525 & 0.418 & 0.417\\
+add-back time (s) & 2.6 & 3.8 & 4.7 & 8.2 & 14.0\\
+\bottomrule
+\end{tabular}\end{adjustbox}
+\end{table}
+
+\subsection{The floor}
+
+Table~\ref{tab:fields} repeats the traced $d=16$, $M=256$ configuration with the three fields. The add-back before absorption of $T_3+T_4$ is 0.42 for the consistent field, 0.44 for RESOLVE and 0.58 for MG, and the RESOLVE and MG fields add the mismatch $T_3+T_4$ of their non-consistent emission, so the consistent field gives the lowest injection.
+
+\begin{table}[ht]\centering\small
+\caption{Fields at $d=16$ traced, $M=256$, 1000 states.}\label{tab:fields}
+\begin{tabular}{lccc}
+\toprule
+quantity & consistent & RESOLVE r3 & MG\\
+\midrule
+$W_s$ & 0.459 & 0.591 & 0.754\\
+rays & 0.043 & 0.040 & 0.039\\
+add-back before $T_3+T_4$ & 0.418 & 0.442 & 0.580\\
+$|T_3|$, $|T_4|$ & 0.287, 0.287 & 0.287, 0.131 & 0.285, 0.063\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The floor's composition was measured with \texttt{floor\_split.py} at 150 of the add-back's states (eight variations per set, 2048 lines). For each set the ratio $\sum|\overline{A}|/\sum\overline{|A|}$ is the fraction of the add-back that survives averaging over the set's variable, so a ratio near one means the add-back is constant in that variable. Table~\ref{tab:floor} shows that position within the FSR does not matter, that the outgoing direction removes 21--26\%, and that averaging over $\pm2\%$ in lethargy removes 82\% in the fuel between 1 and 100 keV and 38\% between 10 eV and 1 keV, while $\pm0.2\%$ removes nothing. The floor in the fuel therefore oscillates on the scale of the U-238 elastic window, which is where the band control's fine-energy structure differs from the CE flux, and the joint average over position and direction leaves 70\% of it, a region-level value at the point energy that an isotropic, region-flat field emission cannot absorb without that fine structure.
+
+\begin{table}[ht]\centering\small
+\caption{Floor decomposition, ratio $\sum|\overline A|/\sum\overline{|A|}$ over each set (1 = constant in that variable).}\label{tab:floor}
+\begin{tabular}{lcccc}
+\toprule
+set & all & fuel 10 eV--1 keV & fuel 1--100 keV & moderator 10 eV--1 keV\\
+\midrule
+position in FSR & 0.96--0.97 & 0.95 & 0.98 & 0.98\\
+outgoing direction & 0.74--0.79 & 0.62--0.73 & 0.86--0.89 & 0.82--0.83\\
+position and direction & 0.71 & 0.69--0.75 & 0.77--0.85 & 0.63--0.71\\
+energy $\pm2\%$ & 0.72 & 0.62 & 0.18 & 0.94\\
+energy $\pm0.2\%$ & 0.98 & 1.00 & 0.99 & 0.97\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Clustering}
+
+Without the carve-out the add-back's clustering is about 12 times the carved configuration's at 1000 states, and almost all of it is in fuel states up to 2\% below the U-238 resonances at 20.9, 36.7, 102.5 and 116.9 eV, most of them within 0.03 cm of the pin surface (the top state of one replica carried 27\% of the add-back's weight). Table~\ref{tab:clust} compares the trade between states and lines at 256{,}000 lines, a narrow carve-out of 10--200 eV in the fuel, and the shadow proposal. The shadow proposal lowers $\sum w^2$ by 2.9 at unchanged weight, to within 20\% of the carved configuration's clustering at 2.4 times less weight, and reduces the replica-to-replica spread of $W_s$ sevenfold, with $\beta=0.3$ and $0.6$ equivalent.
+
+\begin{table}[ht]\centering\small
+\caption{Clustering of the injection at 256{,}000 add-back lines (traced $d=16$).}\label{tab:clust}
+\begin{adjustbox}{max width=\textwidth}\begin{tabular}{lccccc}
+\toprule
+quantity & table $d=4$, carved, $1000\times64$ & $1000\times256$ & $2000\times128$ & $4000\times64$ & $1000\times256$, carve 10--200 eV & $4000\times64$, shadow $\beta=0.3$\\
+\midrule
+$W_s$ & 1.377 & 0.459 & 0.517 & 0.568 & 0.520 & 0.571\\
+$\sum w^2$ ($10^{-4}$) & 2.64 & 32.8 & 31.7 & 9.25 & 16.2 & 3.15\\
+replica sd of $W_s$ & -- & 0.040 & 0.059 & 0.026 & 0.029 & 0.008\\
+\bottomrule
+\end{tabular}\end{adjustbox}
+\end{table}
+
+\subsection{Iteration}
+
+Table~\ref{tab:iter} compares the exact alternate iteration (6 inactive, 12 active generations, 40{,}000 bank particles) of the previous configuration with the traced hybrid. Without the shadow proposal and with 1000 states, a single heavy add-back state at generation 9 moved $k_{\rm bal}$ by 6800 pcm and the run never recovered within its length, which is the heavy-tail failure of the previous round's reopened carve-out. With 4000 states the excursions shrink to a per-generation sd of 542 pcm, and with the shadow proposal they disappear. The bank's absolute weight halves in all traced runs, and the bank part of the pin rates follows, from 0.40\% to 0.28--0.31\% per generation. The pin rates' difference term, tallied on the rays, does not change with the bank and loses the anticorrelation with the bank part that the previous configuration had, so the total per-generation pin noise falls only from 0.43\% to 0.39\%.
+
+\begin{table}[ht]\centering\small
+\caption{Exact alternate iteration, 12 active generations (consistent field, CC). Pin noise is per generation and region, relative, rms over the 60 regions.}\label{tab:iter}
+\begin{adjustbox}{max width=\textwidth}\begin{tabular}{lccccc}
+\toprule
+quantity & table $d=4$, carved & traced $1000\times256$ & traced $4000\times64$ & shadow $4000\times64$ & shadow $2000\times128$\\
+\midrule
+bank weight $W_B$ & 7.85 & 3.43 & 3.87 & 3.73 & 3.49\\
+per-generation sd of $k_{\rm bal}$ (pcm) & 211 & 2530 & 542 & 218 & 98\\
+$k_{\rm final}$ & 0.71216 & 0.69615 & 0.71219 & 0.71133 & 0.71088\\
+pins: bank part (\%) & 0.397 & 0.685 & 0.291 & 0.309 & 0.282\\
+pins: difference term (\%) & 0.251 & -- & 0.219 & 0.308 & 0.247\\
+pins: total (\%) & 0.427 & 0.761 & 0.389 & 0.443 & 0.386\\
+pins: collision estimator (\%) & 3.04 & -- & 1.48 & 1.52 & 1.44\\
+time per generation (s) & 11.3 & 18.2 & 18.6 & 17.9 & 17.9\\
+\bottomrule
+\end{tabular}\end{adjustbox}
+\end{table}
+
+Table~\ref{tab:iter30} repeats the baseline and the shadow configuration with $2000\times128$ lines over 30 active generations. The bank's weight falls by 55\%, and the per-generation variance falls by a factor 3.1 for $k_{\rm bal}$ and 2.0 for the pin rates, the latter limited by the difference term (0.26\% against 0.25\%). With the time per generation doubled, the pin FOM is unchanged to 1.17 times the baseline's and the eigenvalue's 1.17--1.61 times, depending on whether the per-generation variance or the run's own estimate is used. Both shadow runs end about 100 pcm below the baseline's eigenvalue, 2--3 standard deviations by the runs' own estimates, while the plain traced run at 4000 states agrees with the baseline to 3 pcm. The runs share their seed and their first generations, so this is one comparison, and the paired gate of Section~\ref{sec:gate} tests the proposal directly.
+
+\begin{table}[ht]\centering\small
+\caption{Exact alternate iteration, 30 active generations. FOM ratios relative to the baseline, from the per-generation variance and from the run's own error.}\label{tab:iter30}
+\begin{tabular}{lcc}
+\toprule
+quantity & table $d=4$, carved & traced $d=16$, shadow, $2000\times128$\\
+\midrule
+bank weight $W_B$ & 8.25 & 3.74\\
+per-generation sd of $k_{\rm bal}$ (pcm) & 283 & 160\\
+autocorrelation time of $k_{\rm bal}$ & 1.5 & 2.3\\
+run uncertainty $\sigma_c$ (pcm) & 31.1 & 20.6\\
+$k_{\rm final}$ & 0.71203 & 0.71103\\
+pins: bank part per generation (\%) & 0.481 & 0.275\\
+pins: difference term per generation (\%) & 0.258 & 0.247\\
+pins: total per generation (\%) & 0.525 & 0.370\\
+pins: run error per region (\%) & 0.099 & 0.066\\
+pins: collision estimator per generation (\%) & 3.04 & 1.50\\
+time per generation (s) & 9.51 & 18.45\\
+$k$ FOM ratio (per generation, run) & 1, 1 & 1.61, 1.17\\
+pin FOM ratio (per generation, run) & 1, 1 & 1.04, 1.17\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Exactness of the shadow proposal}\label{sec:gate}
+
+The mixture proposal is exact by construction, since every state's weight divides by the density it was drawn from and the plain proposal's share keeps every cell covered. A paired laboratory gate tests the implementation (16 replicas with identical rays, 8000 states of 16 lines, no adaptive component), comparing the plain proposal, the mixture with $\beta=0.5$ and a flat component (uniform in lethargy over the fuel), and the mixture with the shadow. Because the rays are shared, the paired differences contain only the add-back. Table~\ref{tab:gate} lists the net injection and the binned statistics on 172 regions and 60 energy bins.
+
+\begin{table}[ht]\centering\small
+\caption{Paired gate of the add-back proposals (16 replicas). Region 39 is a fuel FSR at the pin surface.}\label{tab:gate}
+\begin{tabular}{lccc}
+\toprule
+quantity & flat $-$ plain & shadow $-$ flat & shadow $-$ plain\\
+\midrule
+net difference ($10^{-3}$) & $18.7\pm7.9$ & $-10.7\pm10.2$ & $8.0\pm6.1$\\
+mean $z^2$ over regions (1.15 expected) & 1.44 & 0.99 & 1.39\\
+mean $z^2$ over energy bins & 1.59 & 1.71 & 1.36\\
+largest $|z|$ (region) & 4.66 (164) & 3.00 (99) & 4.77 (39)\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The totals agree within $2.4\sigma$, and the inflated $z^2$ is shared by all three pairs, including the flat mixture, which has the shadow mixture's mechanics but does not follow the tail. Region 39 gives $(-1.42\pm0.37)\times10^{-3}$ with the plain proposal, $(-0.25\pm0.45)\times10^{-3}$ with the flat mixture and $(+1.11\pm0.42)\times10^{-3}$ with the shadow, increasing with how often each proposal visits the states below the resonances. That ordering is the signature of a positive tail that the plain proposal rarely samples, so that its typical replica lies below its expectation, and the largest deviations of the other pairs sit in moderator regions, where the mixtures place half as many states. The gate therefore finds no inconsistency of the mixture, but at this size it cannot exclude an effect of the order of the 100 pcm eigenvalue offset, and a multi-seed iteration comparison with the reference is needed before the shadow configuration is adopted. If the offset is real and the proposal exact, the low eigenvalue would be the plain and carved configurations' typical undersampling of the same resonance-range tail, which a multi-seed comparison against the analog reference resolves.
+
+\section{Why the field did not lower the weight}\label{sec:why}
+
+The injection of the previous configuration was 80\% ray weight, and a ray site's weight is the single-direction value of the collision integrand, $T_1+T_2\approx2.1$ per unit source for the multigroup, consistent and RESOLVE fields alike (Table~\ref{tab:bq}). That weight is the angular variation of the CE flux about a scalar control, the heterogeneity between the directions that look into the fuel and those that look into the moderator, and a scalar field of any energy resolution cannot remove it. The field enters only the floor that remains once directions are combined at a common outgoing state, 0.30 for MG and 0.23 for the consistent field, and that combination was limited to the add-back, a fifth of the injection, and to the depth over which the hybrid's control carried the angular structure. The depth itself was capped by the path table, whose nearest-bin paths make the far part stop decaying beyond 8 cm, so the angular structure beyond the first pin pitches stayed on the rays. RESOLVE lowers the floor of an angle-combined estimator, and before this round no estimator in the injection combined angles over more than a small fraction of the weight.
+
+With traced lines at $d=16$ the injection is almost entirely angle-combined, and the field's floor now sets the weight. The measured floor is higher than the common-state diagnostic's (0.37 against 0.23, on the add-back's own states and with the tangent-linear CE correction), and Table~\ref{tab:fields} shows that RESOLVE r3 and the consistent field reach the same floor, because the floor is not the energy representation of the band lanes on average but the structure that a region-flat, isotropic and band-resolved emission misses at a point energy. In the moderator that is region-level and angular structure, and in the fuel's resonance range the fine structure of the CE flux seen through the U-238 elastic window.
+
+\section{Further methods}\label{sec:methods}
+
+\begin{table}[ht]\centering\small
+\caption{Levers on the injected weight after this round.}\label{tab:methods}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.2cm}>{\raggedright\arraybackslash}p{2.6cm}L}
+\toprule
+lever & acts on & status and estimate\\
+\midrule
+traced hybrid, $d=16$, uncarved & rays & built: rays $1.11\to0.04$, $W_s$ $1.39\to0.46$--$0.57$\\
+shadow proposal & $\sum w^2$ of the add-back & built: $\sum w^2$ $/2.9$, no $k$ excursions\\
+exact 2D tracer for axially invariant geometry & cost of lines (60\% of the add-back time is tracing) & a dedicated tracer for planes, cylinders and the regular mesh, several times faster than the generic CSG step, would make $M=256$ affordable ($W_s$ $0.57\to0.46$)\\
+optical-depth-limited $d$ & cost of lines & $d=d(x,\Omega,E)$ capped at a fixed band optical depth, the same function on rays and add-back, shortens the fuel's resonance lines\\
+anisotropic field emission & 21--26\% of the floor & a linear-anisotropic (P$_1$) emission per region and lane in the consistent field, with $T_3+T_4$ evaluated with the same anisotropy\\
+fine-energy reference in the fuel & the fuel's floor (82\% of it at 1--100 keV) & a reference flux with the CE self-shielding shape within each band, applied on the rays, the add-back and in $T_3$, $T_4$ alike\\
+records for the add-back lines & inflation of the add-back's children & lane kernel on the backward lines (previous report), now applied to 90\% of the injection instead of 20\%\\
+pin difference term & pin noise not carried by the bank & now comparable with the bank part, the next limit on the pin FOM\\
+all-image sum, cosine IS & line noise & built: no gain\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{The cost of the lines.} The add-back's time is 60\% tracing, 15\% sweeps and cross sections and 10\% elastic images, sampled from stacks during a long add-back. The geometry of the pincell, like that of most lattice problems, is invariant along $z$ with reflective axial boundaries, so a backward line is a two-dimensional line scaled by $1/\sin\theta$. An exact two-dimensional tracer for planes, a cylinder and the regular FSR mesh removes the generic cell search and the per-surface distance evaluation of the CSG tracer, and it is exact for every line, unlike the path table, which gained speed by sharing lines among neighbours. With the add-back's time divided by three, $M=256$ costs what $M=64$ costs now, which lowers $W_s$ from 0.57 to 0.46.
+
+\paragraph{The floor.} The floor is the true residual of the control seen by an angle-combined estimator, and it is lowered only by a better control. The decomposition shows where. A quarter of it depends on the outgoing direction, which an isotropic emission cannot represent and a linear-anisotropic emission per region and lane would, and in the fuel's resonance range most of the rest is fine structure on the scale of the U-238 elastic window. The consistent field makes $T_3+T_4$ vanish for whatever control it is built from, so an anisotropic or fine-energy control does not reintroduce the placed terms, and its benefit is the floor of the add-back, which is now 80--90\% of the injection.
+
+\section{Conclusions}\label{sec:concl}
+
+\paragraph{Combine before weighting.} The injected weight of a single-direction estimator is set by the angular variation of the flux, a property of the problem rather than of the low order, and a better scalar field lowers only the weight of estimators that combine incident directions before they assign a weight. The hybrid control is the device that moves the angular structure from the rays into such an estimator, and its benefit grows with depth as long as the control follows the true backward line. An approximate geometry that shares lines among neighbours saves tracing time but stops the far part from decaying, so the depth gain is available only with exact lines.
+
+\paragraph{Floor and noise.} Once the injection is angle-combined, its weight is a floor equal to the control's true residual plus line noise that falls as $M^{-1/2}$, and the state proposal changes only the clustering. The two are improved by different investments, the floor by a control with the structure that the residual reveals (angular dependence of the emission and fine-energy structure in the fuel), the noise by cheaper exact lines.
+
+\paragraph{Proposals follow the integrand, not the flux.} The add-back's heavy tail sat where the integrand peaks and the flux does not, below the resonances whose image the elastic kernel reaches. A proposal built from the flat-flux shadow of the elastic kernel, computed once from evaluated data, removes it exactly, and the same construction applies wherever a proposal must follow a kernel's resonance structure rather than the flux.
+
+\paragraph{The bank and the pins.} The traced hybrid halves the bank's absolute weight and the bank part of the pin noise, and lowers the eigenvalue's per-generation noise once the add-back's tail is controlled. The pin rates now carry a difference term as large as their bank part, which the bank's weight does not reach, so that term and the cost of the lines decide whether the halved weight becomes a halved pin variance per unit time.
+\end{document}

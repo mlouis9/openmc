@@ -1,0 +1,105 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: the difference term and the importance table}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries The difference term and the importance table}\\[4pt]
+{\Large Residual Monte Carlo above analog on a thermal lattice}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0082}\\[2pt]
+{\normalsize December 2026}
+\end{center}
+
+\begin{abstract}
+\noindent The previous report left the 3.0\,cm graphite lattice at 0.7--0.8 of analog's pin figure of merit, with the rays' difference term, the CE-minus-multigroup first-flight correction of the field's pin rates, as the largest remaining noise, and runs with more rays or energies failing for memory. The memory was held by the difference term's per-ray records in the moderator's regions, which contribute nothing to the pins, and keeping records only in regions with fission (\texttt{-{}-lr-qoi-fissile}) leaves the estimate unchanged to rounding and lets the rays be multiplied. The difference term's noise turns out to be ray noise rather than energy noise: four times the tally-only energies lower it by 10\%, four times the rays by half. With 1000 rays and the importance-weighted add-back, two independent seeds give a per-generation pin noise of 0.43\% at 39--41\,s and a pin figure of merit of 1.46 and 1.47 against analog, the first configuration of the method that beats analog on a lattice whose fission is three-quarters thermal. The importance table must be smoothed, however. On the intermediate-spectrum graphite lattice at 1.26\,cm the raw table built from short histories lowered the figure of merit from 4.8 to 1.5, because noisy zeros above 1\,eV starve cells, while the smoothed table gives 5.1. A defensive mixture with the unweighted proposal also prevents the loss (5.2) but gives away half of the gain on the thermal lattice (0.76 against 1.46) and a fifth in water. With the smoothed table built automatically in about three minutes, the method now stands at 5.1 times analog on the intermediate lattice, 1.5 on the thermal graphite lattice and 0.34--0.42 in water, and the remaining factor in water lies in the residual's own structure within a cell, which a coarse proposal cannot follow.
+\end{abstract}
+
+\begin{keypoints}
+\begin{itemize}
+\item \textbf{Memory.} Tally-only records in non-fissile regions dropped: estimate unchanged ($<3\times10^{-4}$ relative), 1000 rays fit in 5.2\,GB.
+\item \textbf{Difference term.} 128 energies: $0.577\to0.518\%$. 1000 rays: $0.577\to0.273$--$0.278\%$.
+\item \textbf{3.0\,cm graphite.} Pin FOM 1.46 and 1.47 (two seeds), against 0.30--0.45 in production.
+\item \textbf{Table.} Raw table at 1.26\,cm: FOM $4.8\to1.5$. Smoothed: 5.1. Mixture 0.5: 5.2 at 1.26\,cm, but 0.76 at 3.0\,cm.
+\end{itemize}
+\end{keypoints}
+
+\section{Memory of the difference term}
+The pins' difference term is tallied from the rays' tally-only energies (\texttt{-{}-lr-qoi-k}), which emit one record per ray, energy and region crossed, each with eleven quantities. On the 3.0\,cm lattice a ray crosses several hundred of the 812 regions, so 250 rays with 32 energies emit millions of records per generation, and 64 or 128 energies or 500 rays exceeded the container's memory. Only the 60 fuel regions enter the pin estimate, and a record in a region without fission contributes $f_{\rm ce}-c_k\,p_f\,h\,(a_sm_0+a_fm_1)=0$, since both terms carry the region's $\nu\Sigma_f$. The option \texttt{-{}-lr-qoi-fissile} keeps only records with $p_f>0$. Two generations with and without it give the same difference term to $3\times10^{-4}$ of its size, the summation order being the only change.
+
+\section{Rays and energies}
+Table~\ref{tab:d} compares the configurations on the 3.0\,cm lattice, all with the importance-weighted add-back.
+
+\begin{table}[h]
+\centering\small
+\caption{Graphite at 3.0\,cm pitch, floor cutoff, production configuration with the smoothed importance table, 10 inactive and 24 active generations. Analog: 12 replicas, $k=1.12650\pm0.00017$, pin noise 0.255\% per replica of 240\,s.}
+\label{tab:d}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.0cm} C C C C C}
+\toprule
+quantity & 250 rays, 32 energies & 250 rays, 128 energies & 1000 rays, 32 energies & 1000 rays, seed 87\,000 & 1000 rays, mixture 0.5\\
+\midrule
+$k-k_{\rm an}$ (pcm) & $-36\pm111$ & $-74\pm105$ & $-99\pm104$ & $-120\pm92$ & $-130\pm106$\\
+pin noise per generation (\%) & 0.685 & 0.590 & 0.435 & 0.428 & 0.592\\
+\quad low part $L$ & 0.142 & 0.146 & 0.131 & 0.127 & 0.124\\
+\quad difference term $D$ & 0.577 & 0.518 & 0.278 & 0.273 & 0.279\\
+\quad bank $B$ & 0.348 & 0.372 & 0.361 & 0.345 & 0.535\\
+time per generation (s) & 32.1 & 33.5 & 39.1 & 41.2 & 40.4\\
+pin FOM against analog & 0.71 & 0.98 & 1.46 & 1.47 & 0.76\\
+pin $\chi^2$, large / cut regions & 1.18 / 8.11 & -- & 1.15 / 7.30 & 1.56 / 2.62 & --\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Quadrupling the tally-only energies lowers the difference term by 10\%, while quadrupling the rays halves it, so its noise is the positional sampling of the field's first flights by the rays, which in a 3\,cm cell with a 0.41\,cm pin leaves few ray segments in each fuel region. With 1000 rays the three components are of similar size and the total falls to 0.43\% at 7--9\,s more per generation, which gives a pin figure of merit of 1.46 and 1.47 on two independent seeds. The two runs agree with each other on the large regions with $\chi^2=1.28$ per region, and their eigenvalues lie $-99$ and $-120$\,pcm from the analog one with errors of about 100\,pcm, which the previous report found to be underestimated by a factor near two. Doubling the rays again would bring the difference term to about 0.14\% at another 12\,s, which the model of the three components puts at no net gain, and the add-back's part is now the one to lower.
+
+\section{The importance table}
+The importance table of the previous report was built from 48 states with 8 histories per cell and is noisy above 1\,eV, where the true importance is small and its estimate often zero. On the 3.0\,cm lattice and in water that cost nothing measurable, but on the graphite lattice at 1.26\,cm, whose residual is largest in the fuel's resonance range, the raw table lowered the pin figure of merit from 4.8 to 1.5 (Table~\ref{tab:126}). The smoothed table (192 states with 16 histories per cell, averaged over five neighbouring quarter-decades within a radial class, pooled over the classes above 1\,eV and floored at a fifth of the median, \texttt{shape\_importance.smooth}) gives 5.1. A defensive mixture of the importance-weighted and the unweighted proposals with equal weights (\texttt{-{}-state-imp-mix 0.5}) bounds every weight by twice its unweighted value and gives 5.2 at 1.26\,cm, but it gives away half of the thermal lattice's gain and a fifth of water's, so the smoothed table without the mixture is the default.
+
+\begin{table}[h]
+\centering\small
+\caption{Graphite at 1.26\,cm pitch, production configuration, seed 67\,000, 10 inactive generations. Analog: 8 replicas, $k=0.71166$, pin noise 0.069\% per replica of 367\,s. Water (seed 64\,000, 16 inactive and 40 active generations) for the mixture.}
+\label{tab:126}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.0cm} C C C C C}
+\toprule
+quantity & production (70 active) & raw table (30 active) & smoothed table (30 active) & smoothed, mixture 0.5 (30 active) & water, mixture 0.5\\
+\midrule
+$k-k_{\rm an}$ (pcm) & $+8\pm24$ & $+18\pm30$ & $-32\pm29$ & $+17\pm30$ & $-118\pm75$\\
+pin noise per generation (\%) & 0.099 & 0.150 & 0.087 & 0.088 & 0.845\\
+\quad $L$ / $D$ / $B$ & 0.095 / 0.075 / 0.119 & 0.179 / 0.085 / 0.206 & 0.104 / 0.074 / 0.112 & 0.072 / 0.070 / 0.100 & 0.223 / 0.357 / 0.806\\
+time per generation (s) & 27.7 & 33.1 & 31.5 & 30.6 & 33.2\\
+pin FOM against analog & 4.76 & 1.54 & 5.10 & 5.23 & 0.33\\
+pin $\chi^2$ per region & 1.23 & 0.99 & 0.98 & 0.98 & 1.35\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Where water stands}
+In water the importance-weighted add-back's importance-weighted effective sample fraction, $(\sum_i|c_i|)^2/(N\sum_ic_i^2)$ with $c_i=|w_i|\,\|r_i\|$ the state's weight times the norm of its first-flight pin response, is 0.12--0.14, against 0.001--0.003 for the unweighted proposal on the 3.0\,cm lattice. The response-weighted second moment still lies below 10\,meV, three quarters of it in the moderator. Reallocating the states within the present cells by the direction relative to the pin axis would lower it by about 1.35, finer radii and energies by another 10--15\% each, and all three together by about 1.8 (estimated in sample, so optimistically), while a per-state optimum would lower it sevenfold. The difference between the two is the variation of the residual itself within a cell, the forward-peaked hydrogen kernel acting on the anisotropic thermal flux at the fuel, which the earlier spectrum report attributed to the isotropic, flat field. A directional factor in the state proposal is the remaining cheap lever in water, worth about a third, and an anisotropic field emission the structural one.
+
+\section{Implications}
+With exact changes to the allocation of its samples alone, an importance-weighted add-back with a smoothed table and rays enough to resolve the fuel's first flights, the residual iteration now beats analog on a lattice whose fission is three-quarters thermal and keeps its five-fold advantage on the intermediate-spectrum lattice. The general lesson is that every stochastic component of the estimate has to be sampled in proportion to its contribution to the pin variance rather than to its own magnitude: the add-back states by the pin response of their first flight, the rays by the fuel's share of the field's first flights. The importance itself must be estimated robustly, since a noisy table that is exact in expectation still allocates badly. Water remains a factor of two to three short, with a directional proposal worth about a third and the field's angular structure as the decisive term.
+
+\end{document}

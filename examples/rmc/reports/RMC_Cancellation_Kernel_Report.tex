@@ -1,0 +1,172 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: the two-collision cancellation kernel}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo on the graphite pincell}\\[4pt]
+{\Large The two-collision cancellation kernel: cost, completeness and group size}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0074}\\[2pt]
+{\normalsize December 2026}
+\end{center}
+
+\begin{abstract}
+\noindent The previous report showed that the bank's absolute weight follows $W=I(2-f)/f$, so that the figure of merit of the exact iteration scales with the square of the fraction $f$ of the children's weight removed by one two-collision reweighting, and that larger record groups raise $f$ but did not pay at the kernel's cost per record pair. This round profiles that kernel with cycle counters on a dumped production generation of 182\,425 candidates and 5.8 million candidate--record pairs and rebuilds its expensive parts. The record paths and the optical depth of every root's second flight are now traced analytically in the reflective pin cell, the collinear runs of each record path, its first-collision cross sections and its bounding data are computed once per record instead of once per pair, the label mode runs a flat loop without image tables, the kinematics are free of divisions, and the roots are refined by a safeguarded Newton iteration with the analytic derivative. The search for the first-collision sites also became more complete. Both the former 32-cell grid and a bisection to 1/256 of the segment miss close pairs of roots about a tangency of the energy condition, whose densities are large because the Jacobian $|dE_2/ds|$ vanishes there, and the new search, which halves every interval that an exact range bound cannot exclude, finds 0.1\% more roots and changed one candidate's group density in 40\,000 by a factor of 300. The kernel is 1.35 times faster on the full generation, and groups of 32 records now pay in production, with a pin-shape figure of merit of \textbf{4.58} against analog over 110 active generations, against 3.81 with groups of 8, and an eigenvalue within 0.5 standard deviations of the reference. A laboratory on the same dump shows that the existing record order (40 energy bins per decade, material zone, position) is within 4\% of the best order found, that energy resolution is the decisive grouping key, and that the removed fraction grows from 0.25 to 0.61 of the candidates' weight between groups of 8 and 128 at nearly proportional cost. With the measured variance budget, groups of 32 remain optimal up to a kernel twice as fast as the present one, and the remaining shares of the variance (roughly a third for the bank weight, two fifths for the add-back and a fifth for the long rays' difference term) are each near their allocation optimum, so that further gains on this benchmark require a substantially faster pair kernel or a smaller injection.
+\end{abstract}
+
+\begin{keypoints}
+\begin{itemize}
+\item The kernel's time was in the run tests of every candidate--record pair (40\%), the roots with their second-flight optical depth (35\%) and the search (15\%), not in the arithmetic that earlier rounds optimized.
+\item Analytic tracing in the pin cell gives the CSG tracer's segments to $10^{-12}$\,cm and halves the cost of the record traces and the optical depths.
+\item The former grid search was slightly inexact: close root pairs about a tangency carry large densities and were missed, and the new interval search with an exact range bound finds them.
+\item Groups of 32 now pay: 4.58 against 3.81 for groups of 8 (20\% more), with $W=3.80$ against 5.76 as the alternation model predicts.
+\item Grouping by energy at 40 or more bins per decade is close to optimal, and group size beyond 32 does not pay until the pair kernel is more than twice as fast.
+\end{itemize}
+\end{keypoints}
+
+\section{Where the kernel's time goes}\label{sec:profile}
+
+For each candidate (a grandchild $y$ with energy $E_2$ and direction $\bm u_2$) and each record $j$ of its grandparent's group, the kernel finds every site $s$ on the record's reflected path at which a first elastic collision and a straight second flight to the image of $y$ give the energy $E_2$, and sums the two-collision density over these roots,
+\begin{equation}
+K_j(y)=\sum_{s:\,F(s)=0}\frac{e^{-\tau_1(s)}\,\Sigma_{s,1}\,p_1(\mu_1)\,e^{-\tau_2(s)}\,\Sigma_{s,2}\,p_2(\mu_2)}{d(s)^2\,|dF/ds|},\qquad F(s)=E\,\gamma_1(\mu_1)\,\gamma_2(\mu_2)-E_2,
+\end{equation}
+with $\gamma_A(\mu)=\big((\sqrt{A^2-1+\mu^2}+\mu)/(A+1)\big)^2$ the stationary-target energy ratio. On a production generation with groups of 32 the pairs number 5.8 million, the record paths hold 12 segments in 7 collinear runs on average, and 4.06 million roots are found. Cycle counters placed around the parts of the kernel (Table~\ref{tab:cycles}) showed that the run-level tests of each pair, which exclude 73\% of the runs, the optical depth $\tau_2$ of each root's second flight, traced through the OpenMC geometry, and the cross sections recomputed per segment and per pair dominated.
+
+\begin{table}[!htbp]\centering\small
+\caption{Kernel cycles on 40\,000 candidates of the dumped generation (groups of 32), before and after the changes of Section~\ref{sec:changes} ($10^9$ reference cycles at 2.2\,GHz; the counters add about 15\%).}\label{tab:cycles}
+\begin{tabularx}{0.78\textwidth}{@{}L C C@{}}
+\toprule
+part & before & after\\
+\midrule
+run-level tests of each pair & 3.49 & 3.28\\
+root search, excluding roots & 1.36 & 1.26\\
+roots (refinement, densities, $\tau_2$) & 5.36 & 2.68\\
+remaining pair and segment tests & 3.0 & 2.9\\
+\midrule
+total & 13.2 & 10.1\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Changes}\label{sec:changes}
+
+\paragraph{Analytic paths in the pin cell.} The record paths (to $s_{\max}=6$\,cm) and the second flights of the roots (to $d<9$\,cm) were traced with the OpenMC particle, which locates the start cell exhaustively and crosses each surface through the general boundary machinery. When the fast single-pin description is on and every piece inside the cylinder shares one material state and every piece outside another, the kernel now steps analytically between the box faces, with reflection, and the cylinder, which are exactly the CSG tracer's breakpoints, and evaluates the two total cross sections once per path. The segments agree with the CSG tracer's to $10^{-12}$\,cm, and the record traces and optical depths cost half as much.
+
+\paragraph{Per-record data.} The collinear runs of a record path, its first-collision elastic cross sections by material and nuclide, and its bounding sphere and distinct run directions depend only on the record and are computed once per record, where they had been rebuilt for each of its pairs.
+
+\paragraph{Flat label loop.} In label mode each pair has exactly one image of $y$, and the general loops over sorted image tables are replaced by direct box, distance and range tests on the runs and segments, which give the same pairs and the same results bit for bit.
+
+\paragraph{Kinematics and refinement.} The energy ratio is evaluated as $((s+\mu)/(A+1))^2$, without division, and with $d\gamma_A/d\mu=2\gamma_A/s$ the derivative of $F$ along the segment is analytic,
+\begin{equation}
+\frac{dF}{dt}=\frac{2E\,\gamma_1\gamma_2}{d}\left(\frac{\mu_1^2-1}{s_1}+\frac{\mu_1\mu_2-\bm v\cdot\bm u}{s_2}\right),
+\end{equation}
+with $\bm v$ the parity-mapped $\bm u_2$ and $\bm u$ the segment direction. It replaces the finite difference of the Jacobian and drives a safeguarded Newton refinement in the bracket.
+
+\paragraph{Completeness of the search.} On a part of the segment where the second cosine increases, $\gamma_1$ decreases and $\gamma_2$ increases, so that on any subinterval $[a,b]$
+\begin{equation}
+E\,\gamma_1(b)\,\gamma_2(a)-E_2\;\le\;F\;\le\;E\,\gamma_1(a)\,\gamma_2(b)-E_2,
+\end{equation}
+and an interval whose range excludes zero holds no root. The search halves the intervals that this bound cannot exclude, refines a sign change once its bracket is $1/256$ of the segment, and halves an unexcluded interval without a sign change further, to $10^{-5}$ of the segment. The last rule matters. A tangency of the energy condition produces two roots close together, $F$ dips below zero between them, and both ends of a coarse interval have the same sign. The former 32-cell grid and a bisection stopped at $1/256$ both miss such pairs, although their densities are large because $|dF/ds|$ is small at both roots. On the dump the new search finds 4\,060\,538 roots against 4\,056\,464 for the grid, and the case that revealed the defect was a pair at 0.0077 and 0.0092\,cm on a segment of 0.49\,cm whose group density was 300 times the value without them. The reweighting is exact only with complete root sets, so the change corrects a small bias in addition to its cost.
+
+\begin{table}[!htbp]\centering\small
+\caption{The full dumped generation (182\,425 candidates, groups of 32), seconds.}\label{tab:kernel}
+\begin{tabularx}{0.82\textwidth}{@{}L C C@{}}
+\toprule
+quantity & previous kernel & present kernel\\
+\midrule
+total & 27.4 & 20.3--21.5\\
+record traces & 1.81 & 0.96\\
+pairs, of which & 23.9 & 17.7--18.8\\
+\quad roots & 8.78 & 4.89\\
+\quad second-flight optical depths & 5.44 & 2.21\\
+energy-condition evaluations in the search ($10^6$) & 97.6 & 58.4\\
+roots found & 4\,056\,464 & 4\,060\,538\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Record grouping}\label{sec:grouping}
+
+Every partition of the records that is fixed before the candidates are seen gives an exact reweighting, and the removed fraction depends on how much the densities of records of opposite sign overlap at the candidates. With the grandparent's record index added to the dump, a laboratory regroups the records and recomputes the reweighting of the same candidates. Table~\ref{tab:group} compares orders at groups of 32. Energy resolution dominates. Two bins per decade remove a quarter of the candidates' weight, 40 bins per decade (the production order, with material zone and position) 43\%, and 128 to 400 bins 45\%, while spatial keys, direction keys and the separation of materials change the result by a few percent at most.
+
+\begin{table}[!htbp]\centering\small
+\caption{Removed fraction of the candidates' absolute weight by record order, groups of 32, 30\,000 candidates (spatial key: Morton order of $x,y$; ``dir'' adds the direction).}\label{tab:group}
+\begin{tabularx}{\textwidth}{@{}L C C C C C C@{}}
+\toprule
+quantity & 2/decade & 8/decade & 16/decade & 40/decade, zone (production) & 128/decade & 128/decade, dir\\
+\midrule
+removed fraction & 0.240 & 0.365 & 0.404 & 0.433 & 0.447 & 0.450\\
+kernel time (s) & 2.8 & 3.9 & 4.4 & 4.9 & 4.6 & 4.6\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Table~\ref{tab:G} gives the removed fraction against the group size for the order with 128 bins per decade. It grows by about 0.09 per doubling, while the kernel time nearly doubles.
+
+\begin{table}[!htbp]\centering\small
+\caption{Removed fraction of the candidates' weight and kernel time against group size (20\,000 candidates).}\label{tab:G}
+\begin{tabularx}{0.85\textwidth}{@{}L C C C C C@{}}
+\toprule
+quantity & 8 & 16 & 32 & 64 & 128\\
+\midrule
+removed fraction & 0.247 & 0.351 & 0.448 & 0.533 & 0.605\\
+kernel time (s) & 1.2 & 1.9 & 3.3 & 5.5 & 9.8\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Production}\label{sec:prod}
+
+Table~\ref{tab:prod} compares the iteration with groups of 8 (the previous report's best) and with groups of 32 on the present kernel. The bank weight falls from 5.76 to 3.80, which the alternation model with $I=0.59$ and the measured $f=0.287$ reproduces, and the bank part of the pin-shape noise falls accordingly, while one reweighting takes 21\,s against 10.8\,s.
+
+\begin{table}[!htbp]\centering\small
+\caption{Groups of 8 against groups of 32 (seed 66\,000, 250 long rays).}\label{tab:prod}
+\begin{tabularx}{\textwidth}{@{}L C C C@{}}
+\toprule
+quantity & groups of 8 (110 gen.) & groups of 32 (60 gen.) & groups of 32 (110 gen.)\\
+\midrule
+shape noise per generation (\%) & 0.117 & 0.098 & 0.099\\
+bank part $B$ / difference part $D$ & 0.111 / 0.042 & 0.088 / 0.044 & 0.089 / 0.043\\
+bank weight $W$ & 5.76 & 3.80 & 3.81\\
+removed fraction of the children's weight $f$ & 0.19 & 0.287 & 0.287\\
+time per active generation (s) & 27.3 & 32.8 & 31.5\\
+FOM (pin shape) against analog & 3.81 & 4.32 & 4.58\\
+$k$ (reference $0.71134\pm16$\,pcm) & $0.71173\pm18$ & $0.71164\pm22$ & $0.71146\pm17$\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{The variance budget after this round.} With groups of 32 the shape variance per generation divides roughly into a third for the bank-weight term, two fifths for the add-back injection, a fifth for the long rays' difference term, and a small remainder for the field constants. By the allocation rule of the previous report each of these components is within a few percent of its optimum. Under the variance model, groups of 64 would lower the bank term by 30\% at 14\,s more per reweighting and lose about 9\%, and they break even only with a kernel twice as fast, at which point groups of 32 would gain a further 19\%.
+
+\section{Conclusions}\label{sec:concl}
+
+\paragraph{Profile the kernel, not the formula.} The arithmetic of the densities, which earlier rounds had tuned, was a small part of the kernel's time. Its cost was in the tests repeated for every pair and in the generic geometry of the second flights, and both yield to precomputation per record and to tracing specialized to the geometry, without any change in the result.
+
+\paragraph{Exactness includes the search.} The reweighting is exact only if every root of the energy condition is found, and a root search that samples the condition on a grid misses the close root pairs about a tangency, where the density is largest. An exact range bound that excludes intervals, combined with continued halving of the intervals it cannot exclude, makes the search complete to a set of negligible measure.
+
+\paragraph{The plateau of the present design.} With groups of 32 the iteration is about four times as efficient as analog Monte Carlo for the normalized pin shape on this graphite benchmark, and every component of its variance is near its allocation optimum. A further factor requires either a pair kernel several times faster, for which the per-pair tests are the target and vectorization across the candidates of a group is the natural route, or a smaller injection from a better control, and the benchmark itself, with sign noise that persists for as many collision generations as a graphite history has, remains the least favourable setting for an exact residual iteration.
+\end{document}

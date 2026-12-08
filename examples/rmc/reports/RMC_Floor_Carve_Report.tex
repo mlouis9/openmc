@@ -1,0 +1,149 @@
+\documentclass[11pt]{article}
+\usepackage[a4paper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Noise floor, carve-outs and birth states}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Noise Floor, Carve-Outs and Birth States}\\[4pt]
+{\large Decomposition of the eigenvalue noise, the carve-out backward estimator, resonance-aware birth states and sign-aware groups}\\[6pt]
+{\small Matthew Louis \;$\bullet$\; 24 November 2026 \;$\bullet$\; follows \emph{Forward controls}}
+\end{center}
+
+\begin{keypoints}[Summary]
+\begin{enumerate}[leftmargin=1.3em]
+\item The per-generation noise of the balance eigenvalue comes from the bank's own production and absorption. The field's part of the production and of the loss fluctuate with the amplitude and cancel exactly in their ratio, and what remains is the bank's net absorption (470--850 pcm) partly offset by its correlated net production. This floor is reached by every configuration that avoids heavy weights in the fuel resonances, at bank weights from 6.5 to 12.8.
+\item Carving the fuel's resonance range out of the backward estimator (the rays emit there, the backward trace leaves it out) raises its effective sample fraction from 0.25 to 0.43 and brings its replicas onto the floor (398 and 492 pcm against 458--1109 without). Among the methods tested it gives the best pooled figure of merit relative to the plain forward estimator, 0.96, and the hybrid gives 0.81 at $M=64$ and 0.84 at $M=32$. None beats the forward estimator, because they share its floor and cost 18--37\% more.
+\item Sampling birth states from the lifted scattering emission (the resonance-resolved $Q_s$ on the 6000 lift bins) removes the heavy weights between 10 and 100 eV but not between 100 eV and 10 keV, where the lift is coarser than the U-238 resonances. It lowers the hybrid add-back's $\sum w^2$ by 40\% and leaves the backward estimator's unchanged. Importance-sampling the incident cosines from the elastic kernel does not help either, because the heavy weights come from the traced CE-minus-control difference itself, which carries 85\% of $\sum w^2$.
+\item Sign-aware groups that interleave the two signs by mass within each energy and region stratum change nothing: they hold 42\% of their weight in the minority sign, and the weight after cancellation is the same as with random groups. Cancellation is limited by the overlap of the children's densities within a group, not by its sign balance.
+\item Boosting the lane-energy density in the fuel resonances lowered the bank absorption noise of the hybrid by 15\% in one paired replica and did nothing for the forward estimator.
+\end{enumerate}
+\end{keypoints}
+
+\section{Decomposition of the noise}
+
+The balance eigenvalue is $k_n=f_n/L_n$ with $f_n=X(a)+P_B$ and $L_n=\Lambda(a)+A_B$, where $X(a)$ and $\Lambda(a)$ are the field's production and loss at the current amplitudes from running constants, and $P_B$ and $A_B$ are the collision estimates of the bank's net production and absorption. To first order,
+$$\frac{\delta k}{k}=\frac{\delta X}{f}+\frac{\delta P_B}{f}-\frac{\delta\Lambda}{L}-\frac{\delta A_B}{L},$$
+and the four terms were separated generation by generation (standard deviations in pcm of $k$):
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}L C C C C@{}}
+\toprule
+quantity & forward & hybrid, carve-out & backward, carve-out & hybrid, no carve-out\\
+\midrule
+$\sigma_k/k$ & 603--657 & 554--721 & 559--692 & 1228\\
+field production $\delta X/f$ & 589--883 & 298--484 & 340--542 & 371\\
+field loss $\delta\Lambda/L$ & 590--876 & 298--485 & 339--536 & 371\\
+bank production $\delta P_B/f$ & 611--905 & 299--493 & 340--527 & 370\\
+bank absorption $\delta A_B/L$ & 655--827 & 556--839 & 587--793 & 1315\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+The field terms move together with correlation $-1$ in the ratio, since both scale with the amplitude $a=b/f_{n-1}$, so they cancel exactly. The field production is also anticorrelated with the bank's production, which absorbs part of the bank term. What remains is set by the bank's net absorption, and with the fuel resonances carved out it sits between 470 and 850 pcm for every method. It is the composition noise of the injected residual as seen through absorption: given the bank, the collision estimator of a particle's absorption is nearly deterministic, so a better collision estimator would not help.
+
+The production-only estimate $k_nf_n$ fluctuates two to three times less (200--460 pcm per generation, with negative lag correlation) but its replicas differ by up to $+280$ pcm, several times their apparent standard error, so it is not usable without an explanation of that offset.
+
+\section{Carve-out backward estimator}
+
+The carve-out partitions the incident states. Scattering sites in the fuel with lane energy between 1 eV and 10 keV emit their CE-minus-control on the rays, and the backward trace at each outgoing state leaves those incident states out of its sum. The add-back of the flat control and the field term stay complete, so the decomposition is exact.
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}L C C C C C@{}}
+\toprule
+quantity & forward & backward & backward, carve-out & hybrid $M{=}64$, carve-out & hybrid $M{=}32$, lifted, carve-out\\
+\midrule
+replicas & 4 & 4 & 2 & 3 & 2\\
+injection $W_0$ & 2.50 & 0.74 & 1.17 & 1.38 & 1.47\\
+bank $W$ & 12.8 & 4.4 & 6.5 & 7.4 & 7.9\\
+effective sample fraction of the injection & --- & 0.25 & 0.43 & 0.28 & 0.29\\
+$\sigma$ per generation (pcm) & 430--468 & 458--1109 & 398, 492 & 394--514 & 460, 523\\
+$\sigma_{\bar k}$ pooled (pcm) & 82 & 136 & 73 & 79 & 82\\
+time relative to forward & 1 & 1.37 & 1.31 & 1.33 & 1.18\\
+FOM relative to forward & 1 & 0.26 & 0.96 & 0.81 & 0.84\\
+FOM/analog & 0.23 & 0.06 & 0.22 & 0.18 & 0.19\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+Times are from short runs on an otherwise idle machine. The forward estimator's FOM/analog is its pooled value at its earlier measured time. The carve-out turns the backward estimator from the least to the most consistent of the common-state methods, at the cost of a larger injection, since the fuel's resonances now go to the rays. All three carve-out methods then sit on the floor of Section 1 with pooled $\sigma_{\bar k}$ within 10\% of the forward estimator's.
+
+\section{Resonance-aware birth states}
+
+The lifted scattering emission already holds the resonance structure the birth states need. On each of the 6000 lift bins its mass is $V_rQ_{s,r,g}h_{s,r}(E)\Delta E$, and the proposal used half of it and half the sub-bin proposal spread flat over the lift bins, with energies uniform within a lift bin. A second option importance-samples the incident cosines at each state from the elastic kernel's total $\kappa(\mu)$ on 256 cosine bins, which places the image energies on the incident resonances. Eight generations at $a=b=1$:
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}L C C C C C@{}}
+\toprule
+quantity & backward & backward, lifted & backward, cosine IS & backward, both & hybrid add-back, lifted\\
+\midrule
+$\sum w^2$ per generation ($10^{-3}$) & 1.86 & 1.92 & 1.84 & 2.11 & 1.29 (from 2.19)\\
+effective sample fraction & 0.25 & 0.22 & 0.26 & 0.21 & 0.16 (from 0.11)\\
+largest share of $\sum w^2$ & fuel, 100 eV--1 keV (0.30) & fuel, 1--10 keV (0.33) & --- & --- & fuel, 100 eV--1 keV (0.41)\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+The lifted proposal moves the heavy weights up in energy rather than removing them. Between 10 and 100 eV the lift resolves the resonances, so the birth density follows them, but between 100 eV and 10 keV it has 800 bins per group and cannot. The cosine sampling has no effect, and a split of the backward estimate into its parts shows why. The traced difference between the CE lane and the control carries 85\% of $\sum w^2$, while the add-back and the field term each weigh 77 and cancel to the residual scale. The variance is in the CE flux at the image energy, which dips by a large and variable factor inside a resonance, rather than in the kernel. A finer lift above 100 eV, or a birth density that includes the CE flux depression, would be needed for the common-state estimators to follow the resonances without a carve-out.
+
+\section{Sign-aware groups}
+
+The two-collision groups were rebuilt so that, within each stratum of energy key and flat-source region, the records of each sign are keyed by their cumulative weight fraction within that sign and the two signs are merged in that order. Every group of 32 then holds both signs in the stratum's proportion.
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}L C C@{}}
+\toprule
+quantity & random order & sign-balanced\\
+\midrule
+minority-sign share of group weight & not tallied & 0.42\\
+candidate weight before cancellation & 5.25 & 5.26, 5.21\\
+candidate weight after cancellation & 2.79 & 2.79, 2.75\\
+bank $W$ & 12.8 & 12.8, 12.7\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+The balanced groups hold 42\% of their weight in the minority sign, close to the maximum of one half, and yet the weight after cancellation is the same as with random groups, so the sign balance of a group is not what limits it. The cancellation in a group removes the weight that the children of opposite-sign records deposit at overlapping states, and that overlap, set by the spread of the records in position, direction and energy within the group, is the limit. Groups that are finer in direction and position, at the same size, are the next variant to try, together with larger groups at the current resolution to measure how the after-cancellation weight scales with $G$.
+
+\section{Loss-weighted lanes}
+
+Multiplying the lane-energy density by three between 1 eV and 10 keV puts more, lighter points where the bank's absorption is decided. For the hybrid with the carve-out it lowered the bank absorption term from 556 to 474 pcm and $\sigma_k/k$ from 614 to 519 pcm against the same seed, although the lag correlation of that replica (0.49) raised its $\sigma_{\bar k}$. For the forward estimator the term stayed at 639 pcm. One replica each does not resolve this.
+
+\section{Summary and direction}
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}L L@{}}
+\toprule
+result & implication\\
+\midrule
+The floor is the bank's net absorption, not the bank weight. & Further reductions of $W$ do not pay until the bank's absorption is estimated with less composition noise, or the eigenvalue estimator stops depending on it.\\
+The carve-out backward estimator is the best common-state method, at 0.96 of the forward FOM. & The fuel's resonances should stay with the rays in any common-state method at this lift resolution.\\
+The lifted emission resolves the birth density only where the lift resolves the resonances. & A finer lift above 100 eV, or a birth density weighted by the CE flux dip, is needed to remove the carve-out.\\
+Sign balance within groups does not matter. & Group design should target overlap in position and direction.\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+The next steps are an eigenvalue estimator that weights the bank's absorption and production consistently (for example $k$ from the bank's net production and absorption through a combined estimator with the field's exact ratio), an explanation of the production-only estimate's offset, which would otherwise give a factor of four, and groups by direction and position at fixed size.
+
+\end{document}

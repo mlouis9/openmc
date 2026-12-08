@@ -1,0 +1,184 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: quasi-random states, line allocation, amplitudes and the linear twin}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+\newtcolorbox{correction}[1][Corrections to earlier statements]{colback=orange!4,colframe=orange!50!black,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=orange!12}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo on the water pincell}\\[4pt]
+{\Large Quasi-random states, line allocation, amplitude feedback and the linear twin}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0093 \textbullet{} 8 December 2026}
+\end{center}
+
+\begin{abstract}
+\noindent This round implemented, on the water pincell, the levers that the previous report listed for the exact residual iteration at a single statepoint, together with a linear variant of the twin for differences between compositions, and measured each in a fixed-field laboratory and in same-session production runs. Randomized quasi-Monte Carlo states, drawn from a scrambled Sobol' sequence with exact marginals, do not change the rate: the fresh states' pin variance falls as $n^{-1.07}$ with independent placement and $n^{-0.96}$ with scrambled nets between 2\,048 and 16\,384 states, and as $N^{-0.9}$ to $N^{-1.1}$ over generations with one sequence, because half of that variance is the independent noise of each state's backward lines and the other half is an integrand that changes sign on the scale of the resonances and is discontinuous at every region boundary. A per-state decomposition shows that two thirds of the fresh states' second moment come from moderator states below 1\,eV and three quarters of that is line noise, and allocating the lines per cell of material and energy in proportion to the square root of a lagged importance-weighted line variance, an exact rule because the count is fixed before the lines are drawn, lowers the pin variance per generation by a factor of 1.09--1.37 in three production pairs at a few per cent more time, as the laboratory's cross-validated 1.21 predicted. Feeding back the bank's signed tag sums into the field amplitudes left the eigenvalue's error unchanged over three seeds, importance sampling of the line cosines did not lower the line noise, and the oracle bounds of a self-consistent current and of a scalar correction leave no room in water. The linear twin, which takes the reference's normalization, gave $\Delta k$ errors of 18 and 14\,pcm against 9 and 28\,pcm for the normalized twin at the same two seeds, so its 1.7-fold lower mean variance is within the scatter of two seeds. In practice the single-statepoint estimator gains about a fifth from the line allocation, which is now the production default, the cancellation kernel's time is spread over path tracing, root search and densities with no single term to remove, and further progress at one statepoint needs a lower line noise in the thermal moderator from a different line estimator rather than from placement, allocation or quasi-random sampling.
+\end{abstract}
+
+\begin{keypoints}
+\begin{enumerate}
+\item \textbf{RQMC.} No rate gain: slopes $-1.07$ (independent) and $-0.96$ (scrambled) in the state count, $-0.9$ to $-1.1$ over generations, constant gains of 0--20\%. Kept as an exact option, not used.
+\item \textbf{Line allocation.} Thermal moderator states carry 69\% of the fresh states' second moment, 75\% of it line noise. Allocation per cell by $\sqrt{l}$: pin variance per generation $\div1.09$--1.37 in three production pairs (mean 1.23), figure of merit $\times1.10$--1.42. Adopted.
+\item \textbf{Other line devices.} Importance-sampled cosines and quasi-random rotations leave the line noise unchanged.
+\item \textbf{Amplitude feedback.} Eigenvalue error 27/50/22\,pcm against 48/29/23\,pcm at three seeds. No effect.
+\item \textbf{Remaining defect.} The present current already reaches the oracle first-moment fit, and a scalar correction removes 2\% of the water defect. Not built.
+\item \textbf{Cancellation.} Path tracing 21\%, pair evaluation 67\% (roots and densities 27\%). The earlier attribution of 87\% to one integral was a misread timer.
+\item \textbf{Linear twin.} $\Delta k$ errors 18 and 14\,pcm against 9 and 28\,pcm, pin gains 28--35 against 38--39. Inconclusive at two seeds.
+\end{enumerate}
+\end{keypoints}
+
+\section{Scope}
+The previous report listed five remaining levers of the single-statepoint estimator: randomized quasi-Monte Carlo (RQMC) for the add-back's states as the one candidate for a better rate, the noise of the backward lines, the defect left by the current-carrying field, the cost of the exact cancellation and the persistence of the eigenvalue's noise. It also proposed a linear variant of the twin, in which the second composition takes the reference's normalization instead of its own. This round implemented each of them on the water pincell with the production configuration of the current-carrying field (16\,000 add-back states of 16 lines, 300\,000 flights, groups of 32 on alternate generations) and measured them in two ways. A fixed-field laboratory (\texttt{gates/rqmc\_lab.py}) runs the production iteration up to generation 8, freezes the field, the amplitudes and the state proposal of that generation, and then draws the add-back's states repeatedly, so that the fresh states' first-flight pin response, which carries 90--100\% of the bank's pin variance in water, can be measured at any state count, placement and line allocation without the bank's noise. Production runs of 16 inactive and 40 active generations then test the devices that pass the laboratory, in pairs that share the seed and the environment session.
+
+\section{Randomized quasi-Monte Carlo}
+\subsection{Construction}
+With \texttt{--hybrid-rqmc gen} or \texttt{seq} the primary states are drawn from a 10-dimensional Owen-scrambled Sobol' sequence instead of independent uniforms. The first coordinate selects the cell by the inverse cumulative distribution of the cell proposal over the region-major cell order, three coordinates give the position in the region's bounding box, one the energy within the cell, two the direction, and three the uniform rotation of the state's line set (the spherical Fibonacci set of the 16 lines is rotated by Arvo's method with these numbers instead of the state's own stream). A box point outside the region is redrawn by independent uniforms, which keeps the accepted position uniform in the region. Every point of a scrambled net is marginally uniform, so every state is marginally a draw of the production law and the expected state density is $n|F_s|/\sum|F_s|$ as before, which keeps every weight and every estimator exact. The \texttt{gen} variant scrambles a fresh net in every generation, and \texttt{seq} takes consecutive blocks of one scrambled sequence across the generations, so that the accumulated injection of the run is itself a quasi-random estimate.
+
+\subsection{Rate}
+Table~\ref{tab:rate} gives the variance of the fresh states' response, averaged over the 60 fuel regions and multiplied by the state count, so that a Monte Carlo rate appears as a constant. It also separates the line noise, measured by evaluating the same states twice with independent lines, from the structural part that the placement of the states can act on.
+
+\begin{table}[h]\centering\small
+\caption{Fresh-state pin response in the fixed-field laboratory: $n\,\mathrm{Var}(Y)$ over 12 replicas per entry (relative units, $10^{-5}$), with its bootstrap error, and its line and structural parts. Production placement (stochastic rounding of cell counts) against RQMC states.}\label{tab:rate}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.2cm} C C C C}
+\toprule
+quantity & $n=2^{11}$ & $n=2^{12}$ & $n=2^{13}$ & $n=2^{14}$\\
+\midrule
+production, $n\,\mathrm{Var}$ & $6.2\pm0.8$ & $5.7\pm0.5$ & $6.4\pm0.8$ & $5.1\pm0.4$\\
+RQMC, $n\,\mathrm{Var}$ & $5.3\pm0.6$ & $4.6\pm0.4$ & $5.9\pm0.5$ & $5.2\pm0.4$\\
+production, line part & 2.7 & 2.6 & 2.8 & 2.8\\
+RQMC, line part & 2.7 & 2.1 & 2.3 & 2.3\\
+production, structural part & 3.4 & 3.1 & 3.7 & 2.3\\
+RQMC, structural part & 2.6 & 2.5 & 3.7 & 3.0\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+A least-squares fit of $\log\mathrm{Var}$ against $\log n$ gives slopes of $-1.07$ for the production placement and $-0.96$ for RQMC, and $-1.15$ and $-0.88$ for the structural parts alone, so neither the total nor the part that the placement controls converges faster than $1/n$. RQMC lowers the constant by 0--20\% at the smaller counts and not at all at the production count. The sequence variant gives the same answer over generations: with 16 blocks of 8192 states the variance of the running mean falls with exponents of $-0.90$ (production), $-0.95$ (fresh scrambling) and $-1.09$ (one sequence), each within the error of six replicas of $-1$, and the final variances differ by 25\% at most.
+
+Two properties of the integrand explain the result. About half of the fresh states' second moment is the noise of the backward lines, which every state carries independently of where it was placed, so no placement of the states can change its rate. The other half is a product of the defect, which changes sign on the scale of the resonances and of the elastic kinematics within every region, the importance, which changes by two orders of magnitude between the thermal moderator next to the pin and the rest, and the pin response, which is discontinuous at the pin surface and at every region boundary. Such an integrand has unbounded variation in the sense of Hardy and Krause in every coordinate that the cell order mixes, and the rate of scrambled nets for square-integrable integrands without smoothness is $o(1/n)$ only asymptotically, with a constant that the measurements do not reach. Scrambled rotations of the line sets did not lower the line noise either (laboratory line part $3.3\times10^{-9}$ against $2.9\times10^{-9}$ for independent rotations at $n=2^{13}$), since a line set's error is a property of its own state's angular integrand. RQMC therefore stays in the code as an exact option without a gain and is not used in production.
+
+\section{Line allocation}
+\subsection{Where the line noise is}
+A dump of 16\,427 states of one production generation, each with its defect estimate, the estimated variance of its 16-line mean and its first-flight response flown alone, splits the fresh states' second moment as Table~\ref{tab:split} shows. Two thirds of it come from moderator states below 1\,eV, and three quarters of those are line noise, while the fuel's states carry a third of the moment with almost no line noise.
+
+\begin{table}[h]\centering\small
+\caption{Fresh-state second moment of the pin response by state class (one production generation, 16 lines per state).}\label{tab:split}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{5.4cm} C C C}
+\toprule
+quantity & share of states & share of the second moment & line-noise share within the class\\
+\midrule
+fuel & 0.27 & 0.30 & 0.05\\
+moderator below 1\,eV & 0.50 & 0.69 & 0.75\\
+moderator 1\,eV--5.5\,keV & 0.14 & 0.00 & 0.56\\
+moderator above 5.5\,keV & 0.08 & 0.00 & 0.38\\
+all states & 1 & 1 & 0.54\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Allocation rule}
+Let state $i$ contribute $s_i+l_i M_0/M_i$ to the second moment, with $s_i$ its structural part and $l_i$ its line part at the reference count $M_0=16$, and let a state cost $c_0+M_ic_\ell$. For a fixed total number of lines the summed line part $\sum_il_iM_0/M_i$ is minimized by $M_i\propto\sqrt{l_i}$, and over states and lines jointly by the same proportionality with a mean set by $c_0/c_\ell$. The measured unit costs are $c_0=0.34$\,ms per state (trace, lattice control variate, slot) and $c_\ell=33\,\mu$s per line. The rule cannot use a state's own lines, because a count chosen from the values it would average biases the mean, so production fixes $M$ per cell of material and energy (four cells per decade) from a lagged estimate of the cell's mean importance-weighted line variance. Each state's line variance at one line is estimated from the spread of its own lines, weighted by the square of its cell's pin-shape importance over its proposal density, and averaged over generations with a factor of 0.7 (\texttt{--hybrid-lines 1 4 64 4}: exponent, minimum, maximum and first generation). The count is fixed before the state's lines are drawn, so every line mean keeps its expectation.
+
+\subsection{Laboratory and production}
+Table~\ref{tab:alloc} evaluates allocations on the dump with the variance model of the previous rounds, with the 22\,s per generation of everything except the add-back held fixed and 16\,000 states. Policies fitted on one half of the states are evaluated on the other half. The production rule, which uses the importance table in place of the unknown response, reaches 1.21--1.23 cross-validated, while the oracle allocation per state, which no exact rule can use, would give two.
+
+\begin{table}[h]\centering\small
+\caption{Predicted fresh-state figure of merit relative to production (16 lines) for line allocations at 16\,000 states, from the dumped generation. Cell rules are cross-validated over two halves of the states.}\label{tab:alloc}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{7.4cm} C}
+\toprule
+allocation & figure of merit relative to production\\
+\midrule
+fixed, 8 lines & 0.74\\
+fixed, 24 lines & 1.09\\
+fixed, 32 lines & 1.11\\
+per cell, $M\propto\sqrt{l}$ of the response, material $\times$ 4 cells per decade & 1.18\\
+per cell, production rule (importance in place of the response) & 1.21--1.23\\
+per state, oracle $M_i\propto\sqrt{l_i}$ & 1.97\\
+per cell, $M\propto\sigma/|D|$ (the rule first written) & 0.46\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Three production pairs tested the rule (Table~\ref{tab:linesprod}). At seed 74\,000 the pair differs only in the allocation, and at seeds 70\,000 and 72\,000 both members also carry the amplitude feedback of Section~\ref{sec:amps}, which changed neither the pins nor the eigenvalue. The pin variance per generation falls by 1.37, 1.09 and 1.23, the mean of 1.23 agreeing with the laboratory's 1.21, and the mean line count of 17.1 against 16 costs about 3\% in time, while the remaining spread of the per-generation times between runs of one session is 5--10\%. The eigenvalue's error was also lower with the allocation at all three seeds (24, 27 and 20\,pcm against 48, 50 and 22\,pcm), which suggests a gain on $k$ as well, though at the factor-of-two scatter between seeds that Section~\ref{sec:amps} describes it is not established.
+
+\begin{table}[h]\centering\small
+\caption{Production pairs with and without the line allocation (40 active generations). Pin noise is the RMS relative per-generation standard deviation of the normalized pin shape, the figure of merit is $1/(s^2\tau t)$ relative to the pair's run without the allocation.}\label{tab:linesprod}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.4cm} C C C C C C}
+\toprule
+quantity & 74\,000, fixed & 74\,000, allocated & 70\,000, fixed & 70\,000, allocated & 72\,000, fixed & 72\,000, allocated\\
+\midrule
+pin noise per generation (\%) & 0.688 & 0.587 & 0.619 & 0.592 & 0.661 & 0.597\\
+autocorrelation $\tau$ & 1.13 & 1.07 & 1.19 & 1.00 & 1.07 & 1.06\\
+time per generation (s) & 39.8 & 40.7 & 42.5 & 40.2 & 39.6 & 44.4\\
+eigenvalue error (pcm) & 48 & 24 & 50 & 27 & 22 & 20\\
+figure of merit, relative & 1 & 1.42 & 1 & 1.37 & 1 & 1.10\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Importance sampling of the incident cosines from the elastic kernel's total (\texttt{--mu-is}), which was built for the resonance range of graphite, was tried as a further line device in the laboratory and left the line part at $2.4$--$2.6\times10^{-9}$ against $2.4\times10^{-9}$ at 16 and 64 cosine bins, so the thermal line noise does not come from the distribution of the incident cosines. The state oracle's factor of two in Table~\ref{tab:alloc} shows that the line noise of individual thermal states varies far more within a cell than between cells, and a rule that uses each state's own pilot lines to set its count would reach it only with an estimator whose weights do not depend on the pilot values, for example by discarding the pilot lines, which at 4 pilot lines out of 16 leaves little of the gain.
+
+\section{Remaining defect}
+Two devices were listed for the defect that the current-carrying field leaves. Their ceilings have already been measured by oracle projections of the defect at the add-back's states, and both are below what a production run can resolve, so neither was built. A self-consistent current, iterated through a lane sweep with an anisotropic source, still yields a first angular moment per region and fine bin, and the least-squares fit of such a moment to the defect itself removes 40\% of the water defect's $L^1$ and 67\% of its second moment, while the present current already removes 41\% and 69\%. Any first moment per region and fine bin, self-consistent or not, is bounded by that fit, so the device has no room. A scalar correction per region and fine bin removes 2\% of the water defect's $L^1$ in the same oracle test (oracle table of the synthesis report) and at most a fifth of the injection on graphite at 1.26\,cm, worth about 14\% of the figure of merit there. The lever with room in water is the second-order angular structure of the forward-peaked hydrogen kernel, which an oracle P$_2$ reduces to 0.26 of the thermal moderator's defect, but the second moment computed from the lane sweep did not reproduce that reduction in patch 0089, and a richer angular field is a separate project.
+
+\section{Cancellation cost}
+A reweighting generation of the production run was dumped (192\,195 candidates, 6.15 million candidate--record pairs) and its first 40\,000 candidates were reweighted offline with the production kernel (\texttt{gates/x2\_bench.py}), in 6.48\,s for 1.28 million pairs. The kernel's own timers split that time into the tracing of the records' paths to $s_{\max}$ (1.33\,s, 21\%) and the evaluation of the pairs (4.35\,s, 67\%), of which the refinement of the 1.22 million roots and their densities take 1.74\,s, including 0.64\,s for the second flight's optical depth, while the enumeration of reflection images, the range tests and about ten evaluations of the energy condition per pair take the remaining 2.61\,s. The removed share of the candidates' weight is 0.20--0.44 in every energy decade, so no class of candidates can be dropped from the reweighting at little loss, which would be exact for any rule fixed by the candidate's state. With no dominant term the kernel offers micro-optimizations of 20--30\% at most, or 7--10\% of a generation, and every density must stay exact, because an approximate density in the mixture ratio biases the reweighted weight. Nothing was changed.
+
+\section{Eigenvalue amplitudes}\label{sec:amps}
+The eigenvalue's noise per generation is the bank's one-collision balance, and its autocorrelation comes from the bank's persistent net weight. The rule \texttt{--amplitudes bankfb} sets the subtracted field amplitudes to the fixed rule plus a share $\gamma$ of the bank's signed sum per tag over the field's mass of that tag, $b_t=b_t^{\rm fixed}+\gamma\langle1,\delta Q_t\rangle/\langle1,Q^F_t\rangle$, which moves the persistent net weight into the field's amplitude and returns it to the residual as field-shaped weight of the opposite sign. The sums are known before the generation's samples, so the rule is exact for any $\gamma$, and it has no memory in $a$, so it adds no random walk. With $\gamma=0.5$ the subtracted amplitudes moved by 0.2--0.5\% per generation, the bank's scattering tag carrying a net negative weight of 5--25\% of the field's scattering mass. Over three seeds the eigenvalue's error was 27, 50 and 22\,pcm against 48, 29 and 23\,pcm without the feedback, with autocorrelation times of 2.1, 4.3 and 1.7 against 5.3, 3.0 and 1.9, so the feedback has no effect that 40 generations can show, and the scatter of a single run's eigenvalue error by a factor of two between seeds is itself the main finding for eigenvalue comparisons of this length.
+
+\section{Linear twin}
+With \texttt{RMC\_TWIN\_LINEAR=1} the twin's weights and fission amplitude take the reference's normalization factor in place of their own, so that the twin's population is the reference's normalization times a linear function of the shared samples, while its fission emission keeps the division by its own lagged eigenvalue, which keeps its iteration stationary on its own fundamental mode. Both twins pair the residual sites as in the previous report. Table~\ref{tab:twin} compares them at the two seeds.
+
+\begin{table}[h]\centering\small
+\caption{Normalized and linear twin with paired residual sites (U-235 $\times1.02$, 40 active generations).}\label{tab:twin}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.6cm} C C C C}
+\toprule
+quantity & normalized, 70\,000 & linear, 70\,000 & normalized, 72\,000 & linear, 72\,000\\
+\midrule
+$\Delta k$ (pcm) & $+535\pm9$ & $+532\pm18$ & $+527\pm28$ & $+546\pm14$\\
+per-generation correlation of $k$ & 0.94 & 0.86 & 0.82 & 0.93\\
+autocorrelation time of $\Delta k$ & 2.1 & 4.3 & 7.7 & 3.4\\
+gain on $k$ & 11.4 & 3.5 & 1.8 & 3.6\\
+gain on the pin shape & 38.1 & 34.8 & 38.8 & 28.4\\
+time per generation (s) & 77 & 83 & 73 & 79\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The linear twin lowered the $\Delta k$ error at the seed where the normalized twin had drifted and raised it at the other, and averaged over the two seeds its variance is 1.7 times lower, which two seeds cannot distinguish from equal. Its pin gains of 28--35 lie within the spread of the normalized twin's. The slow component of $\Delta k$ therefore does not come from the twin's own normalization, which is consistent with the previous report's attribution to the unpaired third of the twin's residual, and the remedy for $\Delta k$ remains a residual evaluated entirely at common samples. All four $\Delta k$ agree with analog's $+478\pm65$\,pcm and with each other.
+
+\begin{correction}
+\begin{enumerate}
+\item The synthesis report attributed 87\% of the two-collision kernel's time to the density integral along each record's first flight. The timer it read (\texttt{on\_path}) covers the whole evaluation of a candidate--record pair, which takes 67\% of the kernel's time and is itself spread over image enumeration, range tests, root refinement and densities.
+\item The previous report proposed line counts proportional to $\sigma/|D|$, the optimum for one state's own cost--variance product. For a sum over states at a fixed number of lines the optimum is $M_i\propto\sqrt{l_i}$, and the $\sigma/|D|$ rule, which the first implementation used, halves the figure of merit in the laboratory (Table~\ref{tab:alloc}).
+\item The question that opened this round attributed the twin's weak $\Delta k$ gain to the two compositions' separate normalizations. The linear twin removes those and does not consistently improve $\Delta k$, so the attribution to the unpaired residual stands.
+\end{enumerate}
+\end{correction}
+
+\section{Conclusions}
+The fresh add-back states carry the single-statepoint estimator's pin variance in water, and this round located that variance inside them. Half of it is the noise of each state's backward lines, concentrated in the thermal moderator next to the pin, where the forward-peaked hydrogen kernel and the steep thermal flux make each state's angular integral rough, and the other half is the placement of the states over an integrand with fine sign structure and discontinuities. Neither half responds to quasi-random sampling, because the line noise is independent between states and the placement integrand has no smoothness for low-discrepancy points to exploit, so a better convergence rate is not available from the sampling of this estimator. What pays is allocation, since the line noise varies by more than an order of magnitude between cells of material and energy and an exact rule fixed from lagged statistics recovers a fifth of the variance at no cost, while devices aimed at the eigenvalue's persistence or at the defect's remaining low-order structure have no measurable room. For the development of residual methods this suggests three conclusions. An estimator built from fresh states and their line integrals reaches its rate limit at $1/n$ unless the line integral itself is replaced by a smoother quantity. Lagged per-cell allocation of every inner sample count, not only of the states, is a general exact lever whose size a per-state decomposition of one generation predicts. Finally, comparisons of eigenvalue errors from 40 generations scatter by a factor of two between seeds and must be pooled over several seeds before a device is accepted or rejected.
+\end{document}

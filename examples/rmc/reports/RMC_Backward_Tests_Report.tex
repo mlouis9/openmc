@@ -1,0 +1,190 @@
+\documentclass[11pt]{article}
+\usepackage[a4paper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Backward estimator tests}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Backward Estimator Tests}\\[4pt]
+{\large Trace cost, end-to-end runs on the band and multigroup fields, and the noise channels}\\[6pt]
+{\small Matthew Louis \;$\bullet$\; 23 November 2026 \;$\bullet$\; follows \emph{Common-state diagnostics and the multigroup field}}
+\end{center}
+
+\begin{keypoints}[Summary]
+\begin{enumerate}[leftmargin=1.3em]
+\item The backward trace now costs 15 µs per direction, against 376 µs for the reference, with one sampled nuclide label per direction, cached sources and a control-variate roulette on the difference from the field. Its mean agrees with the reference and its $T_1+T_2$ at $M=16$ is 0.84 against 0.76.
+\item The paired backward estimator, which combines all four terms at the birth state, is unbiased (bin-by-bin $\overline{z^2}=0.91$ and $0.95$ against the forward estimator) and halves the scattering injection at equal amplitudes. End to end it cuts the steady bank weight by a factor of 2.7--3.
+\item That reduction did not lower the eigenvalue noise, because the bank weight is not the channel that sets it. Three other channels were found and measured. The first is a mismatch between the field amplitudes $a$ and $b$, which put up to 70\% of the backward injection into a term proportional to $(a_s-b_s)$ times the field's scattering emission. Matched amplitudes remove it. The second is the analog production of the bank and of an under-sampled fission residual, which a collision estimator and more fission rays reduce from about 1000 to 260 pcm per generation. The third is the bank's absorption in the resonance region of the fuel, which is now the largest.
+\item With all fixes the forward estimator runs at 430--468 pcm per generation in both of its replicas and reaches 0.23--0.24 of analog, twice its earlier figure. The backward estimator matches it in its best replica (458 pcm, 0.22 of analog) but its three replicas spread from 458 to 1109 pcm because of the absorption channel, and pooled they give 0.06. The backward estimator is therefore not yet faster end to end, and the forward estimator with matched amplitudes and the collision estimator is the best configuration measured so far.
+\item Skipping same-sign groups in the descendant cancellation saves nothing at the current grouping, because fewer than one group in a thousand has a single sign.
+\end{enumerate}
+\end{keypoints}
+
+\section{Setup}
+
+The problem, data and analog reference are those of the companion report ($k=0.71134$, 44 pcm per replica in 398 s). Every end-to-end run has 40 inactive and 60 active generations with $N=20{,}000$ residual and $N_B=40{,}000$ bank sites, the balance eigenvalue update, the band field $128\times16$ or the multigroup field with band lifts, 500 long rays with $K=4$ lanes and 8 sites, and exact fission, scattering and general cancellation with the two-collision records. Each configuration has one replica unless stated, so a per-generation standard deviation has a relative uncertainty of about 9\% and a figure of merit of about 30\%. The predicted standard deviation of the mean, $\sigma_{\bar k}$, corrects the per-generation value for the lag-one correlation. The figure of merit relative to analog is $\mathrm{FOM}/\mathrm{FOM}_a=\sigma_a^2t_a/(\sigma_{\bar k}^2t)$. In the matched runs without the collision estimator, the per-tag production estimate costs 6 s per generation because it used 100{,}000 backward points. Those times are corrected by the measured difference in residual time, since the same constants are free on the long rays (Section~6).
+
+{\sloppy New code (patch 0046 and the working changes in 0047): the fast backward trace and \texttt{backward\_residual\_s}, the backward mode of the long-ray residual (\texttt{--backward-s}), \texttt{--x2-skip-same-sign}, the matched amplitudes (\texttt{--amplitudes matched}), and the gates \texttt{bq\_fast\_gate.py}, \texttt{backward\_gate.py} and \texttt{bw\_weight\_tail.py}.\par}
+
+\section{Trace cost}
+
+The fast path keeps one nuclide label per direction, sampled with probability proportional to its share $\kappa$ of the elastic kernel and weighted by its inverse. It walks the backward line near to far on demand, reads the region sources through cached pointers, and closes the line by a roulette on the difference between the CE lane and the control rather than on the lane itself. The difference has the control's expectation as its reference, so survival with probability $p$ beyond the optical depth $\tau_{\rm rr}$ multiplies only the residual by $1/p$, and plain roulette, which multiplied the whole lane, had inflated $T_2$ to 2.46.
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}L C C C@{}}
+\toprule
+quantity & reference (all nuclides, full depth) & fast, $\tau_{\rm rr}=1$ & fast, $\tau_{\rm rr}=2$\\
+\midrule
+time per direction (µs) & 376 & 15.4 & 21.3\\
+$T_1+T_2$ at $M=1$ & $2.06\pm0.15$ & $2.18\pm0.16$ & $2.12\pm0.17$\\
+$T_1+T_2$ at $M=16$ & $0.763\pm0.043$ & $0.841\pm0.062$ & $0.802\pm0.068$\\
+net at $M=16$ & $-0.118\pm0.053$ & $-0.114\pm0.054$ & $-0.106\pm0.058$\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+The fast path reaches the 15 µs target at a 10\% weight penalty from the label sampling, and its mean agrees with the reference. The per-direction cost depends on segments per mean free path, not on the problem's size or boundaries.
+
+\section{Backward estimator}
+
+At a sampled outgoing state $z=(x,E',\Omega')$ the estimator sums $M$ stratified incident directions of the CE lane minus the control, $\kappa(\psi_{\rm CE}-g_k\psi_{\rm ref})\,4\pi/M$, adds back the control's emission exactly with $J$ stratified scattering cosines over all nuclides, and subtracts the field term $b_sQ_s$. The band partner cancels algebraically at the common state, so no band lane is traced. The states are drawn from the proposal $\alpha|T_{34}|/\lVert T_{34}\rVert_1+(1-\alpha)F_s/\lVert F_s\rVert_1$ on the sub-bins with $\alpha=0.5$, and the estimate becomes the weight of a placed particle.
+
+\paragraph{Unbiasedness.} Sixteen independent generations of the forward and backward estimators at $a=b=1$ agree bin by bin, with $\overline{z^2}=0.91$ over 16 material--group bins and $0.95$ over 172 regions (expected about 1.15 for heavy-tailed samples of this size) and a total difference of $-0.006\pm0.016$.
+
+\paragraph{Weight at equal amplitudes.} The scattering injection fell from 2.45 forward to 1.21 backward at $N_z=4000$, $M=16$, $J=64$. With the $\mu$-stratified add-back, the table gives the weight against the settings, at about 2.3--4 s per generation.
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}L C C C C C@{}}
+\toprule
+quantity & $M{=}16$, $J{=}64$, $N_z{=}4000$ & $M{=}16$, $J{=}256$, $N_z{=}4000$ & $M{=}32$, $J{=}64$, $N_z{=}2000$ & $M{=}64$, $J{=}128$, $N_z{=}1000$ & $M{=}8$, $J{=}64$, $N_z{=}8000$\\
+\midrule
+$W_s$ & 1.00 & 0.86 & 0.89 & 0.67 & 1.23\\
+time per generation (s) & 2.6 & 4.0 & 2.4 & 2.3 & 3.1\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+More directions per state are worth more than more states, so the end-to-end runs use $M=64$, $J=128$, $N_z=1000$ (configuration A).
+
+\section{End-to-end runs}
+
+\subsection{Band field}
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}L C C C C C C@{}}
+\toprule
+quantity & forward, $k$-ratio & forward, matched & forward, matched, collision & backward A, $k$-ratio & backward A, matched & backward A, matched, collision\\
+\midrule
+replicas & 1 & 1 & 2 & 1 & 1 & 3\\
+$W_0$ & 3.20 & 2.49 & 2.50 & 1.01 & 0.74 & 0.74\\
+$W$ & 16.1 & 12.8 & 12.8 & 5.9 & 4.4 & 4.4\\
+$\eta=W/W_0$ & 5.0 & 5.1 & 5.1 & 5.9 & 6.0 & 6.0\\
+$\sigma$ per generation (pcm) & 950 & 1179 & 468, 430 & 756 & 854 & 458, 718, 1109\\
+$\sigma_{\bar k}$ (pcm) & 123 & 193 & 79, 82 & 130 & 123 & 74, 111, 211\\
+$\Delta k$ (pcm) & $-175$ & $+153$ & $+90$, $+94$ & $+113$ & $+174$ & $+96$, $+42$, $-126$\\
+time per generation (s) & 4.5 & 5.3 & 4.9 & 5.4 & 5.9 & 6.4\\
+FOM/analog & 0.11 & 0.04 & 0.24, 0.23 & 0.08 & 0.09 & 0.22, 0.10, 0.03 (pooled 0.057)\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+The backward estimator cuts the injection by a factor of 3.2--3.4 and the bank weight by 2.7--2.9 at every amplitude scheme, while the cancellation efficiency $\eta$ is slightly worse, possibly because the backward injection is concentrated in fewer and heavier particles. The $\Delta k$ are within $1.5\sigma_{\bar k}$ in every run, and the two forward collision replicas together give $+92\pm57$ pcm. The forward runs with the collision estimator are the most consistent configuration, while the backward replicas with the same estimators spread by a factor of 2.8 in $\sigma_{\bar k}$. Section~5 traces both to the eigenvalue's estimators rather than to the bank.
+
+\subsection{Multigroup field}
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}L C C C C@{}}
+\toprule
+quantity & forward, $k$-ratio & forward, matched & backward A, $k$-ratio & backward A, matched\\
+\midrule
+$W_0$ & 6.08 & 5.10 & 1.64 & 1.12\\
+$W$ & 29.2 & 24.9 & 9.0 & 6.5\\
+$\eta$ & 4.8 & 4.9 & 5.5 & 5.8\\
+$\sigma$ per generation (pcm) & 1779 & 1605 & 1714 & 1526\\
+$\sigma_{\bar k}$ (pcm) & 262 & 207 & 306 & 259\\
+$\Delta k$ (pcm) & $+239$ & $+56$ & $-677$ & $-393$\\
+time per generation (s) & 6.5 & 6.4 & 6.7 & 6.9\\
+FOM/analog & 0.017 & 0.028 & 0.012 & 0.016\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+This tests the original premise of a cheap multigroup source with band attenuation for pairing. The backward estimator recovers the cancellation that separate $T_2$ and $T_4$ populations leave behind, with a matched injection of 1.12 against 0.74 on the band field and 5.10 forward on the same field. The multigroup penalty in injection is therefore a factor of 1.5 backward and 4.6 forward. The eigenvalue noise is nevertheless 1.8 times that of the band field at a smaller bank weight. The likely source is the multigroup mode's loss constant, which is a running mean of the 500 long rays' CE tallies, while the band runs estimate it from 100{,}000 forward rays per generation, and its variance is 2--3 times larger ($\sigma_L/L$ of 2200--2600 pcm against 1000--1500). The $-677$ and $-393$ pcm of the backward multigroup runs are $2.2\sigma$ and $1.5\sigma$ and need replicas.
+
+\section{Noise channels}
+
+The noise model of the framework assumed $\rho^2=\rho_{\rm inj}^2+(\kappa W)^2$ with the injection's own noise small. The runs above contradict it, since the backward runs carry a third of the bank weight at the same noise. The per-generation eigenvalue is $k_n=f_n/L_n$, the ratio of the fission production to the net loss, and the three channels below enter through those two quantities.
+
+\subsection{Amplitude mismatch}
+
+The source of a generation is $b\cdot Q^F$ plus the bank, and the residual is $a\cdot\mathcal K\mathcal T Q^F-b\cdot Q^F$, where $a=b/f_{n-1}$ carries the previous generation's normalization. With the $k$-ratio amplitudes $b_s=1$, so $a_s-b_s=1/f_{n-1}-1$ fluctuates with the production noise, and the residual contains $(a_s-b_s)$ times the field's whole scattering emission $\lVert F_s\rVert_1\approx76$. In the backward runs the net scattering injection correlates with $(a_s-b_s)\lVert F_s\rVert_1$ at $0.998$, and that term carries 0.54 of the 0.95 injected in configuration A and 0.96 of 1.54 on the multigroup field. The forward estimator carries it too, which is why the in-run injection exceeded the gate value at $a=b$.
+
+The term is in the span of the field, so it belongs in the field's amplitude rather than in particles. With $X_u$ the CE production and $L_u$ the net loss of the first-flight flux of field part $u$, and $M_t$ the tag masses, the field's scattering emission from part $u$ has mass $M_u-L_u$ and its fission emission $X_u/k$, so the matched amplitudes
+$$b_s=\frac{a_s(M_s-L_s)+a_f(M_f-L_f)}{M_s},\qquad b_f=\frac{a_sX_s+a_fX_f}{k\,M_f}$$
+set the residual's net mass per tag to zero in expectation. They are fixed before the generation's samples from running means over earlier generations, so the residual stays exact. The map $a\mapsto b$ has a Perron root near one, which the normalization fixes, and a second root near $x-y$, the difference between the scattering-from-scattering and fission-from-scattering fractions, so the split between the tags is anchored and does not drift as the follow scheme did. Matched amplitudes reduce $|a_s-b_s|$ from about $10^{-2}$ to $10^{-4}$, the net sd of the backward injection from 0.71 to 0.046 and the injection by 0.27--0.71 in every configuration. They did not lower the eigenvalue noise, which is set by the next two channels.
+
+\subsection{Production}
+
+The production $f_n=k_n(b_fM_f+\Sigma_f)$ takes its noise from $\Sigma_f$, the signed fission mass of the candidate, which has two parts of similar size. The analog fission children of the bank vary in proportion to its weight, at about $0.0018$ per unit $W$ in the three band runs where it was separated. The fission-tag residual of the backward runs was drawn from only 100 rays, and although it weighs 0.06, its few heavy points enter $f_n$ directly. Estimating the bank's production with the flights' collision estimator and the field's production with its running constants, and drawing the fission residual from 500 rays, lowered $\sigma_f/f$ from 963--1158 to 255--273 pcm in the backward runs and from 2133 to 559 pcm forward.
+
+\subsection{Absorption}
+
+With the production noise removed, the loss carries most of the noise: $\sigma_L/L$ is 648, 1010 and 1638 pcm in the three backward replicas and 734 pcm forward, and the run-to-run spread of the backward replicas follows it. The field's part of $L_n$ is a smooth running mean, so the noise is the bank's absorption. The weight distribution of the backward injection shows where it comes from. Its effective sample size is 25\% of the particle count and the heaviest 1\% of particles hold 56\% of $\sum w^2$. Particles in the fuel between 10 eV and 1 keV hold 18\% of the absolute weight and 49\% of $\sum w^2$. The proposal follows $|T_{34}|$ and $F_s$ on sub-bins, which do not resolve the resonance structure of $|r|$ within a sub-bin, so the estimate's variance concentrates where the bank's descendants are absorbed. The bank's systematic resampling already divides heavy particles into equal-weight copies, so splitting does not help, and the remedy is a better proposal there, for example one proportional to a lagged running estimate of $\sqrt{\mathbb E[\hat r^2]}$ per cell, or energy sampling within the sub-bin from the lift's resonance shape.
+
+\section{Cost}
+
+At configuration A with the collision estimator, a generation costs 6.4 s. The residual takes 2.3 s, of which the backward estimator takes 1.42 s and the long rays 0.76 s, the bank's flights with their exact two-collision cancellation take 2.65 s, and the production and loss estimates and the resampling take the remaining 1.4 s. The matched amplitudes need the per-tag constants $X_u$ and $L_u$. With the collision estimator they come from the field-production estimate at no extra cost, and the long rays' CE lanes already tally them per tag (they are used that way in the multigroup mode), so the 6 s of the stand-alone 100{,}000-point estimate in the earlier matched runs is an artifact of this implementation.
+
+\section{Descendant cancellation}
+
+The two-collision cancellation groups the bank's descendants by grandparent, with about 1250 groups of 30 children per generation. Groups whose children all have one sign can be skipped exactly, since they remove no absolute weight in expectation, and the tally added to \texttt{\_two\_collision\_g} counts them. On the band field only 0.25 groups per generation were of one sign, with a weight share below $10^{-3}$, so the skip saved nothing in time or weight ($\eta=5.0$ against 5.0). Every grandparent group straddles the sign change, because its children inherit the mixed signs of the parent's residual. Lowering $\eta$ toward 2.5 therefore needs partitions finer than the grandparent, built from the sign structure itself (for example groups by sign and outgoing cell, with the records matched across them), rather than a filter on the existing groups.
+
+\section{Summary and direction}
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}L L@{}}
+\toprule
+result & implication\\
+\midrule
+The fast trace costs 15 µs per direction with an unchanged mean. & The trace cost no longer limits the backward estimator. It takes 1.4 s of a 6.4 s generation.\\
+The backward estimator is unbiased and cuts injection by 3.2--3.4 and the bank by 2.7--2.9 on both fields. & Common-state integration works end to end, and with the multigroup field it recovers most of the injection penalty.\\
+The bank weight does not set the eigenvalue noise at $W\lesssim15$. & The figure of merit follows the production and loss estimators. The $\kappa W$ model should be replaced by a model with the production, absorption and amplitude channels.\\
+The amplitude mismatch was a large share of the injection. & Matched amplitudes should be the default for every variant.\\
+The collision production estimator and 500 fission rays reduce the production noise by a factor of 4. & They should be the default. The forward estimator then gives 0.23--0.24 of analog in both replicas, and the backward estimator 0.22 in its best of three.\\
+Bank absorption in the fuel resonances is now the largest channel. & The next step is a proposal that resolves the resonance structure of $|r|$, which should also narrow the spread of the backward replicas.\\
+Grandparent groups are never of one sign. & Descendant cancellation needs sign-aware partitions.\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+The next steps, in order, are:
+\begin{enumerate}[leftmargin=1.3em]
+\item \textbf{A resonance-aware backward proposal.} Use a lagged per-cell estimate of $\sqrt{\mathbb E[\hat r^2]}$ for the state density and sample the energy within the sub-bin from the lift's shape. The measures are the effective sample size, the share of $\sum w^2$ in the fuel resonances and $\sigma_L/L$.
+\item \textbf{Replicas.} Run at least four replicas of the forward and backward configurations with matched amplitudes and the collision estimator on both fields, so that the figures of merit are resolved to about 15\%.
+\item \textbf{The multigroup loss constant.} Estimate $L$ with the forward rays as on the band field, or accumulate more long rays, and check whether the multigroup noise falls to that of the band field.
+\item \textbf{Sign-aware partitions} of the descendants, with the measured same-sign share as the first diagnostic.
+\end{enumerate}
+
+The tests establish that the backward estimator makes the injection and the bank much lighter at no cost in bias, and that the remaining obstacles to a speedup are in the eigenvalue's estimators and the proposal's handling of resonances. None of these is specific to the backward estimator, but the backward estimator is the one whose figure of merit they now limit.
+
+\end{document}

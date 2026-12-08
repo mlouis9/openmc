@@ -1,0 +1,176 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: importance-weighted add-back in thermal lattices}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Importance-weighted add-back in thermal lattices}\\[4pt]
+{\Large Where the pin noise of the fresh injection comes from, and a proposal that follows it}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0081}\\[2pt]
+{\normalsize December 2026}
+\end{center}
+
+\begin{abstract}
+\noindent Having closed the analog completion route, this round returned to the production configuration and asked where its pin noise originates in thermal lattices, where every earlier report placed it in the first flight of the freshly injected add-back states. On the graphite lattice at 3.0\,cm pitch a lineage split confirms that the fresh add-back states carry 98\% of the bank tally's variance per generation, and a dump of those states shows that the variance is concentrated in a handful of states per generation at energies below 10\,meV, in the fuel and in the moderator next to it, where a single state can contribute 3.6\% of a region's rate in one generation and 70--88\% of that region's absolute contribution. The add-back's proposal, which follows the magnitude of the residual, places very few states there because the residual is small in absolute terms, while their first-flight response to the pins is two orders of magnitude larger than that of the epithermal states that dominate the proposal. Two alternatives were tested and rejected first. Replacing the fresh states' tally by its expectation, an exact telescoping of the estimator, needs the field's one-collision response to 0.1\% per region, which costs about $10^9$ particles, and tripling the add-back states leaves the pin noise unchanged at 15\,s more per generation. The lever that works is a proposal that multiplies the residual's magnitude by a precomputed pin-shape importance per radial class and quarter-decade of energy, built in 11--26\,s from short histories and exact for any table. It lowers the per-generation pin noise from 0.83--1.11\% to 0.63--0.69\% on the 3.0\,cm graphite lattice and from 1.85--2.19\% to 0.78--0.80\% in water, raising the pin figure of merit against analog from 0.30--0.45 to 0.71--0.84 and from 0.05--0.07 to 0.34--0.42, at an unchanged cost per generation. The remaining noise on the graphite lattice is now dominated by the field part's difference term, and that of water by the remaining add-back. Independent runs also show that the within-run error of the eight small fuel regions cut by the pin surface is underestimated by a factor of about two, which explains the pin $\chi^2$ per region near 2 of the 3.0\,cm runs without any bias. For the method this means that in thermal lattices the allocation of add-back states to the pin response, rather than the size of the residual, decided the efficiency, and that the next gains lie in the field part's difference term and in a first-flight importance resolved finer than a radial class.
+\end{abstract}
+
+\begin{keypoints}
+\begin{itemize}
+\item \textbf{Origin.} Fresh add-back states: 98\% of the bank tally variance at 3.0\,cm. Within them, states below 10\,meV hold 90--95\% of the response-weighted second moment from about 1\% of the states.
+\item \textbf{Rejected.} Telescoped tally: 12.7\% per region from $8\times10^4$ particles per tag, $10^9$ needed. Three times the states: pin noise $0.830\to0.815\%$ at $+26\%$ time.
+\item \textbf{Importance proposal.} 3.0\,cm graphite: pin FOM $0.30$--$0.45\to0.71$--$0.84$. Water: $0.05$--$0.07\to0.34$--$0.42$. Exact, table built in 11--26\,s.
+\item \textbf{Errors.} The eight cut regions' within-run errors are about half the run-to-run spread (run-against-run $\chi^2$ 3--12 there, 0.5--1.4 elsewhere).
+\end{itemize}
+\end{keypoints}
+
+\section{Scope}
+The production configuration's pin estimate per generation is the sum of the field's multigroup low part $L$, the rays' CE-minus-multigroup difference term $D$, and the bank's expected-value tally $B$, normalized by the generation's production. Earlier reports attributed most of the pin variance in thermal lattices to the first flight of the add-back states injected in the previous generation and concluded that a smaller residual or a different tally would be needed. This round measured the composition of that variance on the 3.0\,cm graphite lattice (with the floor cutoff of patch 0079, production configuration, 10 inactive and 24 active generations), tested two ways of removing it, and then tested the importance-weighted proposal that an earlier theory report had proposed for the 1.26\,cm lattice.
+
+\section{Composition of the noise}\label{sec:comp}
+\subsection{Lineage classes}
+Each generation the bank was split into classes by origin and age, and each class was flown alone on its own stream (\texttt{RMC\_B\_SPLIT}). Table~\ref{tab:split} lists each class's per-generation noise per fuel region, relative to the pin rate.
+
+\begin{table}[h]
+\centering\small
+\caption{Per-generation noise of the bank tally by lineage class, 3.0\,cm graphite, production configuration (seed 83\,000, 24 active generations), RMS over the 60 fuel regions, relative to the pin rate, and the class's mean absolute weight.}
+\label{tab:split}
+\begin{tabular}{lcc}
+\toprule
+class & noise (\%) & absolute weight\\
+\midrule
+add-back states, age 0 & 0.599 & 0.383\\
+ray points, age 0 & 0.026 & 0.200\\
+placed $T_3$, $T_4$, age 0 & 0.000 & 0.000\\
+age 1 & 0.214 & 0.579\\
+age 2--3 & 0.193 & 0.921\\
+age 4--7 & 0.128 & 1.033\\
+age 8 and older & 0.102 & 0.748\\
+\midrule
+all ages $\ge1$ & 0.270 & 3.28\\
+bank tally $B$ & 0.633 & 3.66\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The fresh add-back states, a tenth of the bank's weight, carry 98\% of the bank tally's variance. Their noise is not uniform over the regions: one region's noise is 2.1\%, and its time series consists of generations within $\pm0.5\%$ and single generations at $-9.7\%$, $-6.3\%$ or $-6.0\%$, the signature of rare heavy states.
+
+\subsection{Heavy states}
+The add-back's states of two generations were dumped with their residual values from two independent sets of backward lines (\texttt{RMC\_HYB\_DUMP2}) and each state's expected-value response to the 60 fuel regions was computed by flying it alone. The heaviest contribution belongs to a state at 0.27\,meV inside the fuel whose weight is 127 times the median and whose first flight contributes 3.6\% of its region's rate, 88\% of that region's absolute contribution from all 16\,000 states. Its two residual evaluations agree (0.148 and 0.154, and the correlation of the two over the heaviest 1\% of states is 0.99), so the weight is not line noise but the ratio of a large residual to a proposal density that is too small there. Table~\ref{tab:energy} shows the pattern.
+
+\begin{table}[h]
+\centering\small
+\caption{Share of the response-weighted second moment $\sum_i(w_ir_i)^2$ and of the unweighted $\sum_iw_i^2$ of the add-back's states by energy decade, one generation (16\,107 states). Fuel and moderator states separately; the remaining decades hold less than 0.01 of the first column each.}
+\label{tab:energy}
+\begin{tabular}{lcccc}
+\toprule
+states & number & share of $\sum(wr)^2$ & share of $\sum w^2$ & mean $|$residual$|$\\
+\midrule
+fuel, $10^{-4}$--$10^{-3}$\,eV & 1 & 0.708 & 0.030 & 0.148\\
+fuel, $10^{-3}$--$10^{-2}$\,eV & 10 & 0.222 & 0.030 & 0.011\\
+fuel, $10^{-2}$--$10^{-1}$\,eV & 41 & 0.038 & 0.012 & 0.0037\\
+moderator, $10^{-3}$--$10^{-2}$\,eV & 120 & 0.020 & 0.062 & 0.0063\\
+moderator, $10^{-2}$--$10^{-1}$\,eV & 401 & 0.006 & 0.025 & 0.0009\\
+all states above 1\,eV & 14\,200 & 0.003 & 0.81 & --\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The proposal follows the residual's magnitude per region and energy bin, which the epithermal and fast states dominate, and the variance of the pin tally follows the residual times the pin response, which the sub-thermal states dominate by two orders of magnitude because a neutron below 10\,meV next to or inside the fuel is absorbed within its first flight.
+
+\section{Two rejected levers}
+\subsection{Telescoped tally}
+The fresh entries of generation $n$ are the residual injected at the end of generation $n-1$ and scaled by $(s_s,s_f)$, with expectation $s_t\big(\sum_ua_u(KQ_u)_t/k^{[t=f]}-b_tQ_t\big)$ per tag given the amplitudes $(a,b,k)$ used to make it. Their first-flight tally can therefore be replaced by
+\[
+E_0=\sum_ts_t\Big(\sum_ua_u\,\rho_{tu}/k^{[t=f]}-b_t\,\varphi_t\Big),\qquad \varphi_t=\langle r,Q_t\rangle,\quad \rho_{tu}=\langle r,(KQ_u)_t\rangle,
+\]
+without bias, since the replacement is the conditional expectation of the replaced term and the fresh entries' children are kept. The vectors $\varphi$ and $\rho$ are fixed properties of the field and can be estimated once, by sampling the field's emission exactly (\texttt{fresh\_cv.FieldSampler}) and flying it and its collision children with the same expected-value tally. With $8\times10^4$ particles per source tag (13\,s) the combination $E_0$ has a relative standard error of 12.7\% per fuel region. Because $E_0$ is a small difference of two responses of the size of the pin rate, its error enters the pins at the level of that error relative to the pin rate, and a run-fixed error below 0.1\% per region would need about $10^9$ particles. The add-back estimates the same quantity each generation far more efficiently, so the replacement was not pursued.
+
+\subsection{More states}
+Tripling the add-back states (48\,000 instead of 16\,000, same lines) lowers their $\sum w^2$ by a factor of 3.5 but leaves the pin noise at 0.815\% against 0.830\% (bank part 0.603\% against 0.634\%), at 46.0 against 36.6\,s per generation. Spending the same line budget on 32\,000 states with 8 lines each was not completed. In a heavy-tailed regime the variance over 24 generations is dominated by whether the few heavy sub-thermal states occur, and more states drawn from the same proposal shrink them only in proportion, which the runs do not resolve.
+
+\section{Importance-weighted proposal}\label{sec:imp}
+\subsection{Construction}
+The option \texttt{-{}-state-importance} (\texttt{shape\_importance.py}, written for an earlier report and not part of the production configuration) multiplies the add-back's cell proposal by $m(c)$, the root mean square over the fuel regions of the sensitivity of the normalized pin shape to a unit-weight particle started in cell $c$ and followed for one generation of its history. The cells are radial classes about the pin axis times quarter-decades of energy, and $m^2$ is estimated without bias from two independent half-batches of histories per sampled state. For the 3.0\,cm pitch the radial classes were extended beyond 0.7\,cm to 0.8, 1.1 and 1.5\,cm (\texttt{RMC\_SHI\_REDGES}). Since the proposal is fixed before each generation's draws, the iteration is exact for any table, and the table's noise affects only the efficiency. A table of 48 states by 8 histories per cell is built in 26\,s on the 3.0\,cm lattice and in 11\,s in water. Above about 1\,eV its cells are noisy around small values, so a second table with 192 states by 16 histories, smoothed over five neighbouring quarter-decades within a class and pooled over the classes above 1\,eV, with a floor at a fifth of the median, was also tested. On the 3.0\,cm lattice the importance falls from 40 in the outer fuel below 0.1\,meV to about 0.3 above 1\,eV everywhere.
+
+\subsection{Results}
+Table~\ref{tab:g30} compares the production configuration with the importance-weighted proposal on the 3.0\,cm lattice, and Table~\ref{tab:water} in water.
+
+\begin{table}[h]
+\centering\small
+\caption{Graphite at 3.0\,cm pitch with the floor cutoff, production configuration, 10 inactive and 24 active generations. Analog: 12 replicas, $k=1.12650\pm0.00017$, pin noise 0.255\% per replica of 240\,s. Pin components are per-generation noise per region relative to the pin rate (RMS over the regions).}
+\label{tab:g30}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.3cm} C C C C C}
+\toprule
+quantity & production, seed 83\,000 & production, seed 87\,000 & importance, seed 83\,000 & importance, seed 87\,000 & importance, CSG tracer, seed 87\,000\\
+\midrule
+$k-k_{\rm an}$ (pcm) & $-35\pm108$ & $-73\pm98$ & $-36\pm111$ & $-140\pm98$ & $-64\pm94$\\
+pin noise per generation (\%) & 0.830 & 1.105 & 0.685 & 0.625 & 0.645\\
+\quad low part $L$ & 0.197 & 0.223 & 0.142 & 0.156 & 0.179\\
+\quad difference term $D$ & 0.569 & 0.561 & 0.577 & 0.559 & 0.558\\
+\quad bank $B$ & 0.634 & 0.943 & 0.348 & 0.334 & 0.342\\
+time per generation (s) & 36.6 & 29.5 & 32.1 & 33.2 & 39.1\\
+pin FOM against analog & 0.45 & 0.30 & 0.71 & 0.84 & 0.72\\
+pin $\chi^2$ per region, 52 large / 8 cut regions & 1.41 / 6.95 & 1.34 / 7.33 & 1.18 / 8.11 & 1.87 / 5.75 & 1.69 / 6.64\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[h]
+\centering\small
+\caption{Water pincell, production configuration, 16 inactive and 40 active generations. Analog: 8 replicas, $k=1.31963\pm0.00023$, pin noise 0.309\% per replica of 123\,s.}
+\label{tab:water}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.6cm} C C C C C}
+\toprule
+quantity & production, seed 62\,000 & production, seed 64\,000 & importance, table 48$\times$8, seed 62\,000 & importance, smoothed, seed 62\,000 & importance, smoothed, seed 64\,000\\
+\midrule
+$k-k_{\rm an}$ (pcm) & $-88\pm76$ & $-88\pm87$ & $-177\pm100$ & $-187\pm70$ & $-154\pm76$\\
+pin noise per generation (\%) & 1.846 & 2.186 & 0.797 & 0.775 & 0.796\\
+\quad low part $L$ & 0.491 & 0.359 & 0.331 & 0.254 & 0.263\\
+\quad difference term $D$ & 0.347 & 0.358 & 0.348 & 0.347 & 0.356\\
+\quad bank $B$ & 1.875 & 2.182 & 0.767 & 0.756 & 0.779\\
+time per generation (s) & 29.9 & 30.9 & 31.1 & 32.8 & 29.0\\
+pin FOM against analog & 0.07 & 0.05 & 0.41 & 0.34 & 0.42\\
+pin $\chi^2$ per region, large / cut regions & 0.71 / 3.41 & 0.81 / 3.03 & 1.59 / 1.81 & 0.96 / 2.40 & 1.27 / 5.15\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The importance proposal halves the bank part's noise on the graphite lattice and divides it by 2.4--2.8 in water, without changing the cost per generation, and in water, where the bank part was the whole noise, the pin figure of merit rises five- to eightfold. Both tables give the same result within the runs' noise. On the graphite lattice the difference term $D$, 5\% of the pin rate estimated from 250 rays with 32 tally-only energies each, is now the largest component, and Section~\ref{sec:d} discusses it.
+
+\subsection{Exactness}
+All graphite runs agree with the analog eigenvalue within 1.5 standard errors. The water runs of seed 62\,000 share their early generations and are not independent, and the two importance runs lie 1.8 and 2.7 standard errors below the analog eigenvalue, while the production run of the same seed lies 1.2 below. The independent seed 64\,000 gives $-154\pm76$\,pcm with the importance proposal and $-88\pm87$\,pcm with the production proposal, while a third importance run at seed 66\,000, ended by an environment restart after 28 of its 40 active generations, stood at $+163$\,pcm in its cumulative balance eigenvalue. The scatter of the eigenvalue between seeds is therefore about twice the within-run error, which, like the cut regions' pin errors below, is underestimated, and the runs do not establish a bias of either sign. The proposal mechanics themselves were gated with the add-back's integrand replaced by the base proposal's density, whose integral is exactly one: with the importance proposal the add-back's net over eight generations is $1.0031\pm0.0065$. On the large fuel regions the pin $\chi^2$ per region is 0.7--1.9 throughout, consistent with the within-run error's known underestimate of about 1.3. The eight regions cut by the pin surface, a fourteenth of the mean region's rate each, show values of 2--8, which independent RMC runs reproduce against each other (Section~\ref{sec:err}), so they reflect the error estimate and not a bias.
+
+\section{Difference term}\label{sec:d}
+With the bank part halved, the difference term $D$ carries most of the remaining pin noise on the 3.0\,cm lattice (0.56\% of 0.63--0.69\%). It is the rays' CE-minus-multigroup first-flight difference of the field, 5\% of the pin rate, from 250 rays with 32 tally-only energies each, and in the water pincell, whose cell is smaller, the same settings give 0.35\%. Runs with 64 tally-only energies or with 500 rays exceeded the container's memory within their first generation (128 energies already at set-up), because the difference term's records are held per ray and energy for the lagged importance of the ray energies. A streaming accumulation of those records would let the difference term be sampled four times more densely, which would bring the 3.0\,cm lattice's pin noise from 0.63--0.69\% to about 0.45\% at a few seconds per generation, a pin figure of merit of about 1.4 against analog by extrapolation.
+
+\section{Error estimate of the cut regions}\label{sec:err}
+The pin error of a run is the per-generation noise times $\sqrt{\tau/n}$ with the integrated autocorrelation time $\tau$, which assumes that 24 generations sample the noise's distribution. For the cut regions this fails, because their noise is carried by rare heavy contributions. Comparing independent runs with each other on their own errors gives a $\chi^2$ per region of 0.5--1.4 on the 52 large regions and of 3.1--11.6 on the 8 cut regions (six pairs of runs with different seeds), as large as against the analog reference, and the sign of each cut region's deviation from the analog changes between seeds. The volumes of the cut regions agree with their closed-form values to 0.2\%, and the CSG tracer gives the same picture as the fast pin tracer. The pin figures of merit of this and the earlier reports, which use the RMS of the per-generation noise over all regions, are therefore slightly optimistic in the cut regions and correct elsewhere.
+
+\section{Implications}
+In thermal lattices the add-back's efficiency was decided by where its states are placed relative to the pins, not by the residual's size: a few sub-thermal states per generation, inside the fuel and next to it, carried nearly all of the pin variance because the proposal followed the residual's magnitude, which is small there, rather than its product with a first-flight response that is two orders of magnitude larger than elsewhere. A coarse importance table, computed in seconds from short histories and exact for any values, moves the water pincell from fourteen to twenty times worse than analog to about two and a half times worse and the 3.0\,cm graphite lattice to near parity, at no cost per generation. The construction carries to any geometry with a radial or assembly-level importance grid, and its table could equally come from a deterministic adjoint. The next steps are a cheaper difference term on lattices with large moderator regions, an importance that resolves the first flight inside the fuel finer than a radial class, and a robust error estimate for small regions and for the eigenvalue that uses batch means or the run-to-run spread rather than the autocorrelation sum.
+
+\end{document}

@@ -1,0 +1,149 @@
+\documentclass[11pt]{article}
+\usepackage[a4paper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Forward controls}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Forward Controls}\\[4pt]
+{\large The depth-limited band control and the tangent-linear $T_1$ control in the forward estimator}\\[6pt]
+{\small Matthew Louis \;$\bullet$\; 23 November 2026 \;$\bullet$\; follows \emph{Backward estimator tests}}
+\end{center}
+
+\begin{keypoints}[Summary]
+\begin{enumerate}[leftmargin=1.3em]
+\item The hybrid forward control proposed in the diagnostics report is implemented and exact. At each scattering site of a long ray it subtracts the band flux swept over the last $d$ cm from the flat control, together with the tangent-linear prediction of the CE-minus-band difference over the same depth, and the add-back of both is evaluated at sampled outgoing states by $M$ backward lines of length $d$. Bin by bin it agrees with the plain forward estimator.
+\item The controls work as the diagnostics predicted. At $d=8$ cm the rays' $T_1$ falls from 0.76 to 0.04 and their $T_2$ from 1.75 to 0.10, and the add-back weighs 0.50 at $M=64$, of which the first-order $T_1$ part adds only 0.06. The scattering injection falls from 2.41 to 0.91, close to the backward estimator's 0.67, at 1.6 s per generation for the add-back.
+\item End to end, the add-back's heavy weights in the fuel between 1 eV and 10 keV doubled the noise of the bank's absorption. The cause is the common-state sampling, which draws outgoing energies flat within a sub-bin and cannot follow the elastic resonances at the image energies. Leaving the fuel's resonance range to the rays' flat control removes the problem: three replicas run at 394--514 pcm per generation with a bank weight of 7.4 against 12.8, and an adaptive per-cell proposal did not help.
+\item Pooled over replicas, the hybrid with the resonance carve-out reaches 0.19 of analog against 0.23 for the plain forward estimator, because the per-generation noise of both sits at a floor of about 450 pcm that does not depend on the bank weight between 4.4 and 12.8, and the add-back costs 30\% more time. The controls lighten the bank as intended, but at this problem size the eigenvalue's own estimators set the noise.
+\end{enumerate}
+\end{keypoints}
+
+\section{The hybrid control}
+
+For a lane of energy $E$ in band $k$ at a scattering site $x$ on a ray of direction $\Omega$, the forward estimator emits $C\,S(E)\,[\psi_{\rm CE}-g_k\psi_b]$ for $T_1$ and $C\,S(E)\,[g_k\psi_b-\widetilde\phi/4\pi]$ for $T_2$, with the flat control $\widetilde\phi$ of the region. The hybrid control replaces both subtractions. Let $\widetilde\psi_d(x,\Omega)$ be the band flux obtained by sweeping the band lane over the last $d$ cm of the ray from the flat control of the region where that stretch begins, and $\delta\psi_d$ the tangent-linear change of the same sweep for the CE deviations $\delta\Sigma=\Sigma_{\rm CE}(E)-\Sigma_k$ and $\delta q=q_{\rm CE}(E)-g_kq_k$, propagated segment by segment by
+$$\delta\psi_{\rm out}=e^{-\Sigma_k\ell}\,\delta\psi_{\rm in}+\frac{1-e^{-\Sigma_k\ell}}{\Sigma_k}\,\delta q+\frac{\partial\psi_{\rm out}}{\partial\Sigma}\,\delta\Sigma .$$
+The rays then emit
+$$T_1^{\rm ray}=C S\,[\psi_{\rm CE}-g_k\psi_b-\delta\psi_d],\qquad T_2^{\rm ray}=C S\,[g_k\psi_b-g_k\widetilde\psi_d],$$
+and the add-back $\mathcal K\,[g_k\widetilde\psi_d+\delta\psi_d-\widetilde\phi/4\pi]$ is estimated at outgoing states $z=(x,E',\Omega')$ drawn from the field's scattering emission. At each $z$, $M$ stratified incident directions are summed with one sampled nuclide label per direction, each traced backward $d$ cm, with the same sweep evaluated at the image energy. Both sides compute the same functional of $(x,\Omega,E)$, so the decomposition is exact for any $d$, and the dead length of the rays is raised to at least $d$ so that the forward sweep never runs out of path. Fission sites keep the flat control. A material and energy range can be excluded from the control, in which case the rays keep the flat control there and the add-back is zero there.
+
+\section{Gate}
+
+Twelve generations at $a=b=1$ against the plain forward estimator with the same seeds, $N_z=1000$ add-back states unless noted:
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}L C C C C C C@{}}
+\toprule
+quantity & forward & $d{=}8$, no $T_1$ & $d{=}8$ & $d{=}4$ & $d{=}16$ & $d{=}8$, carve-out\\
+\midrule
+rays' $T_1$ & 0.763 & 0.762 & 0.040 & 0.139 & 0.021 & 0.311\\
+rays' $T_2$ & 1.753 & 0.101 & 0.101 & 0.330 & 0.017 & 0.589\\
+add-back ($M=64$) & --- & 0.438 & 0.495 & 0.476 & 0.500 & 0.268\\
+scattering injection $W_s$ & 2.41 & 1.55 & 0.91 & 1.17 & 0.82 & 1.31\\
+add-back time (s/generation) & --- & 1.57 & 1.57 & 0.95 & 2.45 & ---\\
+$\overline{z^2}$ over 16 bins & --- & 0.57 & 0.61 & 0.59 & 0.62 & 0.61\\
+total difference & --- & $0.032\pm0.031$ & $0.013\pm0.026$ & $0.013\pm0.027$ & $0.013\pm0.026$ & $-0.012\pm0.027$\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+The $z$-scores are below one because the two estimators share their ray seeds, so the test is conservative, and every total difference is within $1.1\sigma$. The depth behaves as the remainder study predicted, with the rays' $T_2$ at 0.33, 0.10 and 0.02 for 4, 8 and 16 cm. The add-back is set by the number of directions at a common state, at 0.76, 0.61 and 0.50 for $M=16$, 32 and 64 at $d=8$, and barely by the depth. The tangent-linear control removes 95\% of the rays' $T_1$ and puts back only 0.06 at the common states, so the first-order part of $T_1$ cancels there almost as completely as its true norm suggested. This answers the deciding question of the diagnostics report: the $T_1$ control is worth having in the hybrid, and its add-back needs no band-moment tables because the common-state integration evaluates it directly.
+
+\section{Weight tails}
+
+The figure of merit depends on more than the absolute weight. The bank's absorption, which sets the loss in the balance eigenvalue, responds to $\sum w^2$ of the injection and to where the heavy weights sit. Eight generations at $a=b=1$:
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}L C C C C C@{}}
+\toprule
+quantity & forward rays & backward A & hybrid add-back & hybrid add-back, carve-out & hybrid rays, carve-out\\
+\midrule
+$\sum|w|$ per generation & 2.45 & 0.67 & 0.50 & 0.27 & 1.04\\
+$\sum w^2$ per generation ($10^{-3}$) & 1.9 & 1.9 & 2.2 & 0.3 & 0.9\\
+effective sample fraction & 0.12 & 0.25 & 0.11 & 0.28 & 0.04\\
+share of $\sum w^2$ in fuel, 10 eV--10 keV & 0.49 & 0.67 & 0.84 & --- & ---\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+The plain forward rays and the common-state injections have similar $\sum w^2$, but the forward rays' heavy weights are spread over fuel and moderator between 10 eV and 1 keV, while the common-state injections concentrate theirs in the fuel's resonance range (39\% of the hybrid add-back's $\sum w^2$ lies between 10 and 100 eV alone), where a particle is often absorbed at its first collision. The reason is the sampling of $z$. The outgoing energy is drawn flat within a sub-bin, the incident image energy then follows from the kinematics, and the elastic cross section at that image energy, which multiplies the estimate, spikes at the U-238 resonances. A forward ray draws its sites in proportion to the scattering mass along the lane and so follows the spikes automatically.
+
+\section{End-to-end runs}
+
+Band field, matched amplitudes, the collision production estimator and 500 fission rays in every run, $d=8$ cm, $M=64$, $N_z=1000$ for the add-back:
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}L C C C C C@{}}
+\toprule
+quantity & forward & hybrid & hybrid, adaptive & hybrid, carve-out & backward A, adaptive\\
+\midrule
+replicas & 2 & 2 & 2 & 3 & 1\\
+injection $W_0$ & 2.50 & 0.96 & 0.96 & 1.38 & 0.74\\
+bank $W$ & 12.8 & 5.5 & 5.6 & 7.4 & 4.4\\
+$\sigma$ per generation (pcm) & 468, 430 & 871, 1060 & 801, 1442 & 437, 394, 514 & 687\\
+$\sigma_L/L$ (pcm) & 734, 647 & 1353, 1639 & 1190, 2241 & 534, 616, 784 & 953\\
+$\sigma_{\bar k}$ (pcm) & 79, 82 & 138, 168 & 123, 319 & 62, 66, 102 & 110\\
+$\Delta k$ (pcm) & $+90$, $+94$ & $-150$, $-88$ & $+106$, $-107$ & $+81$, $-50$, $+102$ & $-13$\\
+time per generation (s) & 4.95 & 6.7 & 6.7 & 6.47 & 7.0\\
+FOM/analog & 0.24, 0.23 & 0.06, 0.04 & 0.08, 0.01 & 0.30, 0.27, 0.11 & 0.09\\
+FOM/analog, pooled & 0.23 & 0.05 & 0.02 & 0.19 & ---\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+The adaptive proposal mixes the base proposal with a lagged per-cell estimate of the root-mean-square cell mass, so its weights remain exact, but the effective sample fraction of the add-back stayed at 0.13--0.15. The variance is within the cells (in the image energy), so a per-cell proposal cannot reach it. The carve-out excludes the fuel between 1 eV and 10 keV from the control. There the rays keep the flat control and their many small points, and elsewhere the hybrid keeps most of its reduction. Its loss noise is the lowest measured, and its three replicas agree with each other far better than the backward replicas of the previous report.
+
+\section{Noise floor}
+
+Across every configuration with matched amplitudes and the collision estimator that does not inject heavy weights into the fuel resonances, the per-generation noise lies at 394--514 pcm while the bank weight ranges from 4.4 to 12.8. Over that range the $\kappa W$ term of the noise model is therefore no longer the dominant one, and the remaining noise sits in the production and loss estimators ($\sigma_f/f$ of 360--560 pcm and $\sigma_L/L$ of 530--780 pcm). The obvious candidates are the bank's collision estimators of production and absorption, which the injected particles enter at their first flight, and the fission-tag residual of the rays. Separating them is the next diagnostic, since lowering the bank weight further will not pay until this floor moves.
+
+\section{Cost}
+
+The add-back costs 25 µs per backward line of 8 cm, or 1.4--1.6 s per generation at $N_z=1000$ and $M=64$, which is the whole of the hybrid's extra time over the plain forward estimator. The line could share the fast trace's cached sources and, at $M=32$, the add-back weighs 0.61 for half the time. The rays themselves cost the same as before, because the depth sweep reuses the segment list of the dead zone.
+
+\section{Summary and direction}
+
+\begin{center}\small
+\begin{tabularx}{\textwidth}{@{}L L@{}}
+\toprule
+result & implication\\
+\midrule
+The depth-limited band control and the tangent-linear $T_1$ control are exact and reduce the rays' $T_1+T_2$ from 2.52 to 0.14 at 8 cm. & Both controls behave as the diagnostics predicted and should be kept.\\
+The first-order $T_1$ add-back costs 0.06 at 64 directions. & The tangent-linear control needs no band-moment tables when its add-back is integrated at common states.\\
+Common-state injections concentrate their heavy weights in the fuel resonances, which doubles the absorption noise. & Common-state estimators should not be used where the incident elastic cross section has resonances, unless the outgoing states are sampled in a way that follows them.\\
+With the fuel-resonance carve-out the hybrid is consistent across replicas and reaches 0.19 of analog, against 0.23 for the plain forward estimator. & The lighter bank does not yet pay, because the eigenvalue's production and loss estimators set a floor of about 450 pcm per generation.\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+The next steps, in order, are:
+\begin{enumerate}[leftmargin=1.3em]
+\item \textbf{Decompose the noise floor} into the bank's production and absorption, the injected particles' first flights and the fission residual, and look for a lower-variance loss estimator (for example the track-length absorption of the flights, or the loss of the injected particles from their expected first collision).
+\item \textbf{Apply the carve-out to the backward estimator,} which has the same resonance problem, and compare it with the hybrid at equal cost.
+\item \textbf{A resonance-following state sampler} for the common-state injections, drawing the image energy first from the elastic cross section and the outgoing state from the kernel, with the density evaluated over the $M$ directions, which would remove the need for a carve-out.
+\item \textbf{Cheaper add-back lines} through the fast trace's caches and $M=32$.
+\end{enumerate}
+
+The controls that the diagnostics proposed for the forward method do what they were designed to do. The remaining gap to analog is no longer in the residual's weight but in how the eigenvalue is estimated from a light bank, and in how common-state estimators handle resonance structure.
+
+\end{document}

@@ -1,0 +1,116 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: the field's defect and its representation}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo with a stored low-order field}\\[4pt]
+{\Large The field's defect and the limits of its representation}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0067}\\[2pt]
+{\normalsize November 2026}
+\end{center}
+
+\begin{abstract}
+\noindent The exact residual iteration has stalled near analog's figure of merit for ten rounds, during which every change acted on the estimator of a residual whose size the field fixes. This round separates the injected scattering residual at the add-back's own outgoing states into the part that depends on continuous-energy physics and the part that is a property of the low-order field alone. With 512 backward lines per state, the angle-combined residual is 0.357 per unit scattering source with the CE correction and 0.317 without it, so the difference between CE and RESOLVE physics contributes about 0.04 and about 90\% of the floor is the defect $D=K\tilde\psi[Q_F]-Q_F$ of the stored field with respect to its own continuous low-order operator. Fitting that defect at fixed outgoing energy shows how much of it richer stored representations can absorb. At the resolution of the 24\,000 fine sub-bins per region, a P$_1$ emission removes 30--45\% in graphite and about 43\% in water, P$_2$ 30--50\% and 55\%, and P$_1$ with linear spatial moments about 52\%, with nothing gained beyond P$_2$. Any of these models with coefficients per region and group, the resolution that would scale to a full core, increases the defect rather than reducing it, because the anisotropy of the low-order emission changes sign within each group on the scale of the elastic kinematics and the resonances. For the development of the method this means that RESOLVE does track CE physics, as intended, but that the injected weight of an RMC built on a stored field is set by the stored field's representation error rather than by its physics, and that no representation that scales per material and group reduces that error. A residual weight near the CE part would require a control evaluated as the continuous low-order solution rather than stored, and the options for building one, together with their measured or estimated limits, are laid out at the end so that the next round can be chosen deliberately.
+\end{abstract}
+
+\begin{keypoints}
+\begin{itemize}
+\item The floor of the injection is the stored field's defect, about 0.32 of 0.36 per unit scattering source in graphite. The CE-versus-RESOLVE part is about 0.04.
+\item Unlimited energy resolution with P$_2$ or linear-P$_1$ emission removes about half of the defect. Coefficients per region and group remove none.
+\item The previous round's projection of a fourfold lower floor from a scalable richer field is therefore withdrawn.
+\end{itemize}
+\end{keypoints}
+
+\section{Reflection}
+Since the injected-weight round the estimator has been refined in every direction available to it: traced backward lines, an add-back that combines incident directions at a common outgoing state, resonance-shadow and surface-shell proposals, an amplitude rule without memory, energy fans, antithetic and systematic placements, phase-bit and grouped two-collision reweighting, and a lagged importance for the rays. These rounds brought the injection from 1.39 to 0.46 per unit scattering source, at which point it reached the add-back's floor of about 0.37, and from then on none of them could lower the injected weight further, because the floor is the true residual of the control seen by an angle-combined estimator. The rounds after that worked on the propagation of a residual of fixed size, which explains why the pin figure of merit stayed between 0.8 and 1.3 whatever was changed. The several bias investigations of those rounds arose from the same pattern, since each device added a new path for an inconsistency. The question that should have been asked once the floor appeared is what that floor consists of and whether the field can change it.
+
+\section{Composition of the floor}
+The scattering residual of the stored field $Q_F$ at an outgoing state $z=(x,u,E')$ is
+\begin{equation}
+r(z)=K_{CE}\psi_{CE}[Q_F](z)-Q_F(z)
+=\underbrace{\big(K_{CE}\psi_{CE}-K\tilde\psi\big)[Q_F](z)}_{\text{CE part}}
++\underbrace{K\tilde\psi[Q_F](z)-Q_F(z)}_{D(z)},
+\end{equation}
+in which $\tilde\psi[Q_F]$ is the low-order (band-lane) transport of the field's source along the true characteristics and $K$ the exact elastic kernel. The hybrid add-back with the tangent-linear CE correction estimates the full angle-combined residual near $z$, and without the correction it estimates $D$ alone, while the placed terms $T_3+T_4$ cancel for the consistent field. Table~\ref{tab:split} compares the two at the same 1000 states with 512 lines per state.
+
+\begin{table}[h]
+\centering
+\caption{Injection of the consistent graphite field at $d=16$\,cm (traced lines, 1000 add-back states, $M=512$), per unit scattering source.}
+\label{tab:split}
+\small
+\begin{tabular}{lcc}
+\toprule
+ & With CE correction & Low-order only \\
+\midrule
+Add-back (angle-combined) & 0.357 & 0.317 \\
+Rays, single direction & 0.020 & 0.752 \\
+Injection $W_s$ & 0.393 & 1.077 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The CE correction carried along a single direction is large (0.75), because the CE flux at a point energy differs from the band flux there, but once the directions are combined at a common outgoing state it adds only 0.04 to the floor, the value the rays had already shown. RESOLVE therefore reproduces the CE collision source well, and the floor is the defect $D$, a deterministic property of the stored field that involves no CE transport.
+
+\section{Representation limits}
+The diagnostic \texttt{gates/defect\_split.py} evaluates $D$ at 150 of the add-back's states per run, each on 48 samples with positions uniform in the state's region and isotropic directions at the state's energy (set $J$), 48 samples as $J$ with energies uniform in lethargy within the state's fine sub-bin (set $B$), and 48 with energies uniform in lethargy within the state's field group (set $G$), with 1024 lines per evaluation and the proposal's weight factor. The defect left after a representation is the weighted mean of $|D-\Pi D|$ over $J$, where $\Pi D$ is fitted on $J$ leave-one-out (\emph{point}), on $B$ (\emph{sub-bin}) or on $G$ with the field's emission as scale (\emph{group}), so that line noise is not fitted away. Table~\ref{tab:rep} pools three independent state samples per moderator.
+
+\begin{table}[h]
+\centering
+\caption{Defect left by each representation, as a fraction of the defect (range over three state samples of 150), and the line noise of one evaluation at $M=1024$.}
+\label{tab:rep}
+\small
+\begin{tabular}{lcc}
+\toprule
+Representation & Graphite & Water \\
+\midrule
+Coefficient per region and sub-bin (P$_0$) & 0.76--0.88 & 0.96--0.98 \\
+P$_1$ per region and sub-bin & 0.56--0.74 & 0.57--0.59 \\
+P$_2$ per region and sub-bin & 0.49--0.74 & 0.41--0.46 \\
+P$_2$ at the point energy & 0.50--0.72 & 0.41--0.47 \\
+Linear spatial $\times$ P$_1$ at the point energy & 0.47--0.49 & 0.49--0.50 \\
+P$_0$ per region and group & 1.24 & 1.18 \\
+P$_1$ per region and group & 1.54 & 1.42 \\
+Line noise of one evaluation & 0.13--0.20 & 0.14--0.16 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Three features of the table decide what the field can do. Energy resolution finer than the sub-bins adds nothing, since the point and sub-bin rows agree. Angular orders beyond P$_2$ add nothing, and P$_3$ fits (not shown) are worse once leave-one-out removes their overfit. About half of the defect is structure in space and angle within a region that neither P$_2$ nor linear-P$_1$ captures. Most importantly, a model whose coefficients are constant over a group, even when scaled by the field's own emission at each energy, leaves more than the defect itself, which means that the defect's sign and anisotropy change within each group. In graphite 36--68\% of the defect lies in the fuel between 1\,eV and 100\,keV, where the outgoing direction selects incident energies across a U-238 resonance through the elastic kinematics, and in water 36--55\% of it lies in the thermal moderator, where hydrogen ties the incident energy to the scattering angle.
+
+\section{Implications}
+The injected weight of an RMC built on a stored field has two parts, the CE-versus-low-order physics, about 0.04 per unit scattering source, and the stored field's defect, about 0.3, together with the line noise of whatever estimator combines the incident directions. A representation fine enough to remove half of the defect needs angular moments per region and fine sub-bin, about $24\,000\times9$ numbers per region and lane family, which is far beyond what a full core can store, and representations per region and group gain nothing. At the present cost per generation, the best of these would lower the injection from 0.46 to about 0.27 with $M=256$, a variance ratio near three, so the route through a richer stored field cannot reach a tenfold gain. The measurement nevertheless confirms the premise of using RESOLVE, since the physics difference that a continuous low-order control would leave is an order of magnitude below the present injection.
+
+\section{Options}
+\begin{itemize}
+\item \textbf{Shared shape library.} The defect's fine-energy anisotropy is local to a pin type, its geometry and its composition, and could be tabulated once per pin type at sub-bin resolution and scaled by the full-core field. This is the only scalable form of the representations above. Its ceiling is the point-energy rows of Table~\ref{tab:rep}, a variance gain of about three.
+\item \textbf{Collided control.} Using $Q_1=B_{\rm lo}Q_F$, evaluated on the fly by nested backward lines, as the control replaces the defect by $B_{\rm lo}D$. The bank's coherent weight suggests that one transport and collision reduces a binned residual by at most a factor of about 0.6, which bounds the gain unless the pointwise reduction is larger, and each evaluation of $Q_1$ along a ray or line costs one inner line per point. A laboratory estimate of $\lVert B_{\rm lo}D\rVert_1/\lVert D\rVert_1$ at the add-back's states decides this before any build.
+\item \textbf{Continuous low-order solution without storage.} A control equal to the continuous low-order solution leaves only the CE part. Obtaining it exactly requires a low-order estimator without representation error, such as the meshless random-ray formulation of this project's earlier work coupled to the CE residual by common random numbers. Its gain over analog depends on the low-order estimator's own cost per unit variance, which a single CE calculation cannot amortize, so it suits sequences of calculations that share one low-order solution, such as depletion steps and perturbations.
+\end{itemize}
+
+\section{Conclusions}
+The exact residual iteration has been limited by the stored field, not by its estimator and not by the fidelity of RESOLVE's physics, which leaves a residual about ten times smaller than the one injected. The general lesson for residual methods is that the defect of a stored low-order source with respect to its own continuous operator enters the residual on equal terms with the physics error, and that in a heterogeneous lattice this defect carries fine energy and angular structure tied to the scattering kinematics and the resonances, which per-group representations cannot follow. Any residual method that is to approach the physics floor must therefore evaluate its control as a continuous solution rather than store it, and the choice among the options above should be made from the cheap laboratory estimates they each allow before another estimator is built.
+
+\end{document}

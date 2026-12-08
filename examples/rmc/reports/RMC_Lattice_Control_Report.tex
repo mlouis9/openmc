@@ -1,0 +1,138 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: a lattice-model control of the add-back}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo on the graphite pincell}\\[4pt]
+{\Large Controls evaluated without storage: the in-fuel cone correction and a lattice-model control variate of the add-back}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0069}\\[2pt]
+{\normalsize November 2026}
+\end{center}
+
+\begin{abstract}
+\noindent This round followed the first route left open by the previous report, a low-order control whose angular and fine-energy structure is evaluated on the fly instead of stored. Two devices were built, both exact. The first is the analytic in-fuel cone correction of the control in the resonance range, carried through the add-back lines and the first-flight constants. The second is a control variate of the add-back's line quadrature, in which every backward line subtracts the scattering kernel applied to a CE flat-source transport model of the unfolded lattice, and an independent stratified mean of the same function over 512 directions restores the expectation. The model reproduces the line integrand closely enough to remove 90\% of its angular variance in the fuel and 97\% in the graphite, and an exactness gate over 16 repetitions at 4005 fixed states finds the difference of the two estimators consistent with zero in every band. In the laboratory the injected weight per unit scattering source falls from 0.46 to 0.34, the remainder being almost entirely the stored field's defect itself, and a table of the cone correction with four times the energy resolution changes nothing, so the cone's residual error is the model's spatial and spectral flatness. In production, against a baseline rerun with the same library and seed, the net injected weight falls by 23\%, the per-generation pin noise from 0.258\% to 0.206\%, and the eigenvalue's per-generation spread from 169 to 127\,pcm, while the cost per generation rises from 16.4 to 22.3\,s, so the pin figure of merit against analog moves from 1.24 to 1.54 and the eigenvalue's from 0.19 to 0.25, with $k=0.71128$ against the reference $0.71134\pm16$\,pcm. For the method this establishes that the line noise of the add-back can be removed exactly and cheaply by any deterministic model of the near-field flux, and that what remains is the field's pointwise defect, which a model reaches only as a correction of the control's emission. The decisive gain on this benchmark therefore still depends on lowering that defect, whereas the eigenvalue suffers in addition from the autocorrelation that running constants impose on its per-generation estimate, which is a separate problem.
+\end{abstract}
+
+\begin{keypoints}
+\begin{itemize}
+\item The lattice-model control variate is exact for any model and leaves 3--10\% of the add-back's angular variance.
+\item The injected weight is now within a few percent of the stored field's defect in every band, so further gains must come from the control's emission, not from the add-back's quadrature.
+\item The cone correction's remaining error lies in its spatially flat in-fuel emission and moderator inflow, not in the table's energy resolution.
+\item Path-1 devices raise the pin figure of merit by 24\% and the eigenvalue's by 28\% over the current baseline, both still far below the target of ten.
+\end{itemize}
+\end{keypoints}
+
+\section{Lattice model of the near-field flux}
+
+The add-back estimates, at a residual state $z=(\bm x,\bm u,E)$, the scattering integral $\int\kappa(\bm\Omega'\!\to\bm u,E'\!\to E)\,[\tilde\psi(\bm x,\bm\Omega',E')-\phi_{\rm cv}]\,d\bm\Omega'dE'$ by $M$ stratified backward lines, each of which sweeps the stored field's emission to depth $d$ with the CE total cross section and closes with the band flux of the control. The variance of this quadrature over the directions was found in the previous round to account for about half of the injected weight in the graphite. Its source is geometric, since the line integrand changes with whether and where the backward ray crosses fuel, and a model with the same geometry should follow it.
+
+The lattice model represents the pincell as an infinite square lattice of pitch $P=1.26$\,cm with fuel cylinders of radius $R=0.4096$\,cm. Its emission is flat in each material and on each of the field's fine energy bins, $q_F(E)$ equal to the fuel's volume-averaged lifted scattering plus fission emission per steradian and $q_G(E)$ the graphite's lifted scattering emission. Its cross sections are the CE totals $\Sigma_F(E)$ and $\Sigma_G(E)$ of the two materials at 294\,K on the union grid of their nuclides, and its closure beyond an optical depth $\tau_{\rm cut}$ is the moderator's volume-averaged lifted flux $p_B(E)$. The model angular flux arriving at $\bm x$ along $\bm W$ is
+\begin{equation}
+\psi_m(\bm x,\bm W,E)=\sum_{k}T_k\,q_{m_k}(E)\,\frac{1-e^{-\Sigma_{m_k}(E)\ell_k}}{\Sigma_{m_k}(E)}+T_{\rm end}\,p_B(E),\qquad T_k=\prod_{j<k}e^{-\Sigma_{m_j}(E)\ell_j},
+\end{equation}
+with the segment lengths $\ell_k$ of the backward ray through the unfolded lattice, found by a cell walk in the plane and divided by the sine of the polar angle, and the sum ended at $\tau_{\rm cut}$ or after twelve segments. The walk is analytic and independent of the CSG geometry, so the model is a benchmark-specific device. Its role as a control variate means that any error in it costs efficiency only.
+
+\section{Control variate of the line quadrature}
+
+For a state $z$ in material $m_0$ the model integrand is
+\begin{equation}
+g_z(\bm W)=\sum_{i\in m_0}\kappa_i(\bm W)\,\big[a_s\,\psi_m(\bm x,\bm W,E_{{\rm in},i}(\bm W))-\phi^{\rm ref}(E_{{\rm in},i})\big],\qquad \kappa_i=\frac{N_i\,\sigma_{{\rm el},i}(E_{{\rm in},i})\,p_i(\mu_0)}{2\pi},
+\end{equation}
+where the sum runs over the elastic images of the material's nuclides at the incident cosine $\mu_0=\bm W\cdot\bm u$, with the stationary-target kinematics and CM angular densities of OpenMC's elastic data (\texttt{elastic\_stationary}), and $\phi^{\rm ref}$ is the same flat control flux that the lines subtract. Each line in direction $\bm\Omega_j$ with quadrature weight $w_j$ (here $4\pi$, or the inverse density of the resonance-following cosines when those are on) now contributes its sampled value minus $g_z(\bm\Omega_j)w_j/M$, and the state gains the independent estimate $4\pi\,\overline{g_z}$ over $M_g$ stratified directions drawn from a separate stream. The expectation of the change is
+\begin{equation}
+-\frac1M\sum_{j=1}^M\mathbb E\big[g_z(\bm\Omega_j)w_j\big]+4\pi\,\mathbb E\big[\overline{g_z}\big]=-\int g_z\,d\bm W+\int g_z\,d\bm W=0
+\end{equation}
+for any model, since each line direction has marginal density $1/w_j$ and each direction of the mean is uniform. The function $g_z$ is evaluated before any line is skipped, so the identity holds also for directions whose line contributes nothing.
+
+\section{Laboratory results}
+
+The laboratory fixes about 4000 states drawn as in production, with the cone correction on, and evaluates the add-back with and without the control variate on the same streams, so that the difference is the control variate's term alone. A per-line dump at $M=64$ shows that within a state the model removes 90\% of the variance of the line values over directions for fuel states in the resonance range, 90\% for other fuel states and 97\% for graphite states, with a pooled regression coefficient of $1.00\pm0.02$ in every band, so the model needs no rescaling.
+
+Removing the line variance only helps once the independent mean is accurate, because at $M_g=M$ the mean carries the variance that the lines lost. Table~\ref{tab:lab} compares the injected weight $\sum f|r|$ by band for the mean's direction count and the model's depth.
+
+\begin{table}[h]
+\centering\small
+\caption{Injected weight by band per unit scattering source and the add-back's cost, at 3865 fixed states, $M=64$, two repetitions.}
+\label{tab:lab}
+\begin{tabular}{lcccccc}
+\toprule
+ & no CV & $M_g$ 64 & $M_g$ 256 & $M_g$ 512 & $M_g$ 1024 & $M_g$ 512, $\tau_{\rm cut}$ 2\\
+\midrule
+fuel, 1\,eV--100\,keV & 0.163 & 0.157 & 0.140 & 0.139 & 0.137 & 0.144\\
+fuel, other energies & 0.056 & 0.055 & 0.050 & 0.049 & 0.049 & 0.050\\
+graphite & 0.213 & 0.214 & 0.140 & 0.126 & 0.119 & 0.130\\
+total & 0.432 & 0.426 & 0.330 & 0.315 & 0.305 & 0.323\\
+added time per state (ms) & -- & 0.2 & 0.4 & 0.8 & 1.5 & 0.5\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+An exactness gate with 16 repetitions at 4005 states gives a summed difference of $(+2.1\pm1.8)\times10^{-3}$ in the fuel resonance band, $(-0.4\pm0.4)\times10^{-3}$ in the other fuel states and $(-0.1\pm2.3)\times10^{-3}$ in the graphite, against band totals of order $10^{-1}$. With the control variate fewer lines become affordable, but the injected weight rises to 0.343 at $M=32$ and 0.372 at $M=16$, and the product of the squared weight and the generation time is lowest at $M=64$.
+
+The same 16 repetitions separate the injected weight into the absolute value of each state's mean and its noise. The graphite's 0.128 consists of a mean of about 0.10 and noise of 0.02, the fuel resonance band's 0.165 of about 0.14 and 0.02, and the other fuel states' 0.051 is all mean. The add-back now injects the field's defect almost noise-free. Within the fuel resonance band the defect lies mostly between 100\,eV and 10\,keV, and it is nearly uniform in radius.
+
+\subsection{Resolution of the cone table}
+
+The cone correction's table had 4000 energies over 1\,eV--100\,keV, a lethargy step of $2.9\times10^{-3}$ that is coarser than the Doppler widths of the U-238 resonances above a few hundred eV. A table with 16\,000 energies, built in 37 minutes, gives the same injected weight in the fuel resonance band (0.1652 against 0.1650) and the same mean defect. The cone's remaining error is therefore the model's flatness, a volume-averaged in-fuel emission $q_F$ and moderator inflow $p_B$, together with its region-level centring, and not its energy resolution.
+
+\subsection{The model integral as a correction of the emission}
+
+The mean $4\pi\overline{g_z}$ equals $a_sK\psi_m(z)$ less the scattering of the flat reference, so the control variate computes at every state the model's own collided emission. Centred on bins of radius and an eighth of a decade in energy, this quantity reduces the absolute mean defect by 26\% in the graphite and by 47\% in the fuel outside the resonance range when subtracted with unit coefficient, and it worsens the fuel resonance band, where the cone already acts. A correction of the control by the lattice model would therefore remove about 0.05 of the remaining 0.33. It would need the transported correction along every line and its first-flight constants, each an integral over $M_g$ directions per point, so it is affordable only through a table, which in the graphite has five dimensions.
+
+\section{Production runs}
+
+Table~\ref{tab:prod} compares a baseline rerun with the current library against the run with both devices, at the same seed, 10 inactive and 30 active generations, each timed alone on one core with inactive time included. Both runs are deterministic, and the path-1 run was repeated with identical results.
+
+\begin{table}[h]
+\centering\small
+\caption{Per-generation noise, cost and figures of merit against analog (pins 0.0743\% and $k$ 43\,pcm in 344\,s).}
+\label{tab:prod}
+\begin{tabular}{lcc}
+\toprule
+ & baseline & cone and lattice CV\\
+\midrule
+net injected weight $W_{\rm abs}$ & 4.22 & 3.23\\
+pin noise per generation, total (\%) & 0.258 & 0.206\\
+\quad ray part $L$ (\%) & 0.248 & 0.161\\
+\quad bank part $B$ (\%) & 0.300 & 0.221\\
+pin autocorrelation time & 1.17 & 1.09\\
+$k$ spread per generation (pcm) & 169 & 127\\
+$k$ autocorrelation time & 5.8 & 6.0\\
+time per generation (s) & 16.4 & 22.3\\
+FOM, pin shape & 1.24 & 1.54\\
+FOM, eigenvalue & 0.19 & 0.25\\
+$k_{\rm final}$ & 0.71178 & 0.71128\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A coarse profile of the path-1 run attributes 9.5\,s per generation to the add-back, of which 2.2\,s is tracing, 3.6\,s sweeping (0.9\,s of it the cone lines), 3.0\,s the control variate and 0.6\,s the images, and 5.9\,s to the long rays, 0.8\,s to the flights, 1.6\,s on average to the alternating two-collision sums and 0.5\,s to the cone's first-flight constants. The 5.9\,s added over the baseline are thus the control variate, the cone's lines and constants, and the extra constant sampling that the balance controller schedules. The add-back is now parallel over chunks of states with per-state streams, which leaves its result unchanged for any thread count, although the build used here is single-threaded as was the analog reference.
+
+\section{Conclusions}
+
+A control of the add-back's quadrature is the natural use of a cheap deterministic model in residual Monte Carlo, because exactness then costs nothing in modelling effort and the model's fidelity only has to match the geometric structure of the line integrand, which a flat-source lattice walk does to within a few percent of its variance. Once that noise is gone the injected weight is the stored field's defect, and the efficiency of the iteration follows the defect alone. Lowering the defect requires a correction of the control's emission, which must be carried exactly through the lines and the constants and is therefore only practical where the correction can be tabulated in few dimensions, as the cone correction is in the fuel. For the pin rates the two devices together yield a quarter more figure of merit than the baseline, which the added cost of 6\,s per generation largely absorbs, and the eigenvalue's figure of merit stays below one because the running constants correlate its per-generation estimates over about six generations. Further progress toward the target therefore depends on a lower-dimensional representation of the defect that a correction can act on, and separately on an eigenvalue estimator whose generations are independent.
+
+\end{document}

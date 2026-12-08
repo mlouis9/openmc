@@ -1,0 +1,126 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{adjustbox}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: flight count, cheap states and the descendants' noise}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo on the graphite pincell}\\[4pt]
+{\Large The flight count, cheap add-back states, and a variance model of the exact iteration}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0072}\\[2pt]
+{\normalsize December 2026}
+\end{center}
+
+\begin{abstract}
+\noindent The efficiency analysis of the previous report attributed 58\% of the pin-shape noise to the descendants of earlier injections and read the descendants' noise as inherited from the sampling of add-back states. This round shows that it is instead the collision sampling of the bank's flights, whose number per generation had been fixed at 40\,000 by a separate parameter ($N_\delta$) in every run of the project, independently of the bank size $N_B$, so that all earlier tests of a larger bank had resampled it back to 40\,000 flights. Raising both to 300\,000 halves the pin-shape noise per generation, and with add-back states made four times cheaper (16 lines per state instead of 64, which the lattice control variate makes affordable, and a mean over 128 directions) the normalized pin shape reaches a figure of merit of 3.56 against analog over 110 active generations, twice the previous best of 1.76, with $k=0.71162$ against the reference $0.71134\pm16$\,pcm. Eleven runs fit a variance model in which the per-generation shape variance is $62.5/N_z+72\,W^2/N_\delta+0.0014$ (\%$^2$), with $N_z$ the add-back states, $W$ the bank's absolute weight and the constant the field's difference term, to within the runs' statistical error. The model shows that the iteration is now at the plateau where variance and cost both scale with the sample counts, so that its figure of merit is set by the cost of one add-back state (0.84\,ms) and of one flight with its cancellation (33\,$\mu$s), and it bounds the figure of merit of the present kernels near 5.5 at large scale. A tenfold gain on this benchmark therefore requires halving both unit costs, an engineering target in the add-back sweep, the control variate's model evaluations and the two-collision reweighting, rather than a new estimator. Two allocation devices failed: a precomputed pin-shape importance in the state proposal raised the noise fourfold, and a cancellation on every generation did not lower the bank's weight.
+\end{abstract}
+
+\begin{keypoints}
+\begin{itemize}
+\item The flight count per generation was a hidden bottleneck at 40\,000; at 300\,000 the pin FOM doubles (1.76 to 3.56 over 110 generations).
+\item Sixteen lines per state with the lattice control variate make states four times cheaper at a 15\% higher injected weight.
+\item Shape variance per generation $=62.5/N_z+72W^2/N_\delta+0.0014$ (\%$^2$), fitted on seven runs, predicts each to within its sampling error.
+\item The plateau is set by unit costs: FOM $\approx1.9/\big[1.34\,(\sqrt{a c_z}+\sqrt{\beta W^2c_\delta})^2\big]$, about 5.5 for the present kernels and 11 at half the unit costs.
+\end{itemize}
+\end{keypoints}
+
+\section{The flight count}
+
+Each generation of the iteration flies $N_\delta$ particles selected systematically from the bank of $N_B$ particles, and each flight produces one collision, so that the bank's descendants are resampled once per generation. All configurations of the earlier reports set $N_\delta=40\,000$, and the tests that raised $N_B$ to 80\,000 or 160\,000, which found no gain and supported the conclusion that the bank's size does not matter, left $N_\delta$ at 40\,000. Since a bank lineage lives about ten generations in graphite (the bank's weight is seven to ten times the injection per generation) and every generation samples one collision for each flight, the descendants' composition carries a collision-sampling variance proportional to $W^2/N_\delta$, which the earlier bank-split diagnostic, flown on a fixed bank, could not see.
+
+Table~\ref{tab:runs} lists the runs of this round. All share the cc3 field, the cone correction, the lattice control variate, the two-collision cancellation on alternate generations and the expected-value bank tally, and differ as stated.
+
+\begin{table}[h]
+\centering\small
+\caption{Runs at seed base 64000 or 66000 (10 inactive generations). Shape noise per generation and region for the normalized pin shape. FOM against analog (0.0743\% in 344\,s), extrapolated to 200 active of 240 generations.}
+\label{tab:runs}
+\begin{adjustbox}{max width=\textwidth}
+\begin{tabular}{lcccccccccc}
+\toprule
+run & $N_z\times M$ & $M_g$ & $N_\delta=N_B$ & $x_2$ group & active & $W$ & shape (\%) & time (s) & FOM pins & $k$ error (pcm)\\
+\midrule
+previous best & $4000\times64$ & 512 & 40k & 32 & 110 & 3.32 & 0.192 & 20.7 & 1.76 & 31.5\\
+cheap states & $12000\times16$ & 128 & 40k & 32 & 60 & 3.82 & 0.182 & 22.6 & 1.91 & 54.8\\
+bank 120k, flights 40k & $12000\times16$ & 128 & 120k/40k & 32 & 60 & 4.81 & 0.217 & 22.5 & 1.34 & 22.4\\
+flights 100k & $12000\times16$ & 128 & 100k & 32 & 60 & 3.79 & 0.132 & 24.3 & 3.38 & 24.5\\
+flights 300k & $12000\times16$ & 128 & 300k & 32 & 60 & 3.84 & 0.099 & 35.3 & 3.79 & 24.8\\
+flights 300k, group 8 & $12000\times16$ & 128 & 300k & 8 & 60 & 5.68 & 0.115 & 26.5 & 4.01 & 22.7\\
+group 16 & $16000\times16$ & 128 & 300k & 16 & 60 & 4.48 & 0.112 & 37.7 & 2.89 & 27.3\\
+\textbf{best, long} & $16000\times16$ & 128 & 300k & 8 & 110 & 5.73 & 0.113 & 30.9 & \textbf{3.56} & 24.7\\
+doubled & $32000\times16$ & 128 & 600k & 8 & 60 & 5.54 & 0.080 & 59.5 & 3.75 & 26.5\\
+no cone, $M_g$ 64, 250 rays & $16000\times16$ & 64 & 300k & 8 & 60 & 6.54 & 0.132 & 28.3 & 2.72 & 19.6\\
+shape importance & $12000\times16$ & 128 & 300k & 32 & 60 & 4.02 & 0.193 & 36.4 & 1.06 & 26.4\\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\end{table}
+
+The long run gives $k=0.71162$ with an error of 24.7\,pcm from the final constants (bank part and constants separated), 1.3 standard deviations from the reference, and every run lies within 0.71135--0.71208.
+
+\section{Cheap states}
+
+With the lattice control variate the add-back's line noise falls by 90--97\%, so by the evaluation-noise theorem of the previous report the number of lines per state can fall without the noise of a line dominating. At 16 lines and a mean over 128 directions the laboratory's injected weight rises from 0.32 to 0.41 per unit scattering source, and the cost per state falls from 1.85 to 0.69\,ms in the laboratory (0.84\,ms in production). An exactness gate at 16 lines (16 repetitions, 4005 states) gives a summed difference between the estimators with and without the control variate of $(9.9\pm7.2)\times10^{-3}$, consistent with zero.
+
+\section{A variance model}
+
+A least-squares fit of the per-generation shape variance of the seven comparable runs, weighted by their numbers of generations, gives
+\begin{equation}\label{eq:model}
+\sigma^2_{\rm shape}=\frac{a}{N_z}+\beta\,\frac{W^2}{N_\delta}+c,\qquad a=62.5,\quad\beta=72.4,\quad c=0.0014\quad(\%^2),
+\end{equation}
+which reproduces each run to within the 13--18\% statistical error of a 60--110 generation variance (Table~\ref{tab:fit}). The first term is the sampling of add-back states, the second the collision sampling of the bank's descendants, whose weight $W$ is set by the cancellation, and the third the field's difference term $D$ on the rays.
+
+\begin{table}[h]
+\centering\small
+\caption{Measured and modelled shape variance per generation (\%$^2$).}
+\label{tab:fit}
+\begin{tabular}{lccccccc}
+\toprule
+ & cheap states & flights 100k & flights 300k & group 8 & group 16 & best, long & doubled\\
+\midrule
+measured & 0.0331 & 0.0174 & 0.0098 & 0.0132 & 0.0125 & 0.0128 & 0.0064\\
+model \eqref{eq:model} & 0.0330 & 0.0170 & 0.0101 & 0.0144 & 0.0101 & 0.0132 & 0.0070\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+With unit costs $c_z$ per state and $c_\delta$ per flight (flight, expected-value tally, its share of the cancellation and the resampling) and a fixed cost $T_0$ per generation, the time is $T=T_0+c_zN_z+c_\delta N_\delta$, and minimizing $\sigma^2T$ over $N_z$ and $N_\delta$ at large scale gives
+\begin{equation}\label{eq:opt}
+\min\sigma^2T\;\to\;\Big(\sqrt{a\,c_z}+\sqrt{\beta W^2c_\delta}\Big)^2,\qquad \frac{N_\delta}{N_z}=\sqrt{\frac{\beta W^2c_z}{a\,c_\delta}},
+\end{equation}
+by the Cauchy--Schwarz inequality, the same argument as the injection floor's. The profile of the best configuration gives $c_z=0.84$\,ms (sweep 0.34, trace 0.17, control variate 0.25, images 0.05, with the cone's lines inside the sweep) and $c_\delta=33\,\mu$s (flight with the expected-value tally 17, cancellation 16), so that $\sqrt{ac_z}=0.229$ and $\sqrt{\beta W^2c_\delta}=0.280$ at $W=5.7$. The bound \eqref{eq:opt} is 0.26\,\%$^2$s against 0.40 for the best run, whose fixed cost of 10\,s per generation (long rays 7.8\,s) is not yet amortized, and the doubled run confirms that the iteration is already close to the scaling regime, where doubling every count halves the variance and doubles the time (figures of merit 3.56 and 3.75). With the analog reference the figure of merit is $1.90/[1.34\,\sigma^2T]$, about 5.5 at the bound for the present kernels and 11 at half of both unit costs.
+
+\section{Devices that failed}
+
+\paragraph{Pin-shape importance in the proposal.} A table of the pin-shape importance per radial class and quarter decade of energy, from 300\,000 short histories (16\,s), multiplied into the adaptive proposal with a share of 0.8 for the lagged per-cell estimate, concentrated the states in the thermal range, where the importance is 20--100 times its fast value, lowered the add-back's effective sample fraction from 0.34 to 0.06 and raised the shape variance fourfold. The importance of a state varies less, relative to the residual's magnitude in each cell, than the table's coarse classes suggest, and the laboratory had already shown that importance adds at most 17\% to an allocation by $|r|$ alone.
+
+\paragraph{Cancellation on every generation.} The per-lineage phase bit, which reweights every generation, did not lower the bank's weight below the alternate schedule's (6.4 against 5.7 at group size 8) and cost 25\% more time, and a larger group (16) lowered the weight to 4.5 at a cost that cancelled the gain.
+
+\paragraph{Leaner fixed costs.} Removing the cone, halving the rays at twice the tally energies and halving the control variate's directions saved 2.6\,s per generation and raised the bank's weight from 5.7 to 6.5, a net loss.
+
+\section{Conclusions}
+
+The exact residual iteration had been running with one resampling step that discarded most of the information its own bank carried, because the flights per generation were fixed at a value chosen when the bank was small. With that step matched to the bank and with states made cheap by the control variate, the pin-shape figure of merit doubles to 3.6 over a long run, and a three-term variance model, one term per sampling stage, describes every configuration. The practical lesson for an exact signed-particle iteration is that every resampling or selection stage must be sized to the information it passes on, since a stage held at a fixed count sets a floor that no improvement elsewhere moves. The model also locates the remaining limit in two unit costs, the add-back state and the flight with its cancellation, and turns the target of a tenfold gain on this benchmark into a concrete requirement of halving both, for which the add-back's per-line sweep and the cancellation kernel are the largest items, while gains beyond that, and the eigenvalue, whose error is set by the bank's lineage lifetime and the constants, point to the loosely coupled systems of a full core as the regime where the method's advantage over analog should be largest.
+
+\end{document}

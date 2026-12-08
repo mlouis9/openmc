@@ -1,0 +1,157 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: eigenvalue significance and the fast spectrum}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}\setlength{\emergencystretch}{2em}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Eigenvalue significance and the fast spectrum}\\[4pt]
+{\Large Residual Monte Carlo from thermal to fast lattices}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0083}\\[2pt]
+{\normalsize December 2026}
+\end{center}
+
+\begin{abstract}
+\noindent The previous rounds left two questions open, whether the eigenvalues of the thermal problems, which sat 50--170\,pcm below analog run after run, carry a bias, and whether the method's speedup over analog survives when the spectrum moves from thermal to fast. Four independent seeds on the 3.0\,cm graphite lattice and four in water now show that the as-run eigenvalue errors are not underestimated, since the seed-to-seed spread is below the reported error, and that the reported error is dominated by the per-generation estimates of two constants of the frozen field, its first-flight production and net loss. These constants depend on the field alone, so they can be estimated once, by the same estimators from seeds no run uses, and reused by every run on that field (\texttt{-{}-const-fixed}), which keeps the iteration exact. Applied to the finished runs, the fixed constants reduce the eigenvalue error from 90 to 29\,pcm on the thermal graphite lattice and from 80 to 32\,pcm in water, which raises the eigenvalue figure of merit by about ten and seven at no cost to the pins, and a water run made with them confirms the gain. The same accounting found that the final eigenvalue omitted the cone correction's constants, which every generation's balance included, a $-10$ to $-20$\,pcm offset that is now corrected. With the sharper eigenvalues the thermal problems still lean low, by $-57\pm25$\,pcm on graphite and $-48\pm32$\,pcm in water, while the intermediate graphite lattice gives $-11\pm18$\,pcm and the new fast lattice agrees, so a thermal-range systematic of about 50\,pcm is possible but unproven at 2.7 standard deviations combined. The fast benchmark replaces the moderator by an oxygen coolant at sodium's atom density around 20\,wt\% UO$_2$, with nothing below 100\,eV, and the whole pipeline was rebuilt for it on an eight-group structure placed where its flux lives. There the residual is four times smaller than in any thermal problem and the fields reach the analog eigenvalue to 230--340\,pcm, yet the pin figure of merit is only 0.24--0.31, because analog itself is about thirty times more efficient on the fast lattice than on the thermal ones while the method's cost per generation stays the same. A speedup over the whole range therefore asks for a cheaper generation rather than a smaller residual at the fast end, and for a field that follows the thermal flux's angular and spatial structure at the water end.
+\end{abstract}
+
+\begin{keypoints}
+\begin{itemize}
+\item \textbf{Errors.} Seed spread of the as-run eigenvalue 49\,pcm (graphite 3.0\,cm) and 16\,pcm (water) against reported errors of 90 and 75\,pcm. The reported errors are not underestimated.
+\item \textbf{Fixed constants.} The field's production and loss estimated once (1000 draws, 19--37\,min): eigenvalue error $90\to29$\,pcm (graphite 3.0\,cm), $80\to32$\,pcm (water, measured run), $56\to47$\,pcm (fast). Pins unchanged.
+\item \textbf{Cone constants.} Omitted from the final eigenvalue only, $-10$ to $-20$\,pcm. Fixed.
+\item \textbf{Significance.} With fixed constants: graphite 3.0\,cm $-57\pm25$, water $-48\pm32$, graphite 1.26\,cm $-11\pm18$, fast $-6\pm35$\,pcm.
+\item \textbf{Fast lattice.} Residual 0.87 against 3.2--4.0 in the thermal problems. Pin FOM 0.24--0.31, as analog's pin variance per unit time is 0.40 against 1.8--16.
+\end{itemize}
+\end{keypoints}
+
+\section{Eigenvalue error and its parts}
+The eigenvalue of a run is the ratio of the production and the net loss accumulated over the active generations,
+\begin{equation}
+\hat k=\frac{\sum_n\big(\bm a_n\cdot\bar{\bm X}+a_{s,n}X_c+P_n\big)}{\sum_n\big(\bm a_n\cdot\bar{\bm L}+a_{s,n}L_c+A_n\big)},
+\label{eq:k}
+\end{equation}
+where $\bm a_n$ holds the field's amplitudes per source tag in generation $n$, $P_n$ and $A_n$ are the bank's collision estimates of nu-fission and net absorption, $\bar{\bm X}$ and $\bar{\bm L}$ are running means of the production and net loss of the field's first-flight flux per tag, and $X_c,L_c$ are the same constants of the cone correction on tag $s$. The constants depend on the frozen field alone. Their per-generation estimates are drawn by the load balancer of \texttt{balance\_ctl} whenever their share of the variance exceeds their share of the time, at one draw per generation, and the variance of $\hat k$ splits into the bank's part, corrected for the autocorrelation of the per-generation balance, and the constants' part, which is common to every generation of the run.
+
+Every generation's balance includes the cone constants through \texttt{field\_production} and \texttt{field\_loss}, but the final eigenvalue recomputed with the final constants omitted them. The omission moves $\hat k$ by $+1$\,pcm on the graphite lattice at 1.26\,cm, $+10$\,pcm in water and $+20$\,pcm on the graphite lattice at 3.0\,cm, and the final eigenvalue now includes them. All eigenvalues below include the correction.
+
+\begin{table}[h]
+\centering\small
+\caption{Parts of the eigenvalue error of one production run per problem (pcm), from the run's own estimates. The bank's part includes the autocorrelation factor. ``Fixed'' is the error with the constants estimated once from 1000 draws, and the gain is the ratio of variance times run time, the constants' sampling time removed.}
+\label{tab:kerr}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.6cm} C C C C}
+\toprule
+quantity & graphite 1.26\,cm & graphite 3.0\,cm & water & fast\\
+\midrule
+active generations & 30 & 24 & 40 & 40\\
+bank's part & 14 & 24 & 24 & 43\\
+constants' part, as run & 20 & 88 & 76 & 36\\
+total, as run & 24 & 91 & 80 & 57\\
+constants' time share & 0.047 & 0.023 & 0.057 & 0.069\\
+one draw of the constants & 124 & 511 & 550 & 262\\
+constants' part, fixed & 4 & 16 & 17 & 8\\
+total, fixed & 14 & 29 & 30 & 44\\
+eigenvalue FOM gain & 2.9 & 10.0 & 7.6 & 1.8\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Table~\ref{tab:kerr} shows that the constants dominate the eigenvalue error on the thermal problems, by a factor near four on graphite at 3.0\,cm and three in water, although they take 2--6\% of the run's time. The load balancer asked for a draw in nearly every generation (in 93--100\% of them), which is the most its rule allows, and the balance it aims at, a variance share equal to the time share, was never reached. One draw of the constants has a spread of 510--550\,pcm in $k$ on the thermal problems against 124\,pcm on the intermediate lattice, because the first-flight production and loss of a field that emits mostly thermal neutrons near a strongly absorbing pin are estimated from comparatively few contributing points.
+
+\section{Fixed field constants}
+Since $\bm X$, $\bm L$, $X_c$ and $L_c$ are properties of the frozen field, they can be estimated before the iteration and reused. The option \texttt{-{}-const-fixed FILE} draws them, if the file is missing, with the estimators the run would use, \texttt{field\_production}, \texttt{field\_first\_flight\_rates} and \texttt{cone\_first\_flight} at the run's sample sizes, from seeds $9\times10^8+7919\,i$ that no run uses, writes their means, standard errors and draws, and then sets the balancer's constants and the cone correction's constants and regional rates to the stored means and turns their sampling off. Equation~\eqref{eq:k} with constants independent of the run's draws is the same ratio estimator, so the iteration stays exact, and the constants' error becomes common to all runs that share the file, at about 16\,pcm for 1000 draws on the thermal problems.
+
+The finished runs give a direct test, because their bank sums can be combined with the fixed constants after the fact (Table~\ref{tab:sig}). A water run with the fixed constants (seed 68\,000) confirms the predicted gain in practice. Its eigenvalue error is 32\,pcm against 72--80\,pcm for the runs that sampled the constants, its time per generation is 30.0\,s against 29.0--32.9\,s, its pin noise of 0.78\% per generation is that of the other runs and its pin figure of merit is 0.38. The eigenvalue figure of merit rises from 0.046 to 0.31 in water, from 0.07 to 0.71 on graphite at 3.0\,cm (offline) and from 0.08 to 0.12 on the fast lattice (a run with fixed constants), in each case against an analog run of the same problem and with the precomputation counted as part of the field's construction, like the field itself. The precomputation took 37\,min in water, 19\,min on graphite at 3.0\,cm and 21\,min on the fast lattice for 400 draws.
+
+\section{Significance of the offsets}
+Table~\ref{tab:sig} collects the production runs with distinct seeds. The as-run eigenvalues of the thermal problems scatter far less than their reported errors, with a seed spread of 49\,pcm on graphite at 3.0\,cm against errors of 91--103\,pcm and 16\,pcm in water against 67--80\,pcm. The previous report's remark that the eigenvalue error was underestimated by a factor near two is therefore withdrawn. The underestimate it rested on belongs to the pins of the small cut fuel regions, whose $\chi^2$ against analog remains 2--8.
+
+\begin{table}[h]
+\centering\small
+\caption{Eigenvalue offsets from analog (pcm) of production runs with distinct seeds, cone constants included. ``Fixed'' combines each run's bank sums with constants estimated once from 1000 draws (400 on the fast lattice). The pooled offset's error combines the seed spread of the mean, the common error of the fixed constants and analog's error.}
+\label{tab:sig}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.4cm} C C C C}
+\toprule
+quantity & graphite 1.26\,cm & graphite 3.0\,cm & water & fast\\
+\midrule
+analog $k$ & $0.71166\pm16$ & $1.12650\pm17$ & $1.31963\pm23$ & $1.66205\pm10$\\
+independent seeds & 8 & 4 & 4 & 1 (two runs)\\
+offsets as run & $-60$ to $+7$ & $-37$, $-153$, $-68$, $-90$ & $-92$, $-79$, $-61$, -- & $+19$\\
+reported error as run & 22--36 & 91--103 & 67--80 & 56\\
+seed spread as run & 22 & 49 & 16 & --\\
+offsets, fixed constants & -- & $-58$, $-75$, $-39$, $-55$ & $-91$, $-51$, $-37$, $-11$ & $+14$, $-25$\\
+bank's error per run, fixed & -- & 18--35 & 20--29 & 43--45\\
+seed spread, fixed & -- & 15 & 33 & --\\
+pooled offset & $-11\pm18$ & $-57\pm25$ & $-48\pm32$ & $-6\pm35$\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+With fixed constants the four graphite seeds lie within 36\,pcm of each other, consistent with their bank errors, and their mean is $-57\pm25$\,pcm, where the common errors of the constants (16\,pcm) and of analog (17\,pcm) dominate the error. The four water seeds give $-48\pm32$\,pcm, with a spread of 33\,pcm somewhat above their bank errors of 20--29\,pcm. Combined, the two thermal problems lean low by $-54\pm20$\,pcm, a 2.7 standard deviation effect, while the intermediate lattice, where neutrons hardly reach the data floor, agrees with analog to $-11\pm18$\,pcm over eight seeds and the fast lattice agrees within its error. A thermal-range systematic of about 50\,pcm is therefore possible but unproven, and its likeliest seat is what the two thermal problems share and the others lack, the kill below the $10^{-5}$\,eV floor and the exact two-collision treatment of stationary-target scattering below 11\,eV. The discriminating test is a pair of analog and RMC runs with the cutoff raised to $10^{-4}$\,eV on the existing field, which the code supports, since a floor-related offset would change with the cutoff while the others would not.
+
+\section{A fast-spectrum lattice}
+\subsection{Construction}
+The library holds only uranium, oxygen, carbon and hydrogen, so the fast benchmark, selected by \texttt{RMC\_MODERATOR=fast}, keeps the pin, pitch, height and $12\times12$ mesh of the water problem and replaces the moderator by O-16 at $0.0227$\,atoms/b-cm, the atom density of liquid sodium, whose slowing-down power it nearly matches ($\xi=0.12$ against 0.085), around UO$_2$ at 20\,wt\% U-235 (\texttt{RMC\_ENRICH} overrides). Inelastic scattering is absent from the library, as in every problem so far, so the benchmark is exact for the nuclides as defined and its spectrum is harder than that of a real oxide fast core. Analog gives $k=1.66205\pm0.00010$ with no flux below 100\,eV, 0.2\% of the flux and 1\% of the nu-fission below 0.8\,keV, 15\% of the flux between 6 and 46\,keV, where U-238 is resolved, and 40\% of the nu-fission between 0.35 and 2.6\,MeV.
+
+CASMO-8 puts five of its eight groups below 4\,eV, where the fast lattice has no flux, and their multigroup cross sections would be undefined. The group structure and the lift grid are now selected together (\texttt{RMC\_GROUPS}, \texttt{mg.GROUPS}, \texttt{mg.FINE}), and FAST-8 places its edges at 0, 300\,eV, 2.25, 10, 25 and 100\,keV, 0.4, 1.4 and 20\,MeV, with 1600 lift bins in each of the three groups that hold the resolved resonances of U-235 and U-238, 400 in each group above 25\,keV, where oxygen's resonances lie, and 200 elsewhere. The band field's nuclide list and the exact two-collision weights' scattering nuclide (oxygen) follow the moderator. The pipeline otherwise ran unchanged, in 39\,min for the precomputation and 6\,min for the region relift, the RESOLVE library (64 lanes in the resonance groups) and the consistent field. The fields reach analog's eigenvalue to $-526$\,pcm (multigroup), $-227$\,pcm (band), $-258$\,pcm (RESOLVE) and $-341$\,pcm (consistent field).
+
+\subsection{Figure of merit}
+The production configuration of water, with 250 rays and the add-back unweighted, agrees with analog in the eigenvalue ($+14\pm45$\,pcm with fixed constants) and in the pin shapes ($\chi^2=0.81$--0.89 per region over 60 regions), and its residual is the smallest of any problem (Table~\ref{tab:spec}). Its pin figure of merit is nevertheless 0.31, and 0.24 for the run with fixed constants, whose pin noise came out higher on the same seed.
+
+\begin{table}[h]
+\centering\small
+\caption{The method across the spectrum. Variance times time is the pin noise squared times the time of one analog replica, or the per-generation pin noise squared times the autocorrelation time and the time per generation for RMC. The asymptotic figure of merit sets RMC to 100 active and 20 inactive generations.}
+\label{tab:spec}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.8cm} C C C C}
+\toprule
+quantity & graphite 1.26\,cm & graphite 3.0\,cm & water & fast\\
+\midrule
+analog pin noise per replica (\%) & 0.069 & 0.255 & 0.309 & 0.032\\
+analog time per replica (s) & 367 & 240 & 123 & 400\\
+analog variance $\times$ time (\%$^2$s) & 1.76 & 15.6 & 11.7 & 0.40\\
+RMC residual weight $W_{\rm abs}$ & 3.9 & 3.7 & 3.2 & 0.87\\
+\quad add-back injection & 0.47 & 0.36 & 0.27 & 0.04\\
+\quad rays' injection & 0.10 & 0.20 & 0.24 & 0.03\\
+RMC pin noise per generation (\%) & 0.087 & 0.435 & 0.765 & 0.182\\
+\quad rays' estimate $L+D$ & 0.094 & 0.297 & 0.403 & 0.194\\
+\quad bank $B$ & 0.112 & 0.361 & 0.729 & 0.175\\
+RMC time per generation (s) & 31.5 & 39.1 & 32.9 & 31.9\\
+RMC variance $\times$ time (\%$^2$s) & 0.29 & 8.9 & 24 & 1.1\\
+pin FOM, asymptotic & 5.1 & 1.46 & 0.40 & 0.31\\
+eigenvalue FOM, as run, fixed constants & 2.9$^*$ & 0.71$^*$ & 0.31 & 0.12\\
+\bottomrule
+\end{tabularx}
+\\[2pt]{\footnotesize $^*$ finished runs combined with fixed constants after the fact.}
+\end{table}
+
+Table~\ref{tab:spec} separates the two sides of the ratio. The method's variance per unit time is lowest on the intermediate lattice and second lowest on the fast one, where the residual weight is a quarter of the thermal problems' and both the add-back and the rays inject an order of magnitude less, as the band and consistent fields follow a fast spectrum well. Analog, however, is thirty to forty times more efficient on the fast lattice than on the thermal ones, since a fast neutron crosses the cell several times between collisions and every history contributes to many fuel regions, while the method's generation costs about 32\,s on every problem. On the fast lattice the per-generation cost is split evenly between the residual (rays and add-back, 14.5\,s) and the flights of 300\,000 bank particles (14.8\,s, of which the exact two-collision pairing takes 12\,s), and the rays' estimate and the bank contribute about equally to the noise and are anticorrelated (correlation $-0.5$), because the bank carries the same rays' residual forward. A model of the two parts puts fewer or more bank particles, and fewer or more rays, at no gain, so the configuration sits near its optimum for this generation structure.
+
+\section{Conclusions}
+The eigenvalue of the residual iteration is limited on thermal lattices by the estimation of two constants of the frozen field rather than by the iteration, and treating them like the field itself, estimated once and reused, raises the eigenvalue figure of merit seven to ten times at no cost to the pins and without approximation. Any quantity that depends on the frozen field alone is a candidate for the same treatment, and the reported error of a run should then be stated together with the common error of the shared constants, which bounds what independent runs can gain by averaging. The correction of the final eigenvalue for the cone constants, and the finding that the reported eigenvalue errors are reliable, remove two of the explanations offered earlier for the thermal problems' low eigenvalues, and the remaining offset of about 50\,pcm is close enough to significance that the next test should vary the energy cutoff before more precision is spent elsewhere.
+
+Across the spectrum, the method's own efficiency follows the size of its residual, but its advantage over analog follows analog's efficiency, which varies more than the residual does. On the fast lattice the field is accurate and the residual small, and the method loses because analog's pin variance per unit time is 2.7 times lower than the method's there. Keeping a speedup at the fast end therefore calls for a cheaper generation, with fewer one-collision flights per unit of residual (longer flights before banking, or a bank tally that scores several collisions) and a cheaper exact pairing, rather than for a better field. At the thermal end the field's residual itself is the obstacle, and there the earlier finding stands that an isotropic flat emission cannot follow the angular and spatial structure of the thermal flux in water, so an anisotropic or linear field emission remains the lever with the largest expected return.
+
+\end{document}

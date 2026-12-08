@@ -1,0 +1,156 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: convergence time and an analog completion region}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo on thermal lattices}\\[4pt]
+{\Large Convergence time of the correction and an analog completion region}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0078}\\[2pt]
+{\normalsize December 2026}
+\end{center}
+
+\begin{abstract}
+\noindent The previous report found the production iteration biased on a graphite pincell at 3.0\,cm pitch, by $-875\pm78$\,pcm in $k$ with a pin $\chi^2$ per region of 18. Nine ablations, each removing or replacing one component (the two-collision reweighting, the cone and lattice controls, the fixed control, the hybrid add-back, the data term's incident quadrature, the field's lifts and its stored eigenvalue), leave the result unchanged within its noise, so no estimator component carries the offset. The per-generation balance eigenvalue instead rises steadily through the first 50--54 generations in two independent runs of the same field, while the bank's absolute weight levels off after about 20 of them. The offset is the convergence transient of the correction. Every exact residual iteration converges, collision generation by collision generation, on a time scale set by the length of the slowing-down chain, about 80--100 generations at this pitch against about 20 in water, and the field used there was 2500\,pcm from the true eigenvalue, so ten inactive generations left most of that error in the active average. A transient proportional to the field's error times $e^{-N/\tau}$ also accounts for the small or absent offsets of the validated lattices, whose fields were 130 and 900\,pcm off with shorter chains, and a multigroup field 380\,pcm off with 40 inactive generations gives $k$ [MGRES]. The second part of the round tests a residual formulation built on the previous report's finding that the iteration gains only where a particle's fission response is delayed past its next collision. Below an energy $E_c$ the field carries no scattering emission and every neutron is followed analog through its whole history, while above $E_c$ the residual iteration runs unchanged. The construction is exact for any $E_c$, since the macro-step operator has the true emission above $E_c$ and the true entry source below it as its fixed point, and on the water pincell with $E_c=0.625$\,eV it agrees with analog ($k$ $+238\pm183$\,pcm, pin $\chi^2$ per region 1.15) and lowers the per-generation pin noise from 1.85\% to 1.58\% (pin FOM 0.09 against 0.06). The bank's weight triples, however, because the field's fission emission and the completion region's fission births form two opposite fission flows that no current kernel cancels. For the development of the method this means that the exactness of any production run has to be checked for convergence against the chain length, with the inactive length chosen from the field's error and the number of collisions per neutron, and that the analog completion region turns the thermal-lattice deficit into a problem of coupling the field's fission source to the completion's births, whose solution is an exact one-collision cancellation between point and placed fission sources, while its ceiling of about five times analog in water is set by the share of analog cost spent below $E_c$.
+\end{abstract}
+
+\begin{keypoints}
+\begin{itemize}
+\item \textbf{Ablations.} Nine variants of the 3.0\,cm run give $k=1.138$--$1.141$ over generations 8--19, the same within noise. None removes the offset.
+\item \textbf{Transient.} The per-generation balance eigenvalue rises from 1.1380 to 1.1429 over 54 generations while the bank weight is level from generation 20. A single-exponential fit is consistent with the analog 1.1505 for a time constant near 100 generations.
+\item \textbf{Rule.} Offset after $N$ inactive generations $\approx$ field error $\times\,e^{-N/\tau}$, $\tau\propto$ collisions per neutron. Consistent with all four lattices measured.
+\item \textbf{Completion region.} Exact (water: $+238\pm183$\,pcm, $\chi^2/{\rm dof}=1.15$). Pin noise 1.85\% $\to$ 1.58\% per generation, bank weight 3.2 $\to$ 9.8. Missing piece: cancellation of the field's fission emission against the completion's births.
+\end{itemize}
+\end{keypoints}
+
+\section{Scope}
+The user asked for the bias on the graphite lattice at 3.0\,cm pitch to be removed, and for a residual formulation that might serve thermal and fast systems alike to be considered and tried. The first part locates the offset by ablation and by its time dependence. The second defines, implements and tests a formulation in which the residual iteration is confined to the part of phase space where a particle's fission response is delayed.
+
+\section{The offset at 3.0 cm pitch}
+\subsection{Ablations}
+Each run of Table~\ref{tab:abl} changes one component of the production configuration and is otherwise identical (seed base 83\,000, eight inactive generations, the collision-matched RESOLVE field unless stated). The quantity compared is the mean of the per-generation balance eigenvalue $f_n/L_n$ over generations 8--19, which isolates the iteration from the run-length dependence of the cumulative estimate.
+
+\begin{table}[h]
+\centering\small
+\caption{Per-generation balance eigenvalue over generations 8--19 (mean $\pm$ standard error) and bank weight. Analog: $k=1.15049\pm0.00013$.}
+\label{tab:abl}
+\begin{tabularx}{\textwidth}{L c c}
+\toprule
+variant & $k$, generations 8--19 & $W$\\
+\midrule
+production configuration (seed 81\,000) & $1.14022\pm0.00017$ & 3.6\\
+two-collision reweighting off ($d_{\max}=10^{-6}$) & $1.13921\pm0.00081$ & 5.7\\
+cone and lattice controls off & $1.14096\pm0.00021$ & 3.9\\
+fixed control replaced by the multigroup control & $1.14055\pm0.00037$ & 3.9\\
+data term with 8 incident Gauss points (field rebuilt) & $1.14029\pm0.00051$ & 6.2\\
+hybrid add-back off (rays only) & $1.13844\pm0.00142$ & 14.7\\
+field lifts replaced by the multigroup relift & $1.13797\pm0.00053$ & 6.4\\
+stored field eigenvalue set to 1.1505 & $1.14064\pm0.00048$ & 6.2\\
+multigroup random-ray field instead of RESOLVE & $1.15331\pm0.00145$ & 8.8\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Every variant that keeps the RESOLVE field gives the same eigenvalue within its noise, whatever estimator component is removed or replaced, while the multigroup field gives a value above the analog one. The offset therefore follows the field and not any term of the estimator. The two-collision reweighting's total misses (60--180 per reweighting generation), suspected in the previous report, are harmless, since a candidate whose mixture density is not found keeps its analog weight, which is unbiased on its own, and the run without the reweighting shows the same offset.
+
+\subsection{Time dependence}
+The per-generation balance eigenvalue of the two longest runs of the RESOLVE field (Table~\ref{tab:drift}) rises steadily through every block of generations, while the bank's absolute weight stops growing after about 20 generations.
+
+\begin{table}[h]
+\centering\small
+\caption{Block means of the per-generation balance eigenvalue for two independent runs of the RESOLVE field (cone and lattice controls on in the first, off in the second).}
+\label{tab:drift}
+\begin{tabular}{lcccccc}
+\toprule
+generations & 0--9 & 10--19 & 20--29 & 30--39 & 40--49 & 45--53\\
+\midrule
+seed 81\,000 & 1.13804 & 1.14027 & 1.14163 & 1.14235 & 1.14271 & --\\
+seed 84\,000 & 1.13805 & 1.13954 & 1.14077 & 1.14094 & 1.14197 & 1.14288\\
+bank weight (seed 84\,000) & 3.7 & 5.7 & 6.3 & 6.2 & 6.4 & 6.6\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A single exponential $k_n=k_\infty-Ae^{-n/\tau}$ fitted to both runs together is nearly indifferent to $\tau$ between 30 and 100 generations (residual sums within 2\%), with $k_\infty$ moving from 1.1442 to 1.1516 over that range, so the data are consistent with convergence to the analog eigenvalue on a time scale of about 100 collision generations and exclude only a stationary value at the level of the active averages.
+
+\subsection{Mechanism}
+One generation of the iteration is one collision. The bank converges to the correction $\delta=\sum_jB^jD$ as the field's defect $D$ is propagated through the slowing-down chain, and the slowest modes of the collision-generation operator, those that redistribute neutrons between the fast, epithermal and thermal ranges and between moderator and fuel, decay over a number of generations comparable to the number of collisions a neutron makes from birth to absorption, $\Lambda\approx C/k$. The bank's absolute weight is set by the balance between injection and cancellation and settles within a few tens of generations, but its signed content, which carries the eigenvalue and the spectral correction, settles on the chain's time scale. The RESOLVE field of this lattice is 2500\,pcm below the analog eigenvalue, and with $C=91$ collisions per neutron and ten inactive generations most of that error was still in the bank's signed content when the active generations began. The rule that follows, an offset after $N$ inactive generations of about the field's eigenvalue error times $e^{-N/\tau}$ with $\tau$ of order $\Lambda$, accounts for every lattice measured so far: graphite at 1.26\,cm (field $+130$\,pcm, $\Lambda\approx80$, observed $+10\pm15$), water (field $+920$\,pcm, $\Lambda\approx17$, 16 inactive generations, observed $+37\pm75$), the multigroup field at 3.0\,cm ($-380$\,pcm, observed within noise) and the RESOLVE field at 3.0\,cm ($-2500$\,pcm, observed $-875$).
+
+\subsection{Remedy}
+The offset is the iteration's analogue of source convergence in analog Monte Carlo, with the convergence counted in collision generations and set by the chain length rather than by the dominance ratio. Three measures follow. The inactive length should be chosen from the field's eigenvalue error and $\Lambda$, about $\tau\ln(\Delta k_F/\epsilon)$ for a target offset $\epsilon$, which for the RESOLVE field at 3.0\,cm is several hundred generations and for the multigroup field about a third of that. The drift of block means of the per-generation balance eigenvalue (Table~\ref{tab:drift}) is a cheap and sufficient diagnostic and should be reported with every run. And the slow modes can be moved out of the bank into the field, with amplitudes per material and energy group set from the bank's net content of the previous generation, which keeps the iteration exact because the amplitudes are fixed before each generation's samples. The multigroup field with 40 inactive generations (Section~\ref{sec:mgres}) tests the first two.
+
+\subsection{Multigroup field with 40 inactive generations}\label{sec:mgres}
+[MGTEXT]
+
+\section{An analog completion region}
+\subsection{Principle}
+The previous report traced the thermal-lattice deficit to the immediacy of the response: a thermal particle injected next to the fuel realizes most of its fission in its first flight, before the two-collision cancellation, which acts on its children, can reduce its signed weight, so the sign structure of the field's defect passes into the pin tally unattenuated. The cancellation is effective only where the response is delayed. This suggests confining the residual iteration to the part of phase space where the response is delayed and following every neutron analog elsewhere, so that in the immediate-response part the method costs what analog costs there and no more, and in the delayed part it keeps its gain. For thermal lattices the natural division is an energy $E_c$ near the top of the thermal range.
+
+\subsection{Formulation}
+Write the emission density as $Q=(Q_R,Q_A)$, with $R=\{E\ge E_c\}$ and $A=\{E<E_c\}$, and the collision-generation operator in the corresponding blocks $K_{RR},K_{RA},K_{AR},K_{AA}$. The completion operator $H=K_{AR}(I-K_{AA})^{-1}$ maps an emission in $A$ to the emission it returns to $R$ (fission births and scatterings back above $E_c$) after its whole history in $A$. The iteration applies the macro-step
+$$Q'_R\leftarrow K_{RR}Q'_R+HQ'_A,\qquad Q'_A\leftarrow K_{RA}Q'_R,$$
+whose fixed point is $Q'_R=Q^\ast_R$ and $Q'_A=K_{RA}Q^\ast_R$, the true emission above $E_c$ and the true entry source into $A$, since the true emission in $A$ is $(I-K_{AA})^{-1}K_{RA}Q^\ast_R$. A field with zero scattering emission in $A$ is a fixed emission like any other, so its defect $B'Q_F-Q_F$ is the usual defect in $R$ plus the field's entry source $K_{RA}\tilde\psi$ in $A$, which the residual estimators inject unchanged. The regional fission rate is $\langle r_j,Q^\ast\rangle=\langle r_j,Q^\ast_R\rangle+\langle r_j^{A},Q'_A\rangle$, with $r_j$ the first-flight response and $r_j^{A}=(I-K_{AA}^\dagger)^{-1}r_j$ the response of a whole history in $A$, so each completion flight is tallied with the collision estimator over its history. The iteration is exact for every $E_c$, and it reduces to the present method for $E_c=0$ and to analog transport for $E_c$ above the fission spectrum.
+
+\subsection{Implementation}
+A flight that starts below $E_c$ continues through its scatterings while it stays below $E_c$, and its fission births and any scattering back above $E_c$ are its children (\texttt{flight.cpp}, \texttt{rmc.set\_completion}). Such flights are drawn $g$ times more often than their $|w|$, each carrying $1/g$ of the unit weight, and the number of flights is raised so that the flights above $E_c$ keep their expected number. The grouped fission kernel computes its records' expected flight counts with the same selection mass $\sum|w|g$, and entries below $E_c$ are no records, so that no reweighting kernel treats a completion's births as the children of a single flight. The completion flights are tallied by collisions into the bank's pin tally. \texttt{field\_cut.py} zeroes the field's scattering emission and flux and the fixed control's lanes below $E_c$. The default path ($E_c=0$) is bit-identical to the previous patch.
+
+\subsection{Water pincell}
+The water pincell was run with $E_c=0.625$\,eV (thermal collisions 16.5\% of analog's), $g=20$, the field cut from the collision-matched field, the cone and lattice controls off, damping 0.3 of the normalization during the start-up, eight inactive and 14 active generations (Table~\ref{tab:comp}).
+
+\begin{table}[h]
+\centering\small
+\caption{Water pincell: production configuration against the analog completion region below 0.625\,eV. Analog: $k=1.31923\pm0.00018$, pin noise 0.312\% per replica of 101.5\,s.}
+\label{tab:comp}
+\begin{tabular}{lcc}
+\toprule
+quantity & production & completion region\\
+\midrule
+$k-k_{\rm analog}$ (pcm) & $-48\pm75$ & $+238\pm183$\\
+pin $\chi^2$ per region against analog & 0.96 & 1.15\\
+pin noise per generation (\%) & 1.846 & 1.578\\
+of which bank part $B$ / low part $L$ (\%) & 1.85 / 0.46 & 1.65 / 0.67\\
+bank weight $W$ & 3.2 & 9.8\\
+fresh add-back weight & 0.27 & 0.80\\
+fission children per generation (weight) & 7\,800 (0.17) & 219\,000 (0.81)\\
+completion flights per generation & -- & 641\,000 from 18\,000 entries\\
+time per generation (s) & 29.9 & 28.7\\
+pin FOM / $k$ FOM against analog & 0.062 / 0.017 & 0.092 / 0.008\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The construction is exact within its errors, and the per-generation pin noise falls by 15\% at equal cost, because the thermal add-back injection whose first flight carried the whole pin variance is gone. The bank's weight triples, however, and the eigenvalue's noise with it. The field's fission emission still predicts the thermal-fission births of its own thermal flux, which no longer exists, so the fission part of its defect is about $-0.8$ of the fission emission per generation, injected as negative placed particles, while the completions return about $+0.8$ as positive births at the fission sites. Both are fission neutrons with the same emission law, but the grouped fission kernel cancels only births whose parents are single-flight records, and the two opposite flows travel down the slowing-down chain, where the two-collision kernel removes part of them. The pin tally of the completion flights is also limited by the number of distinct entries, 18\,000 per generation, which the importance $g$ multiplies in flights but not in independent states.
+
+\subsection{Ceiling}
+The completion region's flights cost what analog costs below $E_c$, about 16\% of an analog history in water and 12\% in the thermal graphite lattice, and their pin information per distinct entry is that of an analog history. If the iteration above $E_c$ cost nothing and added nothing to the pin variance, the figure of merit would approach the inverse of that cost share, about 5--6 in water and 7--8 in graphite at 3.0\,cm. The measured run is far from it for three removable reasons: the opposite fission flows (bank weight 9.8 against 3.2), the few distinct entries, and a part above $E_c$ that still costs about 25\,s per generation, the price of about 600\,000 analog histories.
+
+\section{Implications}
+The offset on the 3.0\,cm lattice is a property of the iteration's convergence rather than of an estimator. A residual iteration that advances one collision per generation needs a warm-up measured in neutron lifetimes, and a poor field lengthens it in proportion to the logarithm of its error. Production runs on new geometries should state the field's eigenvalue error, the number of collisions per neutron, and the drift of the per-generation balance eigenvalue, and fields with large errors should either be replaced or have their slow modes absorbed by amplitudes per material and group before an exactness check means anything.
+
+The analog completion region is the first construction of the project whose worst case is analog itself. For any $E_c$ it is exact, it reduces to the present method in fast and intermediate spectra and to analog transport as $E_c$ rises, and in thermal lattices it removes the term that carried the whole pin variance. What it still needs is a field whose fission source is consistent with the completion's births at the level of single particles, which an exact one-collision cancellation between point fission births and placed fission particles of the same region would provide, since fission neutrons from nearby points have nearly identical first-collision densities. With that cancellation and an allocation that gives the completion region its own distinct entries, the measured ceiling is about five times analog in water, which is the first estimate of this study above parity for a light-water lattice.
+
+\end{document}

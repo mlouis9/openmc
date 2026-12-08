@@ -1,0 +1,413 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array,longtable}
+\usepackage{enumitem}
+\usepackage{graphicx}
+\usepackage{adjustbox}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\titleformat{\subsubsection}{\normalsize\itshape}{\thesubsubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo on the graphite pincell: implemented improvements}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+\newtcolorbox{correction}[1][Correction to an earlier statement]{colback=orange!4,colframe=orange!50!black,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=orange!12}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newcommand{\nrm}[1]{\lVert #1\rVert}
+\newcommand{\QF}{Q^{F}}
+\newcommand{\wt}{\widetilde}
+\newcommand{\PEND}[1]{\textcolor{red}{[pending: #1]}}
+\renewcommand{\algorithmicrequire}{\textbf{Input:}}
+\renewcommand{\algorithmicensure}{\textbf{Output:}}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo on the graphite pincell}\\[4pt]
+{\Large Implemented improvements: balanced constants, active averages, MG field, ordered paths and importance}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0051}\\[2pt]
+{\normalsize November 2026}
+\end{center}
+
+\begin{abstract}
+\noindent This report documents the implementation and testing of the improvements proposed for the unbiased residual Monte Carlo (RMC) iteration with exact cancellation on the no-inelastic graphite pincell. The field constants remain on-the-fly running means, and a gate derived from the optimal allocation between their error and the bank's samples them in 22--37\% of the generations, so that they take 6\% of the run's time and 5--8\% of the eigenvalue's variance. Forward quantities of interest are now averaged over the active generations as they are computed, with a sampling density set by the same allocation, which divides the variance of the fuel regions' fission rates by five. The frozen band field is replaced by a multigroup (MG) field with a relifted emission and a collision-matched band control at one step, and the MG adjoint of the balance is solved by GMRES on the random ray sweeps. The hybrid estimator's add-back and its rays' control are evaluated on a once-per-geometry table of ordered paths instead of traced lines, which keeps the estimator exact at any table resolution and removes 40--60\% of the add-back's time, and the resulting 4 cm hybrid is the most efficient estimator measured, at 0.46 of analog Monte Carlo's figure of merit (FOM) for the eigenvalue with the band field and 0.12 with the MG field against 0.082 for the MG forward estimator. An exact importance-scored eigenvalue, built on an expected-value pass over the flown bank, shows that an MG importance is too coarse in energy to reduce the variance, because the heaviest injected sites sit in the fuel's resonances, and that a resonance-resolved correction learned on the fly during the inactive generations makes the importance-scored estimate between equal and 1.5 times better in variance over 400 active generations, while the expected bank balance alone gains 20\%, both at the cost of a 19\% more expensive generation. A geometric within-cell proposal of the common states and more backward states at fewer directions bring no gain. For the development toward a full core the results identify three directions. The MG field's missing spatial self-shielding is its dominant loss, and a depth-limited band control on tabulated paths recovers part of it at a precompute that scales with the number of pin types rather than pins. The sampling of the frozen field's own quantities is a solved allocation problem once the running means are gated against the bank's error. The injection's importance-weighted composition in the fuel's resonances is the floor that an importance-scored eigenvalue reaches, so further gains for both the eigenvalue and the pin-wise rates must come from the residual estimator's energy resolution in the resonance range.
+\end{abstract}
+
+\tableofcontents
+\clearpage
+
+\section{Plan and status}\label{sec:plan}
+
+The request asked for the improvements proposed in the previous report to be implemented in order of expected impact, under four constraints: the field constants stay on-the-fly estimates whose effort is balanced against the bank's noise, the forward quantities of interest are averaged over the active generations as they are computed, the frozen band field is replaced by a multigroup (MG) field with a band control kept at one step, and every new precompute is charged to the method. The plan below was followed step by step, and Table~\ref{tab:plan} records what each step delivered.
+
+\begin{enumerate}
+\item \textbf{Audit of the MG mode and its baseline.} Run the forward and backward estimators with the MG field (collision-matched band control, relifted emission) to set the reference against which the MG-specific improvements are measured.
+\item \textbf{Load-balanced field constants.} Keep the field's production and loss constants as running means of on-the-fly samples, and sample them in a generation only when their error exceeds the share of the bank's error that their cost justifies (Section~\ref{sec:constants}).
+\item \textbf{Active averaging of forward quantities of interest.} Accumulate the field part of every regional rate as a running mean with its own gate and sampling density, so that the reported rate is an active average whose field part uses every sample (Section~\ref{sec:qoi}).
+\item \textbf{MG importance and the importance-scored eigenvalue.} Solve the MG adjoint balance equation with the random ray sweeps, add an exact expected-value pass of the flown bank, and score the eigenvalue by the injection's importance (Section~\ref{sec:importance}).
+\item \textbf{Tabulated ordered paths for the hybrid.} Replace the $d$-length backward traces of the hybrid add-back (and the forward rays' own control sweep) by a per-geometry table of ordered paths (Section~\ref{sec:paths}).
+\item \textbf{Within-cell proposal of the common states.} A lagged, defensive proposal in depth below the pin surface and outgoing cosine, normalized by exact shell volumes (Section~\ref{sec:shape}).
+\item \textbf{More backward states at fewer directions.} The backward estimator with 4000 states of 16 directions instead of 1000 of 64.
+\item \textbf{Combined runs, report and patch.}
+\end{enumerate}
+
+\begin{table}[ht]\centering\small
+\caption{Status of the plan's steps. ``Unbiased'' refers to a gate (bin-by-bin comparison with the forward injection, or an exact identity) that the implementation passed.}\label{tab:plan}
+\begin{tabularx}{\textwidth}{l L L}
+\toprule
+step & implementation & outcome\\
+\midrule
+MG baseline & \texttt{-{}-mg-field -{}-mg-match -{}-mg-lifts}, relifted emission & MG forward FOM 0.082 of analog against 0.27 for the band field (twice the injected weight)\\
+constants & \texttt{balance\_ctl.ConstantBalancer}, \texttt{-{}-const-balance} & constants sampled in 22--37\% of generations at 6\% of the bank's time, their error 5--8\% of the variance as the optimum requires\\
+QOI averaging & \texttt{balance\_ctl.QoiAccumulator}, \texttt{-{}-qoi-active} & fuel-region rates from 2.4\% to 1.16\% relative sd (variance $\div5$) for 30--35\% more time\\
+importance & \texttt{mg\_adjoint.py}, \texttt{FlightPropagator::expect}, \texttt{-{}-importance -{}-imp-expect -{}-imp-learn} & exact, the MG importance loses (its defect is as large as $D_n$), the learned fine-energy correction halves the defect, and over 400 active generations the importance-scored eigenvalue is between equal and 1.5 times better in variance, the expected bank balance 1.2 times better, both at 19\% more time\\
+ordered paths & \texttt{path\_table.h/.cpp}, \texttt{-{}-hybrid-table} & unbiased, add-back 40--60\% cheaper, the $d=4$ table hybrid reaches 0.46 of analog with the band field and lifts the MG field to 0.12\\
+state shape & \texttt{state\_shape.py}, \texttt{shape} key of the backward and hybrid options & unbiased, without measurable gain (the mismatch lies in energy within the sub-bin)\\
+backward states & \texttt{-{}-backward-s 4000 16} & no gain (FOM 0.19 against 0.28)\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Load-balanced field constants}\label{sec:constants}
+
+\subsection{Estimator}
+
+The balance eigenvalue is the ratio of the cumulative production to the cumulative loss over the $N$ active generations,
+$$\hat k=\frac{\sum_n\big(\mathbf a_n\cdot\bar{\mathbf X}+P_{B,n}\big)}{\sum_n\big(\mathbf a_n\cdot\bar{\mathbf L}+A_{B,n}\big)},$$
+where $\mathbf a_n=(a_{s,n},a_{f,n})$ are the field's amplitudes, $\mathbf X=(X_s,X_f)$ and $\mathbf L=(L_s,L_f)$ are the continuous-energy (CE) $\nu$-fission production and net loss of the frozen field's first-flight flux per unit amplitude of each tag (the \emph{field constants}), and $P_{B,n}$, $A_{B,n}$ are the collision estimates of production and absorption of the bank's flights. The constants are properties of the frozen field alone. They are estimated on the fly, $\bar{\mathbf X}$ and $\bar{\mathbf L}$ being running means over the $n_C$ generations in which a sample was drawn, and $\hat k$ is always recomputed with the latest means, so every sample improves every generation's contribution.
+
+To first order the error of $\hat k$ is the sum of two independent parts. The bank part comes from the bank balance $D_n=P_{B,n}-kA_{B,n}$, and the constants' part from the error of the means,
+$$\operatorname{Var}\hat k=\sigma_B^2+\sigma_C^2,\qquad \sigma_B^2=\frac{\tau\operatorname{Var}(D)}{N\bar L^2},\qquad \sigma_C^2=\frac{v_C}{n_C},\qquad v_C=k^2\Big(\frac{\operatorname{Var}X}{\bar X^2}+\frac{\operatorname{Var}L}{\bar L^2}\Big),$$
+with $\tau$ the integrated autocorrelation time of $D_n$ (batch means, clamped to $[1,10]$), $\bar L$ the mean total loss per generation and $v_C$ the variance of one sample of the constants expressed in $k$.
+
+\subsection{Allocation}
+
+Let $t_B$ be the time of one generation without the constants and $t_C$ the time of one sample. Spending $T=Nt_B+n_Ct_C$ in total, the variance per unit time $(\sigma_B^2+\sigma_C^2)T$ is smallest when the marginal variance reduction per second is the same for both parts, $\sigma_B^2/(Nt_B)=\sigma_C^2/(n_Ct_C)$, that is when
+$$\frac{\sigma_C^2}{\sigma_B^2}=\frac{T_C}{T_B},\qquad T_C=n_Ct_C,\;T_B=Nt_B,$$
+the classical optimum of a two-stage design in which each part's variance is inversely proportional to the time spent on it. The gate implements this on the fly. Before a generation it computes $\sigma_C^2$ from the samples so far and $\sigma_B^2$ from the active $D_n$ so far, and draws a sample of the constants exactly when $\sigma_C^2/\sigma_B^2>T_C/T_B$ with the cumulative measured times. Accumulation therefore stops while the constants are more precise than their cost warrants and resumes once the bank's error has fallen below theirs again, and the decision depends only on earlier generations, so it does not correlate the samples with the generation they are used in. During the inactive generations the gate takes at least 4 and at most 12 samples, and when no variance is available yet it keeps $T_C$ below a tenth of $T_B$. Algorithm~\ref{alg:cbal} summarizes one generation.
+
+\begin{algorithm}[ht]
+\caption{Gate of the field constants (\texttt{balance\_ctl.ConstantBalancer}, one generation)}\label{alg:cbal}
+\begin{algorithmic}[1]
+\Require bank balance $(P_B,A_B)$ of the generation's flights, current $k$, samples $\{X^{(j)},L^{(j)}\}$, active series $\{D_m\}$, times $T_C,T_B$
+\State append $D=P_B-kA_B$ to the active series (active generations only)
+\State $v_C\gets k^2(\widehat{\operatorname{Var}}X/\bar X^2+\widehat{\operatorname{Var}}L/\bar L^2)$, $\sigma_C^2\gets v_C/n_C$
+\State $\sigma_B^2\gets\tau\,\widehat{\operatorname{Var}}(D)/(N\bar L^2)$
+\If{$\sigma_C^2/\sigma_B^2>T_C/T_B$ (or fewer than 4 samples)}
+\State draw $X$ by 20{,}000 CE production points and $L$ by 100{,}000 first-flight points of the field, append, $T_C\mathrel{+}=$ their time
+\EndIf
+\State $P\gets\mathbf a\cdot\bar{\mathbf X}+P_B$, $L\gets\mathbf a\cdot\bar{\mathbf L}+A_B$ for the balance sums
+\end{algorithmic}
+\end{algorithm}
+
+In the MG-field mode the constants used to come from the per-tag CE quantities that the residual rays accumulate along their lanes. Those estimates are cheap but carry 3646 pcm of noise per generation and 365 pcm after 100 generations, because the rays sample the energies of the residual rather than those of the production. With the gate the MG mode uses the same dedicated estimators as the band mode, and their effort is set by the balance above rather than by the number of rays.
+
+\subsection{Results}
+
+In the four MG runs of Table~\ref{tab:mg} the gate sampled the constants in 22--37\% of the generations and spent 6.2--6.5\% of the bank's time on them. The constants' error came out at 21--31 pcm, which is 5.0--7.4\% of the eigenvalue's variance in each run, so the measured split matches the optimal allocation $\sigma_C^2/\sigma_B^2=T_C/T_B$ to within the uncertainty of the variances. Sampling the constants in every generation would have spent about a fifth of the bank's time on them for a 4\% reduction of the total variance, and the gate turns that trade around. The final eigenvalues, recomputed with the final constants, lie 24--25 pcm below the reference for the forward and hybrid runs.
+
+\section{Active averaging of forward quantities}\label{sec:qoi}
+
+\subsection{Estimator}
+
+A regional rate of generation $n$ (the fission rate of a fuel region $i$, say) is the field's part plus the bank's collision estimate, normalized by the generation's production,
+$$R_{i,n}=\frac{\mathbf a_n\cdot\mathbf X_i+B_{i,n}}{f_n},$$
+where $\mathbf X_i=(X_{i,s},X_{i,f})$ is the rate that the frozen field's flux of each tag at unit amplitude produces in region $i$ and $B_{i,n}$ is the bank's estimate. The earlier runs drew a fresh $\mathbf X_i$ in every generation and averaged $R_{i,n}$ over the active generations, so each generation's field part carried the noise of a single sample. The field part is a property of the frozen field, like the constants of Section~\ref{sec:constants}, and is now accumulated the same way,
+$$\hat R_i=\frac{\sum_n\big(\mathbf a_n\cdot\bar{\mathbf X}_i+B_{i,n}\big)}{\sum_n f_n},$$
+with $\bar{\mathbf X}_i$ the running mean of all samples drawn so far and the sum recomputed with the latest mean at every generation (\texttt{balance\_ctl.QoiAccumulator}). The reported uncertainty combines the bank part, by batch means of $(\mathbf a_n\cdot\bar{\mathbf X}_i+B_{i,n})/f_n$ at the final mean, with the field part, the standard error of the samples' mean scaled by $\bar a/\bar f$.
+
+\subsection{Sampling density}
+
+The field part of a regional rate is far noisier per sample than the eigenvalue's constants, because a sample of 20{,}000 field points puts on average about 110 of them in one of the 60 fuel regions (and as few as 13 in the smallest). The on/off gate of Section~\ref{sec:constants} cannot correct a field part that is behind even when it samples every generation, so the QOI gate controls a sampling density instead. With $v_X$ the variance of one sample of the field part (relative, root mean square over the regions), $v_B$ the bank part's relative variance per generation (including its autocorrelation), $t_B$ the time of a generation and $t_X$ that of a sample, drawing $m$ samples per generation gives a variance per unit time proportional to $(v_X/m+v_B)(t_B+mt_X)$, which is smallest at
+$$m^\star=\sqrt{\frac{v_X\,t_B}{v_B\,t_X}}.$$
+Before each active generation the gate draws as many samples as keep the cumulative count at $m^\star$ times the number of active generations, between 0 (when the field part is ahead) and 8, each sample with its own random stream. The variances and times are those measured so far, so the density adapts during the run and the decision never uses the generation's own samples.
+
+The first long MG runs used an earlier version of the gate whose variance of the field part was not scaled by $\bar a/\bar f$, which made it underestimate that variance by the ratio of the unit-amplitude field rate to the normalized rate. It sampled the field in 72\% of the generations and left the field part dominant, at 2.3\% against the bank's 0.8\% (root mean square relative standard deviation over the fuel regions). The corrected gate is used in the combined runs of Section~\ref{sec:runs}.
+
+\subsection{Results}
+
+Table~\ref{tab:mg} compares the two versions of the gate on the MG runs. With the corrected variance and the density control, the field part was sampled 429 times (about seven samples per active generation, close to the cap of eight), and the root mean square relative standard deviation of the 60 fuel regions' fission rates fell from 2.4\% to 1.16\%, of which 0.93\% is the field part and 0.68\% the bank part. One field sample has a relative standard deviation of 19\% per region, so the per-generation averaging of the earlier runs, which used each sample in one generation only, would have left 2.5\% in the field part of these runs. The active average thus divides the QOI's variance by about five for 30--35\% more time per generation. That the density gate runs near its cap means the field sample itself should be made larger or cheaper (more points per call, or a quasi-random point set) for the pin-wise rates, while the eigenvalue's constants need much less.
+
+\section{MG field}\label{sec:mgfield}
+
+\subsection{Field and control}
+
+The MG mode replaces the frozen band field by the multigroup random ray solution of the MGXS library, which is the representation that scales to a full core. The field's emission per (region, group) is lifted to continuous energy by per-material emission shapes, and the band structure enters only through the control of the residual rays at one step: each ray sweeps the band lanes of the field's emission split into bands, and its reference control is the field's running MG flux times the flux lift's band split, $\wt\phi_{r,\ell}=\phi_{r,g}\,\beta_{m(r),g,\ell}$ for lane $\ell$ of group $g$. Two corrections make this pair consistent.
+
+\begin{itemize}
+\item \textbf{Relifted emission.} The per-material emission shapes are taken from the band collision of the field's own MG flux (\texttt{mg\_consistent.relift}, 7 s once), so that the lifted emission and the band control describe the same collision.
+\item \textbf{Collision-matched control.} The band split is rescaled per (material, group) so that the band collision of the field's MG flux reproduces the MGXS scattering rate (\texttt{-{}-mg-match}). The factors stay within 6\% of one, the largest in the fuel's resonance groups (0.942 in group 5, 0.987 in group 6).
+\end{itemize}
+
+Without both, the deterministic term $T_4$ (the collision of the control minus the field's emission) carried a net weight that the band field does not have; with both, $T_4$ falls to 0.067 per generation. A fully consistent MG fixed point of the band-split field was also built and rejected, because the band-split collision overestimates the fuel's resonance scattering and its balance eigenvalue came out at 0.672.
+
+The remaining difference to the band field is spatial self-shielding. The band split is per material, so within the fuel it cannot represent the depression of the resonance flux toward the pin's centre, and the rays' second term $T_2=\psi_b-\wt\phi$ grows: the rays' injected weight is about 4.0 per generation against 2.17 with the band field. The hybrid control of Section~\ref{sec:paths} sweeps the band lanes over the last $d$ cm of every ray from the flat control, which restores exactly this self-shielding, and its add-back needs only the tabulated paths, so the MG field with the tabulated hybrid is the configuration that keeps a single MG field while recovering most of the band field's control.
+
+\subsection{Cost of the running MG control}
+
+Two costs of the MG mode were found and given controls. The running MG control changes in every generation, which invalidates the cached $T_3$ and $T_4$ data and costs 1.7 s per generation to recompute (\texttt{data} in the cost breakdown). Refreshing the control every $r$ generations (\texttt{-{}-lr-refresh}) divides this by $r$ without affecting exactness, because the control is fixed before each generation's samples either way. The MG lanes on the residual rays add 0.7 s per generation (70\% of the rays' time) and raise the rays' dead length to $\tau_{\rm dead}/\Sigma_{t,\min}$ of the MG library. The lanes now ride on every $s$-th ray only (\texttt{-{}-mg-stride}), the other rays keep the band dead length, and the running flux, being a ratio of track integrals to scored length, is consistent at any stride.
+
+\subsection{Baseline}
+
+Table~\ref{tab:mg} in Section~\ref{sec:runs} gives the MG runs. With the dedicated constants the MG forward estimator reaches 0.082 of analog's FOM for the eigenvalue, against 0.27 for the band field: its injection is twice as heavy (4.65 against 2.50 per generation), its bank accordingly heavier (22.9 against 12.8), and its generation 27\% slower. The second moment of its injection, measured in the MG backward gate, is $1.03\times10^{-2}$ per generation against $2.1\times10^{-3}$ for the band field, a factor of five that the bank's dynamics reduce to the factor of 2.4 seen in the per-generation variance. The backward estimator with the carve-out lightens the injection to 2.70 but costs 24\% more time, and the tabulated hybrid of Section~\ref{sec:paths} is the most efficient MG estimator.
+
+\section{Tabulated ordered paths for the hybrid}\label{sec:paths}
+
+\subsection{Control and add-back}
+
+The hybrid estimator subtracts from every forward ray site $z=(\mathbf x,\boldsymbol\Omega,E)$ a depth-limited control $c_d(z)$, the band lane of $E$ swept over the last $d$ cm upstream of $\mathbf x$ from the flat control $\wt\phi$ of the region where that stretch begins, plus (with the tangent-linear option) its first-order CE correction along the same stretch. It then adds back $K(c_d-\wt\phi)$, the collision of that control, by integration over incident directions at $N_z$ common outgoing states. Both halves evaluate the same functional of the path upstream of the state: the rays along their own segments, the add-back along a traced backward line of length $d$ for each of its $M$ directions. The previous report measured a hybrid line at 30--62\,\textmu s and found the hybrid's add-back no cheaper than a backward direction.
+
+The control need not be the flux along the actual path. Any deterministic function $c(z)$ of the state gives an exact estimator, provided the rays subtract the same $c$ that the add-back integrates, because the ray terms then estimate the residual minus $c$ and the add-back estimates the collision of $c$ minus the flat control. The ordered-path table exploits this freedom. For an axially invariant geometry it stores, once per geometry, the ordered segments (projected length, material, field region, cell instance) of the backward characteristic from the centre of each of $n_x\times n_y$ position bins against the central azimuth of each of $n_\phi$ direction bins, to a projected length $d$ (\texttt{path\_table.h}). A state $(\mathbf x,\boldsymbol\Omega)$ with polar sine $s=\sqrt{\Omega_x^2+\Omega_y^2}$ is assigned the path of its bins with every projected length divided by $s$ and cut at the 3D depth $d$, so the 2D table serves every polar angle exactly. The band lane (and the tangent-linear part) is swept along that path in the same order as before, starting from the flat control of the farthest segment's region,
+$$c_d(z)=g_k\,\psi_b^{(J)},\qquad \psi_b^{(j)}=\frac{q_{b,j}}{\Sigma_{b,j}}+\Big(\psi_b^{(j-1)}-\frac{q_{b,j}}{\Sigma_{b,j}}\Big)e^{-\Sigma_{b,j}\ell_j},\qquad\psi_b^{(0)}=\frac{\wt\phi_{r_J}}{4\pi},$$
+where $j=1,\dots,J$ runs over the tabulated segments from the far end toward $\mathbf x$, $\ell_j$ is the segment's 3D length, $\Sigma_{b,j}$ the band total cross section of its material in the lane's band, $q_{b,j}$ the band emission of its region, $g_k$ the lane's band weight and $\wt\phi_{r_J}$ the flat control of the far region. Both the rays and the add-back call the same lookup, which replaces the add-back's geometry trace by a table read and the rays' re-walk of their own segments by the same read. A coarse table makes the control a cruder approximation of the CE flux along the actual path and so leaves more weight on the rays, while the estimator stays exact at every resolution.
+
+Two implementation costs of the add-back that the previous report identified were removed at the same time, for the traced and the tabulated variants alike: the band emission of each (region, lane) is cached in a flat array for the whole call instead of being looked up in a hash map per segment, and the CE total cross section and the CE emission are cached per cell instance and per region for each line.
+
+\subsection{Gate and cost}
+
+Table~\ref{tab:paths} compares the forward estimator with the traced and tabulated hybrids, all with the carve-out (the fuel between 1 eV and 10 keV stays on the rays with the flat control), $N_z=1000$ states and $M=64$ directions, over 8 generations at $a=b=1$ (\texttt{gates/hybrid\_gate.py}). Every hybrid agrees with the forward injection bin by bin (mean $z^2$ between 0.54 and 0.94 over 16 material-group bins).
+
+\begin{table}[ht]\centering\small
+\caption{Injection of tag $s$ by the forward estimator and by traced and tabulated hybrids (carve-out, $N_z=1000$, $M=64$). Weights per generation, $\sum w^2$ in units of $10^{-3}$ for the whole injection and $10^{-4}$ for the add-back. Times per generation on the shared machine. Table sizes are $n_x\times n_y\times n_\phi$; each segment takes 16 bytes.}\label{tab:paths}
+\begin{adjustbox}{max width=\textwidth}
+\begin{tabular}{lcccccc}
+\toprule
+quantity & forward & traced $d{=}8$ & table $32^2{\times}64$, $d{=}8$ & table $48^2{\times}96$, $d{=}8$ & traced $d{=}4$ & table $32^2{\times}64$, $d{=}4$\\
+\midrule
+injected $|W|$ & 2.42 & 1.32 & 1.52 & 1.44 & 1.53 & 1.63\\
+rays, $T_1$ & 0.75 & 0.31 & 0.33 & 0.32 & 0.38 & 0.39\\
+rays, $T_2$ & 1.77 & 0.60 & 0.80 & 0.72 & 0.78 & 0.90\\
+add-back $|W|$ & -- & 0.27 & 0.27 & 0.27 & 0.26 & 0.26\\
+$\sum w^2$ ($10^{-3}$) & 1.90 & 1.27 & 1.33 & 1.28 & 1.26 & 1.33\\
+add-back $\sum w^2$ ($10^{-4}$) & -- & 2.73 & 2.68 & 2.67 & 2.41 & 2.40\\
+time per generation (s) & 1.41 & 2.57 & 2.18 & 2.34 & 2.17 & 1.92\\
+add-back time (s) & -- & 1.23 & 0.71 & 0.63 & 0.82 & 0.50\\
+add-back time per line (\textmu s) & -- & 19 & 11 & 10 & 13 & 7.8\\
+table segments (millions) & -- & -- & 7.0 & 23.5 & -- & 3.5\\
+table memory (MB) & -- & -- & 111 & 376 & -- & 56\\
+table build (s, once) & -- & -- & 0.61 & 2.68 & -- & 0.33\\
+mean $z^2$ (16 bins) & -- & 0.74 & 0.54 & 0.81 & 0.94 & 0.70\\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\end{table}
+
+The table removes 40--60\% of the add-back's time (from 19 to 7.8--11\,\textmu s per line) for a one-time build of 0.3--2.7 s, and it does not change the add-back's weight or second moment at all, because the add-back's variance is the between-state variance of the common states (Section~\ref{sec:shape}), which no control can reduce. The rays lose part of the control's accuracy: with the $32^2\times64$ table the rays' $T_2$ weight grows from 0.60 to 0.80 at $d=8$, and the whole injection's second moment by 5\%. A finer table recovers most of it ($T_2=0.72$ at $48^2\times96$) but its 376 MB no longer fit the cache, and the rays' own time grows by a third. The shorter depth $d=4$ halves the table and the sweep and leaves the second moment where $d=8$ had it, which makes the $d=4$ table with $32^2\times64$ bins the most efficient hybrid: at 1.92 s per generation it costs 36\% more than the forward estimator for 30\% less second moment in the injection.
+
+The remaining add-back time is the sweep itself. A depth of 8 cm crosses about 100 tabulated segments in this geometry (the mesh splits every fuel and moderator chord), and each costs two exponentials and, with the tangent-linear part, a CE total cross section from the per-line cache. A full-core table would hold one block per pin type in pin-local coordinates, traced in an infinite lattice of that type, with each segment's region stored as an offset from the pin of origin so that a lookup reads the sources of the actual neighbours. Where the neighbours differ from the assumed lattice the tabulated path is only an approximation of the true one, which costs control accuracy near assembly boundaries and never exactness, so the table's size scales with the number of distinct pin types and not with the number of pins.
+
+\subsection{In the iteration}
+
+In the full iteration (Table~\ref{tab:band}) the $d=4$ tabulated hybrid with the carve-out injects 1.69 per generation and reaches 0.46 of analog's FOM, the highest of all band-field estimators, against 0.27 for the forward and 0.29 for the traced $d=8$ hybrid. Its per-generation noise (369 pcm) is lower than its injected weight alone would suggest, since its injection's second moment is 30\% below the forward estimator's and its lineages decorrelate faster ($\tau=1.18$). With the MG field the same hybrid takes back a quarter of the MG field's extra injection (Section~\ref{sec:mgfield}).
+
+\section{Within-cell proposal of the common states}\label{sec:shape}
+
+\subsection{Proposal}
+
+The backward estimator and the hybrid add-back draw their outgoing states $z=(\mathbf x,\boldsymbol\Omega,E)$ cell by cell (region and energy sub-bin) from a cell proposal, uniformly in the region and isotropically within the cell, and weight each by its estimate times the cell's measure over the expected number of states. The previous report found the add-back's and the full-range backward estimator's second moment to be mostly between-state, concentrated in the fuel between 0.1 and 10 keV, and attributed it to the proposal. The scalable refinement proposed there is a within-cell shape in the two geometric variables that set the self-shielding of a resonance flux at a state: its depth $\delta$ below the pin surface and the cosine $\mu=\boldsymbol\Omega\cdot\mathbf n(\mathbf x)$ of its direction to the outward surface normal. In a cell of region $r$, material $m$ and energy decade $e$, the states are redrawn from
+$$q(\mathbf x,\boldsymbol\Omega)=\frac{a_{me}[b(\mathbf x),c(\mathbf x,\boldsymbol\Omega)]}{4\pi V_r Z_r},\qquad Z_r=\sum_{b,c}a_{me}[b,c]\,\frac{V_{rb}}{V_r}\,\frac{\Delta\mu_c}{2},$$
+where $b$ is the depth bin (six bins from 0 to 1 cm on either side of the surface), $c$ the cosine bin, $V_{rb}$ the volume of depth shell $b$ in region $r$ and $a_{me}>0$ a table shared by all cells of the same material and decade. Relative to the uniform, isotropic law the density is $f(z)=a_{me}[b,c]/Z_r$, which averages to one over the cell, so dividing the state's weight by $f$ keeps the estimator exact for any table, and the table can be learned from earlier generations. The optimal table is proportional to $\sqrt{\mathbb E[g^2\mid b,c]}$, with $g$ the state's weight under the uniform law, and the implementation uses the defensive mixture $a=(1-\beta)+\beta\,\mathrm{rms}_{bc}/\overline{\mathrm{rms}}$ of a lagged estimate of that root mean square, using only bins with at least 20 earlier states (\texttt{state\_shape.py}).
+
+The only precompute is the shell volumes, computed exactly by adaptive quadrature of the chord of each shell through the region's mesh cell (0.05 s for the 172 regions); a full core needs one such table per pin type in pin-local coordinates. Positions are drawn uniformly in the chosen shell by rejection in polar coordinates over the cell's angular sector, and directions uniformly in the chosen cosine bin about the local normal. A standalone test with $a\equiv1$ reproduces the uniform law to within sampling error in every shell, including the cells cut by the pin surface and the corner cells of the moderator.
+
+\subsection{Gate}
+
+Table~\ref{tab:shape} reports the backward gate (\texttt{gates/backward\_gate.py}) at $N_z=1000$ states and $M=64$ directions over 10--16 generations at $a=b=1$, with and without the carve-out. All variants agree with the forward injection bin by bin.
+
+\begin{table}[ht]\centering\small
+\caption{Backward injection of tag $s$ with the cell proposal alone and with the within-cell shape ($\beta=0.5$ with 4 cosine bins, $\beta=0.25$ with 2, and the flat table $\beta=0$). $\sum w^2$ in $10^{-3}$, averaged over the generations after the second.}\label{tab:shape}
+\begin{adjustbox}{max width=\textwidth}
+\begin{tabular}{lccccc}
+\toprule
+quantity & cell proposal & shape $\beta{=}0.5$ & shape $\beta{=}0.25$ & shape $\beta{=}0$ & cell proposal (repeat)\\
+\midrule
+\multicolumn{6}{l}{\emph{full range}}\\
+backward $|W|$ & 0.815 & 0.814 & 0.815 & 0.817 & 0.821\\
+backward $\sum w^2$ & 2.85 & 6.13 & 6.20 & 4.94 & 3.19\\
+mean $z^2$ (16 bins) & 0.96 & 0.77 & 0.92 & -- & --\\
+\multicolumn{6}{l}{\emph{carve-out}}\\
+backward $|W|$ & 1.333 & 1.338 & -- & -- & --\\
+backward $\sum w^2$ & 1.16 & 1.18 & -- & -- & --\\
+mean $z^2$ (16 bins) & 0.77 & 0.74 & -- & -- & --\\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\end{table}
+
+With the carve-out the shape changes nothing (1.18 against $1.16\times10^{-3}$). In the full range its second moment is larger, but the flat table $\beta=0$, which draws the states from exactly the same law as the cell proposal, is larger too ($4.94$ against $2.85$ and $3.19\times10^{-3}$), so the differences in this column are the generation-to-generation spread of a second moment dominated by a few heavy states, which the shared random streams of the shape runs repeat. Within that spread the geometric shape gives no measurable gain. The between-state variance that the previous report located is therefore not a geometric mismatch at the scale of the depth and cosine bins, and the remaining candidate is the energy within the sub-bin, where the resonances of the fuel make the estimate vary by orders of magnitude between neighbouring energies. The lifted proposal over the 6000 fine bins already targets that variable and is the direction to pursue for the common states.
+
+\section{Importance-scored eigenvalue}\label{sec:importance}
+
+\subsection{Identity}
+
+Let $\wt h(\mathbf x,E)$ be an approximate importance of a bank site for the cumulative bank balance, and write $H(\mathcal B)=\sum_{i\in\mathcal B}w_i\wt h(z_i)$ for a set of signed sites $\mathcal B$. For a site $z$ of unit weight, one flight (to its first collision, as in the iteration) has the expected collision-estimated balance and the expected importance of its scattering and fission children
+$$\bar x(z)=\mathbb E\Big[\frac{\nu\Sigma_f-k\Sigma_a}{\Sigma_t}\Big],\qquad (K_s\wt h)(z)=\mathbb E\big[\textstyle\sum_{\text{scat.\ children}}w\,\wt h\big],\qquad (K_f\wt h)(z)=\mathbb E\big[\textstyle\sum_{\text{fission children}}w\,\wt h\big],$$
+the expectations being over the flight's collision site and the collision's outcome, with fission children of weight $\nu/k$. With $s_s,s_f$ the scale factors of the generation's tags and $\mathcal B_n$ the bank that generation $n$ flies, define the importance defect $m(z)=\bar x(z)+s_s(K_s\wt h)(z)+s_f(K_f\wt h)(z)-\wt h(z)$, its bank sum $M_n=\sum_{i\in\mathcal B_n}w_im(z_i)$, and the scaled injection's importance $I_n=s_sH(\mathcal I_{s,n})+s_fH(\mathcal I_{f,n})$. Tracking $H$ through one generation (residual injection, flights, cancellation, scaling, comb) gives the exact identity
+$$D_n=G_n-G_{n+1}+I_n+M_n+\Delta^{\rm comb}_n+\varepsilon_n,\qquad G_n=H(\mathcal B_n),$$
+where $\Delta^{\rm comb}_n$ is the comb's change of $H$ and $\varepsilon_n$ collects the flights' own noise, $\sum_f(x_f-\bar x)$ and the children's importance minus its expectation. The exact cancellation reweights opposite-sign sites within each mixture and leaves $H$ unchanged to machine precision (measured $4\times10^{-18}$ against an $H$ of order $10^{-2}$), so it contributes nothing. Summed over $N$ generations,
+$$\sum_nD_n=\sum_n\hat E_n+G_{\rm first}-G_{\rm last}+\sum_n\big(\Delta^{\rm comb}_n+\varepsilon_n\big),\qquad \hat E_n=I_n+M_n,$$
+and both $\Delta^{\rm comb}_n$ and $\varepsilon_n$ have zero mean given the past. Replacing $D_n$ by $\hat E_n$ in the balance sums therefore keeps the eigenvalue exact up to the boundary term, which is $O(1/N)$ like the ratio estimator's own bias, for any $\wt h$ that is fixed before the generation. Its variance is that of $I_n+M_n$. The injection's importance $I_n$ is independent from one generation to the next, and $M_n$ is small when $\wt h$ is close to a true importance, in which case the bank's inflation, its clustering and its lineage correlation, which the previous report found to make up most of the eigenvalue's variance, all drop out.
+
+The identity also yields a cheaper by-product. The expected bank balance $\bar D_n=\sum_iw_i\bar x(z_i)$ has the same expectation as $D_n$ given the bank, and replacing $D_n$ by $\bar D_n$ removes the flights' own noise without any importance at all.
+
+\subsection{MG importance}
+
+The importance is the solution of the adjoint balance equation of the MG field's library,
+$$\phi^\dagger=T\big(S^{\mathsf T}\phi^\dagger+F^{\mathsf T}\phi^\dagger/k+s^\dagger\big),\qquad s^\dagger=\nu\Sigma_f-k\Sigma_a,$$
+per region and group, where $T$ maps an isotropic emission density to the region-averaged scalar flux, $S$ and $F$ are the MGXS scattering and fission matrices and $k$ is the balance eigenvalue of the field's MG flux. The transport operator is applied by the random ray band sweep on a one-band-per-group library (slot 1) with a fixed random seed, so $T$ is a fixed linear operator and the equation can be solved by GMRES (\texttt{mg\_adjoint.py}). The sweep's operator is symmetric up to region volumes by reciprocity, so the forward sweep serves the adjoint. The equation is singular in the direction of the fundamental adjoint, which a power iteration on the same operator provides, and the free multiple is fixed so that the field's own emission has zero importance. With 400 rays per sweep, GMRES reached a relative residual of $4\times10^{-7}$ in 22 iterations (86 sweeps, 23 s in total, a precompute charged to the method). The importance is nearly flat in space in this small pincell and falls from 1.6 in the thermal groups to $-0.06$ in the 5.5 keV--0.8 MeV group, where neutrons born in the fuel are likely to be absorbed in a resonance before they thermalize.
+
+\subsection{Expected-value pass}
+
+The estimator needs $\bar x$, $K_s\wt h$ and $K_f\wt h$ for every flown site. \texttt{FlightPropagator::expect} traces each site's straight path with the flights' geometry and accumulates, segment by segment, the collision probability $e^{-\tau}(1-e^{-\Sigma_t\ell})$ times $\nu\Sigma_f/\Sigma_t$, $\Sigma_a/\Sigma_t$ and the expected children's importance, with a roulette at every 2 optical depths (survival 0.6) so that the infinite path is truncated without bias. The outgoing group of a collision is not known in closed form for the CE kernels, so the expected children's importance in each cell instance is estimated from $J=4$ shadow collisions drawn by the flights' own collision routine at the site's energy, which makes $K\wt h$ an unbiased estimate rather than an exact value and leaves the estimator exact. For the 40{,}000 sites of a generation the pass costs 1.0--1.1 s on an idle machine, about a third of the flights' time.
+
+\subsection{Results with the MG importance}
+
+Table~\ref{tab:imp} gives the per-generation standard deviation and the autocorrelation time of every term of the identity, measured over the active generations of runs with the band field and the forward estimator. With the MG importance the defect $M_n$ is as large as $D_n$ itself (0.0082 against 0.0071), and the importance-scored estimate $\hat E_n$ is noisier than $D_n$ by more than its shorter autocorrelation recovers: the variance of its mean is 1.2--1.3 times that of the standard estimator, a loss. The reason is the energy resolution of the importance. The heaviest sites sit in the fuel between 0.1 and 10 keV, where the CE balance of one flight swings between $-k\Sigma_a/\Sigma_t\approx-0.6$ at a resonance peak and nearly zero between resonances, while the MG importance is constant across the group, so $m(z)$ inherits the full resonance structure of $\bar x$.
+
+\begin{table}[ht]\centering\small
+\caption{Per-generation standard deviation (sd) and integrated autocorrelation time ($\tau$, batch means) of the terms of the importance identity, forward estimator with the band field, active generations.}\label{tab:imp}
+\begin{adjustbox}{max width=\textwidth}
+\begin{tabular}{lcccc}
+\toprule
+quantity & MG importance, sd & MG importance, $\tau$ & learned correction, sd & learned correction, $\tau$\\
+\midrule
+bank balance $D_n$ & 0.0071 & 2.5--3.0 & 0.0062 & 4.4\\
+expected bank balance $\bar D_n$ & 0.0071 & 2.2--2.3 & 0.0056 & 3.6\\
+flight noise $D_n-\bar D_n$ & 0.0023--0.0027 & -- & 0.0023 & --\\
+injection importance $I_n$ & 0.0052 & 1.0 & 0.0090 & 1.2\\
+defect $M_n$ & 0.0078--0.0082 & 1.7--2.2 & 0.0046 & 1.5\\
+importance estimate $\hat E_n$ & 0.0103--0.0116 & 1.3--1.7 & 0.0095 & 1.0\\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\end{table}
+
+\subsection{Learned fine-energy correction}
+
+A better importance can be learned during the inactive generations without any adjoint solve, because the estimator stays exact for any $\wt h$ that is frozen before the active generations begin. The importance is written as the MG solution plus a correction per (material, lift fine bin) of the 6000 resonance-resolving bins,
+$$\wt h(\mathbf x,E)=\phi^\dagger_{\rm MG}\big(r(\mathbf x),g(E)\big)+\delta\big(m(\mathbf x),j(E)\big),$$
+and $\delta$ is updated after every inactive generation by a temporal-difference step toward the expected one-flight value at the flown sites, $\delta_{mj}\leftarrow(1-\alpha)\delta_{mj}+\alpha\,\overline{(\bar x+K\wt h-\phi^\dagger_{\rm MG})}_{mj}$ with $\alpha=0.3$ and the mean over the generation's sites in the bin. The correction is frozen at the end of the inactive generations. This halves the defect (0.0046 against 0.0082) and shortens its autocorrelation, but it also makes the injection's importance $I_n$ larger (0.0090 against 0.0052), because the learned importance resolves the resonances and the injection's heavy sites sit in them: their importance-weighted composition is the irreducible noise of the injection. Table~\ref{tab:implong} gives the outcome on two independent replicas of 200 active generations each.
+
+\begin{table}[ht]\centering\small
+\caption{Eigenvalue estimators on two replicas of 200 active generations (band field, forward estimator, learned importance frozen after generation 40). The variance of the mean is per replica and averaged over the two, by the windowed autocorrelation sum (Sokal) and by 20 batch means; its ratio is relative to the standard estimator.}\label{tab:implong}
+\begin{tabular}{lccc}
+\toprule
+quantity & standard ($D_n$) & expected bank ($\bar D_n$) & importance-scored ($\hat E_n$)\\
+\midrule
+$k-k_{\rm ref}$, replica 1 / 2 (pcm) & $-90$ / $-52$ & $-67$ / $-61$ & $+13$ / $+29$\\
+sd per generation (pcm) & 412--414 & 374--381 & 611--671\\
+$\tau$ (Sokal) & 3.2--4.6 & 3.1--4.1 & 0.9--1.2\\
+$\sigma$ of the mean, Sokal (pcm) & 58 & 51 & 46\\
+$\sigma$ of the mean, batch means (pcm) & 46 & 42 & 48\\
+variance ratio to standard, Sokal & 1 & 0.78 & 0.64\\
+variance ratio to standard, batch means & 1 & 0.83 & 1.10\\
+added time per generation (s) & -- & 1.0--1.1 & 1.0--1.1\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The expected bank balance reduces the variance by 17--22\% by both measures, a consistent gain because $\bar D_n$ differs from $D_n$ only by the flights' own noise. The importance-scored estimate trades a per-generation noise 1.5 times larger for an autocorrelation time three to five times shorter, and the two measures of its variance disagree on whether that trade wins (a third less variance by the autocorrelation sum, a tenth more by batch means), so over 400 active generations its gain is between none and a factor of 1.5. Both cost the expected-value pass, 1.0--1.1 s per generation or 19\% of the quiet generation time, which at these gains leaves the FOM unchanged within its uncertainty. The pass without the shadow collisions, which is all the expected bank balance needs, is cheaper, and the eigenvalues of the importance-scored estimate lie closer to the reference in both replicas ($+13$ and $+29$ against $-90$ and $-52$ pcm), which is consistent with, but not proof of, a smaller error.
+
+The measurement locates the floor precisely. With the learned importance the defect $M_n$ has a standard deviation of 0.0039--0.0042 per generation and the injection's importance $I_n$ of 0.0077--0.0087, so the importance-scored estimate is dominated by the injection, whose composition in the fuel's resonances is what an importance-weighted eigenvalue cannot average away. A better importance would remove at most the defect's share, about a fifth of $\hat E_n$'s variance.
+
+
+
+\section{Iteration runs}\label{sec:runs}
+
+\subsection{Configuration}
+
+Every run below is the no-inelastic graphite pincell with exact fission and general two-collision cancellation, matched amplitudes, the balance eigenvalue reset at generation 39, collision-estimated bank production, systematic flight sampling (except the two runs carried over from the previous report, which used multinomial flights), $N_B=40{,}000$ bank sites and 40 inactive plus 60 active generations, all with the same base seed. The figure of merit is $1/(\sigma^2T)$ relative to analog OpenMC, with $\sigma=s\sqrt{\tau/N}$ from the per-generation standard deviation $s$ of the balance eigenvalue and its lag-one autocorrelation, and $T$ the total time of the 100 generations at the quiet per-generation time measured in separate 12-generation runs on an otherwise idle machine. With 60 active generations each $\sigma$ carries a relative uncertainty of about 20\%, so FOM ratios below 1.5 are not significant.
+
+\subsection{Band field}
+
+\begin{table}[ht]\centering\small
+\caption{Band field: forward, backward with carve-out (1000 states of 64 directions, and 4000 of 16), traced hybrid ($d=8$) and tabulated hybrid ($d=4$, $32^2\times64$ table), all hybrids and backward runs with the carve-out. $^\dagger$Multinomial flights (previous report's runs).}\label{tab:band}
+\begin{adjustbox}{max width=\textwidth}
+\begin{tabular}{lccccc}
+\toprule
+quantity & forward & backward$^\dagger$ & backward, 4000${\times}$16 & hybrid, traced $d{=}8$$^\dagger$ & hybrid, table $d{=}4$\\
+\midrule
+injected $|W|$ per generation & 2.50 & 1.22 & 1.41 & 1.38 & 1.69\\
+bank $|W|$ & 12.8 & 6.5 & 7.4 & 7.4 & 9.0\\
+sd per generation (pcm) & 438 & 398 & 433 & 437 & 369\\
+$\tau$ & 1.53 & 1.39 & 1.54 & 1.21 & 1.18\\
+$\sigma$ after 60 generations (pcm) & 70 & 60 & 69 & 62 & 52\\
+$k-k_{\rm ref}$ (pcm) & $+6$ & $+65$ & $+133$ & $+79$ & $+48$\\
+quiet time per generation (s) & 5.63 & 7.38 & 8.12 & 6.80 & 6.15\\
+FOM relative to analog & 0.27 & 0.28 & 0.19 & 0.29 & 0.46\\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\end{table}
+
+The tabulated hybrid at $d=4$ is the most efficient band-field estimator measured so far, at 0.46 of analog's FOM against 0.27--0.29 for the forward, backward and traced hybrid estimators: its per-generation noise is the lowest (369 pcm), its autocorrelation the shortest, and its cost only 9\% above the forward estimator's. More backward states at fewer directions do not help, because 16 directions per state leave each state's estimate noisier (the injected weight grows from 1.22 to 1.41) while the bank's clustering stays where it was, and the four-fold larger number of states costs 0.7 s per generation.
+
+\subsection{MG field}
+
+\begin{table}[ht]\centering\small
+\caption{MG field (relifted emission, collision-matched band control), all with load-balanced constants and active-averaged QOIs. ``Combined'' is the tabulated hybrid with the running control refreshed every 5 generations and the MG lanes on every fourth ray. The QOI is the fission rate of the 60 fuel regions; the first two runs used the QOI gate before its variance correction (Section~\ref{sec:qoi}).}\label{tab:mg}
+\begin{adjustbox}{max width=\textwidth}
+\begin{tabular}{lcccc}
+\toprule
+quantity & forward & backward, carve-out & hybrid, table $d{=}4$ & combined\\
+\midrule
+injected $|W|$ per generation & 4.65 & 2.70 & 3.42 & 3.42\\
+bank $|W|$ & 22.9 & 13.9 & 17.4 & 17.4\\
+sd per generation (pcm) & 684 & 574 & 595 & 645\\
+$\tau$ & 1.65 & 1.81 & 1.50 & 1.52\\
+$\sigma$ after 60 generations (pcm) & 114 & 100 & 94 & 102\\
+$k-k_{\rm ref}$, final constants (pcm) & $-25$ & $-286$ & $-24$ & $-128$\\
+constants: share of generations sampled & 0.22 & 0.34 & 0.37 & 0.29\\
+constants: $\sigma_C$ (pcm) & 31 & 23 & 21 & 25\\
+constants: $T_C/T_B$ & 0.062 & 0.062 & 0.063 & 0.065\\
+QOI: field samples & 72 & 72 & 429 & 429\\
+QOI: rel.\ sd, total (\%) & 2.42 & 2.35 & 1.16 & 1.16\\
+QOI: rel.\ sd, bank part (\%) & 0.81 & 0.55 & 0.68 & 0.68\\
+QOI: rel.\ sd, field part (\%) & 2.28 & 2.29 & 0.94 & 0.93\\
+quiet time per generation (s) & 7.15 & 8.85 & 7.67 & 5.95\\
+FOM relative to analog ($k$) & 0.082 & 0.086 & 0.111 & 0.121\\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\end{table}
+
+\begin{figure}[ht]\centering
+\includegraphics[width=0.85\textwidth]{figs/fom}
+\caption{FOM of the balance eigenvalue relative to analog Monte Carlo for every run of Tables~\ref{tab:band} and~\ref{tab:mg} (quiet times, 60 active generations, about $\pm40\%$ uncertainty on each FOM from the uncertainty of $\sigma$).}\label{fig:fom}
+\end{figure}
+
+The MG field costs the forward estimator a factor of 3.3 in FOM against the band field (0.082 against 0.27), from twice the injected weight (4.65 against 2.50), a correspondingly heavier bank, and 27\% more time per generation for the MG lanes and the running control. The tabulated hybrid takes back a quarter of the injected weight (3.42) because its depth-limited band sweep restores the spatial self-shielding that the per-material band split lacks, and with the running control refreshed every 5 generations and the MG lanes on every fourth ray the combined configuration runs within 6\% of the band-field forward estimator's time and reaches 0.12 of analog, half again the MG forward estimator's FOM. The MG backward estimator's eigenvalue lies 286 pcm below the reference, 2.9 of its estimated $\sigma$, while its injection agrees with the forward one in the MG unbiasedness gate (mean $z^2=0.99$ over 16 bins, total difference $-0.016\pm0.099$ per generation over 12 generations), so the deviation is most likely a fluctuation of a short run whose $\sigma$ is itself uncertain, but it is the one result here that a longer run should check.
+
+The constants' gate sampled the field constants in 22--37\% of the generations, spent 6\% of the bank's time on them, and left a constants' error of 21--31 pcm, which is 5--8\% of the eigenvalue's variance, as the optimal allocation requires ($\sigma_C^2/\sigma_B^2=T_C/T_B$). Sampling them in every generation would have cost about 20\% more time to reduce the total variance by about 4\%. The MG lane constants that the MG mode used before carried 365 pcm after 100 generations.
+
+The active averaging with the corrected density gate drew 429 field samples (about 7 per active generation) and reduced the fuel regions' relative standard deviation from 2.4\% to 1.16\%. A field sample has a relative standard deviation of 19\% per region, so the per-generation averaging of the earlier runs, which used each sample once, would have left about 2.5\% in the field part and 2.6\% in total for these runs. The active average therefore divides the QOI's variance by five for 30--35\% more time, and the field part (0.93\%) is now within a factor 1.4 of the bank part (0.68\%), at which point the remaining gains for pin-wise rates must come from the bank.
+
+\section{Conclusions}\label{sec:conclusions}
+
+\paragraph{Frozen-field quantities are an allocation problem.} Every quantity that belongs to the frozen field alone, the eigenvalue's production and loss constants as much as the field part of a pin-wise rate, can be estimated on the fly as a running mean that every later generation reuses, and its sampling effort follows from a single rule: keep the ratio of its variance to the bank's equal to the ratio of the times spent on each. Implemented as a gate that only looks at earlier generations, the rule needs no tuning, switches the eigenvalue's constants off most of the time and switches the pin rates' field samples up to several per generation, and it carries over unchanged to a full core, where the number of such quantities grows with the number of tallies while the rule stays the same.
+
+\paragraph{A control only has to be the same function on both sides.} The ordered-path table rests on the observation that the hybrid control need not be the flux along the actual path, only a deterministic function of the state that the rays subtract and the add-back integrates alike. That freedom turns the geometry trace into a lookup, makes the table's resolution a matter of efficiency instead of correctness, and lets a full-core implementation store one table per pin type traced in its own lattice. The same freedom underlies the importance-scored eigenvalue, which is exact for any importance frozen before it is used, so the importance can be learned during the inactive generations rather than solved for.
+
+\paragraph{The MG field needs a short band control.} The MG field is the representation that scales, and its cost in this pincell is a factor of three in FOM, almost entirely from the spatial self-shielding that a per-material band split cannot express. A band sweep over the last few centimetres of each ray, on tabulated paths, restores a quarter of that loss at a modest cost, and is the natural way to combine an MG field with a band description of the resonances: the field carries the global shape, the short control carries the local self-shielding.
+
+\paragraph{The resonances set the floor.} The importance identity separates the eigenvalue's noise into the injection's importance-weighted composition, the importance's defect at the bank, the comb and the flights' own noise. The flights' own noise is a small part (the expected bank balance removes it for free), the importance-scored estimate drops the comb's and the flights' noise altogether, the defect shrinks as the importance resolves the resonances, and what remains is the injection's importance in the fuel's resonances, where both the injected weight and the importance vary the most. Further progress, for the eigenvalue and still more for pin-wise rates, therefore depends on resolving the residual's estimator in energy within the resonance range, by a proposal over the fine lift bins for the common states and by resonance-aware lane energies for the rays, rather than on refining the geometry of the states or the number of backward directions.
+
+\end{document}

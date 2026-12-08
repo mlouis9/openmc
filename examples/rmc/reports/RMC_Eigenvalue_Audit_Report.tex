@@ -1,0 +1,156 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: audit of the fast eigenvalue}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}\setlength{\emergencystretch}{2em}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Audit of the fast eigenvalue}\\[4pt]
+{\Large Residual Monte Carlo against an independent analog reference}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0086}\\[2pt]
+{\normalsize December 2026}
+\end{center}
+
+\begin{abstract}
+\noindent The previous report left the fast lattice's eigenvalue 60--120\,pcm below the stage-8 analog reference in every configuration. This round audited both sides of that comparison. Seven analog runs with hashed seeds and 20 million active histories each give $k=1.66178\pm0.00009$, 27\,pcm below the stage-8 reference, whose nine replicas used consecutive OpenMC seeds and scatter by only 31\,pcm against their own 53\,pcm standard deviations, so the earlier reference carried a larger error than quoted. On the residual side, a run at a quarter of every sample size per generation reads the same offset as the full run, which excludes the population, normalization and ratio biases that scale with $1/N$. Switching off the fission-birth cancellation, the two-collision reweighting, the lattice control variate, the shadow and rim proposals or the cone correction moves the eigenvalue by $-27$ to $+7$\,pcm, within the noise of each test, and a data term with four sub-bins per fine bin reads the same eigenvalue as one sub-bin. The field constants agree with an independent backward and forward estimate to within 5\,pcm in their net effect. A field whose own eigenvalue error is $-590$\,pcm instead of $-260$ reads $-17\pm18$\,pcm over two seeds, which rules out the chained-reweighting signature of earlier rounds, a bias proportional to the field's error. The field used in production reads $-46\pm17$\,pcm over three seeds, and both fields together give $-32\pm13$\,pcm, so the discrepancy is reduced from about $-90$ to about $-30$\,pcm and its significance falls to 2.5 standard deviations. For practical use this means that eigenvalue comparisons must rest on analog references built from hashed seeds, that the residual estimator's remaining deviation on fast systems is below 50\,pcm and independent of the sample sizes, and that any further search for it should target the deterministic, field-dependent parts of the residual, which are the only parts the tests left untouched.
+\end{abstract}
+
+\begin{keypoints}
+\begin{itemize}
+\item \textbf{Reference.} Seven hashed-seed analog runs: $1.66178\pm0.00009$, 27\,pcm below the stage-8 reference (consecutive seeds, spread 31\,pcm against 53\,pcm per replica).
+\item \textbf{Sample-size test.} A quarter of every sample size: $-72\pm22$ against $-36$ to $-54$\,pcm. No $1/N$ bias.
+\item \textbf{Components.} Birth cancellation, two-collision reweighting, lattice CV, shadow/rim, cone, data-term sub-bins: no effect beyond the tests' noise.
+\item \textbf{Fields.} Production field $-46\pm17$\,pcm, a field with twice its error $-17\pm18$\,pcm. Pooled $-32\pm13$\,pcm.
+\item \textbf{Constants.} Independent backward and forward estimates move $k$ by $+5$\,pcm net.
+\end{itemize}
+\end{keypoints}
+
+\section{Analog reference}
+The stage-8 reference consisted of nine OpenMC replicas of 20\,000 neutrons per batch and 100 active batches, seeded 911 to 919. Their mean, $1.66205$, carried a quoted error of 10\,pcm from the replicas' spread, but that spread was 31\,pcm against a per-replica standard deviation of 53\,pcm from OpenMC's own estimate, a ratio whose probability is about 2\% for independent replicas. The new reference uses seven runs of 100\,000 neutrons per batch, 50 inactive and 150 active batches, with seeds drawn from hashes, and lists each of OpenMC's estimators separately (Table~\ref{tab:analog}). Two runs also tallied the analog $\nu$-fission rate, which agrees with the three global estimators, and the analog absorption rate per source neutron is exactly one, since the library used for these problems has no multiplying reactions.
+
+\begin{table}[h]
+\centering\small
+\caption{Analog eigenvalue of the fast lattice. Errors of the new reference are from the spread of the seven runs.}
+\label{tab:analog}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.2cm} C C C}
+\toprule
+quantity & stage-8 reference & direct run (seed 1) & seven hashed-seed runs\\
+\midrule
+histories (active) & $9\times2\times10^6$ & $6\times10^6$ & $7\times1.5\times10^7$\\
+combined estimator & $1.66205$ & $1.66176\pm0.00035$ & $1.66178\pm0.00009$\\
+collision estimator & -- & $1.66161$ & $1.66161\pm0.00020$\\
+absorption estimator & -- & $1.66193$ & $1.66185\pm0.00009$\\
+track-length estimator & -- & $1.66140$ & $1.66163\pm0.00017$\\
+spread / own standard deviation & 0.58 & -- & 1.09\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The absorption estimator read higher than the collision and track-length estimators in most of the early runs, by up to 105\,pcm, but over all seven runs the difference is $+25\pm22$\,pcm, so the three estimators agree. The thermal references of water and of graphite at 3.0\,cm also used consecutive seeds, but their spreads match their replicas' own errors (66 against 64\,pcm and 59 against 67\,pcm), so no correction is implied there, while their offsets of $-48\pm32$ and $-57\pm25$\,pcm should be rechecked against hashed-seed runs before they are interpreted.
+
+\section{Sample sizes and components}
+Every run below uses the fixed field constants of the production field (400 draws, a common error of 12\,pcm) and reports its offset from $1.66178$ as the mean of the per-generation balance $d_n=P_n-kA_n+\bm a_n\cdot(\bar{\bm X}-k\bar{\bm L})$ divided by the mean net loss, with errors from batch means over 25 generations (\texttt{gates/k\_audit.py}). The quarter-size run scales the residual samples, the flights, the bank, the add-back states and the long rays by one quarter together, which raises the per-generation noise by a factor of two while every bias of order $1/N$ (the normalization by a random production, ratio estimates, adaptive proposals that condition on the generation's own samples) would grow fourfold (Table~\ref{tab:long}).
+
+\begin{table}[h]
+\centering\small
+\caption{Long runs on the production field, offsets from the new reference. The no-cone and four-sub-bin runs share the seed of the 78\,000 run.}
+\label{tab:long}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.7cm} C C C C C}
+\toprule
+quantity & seed 70\,000 & quarter size, seed 74\,000 & seed 78\,000 & 78\,000, no cone & 78\,000, four sub-bins\\
+\midrule
+active generations & 150 & 300 & 150 & 150 & 150\\
+offset (pcm) & $-54$ & $-72$ & $-36$ & $-41$ & $-36$\\
+batch-means error (pcm) & 18 & 22 & 15 & 9 & 21\\
+per-generation sd (pcm) & 54 & 113 & 55 & 43 & 90\\
+bank's share of the field's correction & 0.79 & 0.72 & 0.86 & 0.84 & 0.86\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The quarter-size offset agrees with the full-size runs within its error, so the remaining deviation does not scale with the sample sizes. The run without the defensive proposals at seed 70\,000 reads $-90\pm16$\,pcm, which lies within two standard deviations of the defensive runs.
+
+The optional components were switched off one at a time in 24-generation runs at a common seed (Table~\ref{tab:toggle}). Common random numbers keep such runs close when a change does not alter the draws much (the control reproduces the earlier run of the same configuration bit for bit), and every change stays within the 20--40\,pcm noise of the paired differences.
+
+\begin{table}[h]
+\centering\small
+\caption{Component tests, 24 active generations at seed 62\,000, offsets from the new reference (pcm).}
+\label{tab:toggle}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.3cm} C C C C C}
+\toprule
+quantity & all on & no birth cancellation & no two-collision reweighting & no lattice CV & no shadow, rim\\
+\midrule
+offset & $-44$ & $-37$ & $-45$ & $-71$ & $-59$\\
+change from all on & 0 & $+7$ & $-1$ & $-27$ & $-15$\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The data term with four sub-bins per fine bin was tested because the three lattices with a deviation used one sub-bin, while graphite at 1.26\,cm, which agrees with analog to $-11\pm18$\,pcm, used four. With one sub-bin the placed terms $T_3+T_4$ deliver the control's collision emission flat within each fine bin, whereas the rays' $T_2$ removes it with its continuous-energy shape, and the within-bin part of the data term is large on the fast lattice (an absolute weight of 0.22 with four sub-bins against 0.05 with one). The run with four sub-bins reads the same offset as its partner and triples the bank's absolute weight, so that part of the residual, whatever its exactness at finer resolution, is not the cause.
+
+\section{Constants and fields}
+The field constants were estimated again at large sample sizes by the backward points for both $X$ and $L$ and by the forward rays for both (Table~\ref{tab:const}). The production file takes $X$ from the backward points and $L$ from the forward rays. The backward estimate of $L$ is an independent estimator, and replacing both file values by the backward ones moves $k$ by $-14$ and $-4$\,pcm through $X$ and by $+15$ and $+8$\,pcm through $L$, $+5$\,pcm in all, well inside the file's 12\,pcm.
+
+\begin{table}[h]
+\centering\small
+\caption{First-flight constants of the production field.}
+\label{tab:const}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.2cm} C C C}
+\toprule
+quantity & file (400 draws) & backward points ($2\times10^6$) & forward rays ($2\times10^6$)\\
+\midrule
+$X_s$ & $0.929519\pm0.000024$ & $0.929437\pm0.000049$ & $0.92998\pm0.00051$\\
+$X_f$ & $0.071449\pm0.000014$ & $0.071425\pm0.000029$ & $0.07144\pm0.00011$\\
+$L_s$ & $0.572787\pm0.000037$ & $0.572733\pm0.000042$ & $0.57298\pm0.00017$\\
+$L_f$ & $0.030480\pm0.000010$ & $0.030453\pm0.000017$ & $0.030455\pm0.000045$\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The chained reweighting found in an earlier round produced a bias of 28--35\% of the field's own eigenvalue error, and the production field's bank recovers 72--86\% of its $-260$\,pcm error, which resembles that signature. The sixth iterate of the RESOLVE construction has an eigenvalue error of $-590$\,pcm, more than twice the production field's, and two runs on it with running constants read $-22$ and $-12$\,pcm (errors 21 and 24\,pcm including their own constants), with the bank recovering 96--98\% of the field's correction. A bias proportional to the field's error would have read about $-150$\,pcm there, so that mechanism is excluded.
+
+\begin{table}[h]
+\centering\small
+\caption{Offsets by field. The production field's error includes the common error of its constants file and the analog reference's error.}
+\label{tab:field}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{4.4cm} C C C}
+\toprule
+quantity & production field & sixth iterate & both\\
+\midrule
+field's own eigenvalue error (pcm) & $-260$ & $-590$ & --\\
+independent seeds & 3 & 2 & 5\\
+offset (pcm) & $-46\pm17$ & $-17\pm18$ & $-32\pm13$\\
+bank's share of the correction & 0.72--0.86 & 0.96--0.98 & --\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Remaining deviation}
+The pooled offset of $-32\pm13$\,pcm is 2.5 standard deviations from zero, and the difference between the two fields, $-29\pm25$\,pcm, is not significant. The tests exclude every mechanism that scales with the number of samples per generation, every optional component of the iteration, the cone correction, the sub-bin resolution of the data term, the field constants and a bias proportional to the field's error, and they move the reference by 27\,pcm. What they leave untested are the deterministic parts of the residual that depend on the field and are common to all configurations, which are the elastic and fission tables of the data term at their incident-energy quadrature (two Gauss points against six changed the data term's absolute weight from 0.050 to 0.040), the band tables of $T_4$, and the hybrid add-back's line quadrature. Each of these can be checked without a long run by an in-situ gate that compares the expected residual of one generation from a frozen state with an analog transport of the same field emission, and that gate is the next step if a deviation of this size matters for the intended use.
+
+\section{Conclusions}
+About a third of the fast lattice's apparent eigenvalue bias came from the comparison rather than from the method. A reference built from consecutive seeds lay 27\,pcm high with an understated error, and the residual iteration's own eigenvalue now agrees with seven independent analog runs to $-32\pm13$\,pcm over two fields. The audit itself supplies a working procedure for exactness questions in this method. Sample-size scaling at fixed seeds separates nonlinear and finite-population biases from inconsistencies in the estimator's definition, common random numbers make one-at-a-time component tests cheap, a field with a different error separates biases proportional to the correction from constant ones, and every analog reference should come from hashed seeds with its estimators listed apart. For the method's development, the remaining deviation is small enough that the eigenvalue on fast systems can be reported with an added systematic uncertainty of about 50\,pcm, while the pin estimates, which the previous rounds validated against analog, are unaffected, and a per-generation residual gate on the deterministic tables is the tool to close the last 30\,pcm.
+
+\end{document}
