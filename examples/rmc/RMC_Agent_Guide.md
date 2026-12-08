@@ -1,8 +1,8 @@
 # Residual Monte Carlo in the OpenMC fork: guide for a continuing agent
 
-State at patch 0090 (7 December 2026). This guide replaces `RMC_Continuation_Guide.md` as the entry point. The older guide is kept for its round-by-round notes on patches 0083–0089 and for the history before patch 0044.
+State at patch 0094 (8 December 2026). Updated after patches 0091–0093 (correlated statepoints, the twin, RQMC and line allocation); the new material is in §1, §2, §8, §9 (items 12–16), §10, §11, §13 and the appendices. This guide replaces `RMC_Continuation_Guide.md` as the entry point. The older guide is kept for its round-by-round notes on patches 0083–0089 and for the history before patch 0044.
 
-Read this guide in order the first time. Sections 1–3 tell you what the method is and where it stands. Sections 4–8 tell you how to rebuild and run everything. Section 9 is the exactness checklist, which you must not skip. Sections 10–12 cover what is open and how to work with the user. The scientific synthesis of patches 0051–0089 is the report `claude/RMC_Synthesis_Report.tex` in the claude.ai project ("Improving Convergence of MC"). Read it for the theory and the record of what was tried.
+Read this guide in order the first time. Sections 1–3 tell you what the method is and where it stands. Sections 4–8 tell you how to rebuild and run everything. Section 9 is the exactness checklist, which you must not skip. Sections 10–12 cover what is open and how to work with the user, and §13 is the workflow for differences between compositions (correlated statepoints, the twin). The scientific synthesis of patches 0051–0089 is `claude/RMC_Synthesis_Detailed_Report.tex` (54 pp, the most complete) and its shorter version `claude/RMC_Synthesis_Report.tex` in the claude.ai project ("Improving Convergence of MC"). Patches 0091–0093 are in `RMC_Correlated_Statepoints_Report.tex`, `RMC_Correlated_Statepoints_II_Report.tex` and `RMC_RQMC_Lines_Report.tex`.
 
 ---
 
@@ -26,9 +26,10 @@ Read this guide in order the first time. Sections 1–3 tell you what the method
 | graphite 1.26 cm (`g126`, `e2e/noinel`) | ~5 | the original benchmark |
 | fast lattice (`fast`) | 4.4–5.4 | needs the defensive proposals (0084) |
 | graphite 3.0 cm (`g30`) | 1.8–2.0 | thermal; 30 inactive generations needed |
-| water 1.26 cm (`water`) | 0.43–0.47 | current-carrying field (0089); baseline 0.31–0.33 in the same session |
+| water 1.26 cm (`water`) | 0.43–0.47 before 0093, about ×1.2 more with the line allocation (0093) | current-carrying field (0089); baseline 0.31–0.33 in the same session |
 
-- **No rate improvement.** The method gives constant-factor variance reduction at Monte Carlo's $1/\sqrt N$ rate, not faster convergence.
+- **No rate improvement.** The method gives constant-factor variance reduction at Monte Carlo's $1/\sqrt N$ rate, not faster convergence. Randomized QMC states were tested in 0093 and do not change the rate (slopes −1.07 independent, −0.96 scrambled).
+- **Differences between compositions** (sensitivities, depletion steps) are where the largest gains are: one population carrying two weights (the twin, 0092) gives a pin-shape difference 38× lower in variance than two independent runs at 2.4–2.5 runs' cost (14–17× analog), and a Δk gain of 2–11 (§13).
 - **Where the noise comes from (thermal lattices).** It is the first flight of the freshly injected add-back states, importance-weighted by their response to the pins. The bank's persistent weight matters little.
 - **What sets the injection.** It is the field's defect $K\tilde\psi[Q]-Q$ at those states, plus the noise of the backward lines that estimate it.
 
@@ -43,9 +44,9 @@ Read this guide in order the first time. Sections 1–3 tell you what the method
 | item | value |
 |---|---|
 | repository | `/home/claude/ommc` (OpenMC fork), remote `origin = https://github.com/mlouis9/openmc.git` |
-| branch | `rmc-continuous-forward`, **47 commits ahead of `origin/rmc-continuous-forward`** (through 0090) (origin is at `93a01ab62`, patch ≈0044) |
+| branch | `rmc-continuous-forward`, **51 commits ahead of `origin/rmc-continuous-forward`** (through 0094) (origin is at `93a01ab62`, patch ≈0044) |
 | first unpushed commit | `928783275` "band field, long-ray residual, exact cancellation kernels, and the T2 studies" (patch 0045) |
-| patches | `/home/claude/plan/patches/0046-*.patch … 0090-*.patch`, one per commit, made with `git format-patch -1 --start-number N -o /home/claude/plan/patches` |
+| patches | `/home/claude/plan/patches/0046-*.patch … 0094-*.patch`, one per commit, made with `git format-patch -1 --start-number N -o /home/claude/plan/patches`; the user also has them as a zip (`RMC_patches_reports_0094.zip`) because the project's knowledge store is near its size limit |
 | build | out of tree in `build/`; `openmc/lib/libopenmc.so` is the copy the Python bindings load |
 
 **Apply on a fresh clone:** check out `origin/rmc-continuous-forward`, then apply the commits 0045… in order with `git am`. The user has offered this branch as a push target. **Never push without being asked.**
@@ -55,7 +56,7 @@ Read this guide in order the first time. Sections 1–3 tell you what the method
     Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
     Claude-Session: https://claude.ai/code/session_01FzAPB65PndTQidFao44iBR
 
-(Use the attribution of the session you are in.) Each round produces one patch file, numbered consecutively. The next number is **0091**.
+(Use the attribution of the session you are in.) Each round produces one patch file, numbered consecutively. The next number is **0095**.
 
 Appendix A lists every patch since the last large report.
 
@@ -73,6 +74,8 @@ Appendix A lists every patch since the last large report.
 | standard library (tests only) | `/home/claude/xsrepo/h5_files/cross_sections.xml` |
 | work area (`ROOT`) | `/home/claude/vwork` |
 | reports and patches | `/home/claude/plan` (LaTeX sources, PDFs, `patches/`) |
+| correlated-statepoint runs (0091–0092) | `/home/claude/vwork/crn` (band partition `bp_node.npz`, constants `cr_*.json`/`ct_*.json`, run rows, analysis in `ana2/`) |
+| RQMC and line runs (0093) | `/home/claude/vwork/rq` (laboratory outputs `lab*.npz`, state dumps `lab*_dump.npz`, two-collision dump `x2dump_w.npz`, queue scripts) |
 
 **Physics of every benchmark.**
 - No inelastic scattering (the library).
@@ -92,6 +95,14 @@ The add-back's elastic-image kernel is complete *only* under these assumptions. 
 | `RMC_GROUPS=FAST-8` | | fast group set |
 | `RMC_CUTOFF` | | overrides the cutoff |
 | `RMC_DT_NSUB=1` | | data-term sub-bins (precompute only) |
+| `RMC_NUC_SCALE` | e.g. `U235:1.02` | multiplies a nuclide's atom density in the fuel (the perturbed composition of §13) |
+| `RMC_BAND_PARTITION` | `.npz` path | freezes the band partition (the reference material per group otherwise depends on composition, 0091) |
+| `RMC_KEYED=1` | | lineage keys for flights, comb and reweighting groups (0092) |
+| `RMC_SHARE_SAVE` / `RMC_SHARE_LOAD` | directory | save / load the lagged proposal statistics at each synchronization point (0092) |
+| `RMC_TWIN`, `RMC_TWIN_CONST` | `U235:1.02`, constants file | the twin composition carried as a second weight (0092, §13) |
+| `RMC_TWIN_PAIR=0` | | disables pairing of the twin's residual sites with the reference's (on by default) |
+| `RMC_TWIN_LINEAR=1` | | linear twin: the reference's normalization for the twin (0093) |
+| `RMC_LINE_VAR=1` | | per-state line variances recorded without the allocation |
 
 **Build (C++ changes).**
 
@@ -99,7 +110,7 @@ The add-back's elastic-image kernel is complete *only* under these assumptions. 
     mv openmc/lib/libopenmc.so openmc/lib/libopenmc.so.old_X   # never overwrite the .so in place: a running job maps it
     make -C build -j2 libopenmc                                  # copies the new library to openmc/lib/
 
-Python-only changes need no build.
+Python-only changes need no build. The working session used `cd build && make` (all targets) followed by `cp lib/libopenmc.so ../openmc/lib/`, always after moving the old library aside.
 
 **Machine limits.**
 - 2 cores and a cgroup of about 6.3 GB.
@@ -211,7 +222,7 @@ Output JSON (`--out`): `args`, `k_mg`, `fuel_regions`, and `replicas[0]` with:
 | file | key functions | role |
 |---|---|---|
 | forward.cpp (5.8k lines) | `long_ray_residual` | rays: T1/T2, tally-only energies, `f_cur` first-moment reference (0088) |
-| | `backward_residual_s(_range)` | hybrid add-back at common states, with `cone_line` for the correction $C$ |
+| | `backward_residual_s(_range)` | hybrid add-back at common states, with `cone_line` for the correction $C$; per-state line counts, rotations and line-variance output through `lineopt()` (`LineOptions`, 0093), `stratified_directions_u` |
 | | `resolve_sweep` | lane sweep, current and second moment (`resolve_current_on`, `resolve_moment2_on`) |
 | | `band_sweep`, `collide_states`, `band_ray_t2(p)`, diagnostics | |
 | correction.cpp (3.3k) | `two_collision_group_sums`, `two_collision_density/on_path` | exact cancellation kernels (analytic pincell paths, AVX2 run tests) |
@@ -221,7 +232,7 @@ Output JSON (`--out`): `args`, `k_mg`, `fuel_regions`, and `replicas[0]` with:
 | | `cone_build`, `cone_first_flight` | in-fuel cone (0069) |
 | | `cone_p1_set`, `p1_first_flight`, `p1_fission_births` | first/second moment (0089) |
 | | `LatticeModel::kpsi` | lattice CV model |
-| flight.cpp | | bank flights, records for cancellation |
+| flight.cpp | | bank flights, records for cancellation; lineage-keyed flight streams (`flight_keys`, 0092); the twin (`TwinSpec twin()`, likelihood ratio $\rho_\nu e^{-\Delta\tau}$, twin records `f_dt/f_pt/f_at`, outcome loss `f_x` and nuclide `f_nuc`, twin EV pin tally `region_nf_ev_t`) |
 | tracer.cpp | `CharacteristicTracer` | with the exact fast pin tracer (`--fast-pin`, 0061) |
 | field.cpp | `FrozenField` | emission per region and group × lift on fine bins, `evaluate_bins` |
 | residual.cpp, backward.cpp, production.cpp, channels.cpp, kinematics.cpp | | earlier estimators, production channels (`ChannelRegistry`, `sample_sampler_route`), cutoff kill, elastic image kinematics |
@@ -235,6 +246,8 @@ Profiling: `RMC_PROF=1` prints at exit
 ### Python bindings: `openmc/lib/rmc.py` (thin ctypes wrappers; every C function has one)
 
 Recent additions:
+- `set_flight_keys`, `set_twin`, `twin_records`, `twin_extra`, `flight_records` (0092)
+- `set_line_options(n, count, rot, want_var)` (0093)
 - `long_ray_set_fcur`
 - `resolve_current_on(on, moment2)`, `resolve_current(n)`
 - `cone_p1_set(q1, edges, V, lam, q2)`, `p1_first_flight`, `p1_fission_births`
@@ -244,8 +257,10 @@ Recent additions:
 | module | role |
 |---|---|
 | `stage8.py` (2.7k lines, 190 options, see `production/stage8_options.txt`) | the driver's backend and CLI: `Stage8Backend` (residual, propagate, cancel, field constants, balance, tallies, cone/P1 accumulators), `const_fixed`, `main` |
-| `driver.py` | generation loop, amplitude rules |
-| `long_ray.py` | `LongRayResidual.generation`: rays, hybrid add-back (proposal, importance, shadow/rim, `hyb_p1` dipole control (rejected)), T3/T4, placement, first-moment births |
+| `driver.py` | generation loop, amplitude rules (`BankFeedbackAmplitudes`, 0093), keyed resampling, dispatch to the twin |
+| `crn.py` | lineage keys (`mix`, `unit`, `injection_keys`, `child_keys`), keyed comb (`resample`), keyed groups, sharing of lagged statistics (`share`, with a sentinel for absent attributes) |
+| `twin.py` | `Twin` (second composition: densities, constants, cone, `RayQoi`), `generation` (both residuals, pairing of residual sites, mixture flights, mixture comb, separate or linear normalization), `k_final` |
+| `long_ray.py` | `LongRayResidual.generation`: rays, hybrid add-back (proposal, importance, shadow/rim, `hyb_p1` dipole control (rejected)), T3/T4, placement, first-moment births; RQMC points (`_rqmc_points`), line allocation (`_line_counts`, `_line_stats_update`, `_line_key`), `generation_index` |
 | `balance_ctl.py` | `ConstantBalancer` (constants), `RayQoi` (pins L+D+B, adds the cone and P1 first-flight regional rates) |
 | `cancellation.py`, `exact_*.py` | particle arrays, records, older kernels |
 | `resolve_build.py`, `resolve_lo.py`, `resolve_basis.py`, `resolve_cc.py` | RESOLVE low order and the consistent field (`--p1 --p2`) |
@@ -267,6 +282,10 @@ Recent additions:
 | `bsplit_classes.py` (+ `RMC_B_SPLIT`) | lineage split of the bank's pin variance |
 | `make_shadow.py` | shadow proposal table |
 | `resumable_job.sh` | restart-safe job wrapper (= `production/job.sh`) |
+| `crn_pair.py rmc R1 T1 [...] / analog DIR E_R E_T / twin RUN.json` | gains of a correlated difference against independent runs ($\Delta k$, pin shape), per-generation correlations; `crn_scripts/` holds the run and analysis scripts of 0091–0092 (`twin_run.sh`, `base_run.sh`, `q_ks.sh`, `comp.py`, `twcomp.py`, `table.py`) |
+| `analog_crn.py` | analog pairs with shared seeds |
+| `rqmc_lab.py OUT --at G --tests rate,seq,dump --modes iid,sys,rqmc,rqmcL,iidA,iid32,iidmuJ -- <stage8 args>` | fixed-field laboratory of the add-back's fresh states: rate against state count, sequences over generations, line allocations, per-state dumps with line variances and responses; `rq_scripts/` has `lab.sh`, `alloc.py` (allocation analysis of a dump) and `cmp.py` (per-run pin noise, τ, k error, time) |
+| `x2_bench.py WORK DUMP OUT --sub N --fast-pin ...` | offline timing and sums of the two-collision kernel on a dumped generation (`RMC_X2_DUMP`, `RMC_X2_DUMP_GEN`) |
 
 ---
 
@@ -313,6 +332,10 @@ Key options (full list in `production/stage8_options.txt`):
 | `--const-fixed FILE` | fixed field constants (0083) |
 | `--amplitudes blend --amp-gamma 0` | fixed amplitude rule (0063) |
 | `--N-B`, `--N-delta` | bank size and flights per generation (300k for water, 100k for the cheap g30/fast generation; 0050s "flight count" finding) |
+| `--hybrid-lines R MMIN MMAX START` | line counts per (material, energy cell of 4 per decade) ∝ $l^{R/2}$ from lagged importance-weighted line variances, mean M of `--hybrid`; `1 4 64 4` in the water production wrapper since 0093 |
+| `--hybrid-rqmc gen|seq` | scrambled Sobol' add-back states and line rotations (exact, no gain; not with the twin's snapshots, whose deep copy skips the Sobol engine) |
+| `--amplitudes bankfb --amp-gamma G` | fixed rule plus G × the bank's signed tag sums (exact, no measured effect) |
+| `--mu-is J` | cosine importance of the add-back lines (no gain in water) |
 | `--flight-systematic` | systematic parent selection |
 | `--inactive`, `--balance-reset`, `--active` | eigenvalues on thermal lattices need ≥ 30 inactive generations (start-up transient, audit addendum); the water pin studies used 16 |
 
@@ -325,7 +348,7 @@ Environment-variable diagnostics:
 | `RMC_B_SPLIT` | lineage split of the bank's pin variance |
 | `RMC_HYB_DUMP`, `RMC_HYB_DUMP2` | dump add-back states |
 | `RMC_INJ_DIAG` | injection components |
-| `RMC_X2_DUMP` | dump two-collision candidates |
+| `RMC_X2_DUMP`, `RMC_X2_DUMP_GEN` | dump two-collision candidates of the N-th reweighting call |
 | `RMC_DIAG_ZERO_ADDBACK` | biased diagnostic only |
 | `RMC_XL_BACK` | backward check of the constants |
 | `RMC_CV_GOUT` | lattice CV output |
@@ -355,6 +378,11 @@ Every one of these was violated once and found only by comparison with analog. A
 9. **References** from hashed seeds and runs long enough for batch means. Errors from 24 generations were understated about 3×.
 10. **Fixed files follow the field.** Rebuild `const_fixed.json`, the cone tables and the importance tables when the field changes.
 11. **Code edits in the add-back's T3/T4 block.** A block inserted between `terms['s'] = ()` and `self._hy_t34 = None` made runs without it place *and* absorb tag-s T3+T4 (0088 round). After any edit there, check `s_T3_abs`, `s_T4_abs` and the eigenvalue.
+12. **Frozen band partition for any change of composition.** The band partition chose its reference material per group by the largest Σt range, so a 1–2 % U-235 change switched it and the step's injection rose from 0.23 to 7.9 (0091). Use `RMC_BAND_PARTITION` from the node.
+13. **Twin records book the complete collision outcome.** The bank's net loss is absorption less the gain of multiplying scatterings plus the weight killed below the cutoff. The first twin run booked $\Sigma_a/\Sigma_t$ only and read $k$ 185 ± 48 pcm low (0092). The likelihood ratio of a collision is $\rho_\nu e^{-\Delta\tau}$ and multiplies every booked term.
+14. **Twin support.** The flights are sampled under the node's composition, so a nuclide present in the step and absent at the node (Xe, Pu after a fresh-fuel step) has no support. A depletion twin needs flights under a defensive composition that contains every nuclide of both.
+15. **Shared or allocated quantities are lagged.** Shared proposal statistics (`RMC_SHARE_LOAD`) are exact because the node's statistics of generation n depend only on earlier generations. Line counts must be fixed before a state's lines are drawn: a count chosen from the state's own lines biases its mean.
+16. **The twin's constants.** The twin runs use `--const-fixed` for both compositions (`RMC_TWIN_CONST` for the step), no `--exact-fission` and no P1 field (`crn_scripts/twin_run.sh`). The constant sampling does not depend on the run seed, so constants are a common error of all seeds.
 
 ---
 
@@ -371,7 +399,9 @@ Adopted (in the production wrappers):
 - alternate-generation exact reweighting with x2 (6, 9, 32) at 40 bins per decade;
 - defensive proposals (fast);
 - fission-tag current;
-- current-carrying field with births (water).
+- current-carrying field with births (water);
+- line allocation per (material, energy cell) (water, 0093);
+- for differences between compositions: the twin with paired residual sites (0092, §13).
 
 Rejected or neutral, with the reason:
 
@@ -391,20 +421,27 @@ Rejected or neutral, with the reason:
 | current-carrying field on graphite 3.0 cm | neutral | injection −4 %, pin FOM 1.41 → 1.49 in one session (within noise), time +10 % |
 | scale 1.5 on the first moment | rejected | worse |
 | parameter scans (x2 order, depth, states) | neutral | within noise |
+| randomized QMC states and line rotations (0093) | no gain | slopes −1.07/−0.96, line noise iid per state, integrand rough |
+| line counts ∝ σ/|D| (first allocation rule) | rejected | wrong optimum, halves the FOM; use $\sqrt{l}$ |
+| cosine importance of the lines (`--mu-is`) in water | no gain | line noise unchanged |
+| bank-feedback amplitudes (`bankfb`) | no effect | k error 27/50/22 vs 48/29/23 pcm |
+| self-consistent current, scalar field correction | not built | oracle bounds: current already equals the best P1 fit; scalar removes 2 % in water |
+| run-level CRN (shared seeds only) | small gain | pins 1.3–1.4; add-back states and bank decorrelate |
+| shared proposals + lineage keys (two runs) | adopted for two-run differences | pins 2.5–2.6 at no cost |
+| twin with separate residual particles | superseded | gain 1.8–1.9 |
+| linear twin | inconclusive | Δk errors 18/14 vs 9/28 pcm |
 
 ---
 
 ## 11. Open threads (ordered by expected value)
 
-1. **Add-back line noise in water.** With the first moment in the field, the noise of the 16 lines per state is a larger share of the fresh states' second moment (it was 0.41 before). Candidates:
-   - more lines on the importance-heavy thermal states only (state-dependent M);
-   - an analytic first-collision estimate of $K\tilde\psi[C_1]$ (the correction is a known table, so its line integral can be a deterministic quadrature over a few directions).
-2. **Scalar correction of the field per region and coarse energy** (lever for g30 and fast, where the first moment is 0.1 % of the emission and removes only 4 % of the g30 injection). Use the same correction slot as the cone and the first moment, with all consumers including births (§9.3). Learn it from the inactive generations' add-back states and freeze it before the active ones.
-3. **Fast-lattice offset −52 ± 16 pcm** on field `cc` only. Build a zero-emission gate: field amplitudes 0, so T2's control part plus T3+T4 have expectation zero. Compare the control in the rays with the control behind the placed terms.
-4. **Cheaper two-collision cancellation.** A third of water's time, and 87 % of that is the on-path density integral (`X2T on_path`). Tabulate or bound that integral, and enable every-generation reweighting if it gets cheap.
-5. **Self-consistent current in RESOLVE.** The lane sweep's current is that of the scalar field. A P1 fixed point (anisotropic sources in the sweep) would make $Q_1$ consistent and might gain more.
-6. **Realism.** S(α,β) thermal scattering and inelastic scattering need add-back kernels for non-elastic laws (the backward image construction assumes elastic two-body kinematics), and full-core scale needs per-material tables instead of per-region ones.
-7. **Pushing.** The 47 local commits are not on GitHub. Ask the user before pushing.
+1. **Residual sampled at common points for the twin.** About 30 % of the step's injected weight comes from residual sites whose sampling density depends on the cross sections, so the two compositions draw different points from the same numbers. Draw the ray sites and the add-back emission from a composition-independent density and weight them by each composition's source. This should lift the Δk gain toward the pin gain (the unpaired third drives a slow drift of the bank's net weight, τ ≈ 15).
+2. **Small core with vacuum boundaries** (3×3 or 5×5 assemblies): per-assembly amplitudes, a burnup-like multi-nuclide step with a defensive composition, the dominance-ratio effects that the pincell cannot show. The full-core projections of the 0092 discussion (pin-power differences ~5× analog, worths ~1–2×) rest on this.
+3. **Line noise of thermal moderator states.** They carry 69 % of the fresh states' second moment, 75 % of it line noise. A per-state allocation would gain 2× but needs a rule independent of the state's own lines; a smoother line estimator (deterministic quadrature of the slot, analytic thermal kernel integration) is the route.
+4. **Fast-lattice offset −52 ± 16 pcm** on field `cc` only: zero-emission gate.
+5. **Realism**: S(α,β) and inelastic kernels for the add-back and the two-collision kernel.
+6. **Cancellation kernel**: path tracing 21 %, pair evaluation 67 % of its time (0093 profile); micro-optimization worth ≤10 % of a generation. The densities must stay exact.
+7. **Pushing.** The 51 local commits are not on GitHub. Ask the user before pushing.
 
 ---
 
@@ -423,6 +460,16 @@ Rejected or neutral, with the reason:
   - add guide notes;
   - commit and format the patch.
 - **Memory** of this project lives under `/projects/019f22b0-058c-750c-b63f-20c319d75ef8/`. `learnings-and-principles.md` there holds the user's established limits and preferences.
+
+---
+
+## 13. Differences between compositions (correlated statepoints)
+
+**Two runs with shared randomness** (0091–0092). Node and step run separately with the same seed, `RMC_BAND_PARTITION` frozen from the node, `RMC_KEYED=1`, and the node saving its lagged statistics (`RMC_SHARE_SAVE=DIR`) for the step to load (`RMC_SHARE_LOAD=DIR`, with `RMC_NUC_SCALE=U235:1.02` for the step). The step must run after the node. Gains against two independent runs: pin shape 2.5–2.6, Δk 4–10 (noisy). Script: `gates/crn_scripts/q_ks.sh`.
+
+**The twin** (one run, two weights). `RMC_TWIN=U235:1.02 RMC_TWIN_CONST=ct.json RMC_KEYED=1`, run with `gates/crn_scripts/twin_run.sh NAME SEED ACTIVE CONST_R CONST_T NSAMP` (constants are sampled on first use, 200 draws ≈ 7 min each). Each particle carries $w$ (node) and $\tilde w$ (step), is flown once with $|w|+|\tilde w|$, and the step's weight takes the likelihood ratio $\rho_\nu e^{-\Delta\tau}$; the comb acts on the mixture magnitude, and the two-collision reweighting computes both numerators over the mixture's denominator. The step's residual is computed in-process with the fuel densities switched and the long-ray state restored, and its sites are merged with the node's where they coincide (≈70 % of its weight). Cost 2.4–2.5 single runs. Measured (U-235 ×1.02, two seeds): pin-shape difference gain 38 (14–17× analog), Δk +527 ± 28 and +535 ± 9 pcm (gains 1.8 and 11.4) against analog +478 ± 65. Analysis: `crn_pair.py twin RUN.json`, `crn_scripts/twcomp.py`.
+
+**Linear twin** (`RMC_TWIN_LINEAR=1`): the step takes the node's normalization; Δk errors 18/14 pcm vs 9/28, inconclusive.
 
 ---
 
@@ -475,6 +522,10 @@ Rejected or neutral, with the reason:
 | 0088 | fission-tag current control (`--lr-fcur`), add-back first-moment control (`--hyb-p1`), resumable runs, scan notes |
 | 0089 | current-carrying field (`--field-p1`) through add-back, constants and fission births, second-moment option |
 | 0090 | this guide, the `production/` wrappers and the options reference |
+| 0091 | correlated-statepoint tools: frozen band partition (`RMC_BAND_PARTITION`), nuclide scaling (`RMC_NUC_SCALE`), `gates/analog_crn.py`, `gates/crn_pair.py` |
+| 0092 | shared lagged proposals, lineage keys (flights, comb, groups), the twin (`twin.py`, C++ `TwinSpec`), paired residual sites, twin outcome loss terms, `crn_pair.py twin` |
+| 0093 | RQMC states (`--hybrid-rqmc`), per-state line counts/rotations/variances (`set_line_options`), line allocation (`--hybrid-lines`, water production default), `bankfb` amplitudes, linear twin, `gates/rqmc_lab.py` |
+| 0094 | this guide updated |
 
 ## Appendix B. Reports since the last large report (project `claude/` namespace)
 
@@ -490,6 +541,9 @@ These were written in chronological order, one per round.
 | Efficiency_Theory, Flight_Count, Unit_Cost, Cancellation_Kernel, Kernel_Floor | the efficiency theory, the flight count, costs |
 | Exactness_FOM, Spectrum_Dependence, Floor_Completion, Convergence_Completion (local only) | exactness, spectra, the cutoff, completion |
 | Birth_Pairing, Importance_Addback, Difference_Term, Spectrum_Range, Tail_Coverage, Field_Current | importance proposal, fast lattice, current |
-| Eigenvalue_Audit (+ Addendum), Current_Controls_Scans, Current_Field, Synthesis | |
+| Eigenvalue_Audit (+ Addendum), Current_Controls_Scans (local name Field_Current_Scans), Current_Field, Synthesis | |
+| Synthesis_Detailed | the 54-page synthesis of patches 0051–0090 with every algorithm |
+| Correlated_Statepoints, Correlated_Statepoints_II | run-level CRN, shared proposals and keys, the twin |
+| RQMC_Lines | RQMC, line allocation, amplitude feedback, linear twin, cancellation profile |
 
-The synthesis report is the one to read first.
+The detailed synthesis report is the one to read first, then the three reports of 0091–0093.
