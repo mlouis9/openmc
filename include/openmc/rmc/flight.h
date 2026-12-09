@@ -225,6 +225,9 @@ public:
   void expect(const SignedBank& in, double k, const double* h, int G,
     const double* edges, int J, double rr_tau, double rr_p, uint64_t seed,
     double* out);
+  void expect_multi(const SignedBank& in, double k, const double* h, int G, int C,
+    const double* edges, int J, double rr_tau, double rr_p, uint64_t seed, double* out,
+    const int32_t* qmap = nullptr, int Q = 0, double* out_tally = nullptr);
 
 private:
   //! Outcome of the collision at the probe's state, for direction u

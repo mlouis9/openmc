@@ -1885,3 +1885,22 @@ extern "C" int openmc_rmc_lmodel_kpsi(int64_t n, const double* x, const double* 
   }
   return 0;
 }
+
+extern "C" int openmc_rmc_flight_expect_multi(int32_t in, double k, const double* h, int G, int C,
+  const double* edges, int J, double rr_tau, double rr_p, uint64_t seed, double* out,
+  const int32_t* qmap, int Q, double* out_tally)
+{
+  auto* bi = rmc::bank_of(in);
+  if (!bi)
+    return OPENMC_E_INVALID_ID;
+  if (int err = prepare())
+    return err;
+  try {
+    rmc::FlightPropagator prop;
+    prop.expect_multi(*bi, k, h, G, C, edges, J, rr_tau, rr_p, seed, out, qmap, Q, out_tally);
+  } catch (const std::exception& e) {
+    set_errmsg(e.what());
+    return OPENMC_E_UNASSIGNED;
+  }
+  return 0;
+}

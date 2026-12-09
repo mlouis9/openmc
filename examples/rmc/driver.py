@@ -264,6 +264,8 @@ def generation(state, backend, cfg):
     if smf is not None:
         SM['children'] = smf(children, split='tag')
         SM['flight_tally'] = backend.sm_tally() if hasattr(backend, 'sm_tally') else None
+        if hasattr(backend, 'sm_children_exp'):
+            SM['children_exp'] = backend.sm_children_exp()
     if 'key' in cand and 'key' not in children:
         children = dict(children)
         children['key'] = np.zeros(len(children['w']), np.uint64)

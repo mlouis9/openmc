@@ -710,6 +710,143 @@ void FlightPropagator::expect(const SignedBank& in, double k, const double* h,
   }
 }
 
+//! Expected importance of the children of one flight under a table with C
+//! columns, h[(region * G + group) * C + c]: per site of the bank (unit weight),
+//! out[i * C + c] = expected sum over its scattering and fission children of
+//! factor * h(child region, child group, c), with the collision density
+//! integrated exactly along the straight path and the outcome laws sampled J
+//! times per material instance (as in expect). Unbiased for the conditional
+//! mean of the children's importance sum given the site (patch 0095's bank
+//! control).
+void FlightPropagator::expect_multi(const SignedBank& in, double k, const double* h,
+  int G, int C, const double* edges, int J, double rr_tau, double rr_p, uint64_t seed,
+  double* out, const int32_t* qmap, int Q, double* out_tally)
+{
+  if (!loaded_field)
+    fatal_error("RMC expect: no field loaded");
+  const FrozenField& field = *loaded_field;
+  CharacteristicTracer tracer(field);
+  SegmentList chunk;
+  auto group_of = [&](double E) {
+    int g = static_cast<int>(std::upper_bound(edges, edges + G + 1, E) - edges) - 1;
+    return std::clamp(g, 0, G - 1);
+  };
+  struct Inst {
+    int32_t m;
+    double sqk, dm, st, pnf, pa;
+    vector<std::pair<int, double>> qs, qf;   // (bin, factor / J) of the shadows
+  };
+  vector<Inst> cache;
+  vector<double> hq(C, 0.0);
+  const int64_t n = in.size();
+  for (int64_t i = 0; i < n; ++i) {
+    const SignedSite par = in[i];
+    uint64_t s = future_seed(static_cast<uint64_t>(i) * 1000003ULL + 7, seed);
+    const double E = par.E;
+    cache.clear();
+    double* o = out + i * static_cast<int64_t>(C);
+    for (int c = 0; c < C; ++c)
+      o[c] = 0.0;
+    double* ot = out_tally ? out_tally + i * static_cast<int64_t>(Q) : nullptr;
+    if (ot)
+      for (int q = 0; q < Q; ++q)
+        ot[q] = 0.0;
+    if (E < neutron_cutoff())
+      continue;
+    hq.assign(C, 0.0);
+    double tau = 0.0, wrr = 1.0, next_cp = rr_tau;
+    bool alive = true;
+    tracer.begin(par.r, par.u);
+    int64_t r_site = -2;
+    while (alive) {
+      tracer.extend(64, chunk);
+      if (chunk.size() == 0)
+        break;
+      for (int j = 0; j < chunk.size() && alive; ++j) {
+        if (r_site == -2)
+          r_site = chunk.region[j];
+        const int32_t m = chunk.material[j];
+        const int64_t r = chunk.region[j];
+        if (m == MATERIAL_VOID)
+          continue;
+        const double sqk = chunk.sqrtkT[j], dm = chunk.density_mult[j];
+        Inst* e = nullptr;
+        for (auto& c : cache)
+          if (c.m == m && c.sqk == sqk && c.dm == dm) {
+            e = &c;
+            break;
+          }
+        if (!e) {
+          Inst c;
+          c.m = m; c.sqk = sqk; c.dm = dm;
+          c.st = probe_.total(m, E, sqk, dm);
+          const auto& xs = probe_.particle().macro_xs();
+          c.pnf = c.st > 0.0 ? xs.nu_fission / c.st : 0.0;
+          c.pa = c.st > 0.0 ? (xs.absorption + cutoff_kill_xs(probe_, m, dm)) / c.st : 0.0;
+          for (int jj = 0; jj < J; ++jj) {
+            Collision col = collide(par.u, k, &s);
+            if (col.kind == 1)
+              c.qs.push_back({group_of(col.E), col.factor / J});
+            else if (col.kind == 2)
+              c.qf.push_back({group_of(col.E), col.factor / J});
+          }
+          cache.push_back(std::move(c));
+          e = &cache.back();
+        }
+        // the children's expected importance per unit collision, per column
+        std::fill(hq.begin(), hq.end(), 0.0);
+        if (r >= 0) {
+          for (const auto& q : e->qs) {
+            const double* hr = h + (static_cast<int64_t>(r) * G + q.first) * C;
+            for (int c = 0; c < C; ++c)
+              hq[c] += q.second * hr[c];
+          }
+          for (const auto& q : e->qf) {
+            const double* hr = h + (static_cast<int64_t>(r) * G + q.first) * C;
+            for (int c = 0; c < C; ++c)
+              hq[c] += q.second * hr[c];
+          }
+        }
+        // the segment in pieces between roulette checkpoints
+        double rem = chunk.length[j];
+        while (rem > 0.0 && alive) {
+          double piece = rem;
+          bool cp = false;
+          if (e->st > 0.0) {
+            double to_cp = (next_cp - tau) / e->st;
+            if (to_cp <= rem) {
+              piece = std::max(0.0, to_cp);
+              cp = true;
+            }
+          }
+          const double cc = wrr * std::exp(-tau) * (-std::expm1(-e->st * piece));
+          for (int c = 0; c < C; ++c)
+            o[c] += cc * hq[c];
+          // expected collision-estimated nu-fission of the flight in the segment's fuel region
+          if (ot && r >= 0) {
+            const int32_t q = qmap[r];
+            if (q >= 0)
+              ot[q] += cc * e->pnf;
+          }
+          tau += e->st * piece;
+          rem -= piece;
+          if (cp) {
+            if (prn(&s) < rr_p) {
+              wrr /= rr_p;
+              next_cp += rr_tau;
+            } else {
+              alive = false;
+            }
+          }
+        }
+      }
+      if (chunk.ends_in_vacuum)
+        break;
+    }
+    (void)r_site;
+  }
+}
+
 } // namespace rmc
 } // namespace openmc
 

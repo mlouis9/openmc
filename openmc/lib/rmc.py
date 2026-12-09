@@ -1972,6 +1972,33 @@ _dll.openmc_rmc_flight_expect.restype = c_int
 _dll.openmc_rmc_flight_expect.errcheck = _error_handler
 
 
+def flight_expect_multi(bank, k, h, edges, J=4, rr_tau=2.0, rr_p=0.6, seed=1, qmap=None):
+    """Expected importance of the children of one flight per site of bank (unit
+    weight) under a C-column table h[region, group, C] (FlightPropagator::
+    expect_multi). Returns an (n, C) array; with qmap (fuel index per field
+    region, -1 elsewhere), also the (n, Q) expected collision-estimated
+    nu-fission of the flight per fuel region."""
+    h = np.ascontiguousarray(h, dtype=np.float64)
+    edges = np.ascontiguousarray(edges, dtype=np.float64)
+    G, C = h.shape[1], h.shape[2]
+    out = np.zeros((len(bank), C))
+    if qmap is not None:
+        qm = np.ascontiguousarray(qmap, dtype=np.int32)
+        Q = int(qm.max()) + 1
+        ot = np.zeros((len(bank), Q))
+        qp, op = qm.ctypes.data_as(POINTER(c_int32)), _dp(ot)
+    else:
+        Q, ot, qp, op = 0, None, None, None
+    _dll.openmc_rmc_flight_expect_multi(c_int32(bank.handle), c_double(k), _dp(h), c_int(G), c_int(C), _dp(edges),
+                                        c_int(int(J)), c_double(rr_tau), c_double(rr_p), c_uint64(int(seed)),
+                                        _dp(out), qp, c_int(Q), op)
+    return out if ot is None else (out, ot)
+
+
+_dll.openmc_rmc_flight_expect_multi.restype = c_int
+_dll.openmc_rmc_flight_expect_multi.errcheck = _error_handler
+
+
 def long_ray_set_mg_stride(stride=1):
     """Carry the multigroup lanes on every stride-th long ray only (their
     track integrals are normalized by the scored length, so any stride is

@@ -443,6 +443,17 @@ Rejected or neutral, with the reason:
 - `gates/pin_fom.py` clamps τ ≥ 1, which overstated g30's asymptotic variance by 13 % (pin series lag-1 autocorrelation +0.05).
 - Next: two direction bins (toward/away from the pin) in the table; split the flight increment by parent age; the same budget on water.
 
+## 10c. Second-moment theory and design study (patch 0096)
+
+`python gates/sm_design.py $ROOT/g30/ana/analog_summary.json RUN.json ...` gives σ²_∞ (batch means ± SE that keeps the pins' correlation, Sokal unclamped), t/gen, FOM vs analog, white budget, control results. `gates/sm_lookahead.py RUN.json` re-books the bank with the expected pass (needs `--sm-control J`).
+- Analog g30: 17 replicas, 20k × 100 active, relvar 6.755e-6, 173.5 s active, k 1.12642 ± 0.00013. Production FOM 2.20 ± 0.22. One run's σ²_∞ has ~10 % SE, so FOM differences < 25 % are not resolved; use the white components and record predictions before runs (`$ROOT/g30/tq/results_variants.txt`).
+- Bank control (children or full flight, `--sm-control 4`): unbiased, variance ×1.21–1.22, FOM ×0.65. Given the bank's directions the flights carry 0.30e-5; the flight term is the bank's direction composition (formation 3.44e-5).
+- Direction diagnostic (env `RMC_SM_ANTI=FILE.jsonl`, `RMC_SM_ANTI_J`, with `--sm-control`): per distinct state, isotropic-direction variance of the look-ahead value. g30: composition 4.43e-5 = fresh add-back 2.39 (3600 states, comb concentration ΣW_s²/Σw² = 6.9, odd fraction 0.65 → antithetic ×0.69) + aged scattered 2.03 (odd 0.49, no antithetic gain).
+- Variants (FOM ratio to baseline): no state importance ×0.077 (!); no lattice CV ×0.49 (flight ∝ (Σ|w|)²); 3000×32 states ×0.69; 12000×8 ×0.86; 500 rays ×0.85 (D halves); 64 tally energies ×0.98; no cone ×0.93; N_B 2e5 ×0.87. Add-back sampling ∝ 1/N_z (line noise negligible).
+- `gates/sm_state_prop.py` + `--state-importance FILE` with `region_table`: the all-generation, direction-averaged importance halves add-back sampling but FOM ×0.84; the proposal must follow |r| sqrt(E_Ω m²) (the production one-generation table does, implicitly).
+- Water: precompute rebuilt (`$ROOT/water`), but production at N_B 3e5 spent 365–527 s per alternate generation in `two_collision_sums_g`, and N_B 1e5 had Σ|w| rising 5 → 8.4 through the inactive phase; neither finished. The water sm table had k_F 1.41 vs k 0.92 (table builder's history response wrong on water). Both must be fixed before the water budget.
+- Next: antithetic add-back directions; a proposal table of E_Ω m² per region/bin; K directions per add-back position with M/K lines (bound: half the variance).
+
 ## 11. Open threads (ordered by expected value)
 
 1. **Residual sampled at common points for the twin.** About 30 % of the step's injected weight comes from residual sites whose sampling density depends on the cross sections, so the two compositions draw different points from the same numbers. Draw the ray sites and the add-back emission from a composition-independent density and weight them by each composition's source. This should lift the Δk gain toward the pin gain (the unpaired third drives a slow drift of the bank's net weight, τ ≈ 15).
@@ -537,6 +548,7 @@ Rejected or neutral, with the reason:
 | 0093 | RQMC states (`--hybrid-rqmc`), per-state line counts/rotations/variances (`set_line_options`), line allocation (`--hybrid-lines`, water production default), `bankfb` amplitudes, linear twin, `gates/rqmc_lab.py` |
 | 0094 | this guide updated |
 | 0095 | second-moment budget of the production estimator: `sm_importance.py` (two symmetry-pooled half-tables of the deflated future pin tally), `--sm-importance`/`--sm-build`, `diag['sm']` hooks in `driver.generation`, `gates/sm_budget.py`, `production/run_g30_sm.sh`; g30 data-term fix in `build_lattice.sh` |
+| 0096 | second-moment theory and design study: `FlightPropagator::expect_multi` expected tally, `--sm-control`, direction diagnostic `RMC_SM_ANTI`, region tables in the state proposal, `gates/sm_design.py`, `sm_lookahead.py`, `sm_state_prop.py`, `production/run_water_sm.sh` (next patch number 0097) |
 
 ## Appendix B. Reports since the last large report (project `claude/` namespace)
 

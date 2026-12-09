@@ -570,6 +570,76 @@ class Stage8Backend(driver.OpenMCBackend):
                         fuel=np.asarray(fuel, int), S=np.asarray(info['S'], float), Ybar=float(info['Ybar']))
         self.sm_score = self._sm_score
 
+    def _sm_anti(self, b, bank, k, seed):
+        """Diagnostic (patch 0096, env RMC_SM_ANTI=FILE.jsonl): the direction variance of the
+        bank's look-ahead value. Every banked state z = (x, Omega, E) is re-evaluated by the
+        expected pass (table a, tally and children) at an isotropic direction Omega_1, at
+        -Omega_1, at an independent isotropic Omega_2, and at Omega_1 again on another random
+        stream. With f the projected relative look-ahead value per pin, per distinct state
+        (identical x, Omega, E merged, weights summed to W_s)
+            Var_Omega f = (E(f_1 - f_2)^2 - E(f_1 - f_1')^2) / 2   (pass noise removed)
+            Var odd     = (E(f_1 - f_-1)^2 - E(f_1 - f_1')^2) / 4
+        and sum_s W_s^2 Var_Omega f is the direction-composition variance that the bank would
+        carry if its directions were drawn independently and isotropically per distinct state.
+        Antithetic pairs (Omega, -Omega) at half weight change it by the factor 2 Var_even / Var."""
+        sm = self._sm
+        S, Yb = sm['S'], sm['Ybar']
+        tab = sm['tabs'][0]
+        arr = dict(r=np.asarray(bank['r'], float), E=np.asarray(bank['E'], float),
+                   w=np.asarray(bank['w'], float), tag=np.asarray(bank.get('tag', np.zeros(len(bank['w']))), np.int32))
+        u0 = np.asarray(bank['u'], float)
+        n = len(arr['w'])
+        key = np.round(np.concatenate([arr['r'], u0, np.log(arr['E'])[:, None]], 1), 9)
+        _, inv = np.unique(key, axis=0, return_inverse=True)
+        inv = inv.ravel()
+        ns = int(inv.max()) + 1
+        W = np.bincount(inv, weights=arr['w'], minlength=ns)
+        first = np.full(ns, -1)
+        first[inv[::-1]] = np.arange(n)[::-1]
+        rng = np.random.default_rng(seed + 31337)
+        mu = 2 * rng.random((2, ns)) - 1
+        ph = 2 * np.pi * rng.random((2, ns))
+        st = np.sqrt(1 - mu * mu)
+        U = np.stack([st * np.cos(ph), st * np.sin(ph), mu], 2)
+        P = (np.eye(len(S)) - np.outer(S, np.ones(len(S)))) / Yb
+        J = int(os.environ.get('RMC_SM_ANTI_J', '8'))
+        t0 = time.perf_counter()
+
+        def look(u, sd):
+            bb = self.rmc.Bank(r=arr['r'][first], u=u, E=arr['E'][first], w=np.ones(ns), tag=arr['tag'][first])
+            ex, et = self.rmc.flight_expect_multi(bb, k, tab, sm['e'], J=J, rr_tau=2.0, rr_p=0.6, seed=sd,
+                                                  qmap=sm['qmap'])
+            bb.free()
+            return ((ex + et) @ P.T) / S
+        s1 = seed + 4242
+        f1, fm, f2, f1r = look(U[0], s1), look(-U[0], s1), look(U[1], s1), look(U[0], s1 + 99991)
+        dn2 = ((f1 - f1r) ** 2).mean(1)
+        d12 = ((f1 - f2) ** 2).mean(1)
+        do2 = ((f1 - fm) ** 2).mean(1)
+        var_f = 0.5 * (d12 - dn2)
+        var_o = 0.25 * (do2 - dn2)
+        org = np.asarray(bank['org'])[first] if 'org' in bank else np.full(ns, -1)
+        age = np.asarray(bank['age'])[first] if 'age' in bank else np.full(ns, -1)
+        cls = np.where(age == 0, np.where(np.isin(org, (4, 5)), 0, np.where(np.isin(org, (1, 6)), 1, 2)),
+                       np.where(arr['tag'][first] == 1, 3, 4))
+        names = ['fresh add-back', 'fresh ray sites', 'fresh placed', 'aged f', 'aged s']
+        res = dict(gen=int(getattr(self, '_sm_anti_n', 0)), n=n, n_states=ns, J=J, time=0.0)
+        W2 = W ** 2
+        for c_, nm in enumerate(names + ['all']):
+            m_ = (cls == c_) if c_ < 5 else np.ones(ns, bool)
+            res[nm] = dict(n_states=int(m_.sum()), W_abs=float(np.abs(W[m_]).sum()),
+                           sumW2=float(W2[m_].sum()),
+                           sum_w2_particles=float(np.bincount(inv, weights=arr['w'] ** 2, minlength=ns)[m_].sum()),
+                           comp=float((W2[m_] * var_f[m_]).sum()), odd=float((W2[m_] * var_o[m_]).sum()),
+                           noise=float((W2[m_] * 0.5 * dn2[m_]).sum()))
+        res['time'] = time.perf_counter() - t0
+        self._sm_anti_n = res['gen'] + 1
+        with open(os.environ['RMC_SM_ANTI'], 'a') as f_:
+            f_.write(json.dumps(res) + '\n')
+
+    def sm_control(self, J=4, rr_tau=2.0, rr_p=0.6):
+        self._sm.update(control=True, J=int(J), rr=(float(rr_tau), float(rr_p)))
+
     def _sm_score(self, bank, split=None):
         """Per table t (suffix '' for a, '_b' for b): sum_i w_i g(z_i) (a Q-vector) of a
         population, and per class: injection by origin (add-back, ray sites, placed,
@@ -615,6 +685,14 @@ class Stage8Backend(driver.OpenMCBackend):
                 out['s' + sfx] = wm[~f].sum(0).tolist()
                 out['f' + sfx] = wm[f].sum(0).tolist()
         return out
+
+    def sm_children_exp(self):
+        """Per table, the conditional expectation of M(children) given the incoming bank, and its time."""
+        e_ = getattr(self, '_sm_exp', None)
+        if e_ is None:
+            return None
+        return dict(all=e_[0], all_b=e_[1] if len(e_) > 1 else None, time=getattr(self, '_sm_exp_time', 0.0),
+                    tally=getattr(self, '_sm_exp_tally', None))
 
     def sm_tally(self):
         """The bank's regional tally of the flights just flown, over the fuel regions."""
@@ -801,6 +879,34 @@ class Stage8Backend(driver.OpenMCBackend):
             st_.setdefault('prod', []).append(np.bincount(ka_, weights=bank['w'] * ex_[:, 0], minlength=256))
             np.savez(bdiag, net=np.array(st_['net']), abs=np.array(st_['abs']), R=rmc.field_n_regions(), nE=60,
                      age=np.array(st_['age']), agenet=np.array(st_['agenet']), prod=np.array(st_['prod']))
+        # bank control (patch 0095): the conditional expectation, given the incoming bank, of the
+        # importance of the children its flights are about to produce, per table and pin, on
+        # its own random stream; M(children) - this is an exactly zero-mean control variate
+        smc_ = getattr(self, '_sm', None)
+        self._sm_exp = None
+        if smc_ is not None and smc_.get('control'):
+            t_c = time.perf_counter()
+            w_c = np.asarray(bank['w'], float)
+            self._sm_exp = []
+            if 'qmap' not in smc_:
+                qm_ = -np.ones(rmc.field_n_regions(), np.int32)
+                qm_[smc_['fuel']] = np.arange(len(smc_['fuel']))
+                smc_['qmap'] = qm_
+            for t_, tab_ in enumerate(smc_['tabs']):
+                # table a also returns the flight's expected nu-fission tally per fuel region,
+                # E[B_n | bank], so that the control can act on B + M(children) together
+                r_c = rmc.flight_expect_multi(b, k, tab_, smc_['e'], J=smc_['J'], rr_tau=smc_['rr'][0],
+                                              rr_p=smc_['rr'][1], seed=seed + 5151 + 7919 * t_,
+                                              qmap=smc_['qmap'] if t_ == 0 else None)
+                if t_ == 0:
+                    ex_c, et_c = r_c
+                    self._sm_exp_tally = (w_c[:, None] * et_c).sum(0).tolist()
+                else:
+                    ex_c = r_c
+                self._sm_exp.append((w_c[:, None] * ex_c).sum(0).tolist())
+            self._sm_exp_time = time.perf_counter() - t_c
+            if os.environ.get('RMC_SM_ANTI'):
+                self._sm_anti(b, bank, k, seed)
         ip = getattr(self, '_imp', None)
         self._imp_exp = None
         if ip is not None and ip.get('expect'):
@@ -1976,6 +2082,9 @@ def main():
                          'estimators also in the MG-field mode')
     ap.add_argument('--sm-importance', default=None,
                     help='shape importance table for the second-moment accounting (sm_importance.py), built if missing')
+    ap.add_argument('--sm-control', type=int, default=0, metavar='J',
+                    help='bank control: expected children importance of every flight with J outcome samples '
+                         '(FlightPropagator::expect_multi); recorded in diag[\'sm\'][\'children_exp\']')
     ap.add_argument('--sm-build', type=int, nargs=2, default=[192, 40000], metavar=('N_CELL', 'N_BIRTH'),
                     help='histories per (region, energy bin) cell and fission births for the --sm-importance build')
     ap.add_argument('--importance', default=None,
@@ -2535,6 +2644,8 @@ def main():
                     if sip.exists():
                         d_ = np.load(sip)
                         backend.lr.state_imp = dict(table=d_['table'], e_edges=d_['e_edges'], r_edges=d_['r_edges'])
+                        if 'region_table' in d_:
+                            backend.lr.state_imp['region_table'] = d_['region_table']
                     else:
                         with h5py.File(files['field']) as f_:
                             G_ = f_['group_edges'][()].size - 1
@@ -2773,6 +2884,8 @@ def main():
                     print(f'  sm importance tables built in {sm_info_["time"]:.0f} s, k_F {sm_info_["k_F"]:.5f}, '
                           f'dominance {sm_info_["dominance"]:.3f}, symmetry pooling {sm_info_["sym"]}', flush=True)
                 backend.sm_load(sm_info_, fu_sm_)
+                if args.sm_control:
+                    backend.sm_control(J=args.sm_control)
             if args.importance:
                 fe_ = None
                 if args.imp_learn:

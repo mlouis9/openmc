@@ -95,6 +95,11 @@ def cell_importance(info, rep, region_mat, edges):
     cls_reg = radial_class(np.hypot(ctr[:, 0], ctr[:, 1]))
     mid = np.sqrt(np.maximum(edges[:-1], 1e-6) * edges[1:])
     eb = np.clip(np.searchsorted(info['e_edges'], mid, side='right') - 1, 0, info['table'].shape[1] - 1)
+    if 'region_table' in info:
+        # per field region (sm_state_prop.py: the deflated all-generation shape importance)
+        m = np.sqrt(np.asarray(info['region_table'], float)[:, eb])
+        floor = 0.02 * m[m > 0].mean() if (m > 0).any() else 1.0
+        return np.maximum(m, floor)
     m = np.sqrt(info['table'][cls_reg][:, eb])
     floor = 0.02 * m[m > 0].mean() if (m > 0).any() else 1.0
     return np.maximum(m, floor)
