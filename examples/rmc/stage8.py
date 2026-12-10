@@ -575,6 +575,18 @@ class Stage8Backend(driver.OpenMCBackend):
         U[region, group, 4] = (H, u1) on the field's groups. It changes no particle."""
         import vr_adjoint as vra
         d = np.load(path)
+        if 'fine' in d and 'u' in d:
+            # the tandem RESOLVE adjoint (vr_resolve.py, patch 0098): u[region, fine bin], an
+            # isotropic emission importance on the frozen field's own mesh; one column
+            qm = -np.ones(self.rmc.field_n_regions(), np.int32)
+            qm[np.asarray(fuel, int)] = 0
+            U = np.ascontiguousarray(np.asarray(d['u'], float)[:, :, None])
+            info_ = json.loads(str(d['info']))
+            self._vr_U2 = U
+            self._vr = dict(U=U, e=np.asarray(d['fine'], float), J=int(J), R=float(info_['R']), qmap=qm,
+                            fuel=np.asarray(fuel, int), mode='resolve', vra=vra, info=info_)
+            self.vr_score = self._vr_score
+            return
         U = np.asarray(d['U'], float).copy()
         if mode == 'p0':
             U[:, :, 1:] = 0.0
@@ -613,6 +625,10 @@ class Stage8Backend(driver.OpenMCBackend):
         reg = self.rmc.field_locate(np.asarray(pop['r']))
         G = vr['U'].shape[1]
         g = np.clip(np.searchsorted(vr['e'], np.asarray(pop['E']), side='right') - 1, 0, G - 1)
+        if vr['mode'] == 'resolve':
+            v = vr['U'][np.maximum(reg, 0), g, 0]
+            v[reg < 0] = 0.0
+            return (v, v.copy()) if both else v
         v = vr['vra'].table_value(vr['U'], reg, g, np.asarray(pop['u'], float))
         if not both:
             return v
@@ -653,8 +669,13 @@ class Stage8Backend(driver.OpenMCBackend):
         vr = self._vr
         t0 = time.perf_counter()
         w = np.asarray(bank['w'], float)
-        ex2, ot = self.rmc.flight_expect_multi(b, k, self._vr_U2, vr['e'], J=vr['J'], rr_tau=2.0, rr_p=0.6,
-                                               seed=seed + 60601, qmap=vr['qmap'], p1=True, tally='both')
+        if vr['mode'] == 'resolve':
+            ex2, ot = self.rmc.flight_expect_multi(b, k, self._vr_U2, vr['e'], J=vr['J'], rr_tau=2.0, rr_p=0.6,
+                                                   seed=seed + 60601, qmap=vr['qmap'], p1=False, tally='both')
+            ex2 = np.column_stack([ex2[:, 0], ex2[:, 0]])
+        else:
+            ex2, ot = self.rmc.flight_expect_multi(b, k, self._vr_U2, vr['e'], J=vr['J'], rr_tau=2.0, rr_p=0.6,
+                                                   seed=seed + 60601, qmap=vr['qmap'], p1=True, tally='both')
         ex, ex0 = ex2[:, 0], ex2[:, 1]
         cap, nf = ot[:, 0], ot[:, 1]
         uz, uz0 = self._vr_u(bank, both=True)
@@ -2021,6 +2042,20 @@ class Stage8Backend(driver.OpenMCBackend):
             a_, b_, k_ = self._abk
             rq.extra = getattr(self, '_bank_tally_all', None)
             rq.step(a, f, self._bank_tally, self.k_mg_field, k_, int(self.lr.mg.get('stride', 1) or 1))
+            # the tally-only records' wall time (thread-seconds over threads) and the
+            # generation's wall time since the last tally
+            t_now = time.perf_counter()
+            t_q = self.rmc.long_ray_qoi_seconds(True) / max(int(os.environ.get('OMP_NUM_THREADS', '1')), 1)
+            t_gen = t_now - getattr(self, '_t_last_tally', t_now)
+            self._t_last_tally = t_now
+            alloc = getattr(self, 'qoi_alloc', None)
+            if alloc and rq.gen > rq.reset and t_gen > 0.0:
+                K_new, ainf = rq.allocate(rq.K_cur, t_gen, t_q, k_min=alloc[0], k_max=alloc[1])
+                if ainf is not None:
+                    self.info['qoi_alloc'] = ainf
+                    if K_new != rq.K_cur:
+                        self.rmc.long_ray_set_qoi_k(K_new)
+                        rq.K_cur = K_new
         if self.no_tally:
             return None
         qa = getattr(self, 'qoi', None)
@@ -2206,6 +2241,14 @@ def main():
     ap.add_argument('--cone-ne', type=int, default=4000, help='table energies of the cone correction')
     ap.add_argument('--cone-ff', type=int, default=20000,
                     help='samples per generation of the cone correction\'s first-flight constants')
+    ap.add_argument('--qoi-capture', default=None,
+                    help='ray QOI response: the capture (absorption less fission) of this nuclide, e.g. U238, '
+                         'in place of nu-fission; the rays\' tally-only records, the low part\'s tables, the '
+                         'bank\'s expected-value tally and the cone correction\'s regional rates all switch '
+                         '(needs --bank-tally ev; use a const-fixed file of its own)')
+    ap.add_argument('--qoi-alloc', type=int, nargs=2, default=None, metavar=('KMIN', 'KMAX'),
+                    help='variance-optimal tally-only energies per ray, re-chosen every active generation '
+                         '(RayQoi.allocate: K* = sqrt(v1 C_B / (V_B c1))) within [KMIN, KMAX]')
     ap.add_argument('--lr-qoi-k', type=int, default=0,
                     help='tally-only energies per long ray for the pins difference term (0: the rays own K)')
     ap.add_argument('--mg-field', action='store_true',
@@ -2266,6 +2309,12 @@ def main():
                     help='also score the traced trial importance (M collision points, J children)')
     ap.add_argument('--vr-trace-tau', type=float, default=12.0)
     ap.add_argument('--vr-r0', nargs=3, default=None, metavar=('OUT', 'BATCHES', 'POINTS'))
+    ap.add_argument('--vr-addback-imp', action='store_true',
+                    help='with a RESOLVE --vr-adjoint: the add-back proposal follows |r| |u| (the low-order '
+                         'adjoint replaces --state-importance)')
+    ap.add_argument('--vr-bank-prop', type=float, default=0.0,
+                    help='share of the add-back proposal drawn from the incoming bank\'s absolute weight per '
+                         'cell (times |u| with --vr-addback-imp): residual states along the bank')
     ap.add_argument('--sm-importance', default=None,
                     help='shape importance table for the second-moment accounting (sm_importance.py), built if missing')
     ap.add_argument('--sm-control', type=int, default=0, metavar='J',
@@ -2702,6 +2751,12 @@ def main():
         rmc.long_ray_set_lhs(args.lr_lhs)
         rmc.long_ray_set_qoi_k(args.lr_qoi_k)
         rmc.long_ray_set_qoi_fissile(args.lr_qoi_fissile)
+        if args.qoi_capture:
+            import balance_ctl as bctl_
+            if args.bank_tally != 'ev':
+                raise SystemExit('--qoi-capture needs --bank-tally ev')
+            rmc.long_ray_set_qoi_capture(args.qoi_capture)
+            bctl_.RayQoi.capture = True
         cone_on = args.cone > 0.0
         if cone_on:
             import cone_setup
@@ -3055,6 +3110,8 @@ def main():
                                               nr_shapes=args.qoi_nr, band_rays=args.qoi_band_rays)
                 backend.ray_qoi.cone = getattr(backend, 'cone', None)
                 backend.ray_qoi.p1 = getattr(backend, 'p1', None)
+                backend.ray_qoi.K_cur = args.lr_qoi_k
+                backend.qoi_alloc = args.qoi_alloc
             if args.qoi_active and args.tally_points > 0:
                 import balance_ctl as bctl
                 backend.qoi = bctl.QoiAccumulator(args.balance_reset, fuel_regions(files)[0])
@@ -3062,6 +3119,11 @@ def main():
                 backend.vr_load(args.vr_adjoint, fuel_regions(files)[0], J=args.vr_J, mode=args.vr_mode,
                                 trace=args.vr_trace, trace_tau=args.vr_trace_tau, field_path=files['field'])
                 backend.vr_field_points = args.vr_field_points
+                if backend._vr['mode'] == 'resolve' and getattr(backend, 'lr', None) is not None:
+                    if args.vr_addback_imp:
+                        backend.lr.adj_imp = (backend._vr['U'][:, :, 0], backend._vr['e'])
+                        backend.lr.state_imp = None
+                    backend.lr.bank_prop = args.vr_bank_prop
                 if args.fast_pin:
                     # the field tally's points in the fuel pin's bounding box (exact: capture and
                     # production in the fuel vanish outside it)
@@ -3095,16 +3157,21 @@ def main():
                           f"plain {res_['plain_mean']} +- {res_['plain_se']}, controlled {res_['mean']} +- "
                           f"{res_['se']}, corr {res_['corr']:.4f}", flush=True)
                     return
-                # R_0's constants of the frozen field, once, before the generations (also
-                # accumulated during the run)
-                t_r0_ = time.perf_counter()
-                c0_ = np.array([backend.vr_field(955_000_000 + 7919 * i_, 100_000)[:4]
-                                for i_ in range(args.vr_r0_batches)])
-                backend._vr['C0'] = dict(mean=c0_.mean(0).tolist(),
-                                         se=(c0_.std(0, ddof=1) / np.sqrt(len(c0_))).tolist(),
-                                         batches=len(c0_), points=100_000, time=time.perf_counter() - t_r0_)
-                print(f"  vr: R_0 constants {backend._vr['C0']['mean']} +- {backend._vr['C0']['se']} "
-                      f"in {backend._vr['C0']['time']:.0f} s; adjoint {backend._vr['info']}", flush=True)
+                if backend._vr['mode'] == 'resolve':
+                    # R_0 is the rays' active-averaged L + D (--ray-qoi), no field tallies
+                    backend.vr_field_points = 0
+                    print(f"  vr: RESOLVE adjoint {backend._vr['info']}", flush=True)
+                else:
+                    # R_0's constants of the frozen field, once, before the generations (also
+                    # accumulated during the run)
+                    t_r0_ = time.perf_counter()
+                    c0_ = np.array([backend.vr_field(955_000_000 + 7919 * i_, 100_000)[:4]
+                                    for i_ in range(args.vr_r0_batches)])
+                    backend._vr['C0'] = dict(mean=c0_.mean(0).tolist(),
+                                             se=(c0_.std(0, ddof=1) / np.sqrt(len(c0_))).tolist(),
+                                             batches=len(c0_), points=100_000, time=time.perf_counter() - t_r0_)
+                    print(f"  vr: R_0 constants {backend._vr['C0']['mean']} +- {backend._vr['C0']['se']} "
+                          f"in {backend._vr['C0']['time']:.0f} s; adjoint {backend._vr['info']}", flush=True)
             if args.sm_importance:
                 import sm_importance as smi
                 smp_ = Path(args.sm_importance)

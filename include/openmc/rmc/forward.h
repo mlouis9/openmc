@@ -187,6 +187,9 @@ void band_sweep(const FrozenField& field, int slot, int64_t n_rays, double dead,
   double active, uint64_t seed, vector<double>& Phi, vector<int>& offset, int n_sample = 0,
   int tags = 3);
 vector<double>& band_external_source();
+vector<double>& resolve_adjoint_source();
+vector<double>& resolve_adjoint_flux();
+int& resolve_adjoint_n();
 //! Hybrid near sweep in continuous energy: the depth-d control is swept with
 //! the CE total cross section and CE source at the lane energy (the band
 //! sweep then only serves the T1/T2 bookkeeping), instead of the band sweep
@@ -195,6 +198,11 @@ bool& hyb_ce_mode();
 //! Add-back sums every elastic image of the material at x (else one label)
 bool& hyb_all_images();
 int& lr_lhs();
+class XsProbe;
+//! Capture (absorption - fission) of nuclide lr_qoi_capture_nuclide() in material m [1/cm] at the probe's last total() state
+double qoi_capture_macro(XsProbe& probe, int32_t m, double dm);
+int& lr_qoi_capture_nuclide();
+double& lr_qoi_seconds(); //!< thread-seconds spent in tally-only QOI records (summed over threads) //!< QOI response = capture of this nuclide (-1: nu-fission)
 bool& lr_qoi_fissile(); //!< tally-only records only in regions with nu-fission
 int& lr_qoi_K();   //!< tally-only energies per long ray (pins' difference term)
 vector<double>& lr_qoi_cdf();

@@ -9,6 +9,7 @@
 #include "openmc/rmc/capi.h"
 #include "openmc/rmc/residual.h"
 #include "openmc/rmc/xs_probe.h"
+#include "openmc/rmc/forward.h"
 
 using namespace openmc;
 
@@ -67,7 +68,9 @@ extern "C" int openmc_rmc_xs_capture(int32_t material_id, int64_t n, const doubl
   for (int64_t i = 0; i < n; ++i) {
     probe.total(it->second, E[i], sqrtkT, density_mult);
     const auto& xs = probe.particle().macro_xs();
-    capture[i] = xs.absorption - xs.fission;
+    // one nuclide's capture when the QOI response is set (lr_qoi_capture)
+    capture[i] = rmc::lr_qoi_capture_nuclide() >= 0 ? rmc::qoi_capture_macro(probe, it->second, density_mult)
+                                                    : xs.absorption - xs.fission;
   }
   return 0;
 }

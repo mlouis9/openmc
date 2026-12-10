@@ -1197,6 +1197,24 @@ def resolve_sweep(n_rays, source, dead=40.0, active=200.0, seed=1, slot=2):
     return phi[:R * m.value].reshape(R, m.value), off
 
 
+def resolve_sweep_tandem(n_rays, source, adjoint_sources, dead=40.0, active=200.0, seed=1, slot=2):
+    """resolve_sweep with adjoint sources swept backwards along the same rays in
+    tandem (patch 0098): adjoint_sources [n_adj, regions, lanes]. Returns
+    (Phi, Phi_adj [n_adj, regions, lanes], offset). The rays are dead + active +
+    dead long; the forward result equals resolve_sweep's."""
+    qa = np.ascontiguousarray(adjoint_sources, dtype=np.float64)
+    if qa.ndim == 2:
+        qa = qa[None]
+    _dll.openmc_rmc_resolve_set_adjoint(c_int(qa.shape[0]), c_int64(qa.size), _dp(qa.ravel()))
+    try:
+        Phi, off = resolve_sweep(n_rays, source, dead=dead, active=active, seed=seed, slot=slot)
+        out = np.empty(qa.size)
+        _dll.openmc_rmc_resolve_get_adjoint(_dp(out))
+    finally:
+        _dll.openmc_rmc_resolve_set_adjoint(c_int(0), c_int64(0), None)
+    return Phi, out.reshape(qa.shape), off
+
+
 def set_hybrid_ce(on):
     """Hybrid near sweep with the CE cross section and source at the lane
     energy (exact CE propagation of the depth-d control) instead of the band
@@ -2329,3 +2347,22 @@ def lmodel_kpsi(x, u, E, Mg=256, seed=1):
 
 _dll.openmc_rmc_lmodel_kpsi.restype = c_int
 _dll.openmc_rmc_lmodel_kpsi.errcheck = _error_handler
+
+
+def long_ray_set_qoi_capture(nuclide):
+    """Long-ray tally-only QOI records score the capture (absorption minus
+    fission) of one nuclide instead of nu-fission; None or '' restores
+    nu-fission."""
+    _dll.openmc_rmc_long_ray_set_qoi_capture.argtypes = [c_char_p]
+    _dll.openmc_rmc_long_ray_set_qoi_capture.restype = c_int
+    rc = _dll.openmc_rmc_long_ray_set_qoi_capture((nuclide or '').encode())
+    if rc != 0:
+        raise ValueError(f'nuclide {nuclide} not loaded')
+
+
+def long_ray_qoi_seconds(reset=True):
+    """Thread-seconds spent in the long rays' tally-only QOI records since the
+    last reset (summed over threads)."""
+    _dll.openmc_rmc_long_ray_qoi_seconds.argtypes = [c_int]
+    _dll.openmc_rmc_long_ray_qoi_seconds.restype = c_double
+    return float(_dll.openmc_rmc_long_ray_qoi_seconds(int(bool(reset))))

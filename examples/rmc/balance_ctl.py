@@ -281,6 +281,45 @@ class RayQoi:
     (lane records of the MG rays, scaled by the MG stride). B the bank's
     collision estimate of nu-fission."""
 
+    capture = False     # response = one nuclide's capture (rmc.long_ray_set_qoi_capture)
+
+    def allocate(self, K, t_gen, t_q, k_min=4, k_max=512, n_min=8):
+        """Variance-optimal number of tally-only energies per ray for the next
+        generation. With the pin response's per-generation variance written as
+        v_1 / K (rays' difference term, v_1 per energy) plus V_B (the rest:
+        bank and add-back), and the generation's cost as c_1 K + C_B, the
+        product (v_1/K + V_B)(c_1 K + C_B) is least at
+
+            K* = sqrt(v_1 C_B / (V_B c_1)),
+
+        where the difference term's variance share and its cost share are
+        equal. v_1 from K_n (D_n/f_n - mean)^2 over the active generations,
+        V_B from the variance of (B_n)/f_n, c_1 from the records' measured
+        time; V_B from batch means once 40 generations are in, since the bank's term is
+        autocorrelated. Returns (K_next, diagnostics)."""
+        if len(self.f) < n_min:
+            return K, None
+        F = np.array(self.f)
+        yD = np.array(self.D).sum(1) / F
+        yB = np.array(self.B).sum(1) / F
+        Kn = np.array(self._K_hist[-len(F):], float)
+        v1 = float(np.mean(Kn * (yD - yD.mean()) ** 2) * len(F) / (len(F) - 1))
+        VB = float(yB.var(ddof=1))
+        if len(F) >= 40:
+            # the bank's term is autocorrelated (tau of 5-7 generations): its asymptotic
+            # variance per generation from 10 batch means replaces the white one
+            nb = 10
+            m_ = (len(yB) // nb) * nb
+            VB = max(VB, float(yB[len(yB) - m_:].reshape(nb, -1).mean(1).var(ddof=1) * (m_ // nb)))
+        c1 = max(t_q / max(K, 1), 1e-9)
+        CB = max(t_gen - t_q, 1e-6)
+        Ks = np.sqrt(v1 * CB / max(VB * c1, 1e-300))
+        Kn_ = int(np.clip(4 * round(np.sqrt(Ks * K) / 4), k_min, k_max))   # damped (geometric mean)
+        info = dict(K=K, K_star=float(Ks), K_next=Kn_, v1=v1, VB=VB, c1=c1, CB=CB,
+                    var_share_D=float(v1 / K / (v1 / K + VB)), cost_share_D=float(c1 * K / (c1 * K + CB)))
+        self.alloc_hist = getattr(self, 'alloc_hist', []) + [info]
+        return Kn_, info
+
     def __init__(self, rmc, lr, lifts, reset_gen, regions, alt_lifts=None, nr_shapes=(), band_rays=0):
         self.lr, self.reset, self.regions = lr, reset_gen, np.asarray(regions)
         self.gen = -1
@@ -338,7 +377,9 @@ class RayQoi:
                 pts = np.union1d(np.asarray(lr.ctx['grids'][g], float),
                                  fine[(fine >= edges[g]) & (fine <= edges[g + 1])])
                 pts = pts[(pts >= max(edges[g], 1e-5)) & (pts <= edges[g + 1])]
-                _, _, nf = rmc.xs(mid, pts)
+                # the QOI response: nu-fission, or one nuclide's capture (--qoi-capture),
+                # the same cross section the rays' records carry in pf
+                nf = rmc.xs_capture(mid, pts) if RayQoi.capture else rmc.xs(mid, pts)[2]
                 if not np.any(nf > 0):
                     continue
                 jb = np.clip(np.searchsorted(fine, 0.5 * (pts[:-1] + pts[1:]), side='right') - 1, 0, fine.size - 2)
@@ -538,6 +579,7 @@ class RayQoi:
                 Dnr.append(np.bincount(reg, weights=d, minlength=R) * stride * k_mg / k_n)
         D2 = diff(*self.alt[:3]) if self.alt is not None else None
         if self.gen > self.reset:
+            self._K_hist = getattr(self, '_K_hist', []) + [getattr(self, 'K_cur', 1)]
             self.a.append(np.asarray(a, float))
             self.D.append(D[self.regions])
             self.Dband = getattr(self, 'Dband', []) + [dband]
@@ -639,6 +681,8 @@ class RayQoi:
                     low_share=float((Ln.sum(0) / (Ln + Dn + Bn).sum(0)).mean()),
                     diff_share=float((Dn.sum(0) / (Ln + Dn + Bn).sum(0)).mean()), n_active=len(F),
                     B_gen=(Bn / F[:, None]).tolist(), D_gen=(Dn / F[:, None]).tolist(),
+                    capture=RayQoi.capture,
+                    K_hist=list(getattr(self, '_K_hist', [])), alloc=getattr(self, 'alloc_hist', []),
                     Dband_gen=(np.array(getattr(self, 'Dband', [])) / F[:len(getattr(self, 'Dband', [])), None]).tolist(),
                     **(self._band_summary(A, Bn, F) if self.band_rays > 0 and self.Db else {}),
                     nr_shapes=self.nr_se,

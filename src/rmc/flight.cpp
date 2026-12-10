@@ -2,6 +2,7 @@
 #include "openmc/rmc/tracer.h"
 #include "openmc/rmc/capi.h"
 #include "openmc/rmc/field.h"
+#include "openmc/rmc/forward.h"
 #include "openmc/rmc/production.h"
 #include "openmc/rmc/prof.h"
 #include "openmc/rmc/residual.h"
@@ -244,7 +245,9 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
             }
           if (hit < 0) {
             sig = probe_.total(mt_, E, skT, dmu);
-            nsf = probe_.particle().macro_xs().nu_fission;
+            // QOI response: nu-fission, or one nuclide's capture (lr_qoi_capture)
+            nsf = lr_qoi_capture_nuclide() >= 0 ? qoi_capture_macro(probe_, mt_, dmu)
+                                                : probe_.particle().macro_xs().nu_fission;
             hit = n_xc < 8 ? n_xc++ : 7;
             xc_mat[hit] = mt_;
             xc_skT[hit] = skT;
@@ -528,8 +531,12 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
       if (in_comp && comp_tally) {
         int64_t reg = loaded_field->locate(g_);
         const auto& xs = probe_.particle().macro_xs();
-        if (reg >= 0 && xs.total > 0.0)
-          aux->region_nf_comp[reg] += wgt * xs.nu_fission / xs.total;
+        if (reg >= 0 && xs.total > 0.0) {
+          const double rsp = lr_qoi_capture_nuclide() >= 0
+                               ? qoi_capture_macro(probe_, probe_.material(), probe_.density_mult())
+                               : xs.nu_fission;
+          aux->region_nf_comp[reg] += wgt * rsp / xs.total;
+        }
       }
 
       // The collision, at the probe's state (material of the collision cell)
@@ -938,8 +945,11 @@ void FlightPropagator::expect_multi(const SignedBank& in, double k, const double
           c.m = m; c.sqk = sqk; c.dm = dm;
           c.st = probe_.total(m, E, sqk, dm);
           const auto& xs = probe_.particle().macro_xs();
-          c.pnf = c.st > 0.0 ? (em_tally == 1 ? (xs.absorption - xs.fission) : xs.nu_fission) / c.st : 0.0;
-          c.pcap = c.st > 0.0 ? (xs.absorption - xs.fission) / c.st : 0.0;
+          // capture: of one nuclide when the QOI response is set (lr_qoi_capture)
+          const double cap_ = lr_qoi_capture_nuclide() >= 0 ? qoi_capture_macro(probe_, m, dm)
+                                                            : xs.absorption - xs.fission;
+          c.pnf = c.st > 0.0 ? (em_tally == 1 ? cap_ : xs.nu_fission) / c.st : 0.0;
+          c.pcap = c.st > 0.0 ? cap_ / c.st : 0.0;
           c.pa = c.st > 0.0 ? (xs.absorption + cutoff_kill_xs(probe_, m, dm)) / c.st : 0.0;
           for (int jj = 0; jj < J; ++jj) {
             Collision col = collide(par.u, k, &s);

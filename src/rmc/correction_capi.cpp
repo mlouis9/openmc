@@ -212,6 +212,23 @@ extern "C" int openmc_rmc_forward_set_energy_importance(double beta, int tags)
   return 0;
 }
 
+extern "C" int openmc_rmc_resolve_set_adjoint(int n_adj, int64_t n, const double* q)
+{
+  rmc::resolve_adjoint_n() = n_adj;
+  if (n_adj > 0)
+    rmc::resolve_adjoint_source().assign(q, q + n);
+  else
+    rmc::resolve_adjoint_source().clear();
+  return 0;
+}
+
+extern "C" int openmc_rmc_resolve_get_adjoint(double* out)
+{
+  const auto& v = rmc::resolve_adjoint_flux();
+  std::copy(v.begin(), v.end(), out);
+  return 0;
+}
+
 extern "C" int openmc_rmc_resolve_sweep(int slot, int64_t n_rays, double dead,
   double active, uint64_t seed, int64_t* n_out, double* phi, int32_t* offset)
 {
@@ -1622,6 +1639,27 @@ extern "C" int openmc_rmc_long_ray_set_qoi_cdf(const double* cdf, int n)
 extern "C" int openmc_rmc_long_ray_set_qoi_fissile(int on)
 {
   openmc::rmc::lr_qoi_fissile() = on != 0;
+  return 0;
+}
+
+extern "C" double openmc_rmc_long_ray_qoi_seconds(int reset)
+{
+  const double v = openmc::rmc::lr_qoi_seconds();
+  if (reset)
+    openmc::rmc::lr_qoi_seconds() = 0.0;
+  return v;
+}
+
+extern "C" int openmc_rmc_long_ray_set_qoi_capture(const char* nuclide)
+{
+  if (!nuclide || !*nuclide) {
+    openmc::rmc::lr_qoi_capture_nuclide() = -1;
+    return 0;
+  }
+  auto it = openmc::data::nuclide_map.find(nuclide);
+  if (it == openmc::data::nuclide_map.end())
+    return -1;
+  openmc::rmc::lr_qoi_capture_nuclide() = it->second;
   return 0;
 }
 

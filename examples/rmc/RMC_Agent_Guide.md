@@ -463,6 +463,15 @@ Rejected or neutral, with the reason:
 - R_0 (frozen field's CE capture) is the bottleneck: per-point CV ~25 (resonances x direction); 80M points (2989 s, `--vr-r0 OUT 1600 50000`) give 0.27 %. The lifted control's quadrature L_c is off its sampled mean by 7 sigma: do not use the controlled value (C0_plain.json holds the plain one).
 - Analog capture (gates/analog_capture.py, $ROOT/g30/anacap): R 0.456744 +- 0.000076, relvar 4.70e-7 per replica, 162 s. FOM of the correction alone 0.09 (plain) to 0.16-0.26 (variational); with R_0 < 0.01.
 
+## 10e. Tandem lane adjoint and U-238 capture (patch 0098)
+
+`python vr_resolve.py --work $ROOT/e2e/g30 --mg-lifts $ROOT/g30/relift/lifts_sweep10.h5 --resolve $ROOT/g30/r2 --out $ROOT/g30/vr2/u_resolve.npz` (env of run_g30.sh, 240 s), then `bash production/run_g30.sh NAME --qoi-capture U238 --qoi-alloc 8 256 --const-fixed $ROOT/g30/const_fixed_u238.json [--vr-adjoint $ROOT/g30/vr2/u_resolve.npz --vr-J 4]` and `python gates/vr2_analyze.py $ROOT/g30/tq/NAME.json` (analog: `gates/analog_u238.py`, $ROOT/g30/anau238, needs RMC_PITCH=3.0).
+- Tandem adjoint: `resolve_sweep_tandem` runs a backward pass on the forward pass's recorded segments (transposed crossings, same factors); forward unchanged to 6e-15, bilinear 7.6e-4 (dead zone), +0.39 sweep per adjoint. GPT adjoint of Z = C_U238 - R P deflated <u, E_F> = 0, fundamental for the deflation; u on regions x 6000 fine bins.
+- Capture QOI: `--qoi-capture NUC` switches the rays' tally-only records (field pq), RayQoi tables, the bank's EV path tally, completion and cone regional rates, xs_capture and the expected pass to the nuclide's absorption - fission. Needs `--bank-tally ev` and its own const-fixed file (1000 samples, 900 s). L (MG lifts) is 5.6 % high in the resonances, D restores it; L + D = 0.35384 vs lanes 0.35459.
+- `--qoi-alloc KMIN KMAX`: K* = sqrt(v1 C_B / (V_B c1)) per generation (V_B by batch means after 40 gens), c1 from `long_ray_qoi_seconds` (0.028 s per energy). Equalizes D's variance and cost shares (0.23-0.26).
+- g30 results (x1e-5 per gen; analog R 0.351184 +- 0.000069, relvar 6.13e-7, 160 s): production plain 4.91 (FOM 0.11, agrees with analog to 0.03 sigma), D term 2.2 (45 %). Variational unbiased everywhere but 2.1x plain in production; helps only with a noisy bank (0.41-0.59). Per particle s^2/a^2 = 0.84 (fresh 0.50, aged 1.26); s-term tau 4-9 = coarse adjoint inconsistency. `--vr-addback-imp` (|u| importance) and `--vr-bank-prop 0.3` raise the bank term to 15.4 / 8.5 (43 together): keep the pin-shape importance.
+- Next: control-consistent adjoint (CE adjoint collision of the lane adjoint on the rays' energies); lane low part for the capture QOI; pin-resolved capture.
+
 ## 11. Open threads (ordered by expected value)
 
 1. **Residual sampled at common points for the twin.** About 30 % of the step's injected weight comes from residual sites whose sampling density depends on the cross sections, so the two compositions draw different points from the same numbers. Draw the ray sites and the add-back emission from a composition-independent density and weight them by each composition's source. This should lift the Δk gain toward the pin gain (the unpaired third drives a slow drift of the bank's net weight, τ ≈ 15).
@@ -558,7 +567,8 @@ Rejected or neutral, with the reason:
 | 0094 | this guide updated |
 | 0095 | second-moment budget of the production estimator: `sm_importance.py` (two symmetry-pooled half-tables of the deflated future pin tally), `--sm-importance`/`--sm-build`, `diag['sm']` hooks in `driver.generation`, `gates/sm_budget.py`, `production/run_g30_sm.sh`; g30 data-term fix in `build_lattice.sh` |
 | 0096 | second-moment theory and design study: `FlightPropagator::expect_multi` expected tally, `--sm-control`, direction diagnostic `RMC_SM_ANTI`, region tables in the state proposal, `gates/sm_design.py`, `sm_lookahead.py`, `sm_state_prop.py`, `production/run_water_sm.sh`  |
-| 0097 | variational double residual: `vr_adjoint.py` (generalized adjoint + P1 on shared rays), `--vr-adjoint/--vr-trace/--vr-r0`, diag['vr'], expected-pass P1/capture modes with reflection rule, `expect_trace`, field-tally capture/sub-box/lifted control, `trace_dir`, `xs_capture`, `gates/vr_analyze.py`, `vr_state_prop.py`, `analog_capture.py` (next 0098) |
+| 0097 | variational double residual: `vr_adjoint.py` (generalized adjoint + P1 on shared rays), `--vr-adjoint/--vr-trace/--vr-r0`, diag['vr'], expected-pass P1/capture modes with reflection rule, `expect_trace`, field-tally capture/sub-box/lifted control, `trace_dir`, `xs_capture`, `gates/vr_analyze.py`, `vr_state_prop.py`, `analog_capture.py` |
+| 0098 | tandem lane adjoint (`resolve_sweep_tandem`, `vr_resolve.py`), `--qoi-capture` (one nuclide's capture through records, tables, bank tally, cone), `--qoi-alloc` (variance-optimal tally-only energies), RESOLVE mode of `--vr-adjoint`, `--vr-addback-imp`, `--vr-bank-prop`, `gates/vr2_analyze.py`, `analog_u238.py` (next 0099) |
 
 ## Appendix B. Reports since the last large report (project `claude/` namespace)
 

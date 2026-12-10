@@ -237,6 +237,9 @@ def generation(state, backend, cfg):
 
     # Residual of the field, then the bank's children
     cand = backend.empty()
+    if getattr(backend, 'lr', None) is not None and getattr(backend.lr, 'bank_prop', 0.0):
+        # the incoming bank, for an add-back proposal along the bank (patch 0098)
+        backend.lr.bank_cells_src = state.bank
     for t in 'sf':
         r = backend.residual(t, cfg.N[t], state.a, b, k, seed_of(cfg.seed, n, 'res_' + t))
         cand = backend.concat(cand, r)
@@ -335,7 +338,8 @@ def generation(state, backend, cfg):
         VR['b'] = [float(b[0]), float(b[1])]
         VR['k'] = float(k)
         VR['f'] = float(f)
-        VR['field'] = backend.vr_field(seed_of(cfg.seed, n, 'vr_field'), getattr(backend, 'vr_field_points', 4000))
+        if getattr(backend, 'vr_field_points', 4000) > 0:
+            VR['field'] = backend.vr_field(seed_of(cfg.seed, n, 'vr_field'), getattr(backend, 'vr_field_points', 4000))
     if smf is not None:
         SM['scaled'] = smf(cand)
         SM['s_s'], SM['s_f'] = s_s, s_f
