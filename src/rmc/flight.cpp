@@ -718,6 +718,156 @@ void FlightPropagator::expect(const SignedBank& in, double k, const double* h,
 //! times per material instance (as in expect). Unbiased for the conditional
 //! mean of the children's importance sum given the site (patch 0095's bank
 //! control).
+// Mode of expect_multi (patch 0097): p1 = 1 evaluates the table's columns as
+// blocks of four (u0, u1x, u1y, u1z) on the child's direction, u0 + u1 . Omega',
+// one output per block; tally = 0 scores nu-fission, 1 capture (absorption less
+// fission, no cutoff kill) in the flight's tally.
+namespace {
+int em_p1 = 0, em_tally = 0;
+}
+void set_expect_mode(int p1, int tally)
+{
+  em_p1 = p1;
+  em_tally = tally;
+}
+
+namespace {
+struct VrTrace {
+  int64_t R {0};
+  int G {0}, n_mat {0};
+  vector<double> qdag, st, H, edges;
+  double tau_max {12.0};
+} vrt;
+}
+
+void set_vr_trace(int64_t R, int G, const double* qdag, int n_mat, const double* st,
+  const double* H, const double* edges, double tau_max)
+{
+  vrt.R = R;
+  vrt.G = G;
+  vrt.n_mat = n_mat;
+  vrt.qdag.assign(qdag, qdag + R * G);
+  vrt.st.assign(st, st + static_cast<int64_t>(n_mat) * G);
+  vrt.H.assign(H, H + R * G);
+  vrt.edges.assign(edges, edges + G + 1);
+  vrt.tau_max = tau_max;
+}
+
+double vr_trace_u(Position x, Direction u, double E)
+{
+  if (vrt.G == 0 || !loaded_field)
+    return 0.0;
+  int g = static_cast<int>(std::upper_bound(vrt.edges.begin(), vrt.edges.end(), E) - vrt.edges.begin()) - 1;
+  g = std::clamp(g, 0, vrt.G - 1);
+  thread_local CharacteristicTracer* tr = nullptr;
+  thread_local SegmentList seg;
+  if (!tr)
+    tr = new CharacteristicTracer(*loaded_field);
+  tr->begin(x, u);
+  double tau = 0.0, val = 0.0;
+  int64_t r_last = -1;
+  while (true) {
+    tr->extend(64, seg);
+    if (seg.size() == 0)
+      break;
+    for (int j = 0; j < seg.size(); ++j) {
+      const int32_t m = seg.material[j];
+      const int64_t r = seg.region[j];
+      const double l = seg.length[j];
+      if (m == MATERIAL_VOID || r < 0 || m >= vrt.n_mat)
+        continue;
+      r_last = r;
+      const double sg = vrt.st[static_cast<int64_t>(m) * vrt.G + g];
+      const double q = vrt.qdag[r * vrt.G + g];
+      if (sg > 0.0) {
+        double dt = sg * l;
+        if (tau + dt >= vrt.tau_max) {
+          double rem = (vrt.tau_max - tau) / sg;
+          val += std::exp(-tau) * q * (-std::expm1(-sg * rem)) / sg;
+          tau = vrt.tau_max;
+          return val + std::exp(-tau) * vrt.H[r * vrt.G + g];
+        }
+        val += std::exp(-tau) * q * (-std::expm1(-dt)) / sg;
+        tau += dt;
+      } else {
+        val += std::exp(-tau) * q * l;
+      }
+    }
+    if (seg.ends_in_vacuum)
+      return val;
+  }
+  return val + (r_last >= 0 ? std::exp(-tau) * vrt.H[r_last * vrt.G + g] : 0.0);
+}
+
+void FlightPropagator::expect_trace(const SignedBank& in, double k, int M, int J,
+  uint64_t seed, double* out_u, double* out_e)
+{
+  if (!loaded_field)
+    fatal_error("RMC expect_trace: no field loaded");
+  const FrozenField& field = *loaded_field;
+  CharacteristicTracer tracer(field);
+  SegmentList chunk;
+  const int64_t n = in.size();
+  for (int64_t i = 0; i < n; ++i) {
+    const SignedSite par = in[i];
+    uint64_t s = future_seed(static_cast<uint64_t>(i) * 1000003ULL + 11, seed);
+    out_u[i] = vr_trace_u(par.r, par.u, par.E);
+    out_e[i] = 0.0;
+    if (par.E < neutron_cutoff())
+      continue;
+    for (int mm = 0; mm < M; ++mm) {
+      // a collision point of the CE flight: optical depth -ln(xi)
+      double target = -std::log(1.0 - prn(&s)), tau = 0.0;
+      tracer.begin(par.r, par.u);
+      bool found = false, done = false;
+      Position xc;
+      Direction dc;
+      int32_t mc = 0;
+      double sqk = 0.0, dmc = 1.0;
+      while (!done) {
+        tracer.extend(64, chunk);
+        if (chunk.size() == 0)
+          break;
+        for (int j = 0; j < chunk.size(); ++j) {
+          const int32_t m = chunk.material[j];
+          if (m == MATERIAL_VOID)
+            continue;
+          const double st = probe_.total(m, par.E, chunk.sqrtkT[j], chunk.density_mult[j]);
+          const double dt = st * chunk.length[j];
+          if (st > 0.0 && tau + dt >= target) {
+            double d = (target - tau) / st;
+            xc = chunk.start[j] + d * chunk.direction[j];
+            dc = chunk.direction[j];
+            mc = m;
+            sqk = chunk.sqrtkT[j];
+            dmc = chunk.density_mult[j];
+            found = true;
+            done = true;
+            break;
+          }
+          tau += dt;
+          if (tau > 200.0) {
+            done = true;
+            break;
+          }
+        }
+        if (!done && chunk.ends_in_vacuum)
+          break;
+      }
+      if (!found)
+        continue;
+      probe_.total(mc, par.E, sqk, dmc);
+      double acc = 0.0;
+      for (int jj = 0; jj < J; ++jj) {
+        Collision col = collide(dc, k, &s);
+        if (col.kind == 1 || col.kind == 2)
+          acc += col.factor * vr_trace_u(xc, col.u, col.E);
+      }
+      out_e[i] += acc / (static_cast<double>(J) * M);
+    }
+  }
+}
+
 void FlightPropagator::expect_multi(const SignedBank& in, double k, const double* h,
   int G, int C, const double* edges, int J, double rr_tau, double rr_p, uint64_t seed,
   double* out, const int32_t* qmap, int Q, double* out_tally)
@@ -731,29 +881,36 @@ void FlightPropagator::expect_multi(const SignedBank& in, double k, const double
     int g = static_cast<int>(std::upper_bound(edges, edges + G + 1, E) - edges) - 1;
     return std::clamp(g, 0, G - 1);
   };
+  struct Kid {
+    int first;
+    double second;
+    double ux, uy, uz;
+  };
   struct Inst {
     int32_t m;
-    double sqk, dm, st, pnf, pa;
-    vector<std::pair<int, double>> qs, qf;   // (bin, factor / J) of the shadows
+    double sqk, dm, st, pnf, pa, pcap;
+    vector<Kid> qs, qf;   // (bin, factor / J, direction) of the shadows
   };
   vector<Inst> cache;
-  vector<double> hq(C, 0.0);
+  const int CO = em_p1 ? C / 4 : C;   // outputs per particle
+  vector<double> hq(CO, 0.0);
   const int64_t n = in.size();
   for (int64_t i = 0; i < n; ++i) {
     const SignedSite par = in[i];
     uint64_t s = future_seed(static_cast<uint64_t>(i) * 1000003ULL + 7, seed);
     const double E = par.E;
     cache.clear();
-    double* o = out + i * static_cast<int64_t>(C);
-    for (int c = 0; c < C; ++c)
+    double* o = out + i * static_cast<int64_t>(CO);
+    for (int c = 0; c < CO; ++c)
       o[c] = 0.0;
-    double* ot = out_tally ? out_tally + i * static_cast<int64_t>(Q) : nullptr;
+    const int QT = em_tally == 2 ? 2 * Q : Q;
+    double* ot = out_tally ? out_tally + i * static_cast<int64_t>(QT) : nullptr;
     if (ot)
-      for (int q = 0; q < Q; ++q)
+      for (int q = 0; q < QT; ++q)
         ot[q] = 0.0;
     if (E < neutron_cutoff())
       continue;
-    hq.assign(C, 0.0);
+    hq.assign(CO, 0.0);
     double tau = 0.0, wrr = 1.0, next_cp = rr_tau;
     bool alive = true;
     tracer.begin(par.r, par.u);
@@ -781,31 +938,44 @@ void FlightPropagator::expect_multi(const SignedBank& in, double k, const double
           c.m = m; c.sqk = sqk; c.dm = dm;
           c.st = probe_.total(m, E, sqk, dm);
           const auto& xs = probe_.particle().macro_xs();
-          c.pnf = c.st > 0.0 ? xs.nu_fission / c.st : 0.0;
+          c.pnf = c.st > 0.0 ? (em_tally == 1 ? (xs.absorption - xs.fission) : xs.nu_fission) / c.st : 0.0;
+          c.pcap = c.st > 0.0 ? (xs.absorption - xs.fission) / c.st : 0.0;
           c.pa = c.st > 0.0 ? (xs.absorption + cutoff_kill_xs(probe_, m, dm)) / c.st : 0.0;
           for (int jj = 0; jj < J; ++jj) {
             Collision col = collide(par.u, k, &s);
+            Kid kd {group_of(col.E), col.factor / J, col.u.x, col.u.y, col.u.z};
             if (col.kind == 1)
-              c.qs.push_back({group_of(col.E), col.factor / J});
+              c.qs.push_back(kd);
             else if (col.kind == 2)
-              c.qf.push_back({group_of(col.E), col.factor / J});
+              c.qf.push_back(kd);
           }
           cache.push_back(std::move(c));
           e = &cache.back();
         }
         // the children's expected importance per unit collision, per column
         std::fill(hq.begin(), hq.end(), 0.0);
+        // the children were sampled for the incident direction par.u; on a
+        // segment after reflections (axis-aligned planes) the incident direction
+        // is par.u with some components' signs flipped, and the children's
+        // directions flip with it (the collision laws are invariant under
+        // reflections)
+        const Direction dseg = chunk.direction[j];
+        const double fx = (dseg.x * par.u.x < 0.0) ? -1.0 : 1.0;
+        const double fy = (dseg.y * par.u.y < 0.0) ? -1.0 : 1.0;
+        const double fz = (dseg.z * par.u.z < 0.0) ? -1.0 : 1.0;
         if (r >= 0) {
-          for (const auto& q : e->qs) {
-            const double* hr = h + (static_cast<int64_t>(r) * G + q.first) * C;
-            for (int c = 0; c < C; ++c)
-              hq[c] += q.second * hr[c];
-          }
-          for (const auto& q : e->qf) {
-            const double* hr = h + (static_cast<int64_t>(r) * G + q.first) * C;
-            for (int c = 0; c < C; ++c)
-              hq[c] += q.second * hr[c];
-          }
+          for (int tg = 0; tg < 2; ++tg)
+            for (const auto& q : (tg == 0 ? e->qs : e->qf)) {
+              const double* hr = h + (static_cast<int64_t>(r) * G + q.first) * C;
+              if (em_p1) {
+                for (int c = 0; c < CO; ++c)
+                  hq[c] += q.second * (hr[4 * c] + hr[4 * c + 1] * fx * q.ux +
+                                        hr[4 * c + 2] * fy * q.uy + hr[4 * c + 3] * fz * q.uz);
+              } else {
+                for (int c = 0; c < C; ++c)
+                  hq[c] += q.second * hr[c];
+              }
+            }
         }
         // the segment in pieces between roulette checkpoints
         double rem = chunk.length[j];
@@ -820,13 +990,19 @@ void FlightPropagator::expect_multi(const SignedBank& in, double k, const double
             }
           }
           const double cc = wrr * std::exp(-tau) * (-std::expm1(-e->st * piece));
-          for (int c = 0; c < C; ++c)
+          for (int c = 0; c < CO; ++c)
             o[c] += cc * hq[c];
           // expected collision-estimated nu-fission of the flight in the segment's fuel region
           if (ot && r >= 0) {
             const int32_t q = qmap[r];
-            if (q >= 0)
-              ot[q] += cc * e->pnf;
+            if (q >= 0) {
+              if (em_tally == 2) {
+                ot[q] += cc * e->pcap;
+                ot[Q + q] += cc * e->pnf;
+              } else {
+                ot[q] += cc * e->pnf;
+              }
+            }
           }
           tau += e->st * piece;
           rem -= piece;

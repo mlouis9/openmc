@@ -570,6 +570,175 @@ class Stage8Backend(driver.OpenMCBackend):
                         fuel=np.asarray(fuel, int), S=np.asarray(info['S'], float), Ybar=float(info['Ybar']))
         self.sm_score = self._sm_score
 
+    def vr_load(self, path, fuel, J=4, mode='p1', trace=None, trace_tau=12.0, field_path=None):
+        """Trial importance u of the variational estimator (vr_adjoint.py, patch 0097):
+        U[region, group, 4] = (H, u1) on the field's groups. It changes no particle."""
+        import vr_adjoint as vra
+        d = np.load(path)
+        U = np.asarray(d['U'], float).copy()
+        if mode == 'p0':
+            U[:, :, 1:] = 0.0
+        qm = -np.ones(self.rmc.field_n_regions(), np.int32)
+        qm[np.asarray(fuel, int)] = 0
+        # two blocks: the P1 trial importance and its P0 part (both scored in one pass)
+        U0 = U.copy()
+        U0[:, :, 1:] = 0.0
+        self._vr_U2 = np.ascontiguousarray(np.concatenate([U, U0], axis=2))
+        self._vr = dict(U=np.ascontiguousarray(U), e=np.asarray(d['edges'], float), J=int(J), R=float(d['R']),
+                        qmap=qm, fuel=np.asarray(fuel, int), mode=mode, vra=vra,
+                        info=json.loads(str(d['info'])))
+        self.vr_score = self._vr_score
+        if trace:
+            # the traced trial importance: the MG characteristic of the adjoint emission
+            # q_dag = s_dag + S^T H + F^T H / k along each state's own direction
+            import openmc.lib as olib
+            fd = vra.field_data(field_path)
+            mm = fd['rm']
+            H = np.asarray(d['H'], float)
+            kk = float(d['k'])
+            qd = np.asarray(d['sdag'], float) + np.einsum('rio,ro->ri', fd['ss'][mm], H) + \
+                fd['nsf'][mm] * (fd['chi'][mm] * H).sum(1, keepdims=True) / kk
+            qd[mm < 0] = 0.0
+            idx = {int(mid_): int(m_._index) for mid_, m_ in olib.materials.items()}
+            id2row = {int(x): i for i, x in enumerate(np.asarray(fd['mid'], int))}
+            st = np.zeros((max(idx.values()) + 1, fd['G']))
+            for mid_, i_ in idx.items():
+                if mid_ in id2row:
+                    st[i_] = fd['st'][id2row[mid_]]
+            self.rmc.vr_trace_set(qd, st, H, fd['edges'], tau_max=trace_tau)
+            self._vr['trace'] = dict(M=int(trace[0]), J=int(trace[1]), tau=trace_tau)
+
+    def _vr_u(self, pop, both=False):
+        vr = self._vr
+        reg = self.rmc.field_locate(np.asarray(pop['r']))
+        G = vr['U'].shape[1]
+        g = np.clip(np.searchsorted(vr['e'], np.asarray(pop['E']), side='right') - 1, 0, G - 1)
+        v = vr['vra'].table_value(vr['U'], reg, g, np.asarray(pop['u'], float))
+        if not both:
+            return v
+        v0 = vr['U'][np.maximum(reg, 0), g, 0]
+        v0[reg < 0] = 0.0
+        return v, v0
+
+    def _vr_score(self, pop, split=None):
+        """M_u = sum_i w_i u(z_i) of a population, with classes."""
+        if len(pop['w']) == 0:
+            return dict(n=0, all=0.0)
+        w = np.asarray(pop['w'], float)
+        uv, u0v = self._vr_u(pop, both=True)
+        wu = w * uv
+        out = dict(n=int(len(w)), all=float(wu.sum()), abs=float(np.abs(wu).sum()), w2u2=float((wu ** 2).sum()),
+                   p0=float((w * u0v).sum()), W=float(np.abs(w).sum()))
+        if split == 'org' and self._vr.get('trace'):
+            ut = self.rmc.vr_trace_u(np.asarray(pop['r'], float), np.asarray(pop['u'], float),
+                                     np.asarray(pop['E'], float))
+            out['tr'] = float((w * ut).sum())
+        if split == 'org' and 'org' in pop:
+            o = np.asarray(pop['org'], int)
+            for c_, m_ in (('addback', np.isin(o, (4, 5))), ('rays', np.isin(o, (1, 6))),
+                           ('placed', np.isin(o, (2, 3, 7, 8)))):
+                out[c_] = float(wu[m_].sum())
+                out[c_ + '_w2u2'] = float((wu[m_] ** 2).sum())
+            for tg in (0, 1):
+                out['tag%d' % tg] = float(wu[np.asarray(pop['tag']) == tg].sum())
+        if split == 'tag':
+            f = np.asarray(pop['tag']) == 1
+            out['s'], out['f'] = float(wu[~f].sum()), float(wu[f].sum())
+        return out
+
+    def _vr_pass(self, b, bank, k, seed):
+        """Expected pass of the incoming bank under u: per particle the expected children
+        importance E_u(C | z) (P1 table on each child's direction), the flight's expected
+        capture and nu-fission in the fuel, and u(z) itself; sums for diag['vr']."""
+        vr = self._vr
+        t0 = time.perf_counter()
+        w = np.asarray(bank['w'], float)
+        ex2, ot = self.rmc.flight_expect_multi(b, k, self._vr_U2, vr['e'], J=vr['J'], rr_tau=2.0, rr_p=0.6,
+                                               seed=seed + 60601, qmap=vr['qmap'], p1=True, tally='both')
+        ex, ex0 = ex2[:, 0], ex2[:, 1]
+        cap, nf = ot[:, 0], ot[:, 1]
+        uz, uz0 = self._vr_u(bank, both=True)
+        R = vr['R']
+        aZ = cap - R * nf
+        sd = aZ + ex - uz
+        sd0 = aZ + ex0 - uz0
+        age = np.asarray(bank['age'], int) if 'age' in bank else np.ones(len(w), int)
+        out = dict(T_c=float((w * cap).sum()), T_p=float((w * nf).sum()), E_u=float((w * ex).sum()),
+                   M_bank=float((w * uz).sum()), S_dag=float((w * sd).sum()),
+                   w2aZ2=float(((w * aZ) ** 2).sum()), w2s2=float(((w * sd) ** 2).sum()),
+                   E_u0=float((w * ex0).sum()), M_bank0=float((w * uz0).sum()), S_dag0=float((w * sd0).sum()),
+                   w2s02=float(((w * sd0) ** 2).sum()), time=0.0)
+        tr = vr.get('trace')
+        if tr:
+            t1 = time.perf_counter()
+            ut, et = self.rmc.flight_expect_trace(b, k, M=tr['M'], J=tr['J'], seed=seed + 70707)
+            sdt = aZ + et - ut
+            out.update(E_ut=float((w * et).sum()), M_bankt=float((w * ut).sum()), S_dagt=float((w * sdt).sum()),
+                       w2st2=float(((w * sdt) ** 2).sum()), time_trace=time.perf_counter() - t1)
+            for nm_, m_ in (('fresh', age == 0), ('aged', age > 0)):
+                out['S_dagt_' + nm_] = float((w[m_] * sdt[m_]).sum())
+                out['w2st2_' + nm_] = float(((w[m_] * sdt[m_]) ** 2).sum())
+        for nm_, m_ in (('fresh', age == 0), ('aged', age > 0)):
+            out['S_dag_' + nm_] = float((w[m_] * sd[m_]).sum())
+            out['T_c_' + nm_] = float((w[m_] * cap[m_]).sum())
+            out['T_p_' + nm_] = float((w[m_] * nf[m_]).sum())
+            out['w2aZ2_' + nm_] = float(((w[m_] * aZ[m_]) ** 2).sum())
+            out['w2s2_' + nm_] = float(((w[m_] * sd[m_]) ** 2).sum())
+        out['time'] = time.perf_counter() - t0
+        self._vr_last = out
+
+    def vr_field(self, seed, n_points):
+        """The field's CE capture and nu-fission in the fuel per tag (a = 1), from
+        backward traces at n_points points: [C_s, C_f, X_s, X_f]."""
+        t0 = time.perf_counter()
+        rmc = self.rmc
+        rmc.field_tally_capture(True)
+        box = self._vr.get('box')
+        if box is not None:
+            rmc.field_tally_box(box[0], box[1])
+        try:
+            cap, nf, _, ctl, _ = rmc.field_tally(n_points, 4, seed=seed, extra=True)
+        finally:
+            rmc.field_tally_capture(False)
+            rmc.field_tally_box(None)
+        fu = self._vr['fuel']
+        return [float(cap[fu, 0].sum()), float(cap[fu, 1].sum()), float(nf[fu, 0].sum()),
+                float(nf[fu, 1].sum()), time.perf_counter() - t0, float(ctl[fu, 0].sum())]
+
+    def vr_lifted_capture(self, lifts, volumes, field_path, n_sub=40):
+        """L_c = sum_r V_r sum_g phi_rg int_g Sigma_c(E) h_rg(E) dE over the fuel: the exact
+        expectation of the field tally's lifted control (h the region's group-normalized
+        lifted flux shape, piecewise constant on the fine bins; Sigma_c integrated on n_sub
+        log points per fine bin)."""
+        import h5py
+        rmc = self.rmc
+        with h5py.File(lifts) as lf:
+            fe = lf['fine_edges'][()]
+            hp = lf['h_phi'][()].reshape(-1, fe.size - 1)
+            rows = lf['region_rows'][()]
+        with h5py.File(volumes) as vf:
+            V = vf['V_A'][()]
+        with h5py.File(field_path) as f_:
+            G = int(f_.attrs['n_groups'])
+            ge = f_['group_edges'][()]
+            phi = f_['regions/phi'][()].reshape(-1, G)
+            rmid = f_['regions/material_id'][()]
+        fu = self._vr['fuel']
+        mids = np.unique(rmid[fu])
+        lo = np.maximum(fe[:-1], 1e-5)
+        t = (np.arange(n_sub) + 0.5) / n_sub
+        Eg = np.exp(np.log(lo)[:, None] + np.log(fe[1:] / lo)[:, None] * t[None, :])
+        dE = (fe[1:] - lo)
+        gb = np.clip(np.searchsorted(ge, np.sqrt(lo * fe[1:]), side='right') - 1, 0, G - 1)
+        L = 0.0
+        for mid in mids:
+            sc = rmc.xs_capture(int(mid), Eg.ravel()).reshape(Eg.shape)
+            # log-uniform midpoint rule: int over the bin = mean of sigma E times ln(E2/E1)
+            ib = (sc * Eg).mean(1) * np.log(fe[1:] / lo)
+            for r in fu[rmid[fu] == mid]:
+                L += V[r] * float((phi[r, gb] * hp[rows[r]] * ib).sum())
+        return L
+
     def _sm_anti(self, b, bank, k, seed):
         """Diagnostic (patch 0096, env RMC_SM_ANTI=FILE.jsonl): the direction variance of the
         bank's look-ahead value. Every banked state z = (x, Omega, E) is re-evaluated by the
@@ -907,6 +1076,9 @@ class Stage8Backend(driver.OpenMCBackend):
             self._sm_exp_time = time.perf_counter() - t_c
             if os.environ.get('RMC_SM_ANTI'):
                 self._sm_anti(b, bank, k, seed)
+        self._vr_last = None
+        if getattr(self, '_vr', None) is not None:
+            self._vr_pass(b, bank, k, seed)
         ip = getattr(self, '_imp', None)
         self._imp_exp = None
         if ip is not None and ip.get('expect'):
@@ -2080,6 +2252,20 @@ def main():
     ap.add_argument('--const-balance', action='store_true',
                     help='load-balanced on-the-fly field constants (balance_ctl), with the dedicated '
                          'estimators also in the MG-field mode')
+    ap.add_argument('--vr-adjoint', default=None, metavar='FILE',
+                    help='variational estimator (patch 0097): low-order generalized adjoint of the fuel '
+                         'capture ratio with its P1 moment (vr_adjoint.py), built on fixed random rays if '
+                         'FILE is missing; scored in diag[\'vr\'], changes no particle')
+    ap.add_argument('--vr-rays', type=int, default=600)
+    ap.add_argument('--vr-J', type=int, default=4)
+    ap.add_argument('--vr-mode', default='p1', choices=['p1', 'p0'])
+    ap.add_argument('--vr-field-points', type=int, default=4000)
+    ap.add_argument('--vr-build-only', action='store_true')
+    ap.add_argument('--vr-r0-batches', type=int, default=40)
+    ap.add_argument('--vr-trace', type=int, nargs=2, default=None, metavar=('M', 'J'),
+                    help='also score the traced trial importance (M collision points, J children)')
+    ap.add_argument('--vr-trace-tau', type=float, default=12.0)
+    ap.add_argument('--vr-r0', nargs=3, default=None, metavar=('OUT', 'BATCHES', 'POINTS'))
     ap.add_argument('--sm-importance', default=None,
                     help='shape importance table for the second-moment accounting (sm_importance.py), built if missing')
     ap.add_argument('--sm-control', type=int, default=0, metavar='J',
@@ -2503,6 +2689,12 @@ def main():
                if tandem_kind == 'mg' else pipeline.ce_session(w.model, w.mesh, workdir))
     with session:
         rmc.field_load(files['field'], files['lifts'], files['volumes'])
+        if getattr(args, 'vr_adjoint', None):
+            import vr_adjoint as vra
+            if not Path(args.vr_adjoint).exists():
+                vra.build(rmc, files['field'], args.vr_adjoint, n_rays=args.vr_rays)
+            if args.vr_build_only:
+                return
         if args.fast_pin:
             fp_ = args.fast_pin
             rmc.fast_pin_setup(fp_[:6], fp_[6:9], (int(fp_[9]), int(fp_[9])))
@@ -2866,6 +3058,53 @@ def main():
             if args.qoi_active and args.tally_points > 0:
                 import balance_ctl as bctl
                 backend.qoi = bctl.QoiAccumulator(args.balance_reset, fuel_regions(files)[0])
+            if getattr(args, 'vr_adjoint', None):
+                backend.vr_load(args.vr_adjoint, fuel_regions(files)[0], J=args.vr_J, mode=args.vr_mode,
+                                trace=args.vr_trace, trace_tau=args.vr_trace_tau, field_path=files['field'])
+                backend.vr_field_points = args.vr_field_points
+                if args.fast_pin:
+                    # the field tally's points in the fuel pin's bounding box (exact: capture and
+                    # production in the fuel vanish outside it)
+                    fp_ = args.fast_pin
+                    cx_, cy_, rp_ = fp_[6], fp_[7], fp_[8] * 1.001
+                    backend._vr['box'] = (np.array([cx_ - rp_, cy_ - rp_, fp_[4]]),
+                                          np.array([cx_ + rp_, cy_ + rp_, fp_[5]]))
+                if args.vr_r0:
+                    # the frozen field's capture constants with the lifted control, alone
+                    out_, nb_, np_ = args.vr_r0[0], int(args.vr_r0[1]), int(args.vr_r0[2])
+                    t_ = time.perf_counter()
+                    Lc_ = backend.vr_lifted_capture(files['lifts'], files['volumes'], files['field'])
+                    t_L = time.perf_counter() - t_
+                    bs_ = np.array([backend.vr_field(977_000_000 + 7919 * i_, np_) for i_ in range(nb_)])
+                    cap_, ctl_ = bs_[:, :2], bs_[:, 5]
+                    res_ = dict(L_c=Lc_, t_L=t_L, batches=nb_, points=np_, t=float(bs_[:, 4].sum()),
+                                raw=bs_.tolist())
+                    tot_ = cap_.sum(1)
+                    lam_ = float(np.cov(tot_, ctl_)[0, 1] / ctl_.var(ddof=1))
+                    sh_ = cap_ / np.maximum(tot_[:, None], 1e-300)
+                    C_ = np.column_stack([cap_[:, 0] - lam_ * sh_[:, 0].mean() * (ctl_ - Lc_),
+                                          cap_[:, 1] - lam_ * sh_[:, 1].mean() * (ctl_ - Lc_),
+                                          bs_[:, 2], bs_[:, 3]])
+                    res_.update(lam=lam_, ctl_mean=float(ctl_.mean()), ctl_se=float(ctl_.std(ddof=1) / np.sqrt(nb_)),
+                                plain_mean=cap_.mean(0).tolist(),
+                                plain_se=(cap_.std(0, ddof=1) / np.sqrt(nb_)).tolist(),
+                                mean=C_.mean(0).tolist(), se=(C_.std(0, ddof=1) / np.sqrt(nb_)).tolist(),
+                                corr=float(np.corrcoef(tot_, ctl_)[0, 1]))
+                    Path(out_).write_text(json.dumps(res_))
+                    print(f"  vr R0: L_c {Lc_:.6f} (control mean {res_['ctl_mean']:.6f} +- {res_['ctl_se']:.6f}), "
+                          f"plain {res_['plain_mean']} +- {res_['plain_se']}, controlled {res_['mean']} +- "
+                          f"{res_['se']}, corr {res_['corr']:.4f}", flush=True)
+                    return
+                # R_0's constants of the frozen field, once, before the generations (also
+                # accumulated during the run)
+                t_r0_ = time.perf_counter()
+                c0_ = np.array([backend.vr_field(955_000_000 + 7919 * i_, 100_000)[:4]
+                                for i_ in range(args.vr_r0_batches)])
+                backend._vr['C0'] = dict(mean=c0_.mean(0).tolist(),
+                                         se=(c0_.std(0, ddof=1) / np.sqrt(len(c0_))).tolist(),
+                                         batches=len(c0_), points=100_000, time=time.perf_counter() - t_r0_)
+                print(f"  vr: R_0 constants {backend._vr['C0']['mean']} +- {backend._vr['C0']['se']} "
+                      f"in {backend._vr['C0']['time']:.0f} s; adjoint {backend._vr['info']}", flush=True)
             if args.sm_importance:
                 import sm_importance as smi
                 smp_ = Path(args.sm_importance)
@@ -2943,6 +3182,9 @@ def main():
                 time_mg = backend.tandem.precompute_time
             results.append(dict(replica=rep, rows=rows, failure=failure, time_mg=time_mg,
                                 time=time.perf_counter() - t0))
+            if getattr(backend, '_vr', None) is not None:
+                results[-1]['vr'] = dict(C0=backend._vr.get('C0'), info=backend._vr['info'], R=backend._vr['R'],
+                                         mode=backend._vr['mode'], J=backend._vr['J'])
             cbal = getattr(backend, 'cbal', None)
             if cbal is not None and cbal.act:
                 # the eigenvalue recomputed with the final constants applied to

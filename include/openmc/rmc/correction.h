@@ -35,6 +35,9 @@ namespace rmc {
 //! MG flux on the same backward paths (a control variate whose mean can be
 //! computed once to high precision): nu_fission_mg, and the sum of squares
 //! of the per-point difference nu_fission - nu_fission_mg.
+void set_field_tally_capture(int on);
+void set_field_tally_box(const double* lo, const double* hi);
+
 struct FieldTallyResult {
   vector<double> fission;       //!< [R][2]
   vector<double> nu_fission;    //!< [R][2]

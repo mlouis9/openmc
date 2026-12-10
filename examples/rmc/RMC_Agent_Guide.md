@@ -454,6 +454,15 @@ Rejected or neutral, with the reason:
 - Water: precompute rebuilt (`$ROOT/water`), but production at N_B 3e5 spent 365–527 s per alternate generation in `two_collision_sums_g`, and N_B 1e5 had Σ|w| rising 5 → 8.4 through the inactive phase; neither finished. The water sm table had k_F 1.41 vs k 0.92 (table builder's history response wrong on water). Both must be fixed before the water budget.
 - Next: antithetic add-back directions; a proposal table of E_Ω m² per region/bin; K directions per add-back position with M/K lines (bound: half the variance).
 
+## 10d. Variational double residual (patch 0097)
+
+`bash production/run_g30.sh NAME --vr-adjoint $ROOT/g30/vr/u_cap_p1.npz [--vr-J 16] [--vr-trace 2 2]` then `python gates/vr_analyze.py $ROOT/g30/tq/NAME.json --C0 $ROOT/g30/vr/C0_plain.json [--active N]`.
+- Response: fuel capture per neutron produced, Z = C - R P. `vr_adjoint.py` builds the low-order generalized adjoint (source Sigma_c 1_fuel - R nuSigma_f, orthogonal to the rays' forward flux; <u, Q_0> = 0 fixes the fundamental part and removes the amplitude term) on 600 fixed rays (forward eigenvalue, GMRES, current sweep; P1 u1 = -3 J / V), 84 s. Built at startup if the file is missing (`--vr-build-only` to stop there).
+- Scoring changes no particle (diag['vr']): expected pass per bank particle (P1/P0 tables in one pass, capture + nu-fission tally mode 'both'); children's directions get the reflection sign flips of the segment (before the fix the P1 part was biased); `--vr-trace M J` traces u along lines (7.4 s/gen, no gain).
+- Add-back = u-sum of the injected particles => variational = plain + bank increments in u-units (telescoping closes to 1e-17). g30 results (x1e-5, per gen): plain 7.1-7.3 (tau 7-9), variational 3.3-5.3 (tau 2-4), paired ratio 0.52 +- 0.29 over 400 gens; with u in the add-back proposal (`--state-importance $ROOT/g30/vr/state_u.npz`, gates/vr_state_prop.py) variational 2.1. Per particle no cancellation: sum w^2 s^2 / sum w^2 a^2 = 1.22-1.28 (J=16 and traced u don't help): s = (a_CE - a_MG) - (B_MG - B_CE)^T u with u ~ 10 a. Needs a CE-consistent adjoint.
+- R_0 (frozen field's CE capture) is the bottleneck: per-point CV ~25 (resonances x direction); 80M points (2989 s, `--vr-r0 OUT 1600 50000`) give 0.27 %. The lifted control's quadrature L_c is off its sampled mean by 7 sigma: do not use the controlled value (C0_plain.json holds the plain one).
+- Analog capture (gates/analog_capture.py, $ROOT/g30/anacap): R 0.456744 +- 0.000076, relvar 4.70e-7 per replica, 162 s. FOM of the correction alone 0.09 (plain) to 0.16-0.26 (variational); with R_0 < 0.01.
+
 ## 11. Open threads (ordered by expected value)
 
 1. **Residual sampled at common points for the twin.** About 30 % of the step's injected weight comes from residual sites whose sampling density depends on the cross sections, so the two compositions draw different points from the same numbers. Draw the ray sites and the add-back emission from a composition-independent density and weight them by each composition's source. This should lift the Δk gain toward the pin gain (the unpaired third drives a slow drift of the bank's net weight, τ ≈ 15).
@@ -548,7 +557,8 @@ Rejected or neutral, with the reason:
 | 0093 | RQMC states (`--hybrid-rqmc`), per-state line counts/rotations/variances (`set_line_options`), line allocation (`--hybrid-lines`, water production default), `bankfb` amplitudes, linear twin, `gates/rqmc_lab.py` |
 | 0094 | this guide updated |
 | 0095 | second-moment budget of the production estimator: `sm_importance.py` (two symmetry-pooled half-tables of the deflated future pin tally), `--sm-importance`/`--sm-build`, `diag['sm']` hooks in `driver.generation`, `gates/sm_budget.py`, `production/run_g30_sm.sh`; g30 data-term fix in `build_lattice.sh` |
-| 0096 | second-moment theory and design study: `FlightPropagator::expect_multi` expected tally, `--sm-control`, direction diagnostic `RMC_SM_ANTI`, region tables in the state proposal, `gates/sm_design.py`, `sm_lookahead.py`, `sm_state_prop.py`, `production/run_water_sm.sh` (next patch number 0097) |
+| 0096 | second-moment theory and design study: `FlightPropagator::expect_multi` expected tally, `--sm-control`, direction diagnostic `RMC_SM_ANTI`, region tables in the state proposal, `gates/sm_design.py`, `sm_lookahead.py`, `sm_state_prop.py`, `production/run_water_sm.sh`  |
+| 0097 | variational double residual: `vr_adjoint.py` (generalized adjoint + P1 on shared rays), `--vr-adjoint/--vr-trace/--vr-r0`, diag['vr'], expected-pass P1/capture modes with reflection rule, `expect_trace`, field-tally capture/sub-box/lifted control, `trace_dir`, `xs_capture`, `gates/vr_analyze.py`, `vr_state_prop.py`, `analog_capture.py` (next 0098) |
 
 ## Appendix B. Reports since the last large report (project `claude/` namespace)
 

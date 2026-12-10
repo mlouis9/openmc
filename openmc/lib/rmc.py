@@ -61,6 +61,8 @@ for _name, _args in [
                                _f64p]),
     ('openmc_rmc_trace', [_f64p, _f64p, c_int, POINTER(c_int), _f64p, _i32p, _i64p,
                           POINTER(c_int)]),
+    ('openmc_rmc_trace_dir', [_f64p, _f64p, c_int, POINTER(c_int), _f64p, _i32p, _i64p,
+                              _f64p, POINTER(c_int)]),
 ]:
     _fn = getattr(_dll, _name)
     _fn.argtypes, _fn.restype, _fn.errcheck = _args, c_int, _error_handler
@@ -247,6 +249,23 @@ def trace(r, u, max_segments=10_000):
     k = n.value
     return {'length': length[:k], 'material': material[:k], 'region': region[:k],
             'ends_in_vacuum': bool(vac.value)}
+
+
+def trace_dir(r, u, max_segments=10_000):
+    """trace() with each segment's direction (reflections included): dict with
+    length, material, region, direction [n, 3], ends_in_vacuum."""
+    m = int(max_segments)
+    n, vac = c_int(), c_int()
+    length = np.empty(m)
+    material = np.empty(m, dtype=np.int32)
+    region = np.empty(m, dtype=np.int64)
+    direc = np.empty(3 * m)
+    _dll.openmc_rmc_trace_dir(np.ascontiguousarray(r, dtype=float),
+                              np.ascontiguousarray(u, dtype=float), m, n, length,
+                              material, region, direc, vac)
+    k = n.value
+    return {'length': length[:k], 'material': material[:k], 'region': region[:k],
+            'direction': direc[:3 * k].reshape(k, 3), 'ends_in_vacuum': bool(vac.value)}
 
 
 # ---------------------------------------------------------------------------
@@ -748,7 +767,30 @@ def propagate(bank, n, k, seed=1, out=None, tally_materials=None, tally_edges=No
 # Correction tallies and exact cancellation
 # ---------------------------------------------------------------------------
 
-def field_tally(n_points, n_E=4, tail='roulette', cutoff=math.exp(-8.0), seed=1, mg=False):
+def xs_capture(material_id, E, kT=294.0 * 8.617333262e-5, density_mult=1.0):
+    """Capture (absorption less fission) macroscopic cross section [1/cm]."""
+    E = np.ascontiguousarray(E, dtype=float)
+    out = np.empty_like(E)
+    _dll.openmc_rmc_xs_capture(c_int32(int(material_id)), c_int64(E.size), _dp(E), c_double(np.sqrt(kT)),
+                               c_double(float(density_mult)), _dp(out))
+    return out
+
+
+def field_tally_box(lo=None, hi=None):
+    """Draw field_tally's points in the box [lo, hi] (None: the field's box)."""
+    if lo is None:
+        _dll.openmc_rmc_field_tally_box(c_int(0), None, None)
+    else:
+        a, b = np.ascontiguousarray(lo, dtype=float), np.ascontiguousarray(hi, dtype=float)
+        _dll.openmc_rmc_field_tally_box(c_int(1), _dp(a), _dp(b))
+
+
+def field_tally_capture(on=True):
+    """field_tally's first output holds capture (absorption less fission) instead of fission."""
+    _dll.openmc_rmc_field_tally_capture(c_int(int(bool(on))))
+
+
+def field_tally(n_points, n_E=4, tail='roulette', cutoff=math.exp(-8.0), seed=1, mg=False, extra=False):
     """The field's CE fission and nu-fission rates by field region and
     source tag ([R, 2]; columns s, f; a = 1, no 1/k), from backward traces
     at n_points uniform points (only those in fissionable material score).
@@ -763,7 +805,7 @@ def field_tally(n_points, n_E=4, tail='roulette', cutoff=math.exp(-8.0), seed=1,
     _dll.openmc_rmc_field_tally(int(n_points), int(n_E), TAILS[tail], float(cutoff),
                                 int(seed), f, nf, sq, int(bool(mg)), nm, dq)
     out = (f.reshape(R, 2), nf.reshape(R, 2), sq.reshape(R, 2))
-    if mg:
+    if mg or extra:
         out = out + (nm.reshape(R, 2), dq.reshape(R, 2))
     return out
 
@@ -1972,7 +2014,48 @@ _dll.openmc_rmc_flight_expect.restype = c_int
 _dll.openmc_rmc_flight_expect.errcheck = _error_handler
 
 
-def flight_expect_multi(bank, k, h, edges, J=4, rr_tau=2.0, rr_p=0.6, seed=1, qmap=None):
+def vr_trace_set(qdag, st, H, edges, tau_max=12.0):
+    """Traced trial importance data (patch 0097): qdag [R, G], st [n_model_materials, G],
+    H [R, G], edges [G + 1] ascending."""
+    q = np.ascontiguousarray(qdag, dtype=np.float64)
+    t = np.ascontiguousarray(st, dtype=np.float64)
+    h = np.ascontiguousarray(H, dtype=np.float64)
+    e = np.ascontiguousarray(edges, dtype=np.float64)
+    _dll.openmc_rmc_vr_trace_set(c_int64(q.shape[0]), c_int(q.shape[1]), _dp(q), c_int(t.shape[0]), _dp(t),
+                                 _dp(h), _dp(e), c_double(float(tau_max)))
+
+
+def vr_trace_u(r, u, E):
+    """Traced trial importance u(z) at states (r [n, 3], u [n, 3], E [n])."""
+    r = np.ascontiguousarray(r, dtype=np.float64)
+    u = np.ascontiguousarray(u, dtype=np.float64)
+    E = np.ascontiguousarray(E, dtype=np.float64)
+    out = np.zeros(len(E))
+    _dll.openmc_rmc_vr_trace_u(c_int64(len(E)), _dp(r), _dp(u), _dp(E), _dp(out))
+    return out
+
+
+def flight_expect_trace(bank, k, M=2, J=2, seed=1):
+    """(u(z), estimate of the children's expected traced importance) per site of bank."""
+    n = len(bank)
+    ou, oe = np.zeros(n), np.zeros(n)
+    _dll.openmc_rmc_flight_expect_trace(c_int32(bank.handle), c_double(k), c_int(int(M)), c_int(int(J)),
+                                        c_uint64(int(seed)), _dp(ou), _dp(oe))
+    return ou, oe
+
+
+def set_expect_mode(p1=False, tally='nu_fission'):
+    """Mode of flight_expect_multi: p1 reads the table's columns in blocks of
+    four (u0, u1x, u1y, u1z) evaluated on each child's direction; tally
+    'nu_fission' or 'capture' (absorption less fission) for the flight tally."""
+    _dll.openmc_rmc_set_expect_mode(c_int(int(bool(p1))),
+                                    c_int({'nu_fission': 0, 'capture': 1, 'both': 2}[tally]))
+
+
+_dll.openmc_rmc_set_expect_mode.restype = c_int
+
+
+def flight_expect_multi(bank, k, h, edges, J=4, rr_tau=2.0, rr_p=0.6, seed=1, qmap=None, p1=False, tally='nu_fission'):
     """Expected importance of the children of one flight per site of bank (unit
     weight) under a C-column table h[region, group, C] (FlightPropagator::
     expect_multi). Returns an (n, C) array; with qmap (fuel index per field
@@ -1981,11 +2064,12 @@ def flight_expect_multi(bank, k, h, edges, J=4, rr_tau=2.0, rr_p=0.6, seed=1, qm
     h = np.ascontiguousarray(h, dtype=np.float64)
     edges = np.ascontiguousarray(edges, dtype=np.float64)
     G, C = h.shape[1], h.shape[2]
-    out = np.zeros((len(bank), C))
+    set_expect_mode(p1, tally)
+    out = np.zeros((len(bank), C // 4 if p1 else C))
     if qmap is not None:
         qm = np.ascontiguousarray(qmap, dtype=np.int32)
         Q = int(qm.max()) + 1
-        ot = np.zeros((len(bank), Q))
+        ot = np.zeros((len(bank), 2 * Q if tally == 'both' else Q))
         qp, op = qm.ctypes.data_as(POINTER(c_int32)), _dp(ot)
     else:
         Q, ot, qp, op = 0, None, None, None

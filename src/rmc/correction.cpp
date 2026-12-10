@@ -1148,6 +1148,28 @@ void forward_residual_bins(const FrozenField& field, const MGTables& mg,
   }
 }
 
+// field_reaction_tally's 'fission' output holds the capture rate (absorption
+// less fission) when set (patch 0097, the variational estimator's R_0)
+namespace {
+int frt_capture = 0;
+bool frt_box = false;
+Position frt_lo, frt_hi;
+}
+void set_field_tally_capture(int on)
+{
+  frt_capture = on;
+}
+// Points of field_reaction_tally drawn in this sub-box of the field's box
+// (patch 0097): exact for responses that vanish outside it
+void set_field_tally_box(const double* lo, const double* hi)
+{
+  frt_box = lo != nullptr;
+  if (frt_box) {
+    frt_lo = {lo[0], lo[1], lo[2]};
+    frt_hi = {hi[0], hi[1], hi[2]};
+  }
+}
+
 void field_reaction_tally(const FrozenField& field, int64_t n_points,
   int n_E, const TailOptions& tail, uint64_t seed, FieldTallyResult& out,
   const MGTables* mg)
@@ -1161,11 +1183,11 @@ void field_reaction_tally(const FrozenField& field, int64_t n_points,
   out.diff_sq.assign(2 * R, 0.0);
   BackwardFlux backward(field);
   XsProbe probe;
-  Position lo = field.box_lower_left(), hi = field.box_upper_right();
+  Position lo = frt_box ? frt_lo : field.box_lower_left(), hi = frt_box ? frt_hi : field.box_upper_right();
   Position w = hi - lo;
   const double V_box = w.x * w.y * w.z;
   const double E_lo = 1e-5, E_hi = 2e7;
-  vector<double> E(n_E), q(n_E), psi_s, psi_f, mg_s, mg_f;
+  vector<double> E(n_E), q(n_E), fsum(n_E, 0.0), psi_s, psi_f, mg_s, mg_f;
 
   for (int64_t i = 0; i < n_points; ++i) {
     uint64_t s = future_seed(static_cast<uint64_t>(i) * 1000003ULL + 7, seed);
@@ -1194,6 +1216,7 @@ void field_reaction_tally(const FrozenField& field, int64_t n_points,
         double dens;
         E[k] = field.sample_shape(FrozenField::Shape::phi, region, g, &s, dens);
         q[k] = field.flux(region, g) / sum * dens;
+        fsum[k] = sum;
       } else {
         E[k] = E_lo * std::exp(std::log(E_hi / E_lo) * prn(&s));
         q[k] = 1.0 / (E[k] * std::log(E_hi / E_lo));
@@ -1214,6 +1237,7 @@ void field_reaction_tally(const FrozenField& field, int64_t n_points,
       }
     }
     double sc_f[2] = {0.0, 0.0}, sc_nf[2] = {0.0, 0.0};
+    double ctrl = 0.0;
     for (int k = 0; k < n_E; ++k) {
       if (!(q[k] > 0.0))
         continue;
@@ -1221,8 +1245,14 @@ void field_reaction_tally(const FrozenField& field, int64_t n_points,
       const auto& xs = probe.particle().macro_xs();
       // 4 pi for the isotropic direction, V_box for the point
       double f = V_box * 4.0 * PI / (n_E * q[k]);
-      sc_f[0] += f * xs.fission * psi_s[k];
-      sc_f[1] += f * xs.fission * psi_f[k];
+      const double xf = frt_capture ? (xs.absorption - xs.fission) : xs.fission;
+      sc_f[0] += f * xf * psi_s[k];
+      sc_f[1] += f * xf * psi_f[k];
+      // lifted control of the capture mode: sigma_c(E) times the field's lifted
+      // scalar flux at E over 4 pi, whose expectation sum_r V_r sum_g phi_rg
+      // int sigma_c h_rg dE is known (q's density cancels: V_box sigma_c sum / n_E)
+      if (frt_capture)
+        ctrl += V_box * xf * fsum[k] / n_E;
       sc_nf[0] += f * xs.nu_fission * psi_s[k];
       sc_nf[1] += f * xs.nu_fission * psi_f[k];
     }
@@ -1230,9 +1260,19 @@ void field_reaction_tally(const FrozenField& field, int64_t n_points,
       out.fission[2 * region + y] += sc_f[y] / n_points;
       out.nu_fission[2 * region + y] += sc_nf[y] / n_points;
       out.fission_sq[2 * region + y] += sc_f[y] * sc_f[y];
-      out.nu_fission_mg[2 * region + y] += sc_mg[y] / n_points;
-      double dlt = sc_nf[y] - sc_mg[y];
-      out.diff_sq[2 * region + y] += dlt * dlt;
+      if (frt_capture) {
+        // capture mode: nu_fission_mg holds the lifted control (column 0) and
+        // diff_sq the squares of the controlled total (column 0)
+        if (y == 0) {
+          out.nu_fission_mg[2 * region] += ctrl / n_points;
+          double dl = sc_f[0] + sc_f[1] - ctrl;
+          out.diff_sq[2 * region] += dl * dl;
+        }
+      } else {
+        out.nu_fission_mg[2 * region + y] += sc_mg[y] / n_points;
+        double dlt = sc_nf[y] - sc_mg[y];
+        out.diff_sq[2 * region + y] += dlt * dlt;
+      }
     }
   }
 }

@@ -50,6 +50,28 @@ extern "C" int openmc_rmc_xs(int32_t material_id, int64_t n, const double* E,
   return 0;
 }
 
+// Capture (absorption less fission) macroscopic cross section [1/cm] (patch 0097)
+extern "C" int openmc_rmc_xs_capture(int32_t material_id, int64_t n, const double* E,
+  double sqrtkT, double density_mult, double* capture)
+{
+  auto it = model::material_map.find(material_id);
+  if (it == model::material_map.end()) {
+    set_errmsg("No material with that ID.");
+    return OPENMC_E_INVALID_ID;
+  }
+  double dummy;
+  int err = openmc_rmc_xs_total(material_id, 1, E, sqrtkT, density_mult, &dummy);
+  if (err)
+    return err;
+  rmc::XsProbe probe;
+  for (int64_t i = 0; i < n; ++i) {
+    probe.total(it->second, E[i], sqrtkT, density_mult);
+    const auto& xs = probe.particle().macro_xs();
+    capture[i] = xs.absorption - xs.fission;
+  }
+  return 0;
+}
+
 extern "C" int openmc_rmc_residual_sample(const openmc_rmc_residual_config* cfg,
   int tag, int64_t n, uint64_t seed, int keep_directions, int64_t* n_records)
 {

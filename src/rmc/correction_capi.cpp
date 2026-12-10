@@ -40,6 +40,18 @@ int prepare()
 
 } // namespace
 
+extern "C" int openmc_rmc_field_tally_box(int on, const double* lo, const double* hi)
+{
+  openmc::rmc::set_field_tally_box(on ? lo : nullptr, on ? hi : nullptr);
+  return 0;
+}
+
+extern "C" int openmc_rmc_field_tally_capture(int on)
+{
+  openmc::rmc::set_field_tally_capture(on);
+  return 0;
+}
+
 extern "C" int openmc_rmc_field_tally(int64_t n_points, int n_E, int tail,
   double cutoff, uint64_t seed, double* fission, double* nu_fission,
   double* fission_sq, int use_mg, double* nu_fission_mg, double* diff_sq)
@@ -1883,6 +1895,46 @@ extern "C" int openmc_rmc_lmodel_kpsi(int64_t n, const double* x, const double* 
     uint64_t s = future_seed(static_cast<uint64_t>(i) * 7919ULL + 3, seed);
     out[i] = m.kpsi({x[3 * i], x[3 * i + 1], x[3 * i + 2]}, {u[3 * i], u[3 * i + 1], u[3 * i + 2]}, E[i], Mg, &s);
   }
+  return 0;
+}
+
+extern "C" int openmc_rmc_vr_trace_set(int64_t R, int G, const double* qdag, int n_mat,
+  const double* st, const double* H, const double* edges, double tau_max)
+{
+  openmc::rmc::set_vr_trace(R, G, qdag, n_mat, st, H, edges, tau_max);
+  return 0;
+}
+
+extern "C" int openmc_rmc_vr_trace_u(int64_t n, const double* r, const double* u,
+  const double* E, double* out)
+{
+  for (int64_t i = 0; i < n; ++i)
+    out[i] = openmc::rmc::vr_trace_u({r[3 * i], r[3 * i + 1], r[3 * i + 2]},
+      {u[3 * i], u[3 * i + 1], u[3 * i + 2]}, E[i]);
+  return 0;
+}
+
+extern "C" int openmc_rmc_flight_expect_trace(int32_t in, double k, int M, int J,
+  uint64_t seed, double* out_u, double* out_e)
+{
+  auto* bi = rmc::bank_of(in);
+  if (!bi)
+    return OPENMC_E_INVALID_ID;
+  if (int err = prepare())
+    return err;
+  try {
+    rmc::FlightPropagator prop;
+    prop.expect_trace(*bi, k, M, J, seed, out_u, out_e);
+  } catch (const std::exception& e) {
+    set_errmsg(e.what());
+    return OPENMC_E_UNASSIGNED;
+  }
+  return 0;
+}
+
+extern "C" int openmc_rmc_set_expect_mode(int p1, int tally)
+{
+  openmc::rmc::set_expect_mode(p1, tally);
   return 0;
 }
 
