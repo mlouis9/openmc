@@ -1,0 +1,1126 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.2cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm,bm}
+\usepackage{booktabs,tabularx,array,longtable}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{graphicx}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{figs_design/}}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: synthesis of designs, weights and limits}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.96\textwidth}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcommand{\nrm}[1]{\lVert #1\rVert}
+\newtheorem{proposition}{Proposition}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+\newtcolorbox{correction}[1][Corrections to earlier statements]{colback=orange!4,colframe=orange!50!black,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=orange!12}
+
+\makeatletter\setlength{\@fptop}{0pt}\setlength{\@fpbot}{0pt plus 1fil}\makeatother
+\renewcommand{\floatpagefraction}{0.6}\renewcommand{\topfraction}{0.9}\renewcommand{\textfraction}{0.08}
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo with Exact Cancellation}\\[4pt]
+{\Large A synthesis of designs, bank weights, noise and limits}\\[8pt]
+{\normalsize Matthew Louis \textbullet{} OpenMC fork, \texttt{examples/rmc}, patches 0045--0095 \textbullet{} 10 December 2026}
+\end{center}
+
+\begin{abstract}
+\noindent This report evaluates every design of the exact residual Monte Carlo (RMC) iteration that was built and measured between patches 0045 and 0095, on a graphite pincell at two pitches, a light-water pincell, a fast-spectrum lattice and a pincell depletion step, using the measurements of the round reports. Each design is characterized by its time per generation, the absolute weight of its signed bank, its per-generation noise and its figure of merit (FOM) against analog power iteration, and it is compared with two references built from the bank's weight. The first is the FOM the design would reach if its noise per unit of bank weight and its autocorrelation stayed those of the configuration it replaced, so that the ratio of the measured to the predicted FOM, called here the realization factor, isolates what a design changed besides the weight and the cost. The second is a ceiling at which the bank carries only the absolute magnitude of the true residual, about 0.33 per generation on the graphite lattice, 0.25 in water and 0.06 on the fast lattice. Over 55 levers the realization factor spans 0.04 to 32. The 21 levers that lowered the bank's or the injection's weight delivered a median of 0.82 of the gain the weight promised, and those that lowered it by concentrating the injection into fewer common states, the backward estimator and the traced hybrid among them, delivered 0.04--0.35, while the levers with the largest gains changed how the bank is tallied, how many flights sample it or where states and energies are drawn, with median realizations of 1.4--2.5 and individual factors up to 32 at nearly unchanged weight. Along the graphite production path the pin FOM rose about 8500-fold from patch 0050 to patch 0082, of which the bank weight accounts for a factor of 11 and the cost per generation for a loss of 4.5, which leaves a factor near 3600 to the noise carried per unit of weight. The injection's excess over the true residual fell from about 7.6 to 1.7 over the same path while the inflation of the aged bank stayed between 4 and 10, and lineage-resolved tallies show that the freshly injected add-back states, about a tenth of the bank's weight, carry 90--100\% of the per-generation pin variance on every lattice, so most of the bank-weight ceiling, 40 times analog in water to about 1000 on the fast lattice, lies in aged weight that carries little noise and cannot be collected by removing it. For practical development this means that a candidate device should be judged by the importance-weighted second moment of the fresh injection and by its cost per generation, both measurable in a fixed-state laboratory before a production run, rather than by the weight it removes from the bank. The levers with measured headroom are an allocation of states and lines that follows the pin response, a low-order field whose defect is small where the pins are sensitive, and a cheaper generation, whose add-back and cancellation kernel take a factor of 7--15 from a ceiling at which a generation costs only its flights. The method now stands at about five times analog for pin rates on the intermediate-spectrum graphite and fast lattices, 1.5--1.9 on the thermal graphite lattice and 0.45--0.6 in water, and at 11--44 times analog for pin-rate differences between compositions, which makes burnup-step differences, branch and perturbation calculations its most immediate application, while absolute light-water statepoints still need a several-fold gain in the information that each fresh state carries per unit of work.
+\end{abstract}
+
+\begin{keypoints}[Summary for the meeting]
+\begin{itemize}[leftmargin=12pt]
+\item \textbf{What was measured.} 55 levers, each against the configuration it was added to in the same report, on four benchmarks and two quantities (pin $\nu$-fission shape and $k$), plus the correlated-statepoint and depletion rounds. Every lever is reported with $W$, $t$, the per-generation noise, the measured FOM, the bank-weight prediction and the residual-magnitude ceiling (Tables~\ref{tab:phI1}--\ref{tab:phVIII1}, Appendix~\ref{app:ledger}).
+\item \textbf{Bank weight is a poor predictor.} Weight reductions delivered a median of 0.82 of their promise and as little as 0.04 when they concentrated the injection. The large gains came at nearly constant weight, from the expected-value bank tally ($\times30$), 300\,000 flights ($\times2$), tally-only energies and 1000 rays for the difference term ($\times1.2$--2), and importance-weighted add-back states ($\times2$ in graphite, $\times6$ in water).
+\item \textbf{Where the noise lives.} Fresh add-back states hold about 10\% of $|W|$ and 90--100\% of the pin variance. The aged bank holds the rest of the weight, partly anticorrelated with the fresh part ($\rho=-0.17$ to $-0.34$). The efficiency identity $\mathrm{FOM}=(m_A/\mu_R)(c_A/c_R)/\tau$ reproduces the measured FOM to 1\%.
+\item \textbf{Weights today.} On graphite 1.26\,cm the injection excess is $\varepsilon\approx1.7$ (from 7.6 at patch 0050) and the inflation $\eta\approx6.8$, so $W/\nrm r\approx12$ and the bank-weight ceiling is about 700 times analog against a measured 5. Inflation is the alternation's price for exactness and costs little noise.
+\item \textbf{Where the method stands.} The pin figure of merit is about 5 on graphite 1.26\,cm on the asymptotic basis (about 3.7 with seed spreads and whole runs), 1.5--1.9 on graphite 3.0\,cm, 0.45--0.6 in water and 4.9--5.4 on the fast lattice, and the eigenvalue's with fixed constants is 2.9, 0.71, 0.31 and 0.12 in the same order. Differences between compositions gain 19--44 (pin shape) and 4--14 ($\Delta k$). End-to-end with precomputation, single statepoints lose another factor of 4--5.
+\item \textbf{What to do next.} Judge devices by the fresh injection's importance-weighted second moment per unit cost. The measured headroom is a per-state line allocation (oracle $\times2$), a field with angular structure where the pins see it ($\times1.3$--1.5 realized in water), resonance-capture sampling for depletion, and a cheaper add-back and kernel ($\times7$--15 to the cost ceiling).
+\end{itemize}
+\end{keypoints}
+
+{\small\tableofcontents}
+\newpage
+
+\section{Purpose and scope}\label{sec:purpose}
+The residual Monte Carlo iteration of this project is an exactly unbiased estimator of the $k$-eigenvalue problem in which a stored low-order field carries most of the solution and a signed bank of particles carries the correction. Its development ran through some fifty rounds, each of which added, measured and kept or rejected a few devices, and each round report judged its devices against the configuration of that round. This synthesis puts all of those measurements on one footing. For every design it collects the time per generation, the absolute weight of the bank, the noise that remains per generation and the figure of merit against analog, and it compares the measured figure of merit with what the bank's weight alone would have predicted and with the ceiling that the true residual's magnitude would allow. The comparison answers three questions that the individual reports could answer only locally, namely which designs paid and why, how much of the method's progress came from a lighter bank, and how far the present configurations stand from the limits their residual sets.
+
+The report draws on the round reports from the common-state diagnostics (patch 0045) to the depletion campaign (patch 0095), listed with their patches in Appendix~\ref{app:sources}. Numbers are quoted from those reports and from their tables, with the corrections that later rounds made to them. Section~\ref{sec:problems} recalls the benchmarks and the estimator, Section~\ref{sec:framework} defines the measures used throughout, Sections~\ref{sec:phI}--\ref{sec:phVIII} evaluate the designs phase by phase, Section~\ref{sec:cross} draws the comparison across all of them, Section~\ref{sec:register} lists every design with what it helped and what it hurt, and Section~\ref{sec:conclusions} states the conclusions.
+
+\section{Benchmarks and estimator}\label{sec:problems}
+
+\subsection{Benchmarks}
+All benchmarks share one UO$_2$ pin of radius 0.4096\,cm in a reflective square cell, a continuous-energy library without inelastic scattering, stationary targets, and, after patch 0079, a kill at the $10^{-5}$\,eV data floor that both analog and RMC book as a loss. The graphite lattice at 1.26\,cm pitch carried every result until patch 0066 and has an intermediate fission spectrum (4\% thermal fission, 57.7 collisions per source neutron). The water lattice replaces graphite by light water (81\% thermal fission, 23 collisions), the graphite lattice at 3.0\,cm pitch on a $28\times28$ mesh is thermal through moderation (75\% thermal fission, 91 collisions), and the fast lattice places 20\,wt\% UO$_2$ in an oxygen coolant at sodium's atom density, with no flux below 100\,eV. Figure~\ref{fig:geometry} shows the two cell geometries. The depletion round burned the water, graphite (1.26\,cm) and fast pins to 10\,MWd/kg and took a 2\,MWd/kg step with a 23-nuclide chain.
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=0.62\textwidth]{syn_geometry.pdf}
+\caption{Pin cells of the benchmarks with their flat-source meshes (from the detailed synthesis).}\label{fig:geometry}
+\end{figure}
+
+\subsection{The iteration}
+Each generation advances a signed bank by one collision. The stored field $\tilde\phi$ with emission $Q_F$ defines the residual $r=K\tilde\psi[Q_F]-Q_F$, the part of the collided emission that the field misrepresents, and the iteration injects samples of $r$ into the bank, flies the bank's particles to their next collision, removes overlapping opposite-sign weight by an exact two-collision mixture reweighting and resamples the bank to a fixed count. The residual is split into four terms (Table~\ref{tab:terms}). Long rays sample the far part of the residual along characteristics, a hybrid add-back integrates its near part at common outgoing states over $M$ backward lines, and the deterministic data and booking terms are placed or absorbed into the add-back. The eigenvalue comes from the cumulative balance of production and net loss, the field's part from first-flight constants and the bank's part from its own collisions. Pin rates are the sum of an exact low part $L$ from the field, a difference term $D$ tallied on the rays at separate energies and a bank part $B$, scored since patch 0057 by an expected-value path tally.
+
+\begin{table}[!htbp]\centering\small
+\caption{The four terms of the residual and how they are estimated in the production configuration.}\label{tab:terms}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.2cm}LLLL@{}}
+\toprule
+quantity & $T_1$ & $T_2$ & $T_3$ & $T_4$\\
+\midrule
+what it measures & continuous-energy against band transport of the same source & band angular flux against the stored isotropic control & CE collision of the control against the tabulated collision & tabulated collision of the control against the stored emission\\
+how it is estimated & rays (far part), add-back lines (near part) & rays (far part), add-back lines (near part) & tabulated, absorbed into the add-back & zero for the consistent field\\
+what makes it small & band resolution & a control resolved in angle and space & table resolution & a field consistent with its control\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Weights}
+Three absolute weights per generation recur in every report. The injected weight $W_0$ is the sum of $|w|$ over the particles that one generation injects, the bank weight $W$ is the absolute weight of the bank after flight and cancellation, and $\nrm r$ is the $L^1$ norm of the true residual per generation, the injection that an ideal estimator combining every sample before taking the absolute value would produce. The injection excess $\varepsilon=W_0/\nrm r$ measures how much the estimator's sampling adds to the residual, and the inflation $\eta=W/W_0$ measures how long injected weight survives. Under alternate-generation cancellation the bank follows the closed model of the Unit Cost round,
+\begin{equation}\label{eq:Wmodel}
+W=\frac{I\,(2-f)}{f},
+\end{equation}
+with $I$ the fresh injection and $f$ the fraction of the children's weight that one reweighting removes, which reproduced the measured weights at groups of 8 and 32 to within 5\%.
+
+\section{Evaluation framework}\label{sec:framework}
+
+\subsection{Figure of merit}
+All figures of merit are against analog power iteration on the same problem, $\mathrm{FOM}=1/(\sigma^2T)$ with $T$ the wall time on one core. For pins $\sigma$ is the root mean square over the fuel regions of the relative error of the normalized $\nu$-fission shape, and for the eigenvalue it is the error of $k$. Before the Exactness round analog times came from replicas that sometimes shared the machine with RMC runs, and per-run RMC errors from within-run autocorrelation understate the spread between seeds by a factor of about 1.33 in variance. The honest whole-run figure on graphite 1.26\,cm in that round was $3.3\pm0.5$ against the 4.58 quoted the round before, so absolute figures of merit in this report are good to about 30\%. Ratios between a design and its predecessor in one report are better determined, because both share the analog reference, the machine session and the error estimator, and they are the basis of every comparison below.
+
+\subsection{Decomposition and prediction}\label{sec:predict}
+For a design $i$ with per-generation noise $s_i$, integrated autocorrelation time $\tau_i$, time per generation $t_i$ and bank weight $W_i$, write $s_i=\kappa_iW_i$, which defines the noise per unit of bank weight $\kappa_i$. Since $\mathrm{FOM}_i\propto1/(s_i^2\tau_it_i)$, the change from a predecessor $p$ factorizes exactly,
+\begin{equation}\label{eq:decomp}
+\frac{\mathrm{FOM}_i}{\mathrm{FOM}_p}=\underbrace{\Big(\frac{W_p}{W_i}\Big)^2}_{\text{weight}}\;\underbrace{\frac{t_p}{t_i}}_{\text{cost}}\;\underbrace{\frac{\kappa_p^2\tau_p}{\kappa_i^2\tau_i}}_{R_i}.
+\end{equation}
+The \emph{bank-weight prediction} of design $i$ is $\mathrm{FOM}_p(W_p/W_i)^2t_p/t_i$, the figure of merit it would reach if its noise per unit weight and its autocorrelation were those of its predecessor, which is the model under which the early rounds reasoned, with the noise proportional to the bank's absolute weight. The \emph{realization factor} $R_i$ is the measured ratio over that prediction. It is one when a design changed only the weight and the cost, below one when the weight it removed carried less noise than the average weight, and above one when the design lowered the noise without lowering the weight, for example by tallying the bank better or by drawing its states where the response is large. The prediction charges the design's cost, because a weight reduction bought with time is not a gain, and Figure~\ref{fig:predmeas}(a) separates the noise part from the cost part.
+
+\subsection{Residual-magnitude ceiling}
+The \emph{ceiling} of design $i$ is its figure of merit with the bank weight replaced by the true residual's magnitude at unchanged noise per unit weight and cost,
+\begin{equation}\label{eq:ceiling}
+\mathrm{FOM}^{\rm ceil}_i=\mathrm{FOM}_i\Big(\frac{W_i}{\nrm r}\Big)^2=\mathrm{FOM}_i\,\varepsilon_i^2\eta_i^2 .
+\end{equation}
+It is the speedup the bank-weight model promises if injection excess and inflation were both removed, and it is a ceiling of that model rather than of the method, since it keeps the design's own clustering and autocorrelation. The Methods and Limits round also removed those, at patch 0050 and for the eigenvalue, and obtained an absolute ceiling of about 2200 times analog against a measured 0.10 (Figure~\ref{fig:waterfall0050}). Two further ceilings appear in Section~\ref{sec:ceilings}. The first is a cost ceiling at which a generation costs only its bank flights, measured in the depletion round, and the second is the floor of the injection's variance per state set by the importance-weighted $L^1$ norm of the residual (Theorem~1 of the Efficiency Theory round),
+\begin{equation}\label{eq:floor}
+N\,\mathrm{Var}\,\hat J_r\;\ge\;\Big(\int|r(z)|\,|\psi^\dagger(z)|\,dz\Big)^2-J_r^2 ,
+\end{equation}
+which is the ceiling that matters once the fresh injection carries the noise.
+
+\subsection{The true residual's magnitude}
+Table~\ref{tab:rnorm} gives the values of $\nrm r$ used for each lattice and their sources. On graphite 1.26\,cm three independent estimates agree to about 20\%. The netting experiments of the band-field era placed it at 0.3--0.4 per generation, the angle-combined add-back residual at 512 backward lines per state was 0.357 per unit scattering source with the continuous-energy correction (0.317 without), and the laboratory injection with the cone and the lattice control variate fell to 0.305--0.33 with the remainder ``almost entirely the stored field's defect''. The binned $L^1$ norms of 0.105--0.27 measured in the Control Split, Pins and RESOLVE and Consistent Lane rounds net the residual within fine bins and are lower bounds. For the other lattices the line-noise-free laboratory value is not available, and the production add-back and ray injection give an upper bound, about 0.27 for the add-back and 0.24 for the rays in water before the current-carrying field, 0.36 and 0.20 on graphite 3.0\,cm, and 0.04 and 0.03 on the fast lattice. The ceilings below are therefore uncertain by a factor of about two, which is small against the two to three orders of magnitude that separate them from the measured figures of merit.
+
+\begin{table}[!htbp]\centering\small
+\caption{True residual magnitude per generation and the present production weights. Figures of merit are the best measured per lattice, pins first, eigenvalue with fixed constants second.}\label{tab:rnorm}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{4.1cm}CCCC@{}}
+\toprule
+quantity & graphite 1.26\,cm & graphite 3.0\,cm & water 1.26\,cm & fast\\
+\midrule
+$\nrm r$ used & 0.33 & 0.35 & 0.25 & 0.06\\
+range and source & 0.30--0.36, netting, 512-line add-back, lattice-CV laboratory & 0.30--0.37, production add-back and rays (upper bound) & 0.20--0.27, production add-back (upper bound) & 0.04--0.07, production add-back and rays\\
+fresh injection $W_0$ (add-back + rays) & 0.47 + 0.10 & 0.36 + 0.20 & 0.27 + 0.24 & 0.04 + 0.03\\
+bank weight $W$ & 3.9 & 3.7 & 2.5--3.2 & 0.87--0.89\\
+injection excess $\varepsilon=W_0/\nrm r$ & 1.7 & 1.6 & 2.0 & 1.2\\
+inflation $\eta=W/W_0$ & 6.8 & 6.6 & 4.8--6.3 & 12.5\\
+$(W/\nrm r)^2$ & 140 & 112 & 100--160 & 220\\
+time per generation (s) & 31.5 & 39.1 & 33--36 & 11--13\\
+pin noise per generation (\%) & 0.087 & 0.435 & 0.63--0.77 & 0.061--0.075\\
+pin FOM against analog & 5.1 (about 3.7 with seed spreads) & 1.46--1.92 & 0.43--0.47 & 4.9--5.4\\
+eigenvalue FOM, fixed constants & 2.9 & 0.71 & 0.31 & 0.12\\
+analog pin noise per replica, time & 0.069\%, 367\,s & 0.255\%, 240\,s & 0.309\%, 123\,s & 0.032\%, 400\,s\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Selection of levers}
+A lever enters the ledger when one report measured it against its predecessor with the bank weight, the time per generation and either the figure of merit or the per-generation noise of both. Levers measured only in a fixed-state laboratory, such as the floor decompositions and the oracle projections of the defect, enter the discussion and the ceilings but not the ledger. Exactness fixes are included where they changed the weight, since their cost is part of what the method pays. Each lever's class (weight, clustering, sampling, tally, allocation, field, cost and others) follows what the design acted on, not what it achieved.
+
+\section{Estimator architecture, patches 0045--0050}\label{sec:phI}
+
+\subsection{Designs}
+The first phase asked which estimator of the residual to inject, on the graphite lattice with a band field of $128\times16$ windows and a multigroup (MG) alternative, and judged the answer by the eigenvalue. The forward estimator samples incident states along long rays and takes the outgoing state from the analog collision law, so it combines nothing across incident directions before the absolute value is taken and injects $W_0\approx2.5$. The backward estimator integrates 16--64 incident directions at a common outgoing state and cuts $W_0$ to 0.74, and the hybrid subtracts a depth-limited band control on the rays and adds its expectation back at common states, reaching $W_0\approx0.96$. A carve-out returns the fuel's resonance range (1\,eV--10\,keV) to the rays because the common-state proposal, flat within a sub-bin, cannot follow the U-238 resonances at the image energies. Matched amplitudes and a collision estimator of the production were added in the same rounds, together with systematic flight sampling and a larger bank. Tables~\ref{tab:phI1}--\ref{tab:phI2} give the ledger.
+
+\begin{table}[!htbp]\centering\small
+\caption{Estimator architecture, patches 0045--0050 (1 of 2). Each column compares a design with the configuration it was added to (definitions in Section~\ref{sec:predict}, and $^r$ marks reports that gave relative figures of merit only).}
+\label{tab:phI1}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.7cm}*{4}{>{\centering\arraybackslash}X}@{}}
+\toprule
+quantity & \textbf{I1} multigroup field (forward) & \textbf{I2} matched amplitudes, collision production & \textbf{I3} backward estimator, full range & \textbf{I4} hybrid $d=8$\,cm, no carve-out\\
+\midrule
+compared with & band field, forward & forward, k-ratio amplitudes & forward, matched & forward, matched\\
+lattice, quantity & graphite 1.26\,cm, $k$ & graphite 1.26\,cm, $k$ & graphite 1.26\,cm, $k$ & graphite 1.26\,cm, $k$\\
+patch, report & 0045, Diagnostics & 0046, Backward Tests & 0046, Backward Tests & 0047, Forward Controls\\
+bank weight $W$ & 16.1 $\to$ 29.2 & 16.1 $\to$ 12.8 & 12.8 $\to$ 4.40 & 12.8 $\to$ 5.50\\
+time per generation (s) & 4.50 $\to$ 6.50 & 4.50 $\to$ 4.90 & 4.90 $\to$ 6.40 & 4.95 $\to$ 6.70\\
+noise per generation & 950 $\to$ 1779 pcm & 950 $\to$ 430-468 pcm & 430-468 $\to$ 458-1109 pcm & 430-468 $\to$ 871-1060 pcm\\
+weight factor $(W_p/W_i)^2$ & 0.30 & 1.6 & 8.5 & 5.4\\
+cost factor $t_p/t_i$ & 0.69 & 0.92 & 0.77 & 0.74\\
+FOM ratio, bank-weight prediction & 0.21 & 1.5 & 6.5 & 4.0\\
+FOM ratio, measured & 0.15 & 2.1 & 0.24 & 0.21\\
+realization $R$ & \textbf{0.73} & \textbf{1.5} & \textbf{0.037} & \textbf{0.053}\\
+FOM against analog, predicted & 0.023 & 0.16 & 1.5 & 0.94\\
+FOM against analog, measured & 0.017 & 0.23 & 0.057 & 0.050\\
+ceiling $\mathrm{FOM}\,(W/\Vert r\Vert)^2$ & 133 & 354 & 10 & 14\\
+verdict & superseded & adopted & rejected & rejected\\
+\bottomrule\end{tabularx}\end{table}
+
+\begin{table}[!htbp]\centering\small
+\caption{Estimator architecture, patches 0045--0050 (2 of 2). Each column compares a design with the configuration it was added to (definitions in Section~\ref{sec:predict}, and $^r$ marks reports that gave relative figures of merit only).}
+\label{tab:phI2}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.7cm}*{4}{>{\centering\arraybackslash}X}@{}}
+\toprule
+quantity & \textbf{I5} hybrid $d=8$\,cm, resonance carve-out & \textbf{I6} backward, carve-out & \textbf{I7} systematic flight sampling & \textbf{I8} bank doubled ($N_B=80\,000$)\\
+\midrule
+compared with & forward, matched & forward, matched & forward (one replica) & forward (one replica)\\
+lattice, quantity & graphite 1.26\,cm, $k$ & graphite 1.26\,cm, $k$ & graphite 1.26\,cm, $k$ & graphite 1.26\,cm, $k$\\
+patch, report & 0047, Forward Controls & 0048, Noise Floor and Carve-Outs & 0050, Methods and Limits & 0050, Methods and Limits\\
+bank weight $W$ & 12.8 $\to$ 7.40 & 12.8 $\to$ 6.50 & 12.8 $\to$ 12.8 & 12.8 $\to$ 12.9\\
+time per generation (s) & 4.95 $\to$ 6.47 & 4.95 $\to$ 6.48 & 6.94 $\to$ 6.94 & 6.94 $\to$ 10.6\\
+noise per generation & 430-468 $\to$ 394-514 pcm & 430-468 $\to$ 398-492 pcm & 468 $\to$ 438 pcm & 468 $\to$ 388 pcm\\
+weight factor $(W_p/W_i)^2$ & 3.0 & 3.9 & 1.0 & 0.98\\
+cost factor $t_p/t_i$ & 0.77 & 0.76 & 1.0 & 0.65\\
+FOM ratio, bank-weight prediction & 2.3 & 3.0 & 1.0 & 0.64\\
+FOM ratio, measured & 0.81 & 0.94 & 1.3$^r$ & 1.0$^r$\\
+realization $R$ & \textbf{0.35} & \textbf{0.32} & \textbf{1.3} & \textbf{1.6}\\
+FOM against analog, predicted & 0.54 & 0.70 & -- & --\\
+FOM against analog, measured & 0.19 & 0.22 & -- & --\\
+ceiling $\mathrm{FOM}\,(W/\Vert r\Vert)^2$ & 96 & 85 & -- & --\\
+verdict & kept as variant & best common-state & adopted & rejected\\
+\bottomrule\end{tabularx}\end{table}
+
+\subsection{What the measurements show}
+This phase produced the clearest refutation of the bank-weight model. The full-range backward estimator has the lightest bank of every configuration of the period ($W=4.4$, three times lighter than the forward one) and was also the noisiest, with per-generation eigenvalue noise of 458--1109\,pcm over three replicas and a pooled figure of merit of 0.057, a realization factor of 0.04. The hybrid without carve-out behaved the same way. Figure~\ref{fig:charnoise} shows the mechanism that the Methods and Limits round identified. The observed noise exceeds the characteristic noise of a bank of the same weight, $\sqrt{W^2\overline{x^2}/n}$, by a factor of 3 in variance for the forward estimator and of 44 for the full-range backward one, because the injection's weight sits in heavy states whose comb copies collide together in the fuel's resonances (Figures~\ref{fig:tails} and~\ref{fig:injenergy}), and the fresh injection's first flight carries 51--73\% of the variance (Figure~\ref{fig:age0050}). Grouping the flights by identical parent state accounts for the excess to within a factor of 1.1--1.4. The common-state estimators combine better and inject less, but at equal cost they draw fewer distinct outgoing states, and the clustering that this creates outweighs the weight they save.
+
+The two levers with $R>1$ in this phase changed no weight. Matched amplitudes removed a term proportional to the amplitude mismatch that had carried up to 70\% of the backward injection, and the collision production estimator with 500 fission rays cut the production channel from about 1000 to 260\,pcm, together doubling the forward figure of merit to 0.23--0.24. Systematic flight sampling gained 28\% for free, and doubling the bank lowered the variance by 31\% instead of 50\% at a cost that cancelled it.
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=0.86\textwidth]{old_noise_char_0050.pdf}
+\caption{Per-generation noise of the balance eigenvalue against the bank's characteristic noise for independent flights, flights grouped by bank entry and flights grouped by identical state, for the estimators of patch 0050 (Methods and Limits). The lightest bank (backward, full range) is the noisiest.}\label{fig:charnoise}
+\end{figure}
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=0.92\textwidth]{old_inj_tails_0050.pdf}
+\caption{Tail of the injected weights and concentration of $\sum w^2$ by estimator at patch 0050. The common-state estimators put most of $\sum w^2$ into a few heavy states.}\label{fig:tails}
+\end{figure}
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=0.92\textwidth]{old_inj_energy_0050.pdf}
+\caption{Scattering injection per lethargy in the fuel and in the graphite by estimator at patch 0050 (Methods and Limits). The fuel's resonance range carries the common-state estimators' heavy weights.}\label{fig:injenergy}
+\end{figure}
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=0.92\textwidth]{old_noise_age_0050.pdf}
+\caption{Share of the variance of the bank's balance score by age of the flown particle, and its excess over independent flights, at patch 0050. Age-0 particles, the fresh injection's first flight, carry the largest share and the largest excess.}\label{fig:age0050}
+\end{figure}
+
+\subsection{The first ceiling}
+The Methods and Limits round wrote the figure of merit of the eigenvalue as an exact product of measured factors and placed the ceiling, a bank that holds exactly the true residual flown as independent particles with no memory between generations, near 2200 times analog. Figure~\ref{fig:waterfall0050} reproduces its waterfall. The injection excess cost a factor of 50 in variance, the inflation 26, the clustering 3.75, the autocorrelation 3.2 and the per-generation field constants 1.39, leaving 0.10. The same round measured the pin rates at less than a five-hundredth of analog, because the field part of each pin was re-estimated from 72 fresh points per generation with 21\% noise and the bank's collision estimator added 11.8\%. That figure, $6\times10^{-4}$, is the starting point of the pin chain in Section~\ref{sec:chain}.
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=0.66\textwidth]{old_waterfall_0050.pdf}
+\caption{From the ceiling to the observed eigenvalue figure of merit, forward estimator at patch 0050 (Methods and Limits). Each bar divides by one measured factor.}\label{fig:waterfall0050}
+\end{figure}
+
+\section{Weight engineering, patches 0051--0059}\label{sec:phII}
+
+\subsection{Designs}
+The second phase took the bank's weight as the target. It replaced the band field by an MG field with relifted emission, found that the MG field's doubled injection came from the band split of its control and fixed it by a split tallied from a ten-ray band sweep of the field itself, raised the number of sites per lane record, tried paired rays, rebuilt the proposals of the rays (residual-proportional sites, adaptive lane energies, mass-proportional site counts), and pursued the inflation through the reach and the energy keys of the two-collision cancellation. It also replaced the pin tally by ray tallies with an MG-consistent first-flight decomposition, then by the expected-value bank tally, introduced RESOLVE as a resonance-resolved low order, made the field consistent with its control, built a lane kernel that cancels the first generation of ray children, and finally found that every grouped reweighting had assumed analog intermediates, which forced alternate-generation reweighting. Tables~\ref{tab:phII1}--\ref{tab:phII4} give the ledger.
+
+\begin{table}[!htbp]\centering\small
+\caption{Weight engineering, patches 0051--0059 (1 of 4). Each column compares a design with the configuration it was added to (definitions in Section~\ref{sec:predict}, and $^r$ marks reports that gave relative figures of merit only).}
+\label{tab:phII1}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.7cm}*{4}{>{\centering\arraybackslash}X}@{}}
+\toprule
+quantity & \textbf{II1} tabulated hybrid $d=4$\,cm (band field) & \textbf{II2} swept band split of the MG control & \textbf{II3} 16 sites per lane record & \textbf{II4} paired rays (16 sites)\\
+\midrule
+compared with & forward (band field) & MG field, flux-lift split & 8 sites per lane & unpaired, 16 sites\\
+lattice, quantity & graphite 1.26\,cm, $k$ & graphite 1.26\,cm, $k$ & graphite 1.26\,cm, $k$ & graphite 1.26\,cm, $k$\\
+patch, report & 0051, Improvements & 0052, Control Split & 0054, Pairing and Clustering & 0054, Pairing and Clustering\\
+bank weight $W$ & 12.8 $\to$ 9.00 & 17.4 $\to$ 10.1 & 10.0 $\to$ 9.90 & 10.1 $\to$ 9.98\\
+time per generation (s) & 5.63 $\to$ 6.15 & 6.55 $\to$ 6.66 & 6.24 $\to$ 6.15 & 6.15 $\to$ 7.34\\
+noise per generation & 438 $\to$ 369 pcm & 645 $\to$ 447 pcm & 418 $\to$ 349 pcm & 274 $\to$ 276 pcm\\
+weight factor $(W_p/W_i)^2$ & 2.0 & 3.0 & 1.0 & 1.0\\
+cost factor $t_p/t_i$ & 0.92 & 0.98 & 1.0 & 0.84\\
+FOM ratio, bank-weight prediction & 1.9 & 2.9 & 1.0 & 0.85\\
+FOM ratio, measured & 1.7 & 2.1 & 1.5 & 0.84$^r$\\
+realization $R$ & \textbf{0.92} & \textbf{0.72} & \textbf{1.4} & \textbf{0.99}\\
+FOM against analog, predicted & 0.50 & 0.32 & 0.33 & --\\
+FOM against analog, measured & 0.46 & 0.23 & 0.48 & --\\
+ceiling $\mathrm{FOM}\,(W/\Vert r\Vert)^2$ & 342 & 215 & 432 & --\\
+verdict & adopted & adopted & adopted & rejected\\
+\bottomrule\end{tabularx}\end{table}
+
+\begin{table}[!htbp]\centering\small
+\caption{Weight engineering, patches 0051--0059 (2 of 4). Each column compares a design with the configuration it was added to (definitions in Section~\ref{sec:predict}, and $^r$ marks reports that gave relative figures of merit only).}
+\label{tab:phII2}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.7cm}*{4}{>{\centering\arraybackslash}X}@{}}
+\toprule
+quantity & \textbf{II5} residual sites, adaptive lanes, 4000 add-back states & \textbf{II6} incident-first near part & \textbf{II7} cancellation reach, $T_3+T_4$ absorbed & \textbf{II8} traced hybrid $d=8$\,cm\\
+\midrule
+compared with & 16 sites, 1000 states & residual sites, adaptive lanes & baseline of the round & reach, absorbed\\
+lattice, quantity & graphite 1.26\,cm, $k$ & graphite 1.26\,cm, $k$ & graphite 1.26\,cm, $k$ & graphite 1.26\,cm, $k$\\
+patch, report & 0055, Proposals and Theory & 0055, Proposals and Theory & 0056, Bank Weight & 0056, Bank Weight\\
+bank weight $W$ & 9.90 $\to$ 9.70 & 9.80 $\to$ 11.8 & 9.71 $\to$ 6.56 & 6.56 $\to$ 5.36\\
+time per generation (s) & 5.06 $\to$ 6.65 & 5.96 $\to$ 6.39 & 7.98 $\to$ 9.25 & 9.25 $\to$ 12.5\\
+noise per generation & 349 $\to$ 231 pcm & 259 $\to$ 276 pcm & 231 $\to$ 176 pcm & 176 $\to$ 161 pcm\\
+weight factor $(W_p/W_i)^2$ & 1.0 & 0.69 & 2.2 & 1.5\\
+cost factor $t_p/t_i$ & 0.76 & 0.93 & 0.86 & 0.74\\
+FOM ratio, bank-weight prediction & 0.79 & 0.64 & 1.9 & 1.1\\
+FOM ratio, measured & 1.2 & 0.71 & 1.7 & 0.93\\
+realization $R$ & \textbf{1.6} & \textbf{1.1} & \textbf{0.91} & \textbf{0.84}\\
+FOM against analog, predicted & 0.41 & 0.37 & 1.0 & 1.0\\
+FOM against analog, measured & 0.64 & 0.41 & 0.91 & 0.85\\
+ceiling $\mathrm{FOM}\,(W/\Vert r\Vert)^2$ & 553 & 524 & 360 & 224\\
+verdict & adopted & rejected & adopted & lost narrowly\\
+\bottomrule\end{tabularx}\end{table}
+
+\begin{table}[!htbp]\centering\small
+\caption{Weight engineering, patches 0051--0059 (3 of 4). Each column compares a design with the configuration it was added to (definitions in Section~\ref{sec:predict}, and $^r$ marks reports that gave relative figures of merit only).}
+\label{tab:phII3}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.7cm}*{4}{>{\centering\arraybackslash}X}@{}}
+\toprule
+quantity & \textbf{II9} expected-value bank tally & \textbf{II10} RESOLVE field and control & \textbf{II11} consistent field & \textbf{II12} first-generation lane cancellation\\
+\midrule
+compared with & collision bank tally & MG field, EV tally & MG field, EV tally & consistent field\\
+lattice, quantity & graphite 1.26\,cm, pins & graphite 1.26\,cm, pins & graphite 1.26\,cm, pins & graphite 1.26\,cm, pins\\
+patch, report & 0057, Pins and RESOLVE & 0057, Pins and RESOLVE; Consistent Lane & 0058, Consistent Lane & 0058, Consistent Lane\\
+bank weight $W$ & 6.56 $\to$ 6.55 & 6.55 $\to$ 6.33 & 6.55 $\to$ 5.50 & 5.50 $\to$ 4.68\\
+time per generation (s) & 7.89 $\to$ 8.67 & 8.04 $\to$ 8.10 & 8.04 $\to$ 8.35 & 8.35 $\to$ 11.7\\
+noise per generation & 2.30 $\to$ 0.35 \% & 0.35-0.38 $\to$ 0.36-0.40 \% & 0.35-0.38 $\to$ 0.34-0.37 \% & 0.34-0.37 $\to$ 0.30-0.32 \%\\
+weight factor $(W_p/W_i)^2$ & 1.0 & 1.1 & 1.4 & 1.4\\
+cost factor $t_p/t_i$ & 0.91 & 0.99 & 0.96 & 0.71\\
+FOM ratio, bank-weight prediction & 0.91 & 1.1 & 1.4 & 0.99\\
+FOM ratio, measured & 30 & 0.48 & 0.84 & 0.84\\
+realization $R$ & \textbf{32} & \textbf{0.46} & \textbf{0.62} & \textbf{0.85}\\
+FOM against analog, predicted & 0.040 & 1.7 & 2.2 & 1.3\\
+FOM against analog, measured & 1.3 & 0.77 & 1.3 & 1.1\\
+ceiling $\mathrm{FOM}\,(W/\Vert r\Vert)^2$ & 512 & 283 & 372 & 225\\
+verdict & adopted & kept for accuracy & adopted (exactness) & break-even\\
+\bottomrule\end{tabularx}\end{table}
+
+\begin{table}[!htbp]\centering\small
+\caption{Weight engineering, patches 0051--0059 (4 of 4). Each column compares a design with the configuration it was added to (definitions in Section~\ref{sec:predict}, and $^r$ marks reports that gave relative figures of merit only).}
+\label{tab:phII4}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.7cm}*{1}{>{\centering\arraybackslash}X}@{}}
+\toprule
+quantity & \textbf{II13} alternate-generation reweighting (exact)\\
+\midrule
+compared with & every-generation reweighting (inexact)\\
+lattice, quantity & graphite 1.26\,cm, pins\\
+patch, report & 0059, Chain Exactness\\
+bank weight $W$ & 6.55 $\to$ 10.3\\
+time per generation (s) & 9.55 $\to$ 8.02\\
+noise per generation & 0.35-0.38 $\to$ 0.59 \%\\
+weight factor $(W_p/W_i)^2$ & 0.41\\
+cost factor $t_p/t_i$ & 1.2\\
+FOM ratio, bank-weight prediction & 0.48\\
+FOM ratio, measured & 0.49\\
+realization $R$ & \textbf{1.0}\\
+FOM against analog, predicted & 0.65\\
+FOM against analog, measured & 0.66\\
+ceiling $\mathrm{FOM}\,(W/\Vert r\Vert)^2$ & 642\\
+verdict & required\\
+\bottomrule\end{tabularx}\end{table}
+
+\subsection{What the measurements show}
+Within this phase the bank-weight model worked better than anywhere else. The swept split halved the bank and doubled the eigenvalue's figure of merit ($R=0.72$), the reach and the absorbed $T_3+T_4$ lowered $W$ from 9.7 to 6.6 and gained 1.72 against a prediction of 1.89 ($R=0.91$), and the alternation, which raised $W$ from 6.6 to 10.3, lost exactly what the weight predicts ($R=1.02$). The Bank Weight round fitted the per-generation variance of $k$ as $(126\,\text{pcm})^2+(20\,\text{pcm})^2W^2$ over five configurations, so that the weight then carried 42--70\% of the noise. The inflation model behind these levers, $\eta=(1+eq)/(eq-\beta)$ with the eligible share $q$ and the removal efficiency $e$, matched every configuration to 1.2\% (Figure~\ref{fig:inflation}).
+
+Three observations of this phase anticipated the later decoupling. Doubling the sites per lane record cut the injection's $\sum w^2$ by 40\% at unchanged weight and raised the eigenvalue's figure of merit from 0.32 to 0.48 ($R=1.45$), and the ray proposals of the Proposals round cut the clustering fivefold for $R=1.55$, so the distribution of the injected weight over states mattered as much as its total. The consistent field removed 18\% of the injection and 16\% of the bank, because its placed terms $T_3$ and $T_4$ now cancel, but left the noise unchanged ($R=0.62$), because the two placed populations had been almost perfectly anticorrelated and their weight had never been noise. The Consistent Lane round concluded that the bank's absolute weight is a proxy for its noise only for independently signed weight.
+
+The largest single gain of the project also came in this phase and at constant weight. The bank part of the pin rates had been scored by a collision estimator whose per-generation variance was 97.6\% the sampling of whether a flight collides in a small fuel region at all. Integrating each flight's uncollided attenuation along its path, with roulette beyond the sampled collision, keeps the conditional expectation and cut the bank's pin noise per generation from 2.30\% to 0.35\%, raising the pin figure of merit from 0.044 to 1.30, a realization factor of 32. RESOLVE, with a true residual 2.5 times smaller than the MG field's in binned $L^1$, left the injected weight unchanged and halved the pin figure of merit ($R=0.46$), the first sign that a better scalar field does not lower the pointwise injection.
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=0.9\textwidth]{old_inflation_0056.pdf}
+\caption{Bank weight against the two-collision time per generation, and removal efficiency against eligible share, for the reach and grouping scans of the Bank Weight round (patch 0056), with lines of constant inflation.}\label{fig:inflation}
+\end{figure}
+
+\subsection{The cost of exactness}
+The Chain Exactness round showed that the gains over analog reported up to patch 0058 rested in part on an inexact cancellation. A grouped reweighting assumes that the intermediate particle between its record and its candidate carries its analog weight, and in the iteration that intermediate had usually been reweighted the generation before. Fields built to be poor amplified the error to 28--35\% of their own eigenvalue error, and an in-situ gate recording the net weight each reweighting adds failed at seven to eight standard deviations. Running every reweighting on alternate generations removed the bias at the price of half the cancellation, raising the bank weight by 55--70\% and lowering the pin figure of merit from 1.2--1.5 to 0.6--0.7. Every later number rests on the alternation, and Equation~\eqref{eq:Wmodel} is its steady state.
+
+\section{Traced hybrid and the decoupling of weight and noise, patches 0060--0065}\label{sec:phIII}
+
+\subsection{Designs}
+With the field's scalar quality exhausted as a lever on the injection, the Injected Weight round traced the hybrid's backward lines in the true geometry to depth 16\,cm without the carve-out. The rays' injection fell from 1.11 to 0.04, $W_0$ from 1.39 to 0.46--0.57 in the laboratory, and the production bank from 8.6 to 3.7--3.9, the largest weight reduction of the project. A shadow proposal following the fuel's elastic resonance shadow stabilized the eigenvalue, an exact fast tracer for the pin cell cut the add-back's time by 41\%, a second batch of states in a thin shell at the pin surface removed the heavy states that caused single-generation excursions, and a fixed amplitude rule removed the random walk of the field amplitude that the matched rule had induced. The Noise Budget and Noise Sources rounds then scanned the bank size, the injection's size and clustering, a per-lineage phase bit that reweights every generation, larger groups and several injection-level variants. Tables~\ref{tab:phIII1}--\ref{tab:phIII2} give the ledger.
+
+\begin{table}[!htbp]\centering\small
+\caption{Traced hybrid and clustering, patches 0060--0065 (1 of 2). Each column compares a design with the configuration it was added to (definitions in Section~\ref{sec:predict}, and $^r$ marks reports that gave relative figures of merit only).}
+\label{tab:phIII1}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.7cm}*{4}{>{\centering\arraybackslash}X}@{}}
+\toprule
+quantity & \textbf{III1} traced hybrid $d=16$\,cm, shadow proposal & \textbf{III2} surface-shell batch, $4000\times128$ lines & \textbf{III3} fixed amplitude rule & \textbf{III4} bank of 160\,000\\
+\midrule
+compared with & tabulated $d=4$\,cm, carved & tabulated $d=4$\,cm, carved & traced, shell, matched rule & reference, 40\,000\\
+lattice, quantity & graphite 1.26\,cm, pins & graphite 1.26\,cm, pins & graphite 1.26\,cm, pins & graphite 1.26\,cm, pins\\
+patch, report & 0060--0061, Injected Weight; Fast Tracer & 0062, Add-Back Clustering & 0063, Amplitude Split & 0064, Noise Budget\\
+bank weight $W$ & 8.57 $\to$ 3.85 & 8.57 $\to$ 3.76 & 3.94 $\to$ 4.08 & 4.04 $\to$ 4.22\\
+time per generation (s) & 9.18 $\to$ 13.9 & 8.70 $\to$ 21.6 & 14.8 $\to$ 15.3 & 15.1 $\to$ 24.6\\
+noise per generation & 0.578 $\to$ 0.494 \% & 0.578 $\to$ 0.431 \% & 0.470 $\to$ 0.397 \% & 0.343 $\to$ 0.363 \%\\
+weight factor $(W_p/W_i)^2$ & 5.0 & 5.2 & 0.93 & 0.92\\
+cost factor $t_p/t_i$ & 0.66 & 0.40 & 0.97 & 0.61\\
+FOM ratio, bank-weight prediction & 3.3 & 2.1 & 0.91 & 0.56\\
+FOM ratio, measured & 0.90$^r$ & 0.73$^r$ & 1.4$^r$ & 0.55$^r$\\
+realization $R$ & \textbf{0.28} & \textbf{0.35} & \textbf{1.5} & \textbf{0.97}\\
+FOM against analog, predicted & -- & -- & -- & --\\
+FOM against analog, measured & -- & -- & -- & --\\
+ceiling $\mathrm{FOM}\,(W/\Vert r\Vert)^2$ & -- & -- & -- & --\\
+verdict & adopted & adopted & adopted & rejected\\
+\bottomrule\end{tabularx}\end{table}
+
+\begin{table}[!htbp]\centering\small
+\caption{Traced hybrid and clustering, patches 0060--0065 (2 of 2). Each column compares a design with the configuration it was added to (definitions in Section~\ref{sec:predict}, and $^r$ marks reports that gave relative figures of merit only).}
+\label{tab:phIII2}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.7cm}*{3}{>{\centering\arraybackslash}X}@{}}
+\toprule
+quantity & \textbf{III5} per-lineage phase bit & \textbf{III6} reweighting groups of 64 & \textbf{III7} lagged importance of ray energies\\
+\midrule
+compared with & reference (alternation) & antithetic directions & groups of 64\\
+lattice, quantity & graphite 1.26\,cm, pins & graphite 1.26\,cm, pins & graphite 1.26\,cm, pins\\
+patch, report & 0064, Noise Budget & 0065, Noise Sources & 0065, Noise Sources\\
+bank weight $W$ & 4.04 $\to$ 4.51 & 4.22 $\to$ 3.63 & 3.63 $\to$ 3.67\\
+time per generation (s) & 15.1 $\to$ 15.0 & 12.2 $\to$ 13.6 & 13.6 $\to$ 13.7\\
+noise per generation & 0.343 $\to$ 0.554 \% & 0.389 $\to$ 0.348 \% & 0.348 $\to$ 0.299 \%\\
+weight factor $(W_p/W_i)^2$ & 0.80 & 1.4 & 0.98\\
+cost factor $t_p/t_i$ & 1.0 & 0.90 & 0.99\\
+FOM ratio, bank-weight prediction & 0.81 & 1.2 & 0.97\\
+FOM ratio, measured & 0.39$^r$ & 1.2 & 1.3\\
+realization $R$ & \textbf{0.48} & \textbf{0.99} & \textbf{1.4}\\
+FOM against analog, predicted & -- & 0.97 & 0.93\\
+FOM against analog, measured & -- & 0.96 & 1.3\\
+ceiling $\mathrm{FOM}\,(W/\Vert r\Vert)^2$ & -- & 116 & 160\\
+verdict & rejected & neutral & adopted\\
+\bottomrule\end{tabularx}\end{table}
+
+\subsection{What the measurements show}
+Halving the bank's weight did not halve its noise. The traced hybrid lowered $W$ by a factor of 2.2 and the per-generation pin variance by 27\%, so at 1.5 times the time per generation the figure of merit stayed at 0.9--1.2 of the carved baseline against a prediction of 3.3 ($R=0.28$--0.36). The noise split into a fast component that followed the weight and a slow, autocorrelated component that did not, and the shell and the fixed amplitude rule removed the slow part, the first by capping the heaviest state at 0.008 against 0.021 and the second by dropping the field amplitude's autocorrelation time from 4--14 to 1. The fixed rule raised the figure of merit by 1.36 at 4\% more weight ($R=1.5$), and with it the traced configuration exceeded the carved baseline for the pins on every measure for the first time, at 0.6--0.8 of analog.
+
+The scans of Figure~\ref{fig:nbscan} make the decoupling explicit. A quarter of the injection raised the bank part's variance by a factor of 3.3 at 16\% more weight, a phase bit raised it by 2.6 at 12\% more weight, and four times the bank changed nothing at the same weight. Spreading the add-back's lines over four times as many states halved the clustering and raised the variance by 2.3 at 1.4 times the weight, which the Noise Budget round read as the sign noise of $W$ setting the floor. The bank-size result was later found to be confounded, since the number of flights per generation had been fixed at 40\,000 by a separate parameter in every run and a larger bank was resampled back to it (Section~\ref{sec:phV}). The phase bit, exact and reweighting in every generation, removed 0.63 of the candidates' weight per generation against 1.70 for the alternation and lost ($R=0.48$). The Noise Sources round found that at least 80\% of the bank's absolute weight is sign noise that only the alternate reweighting removes, and that the pin noise nevertheless follows neither that weight nor the reach that removes 14\% of it, sitting instead in lineages at most three generations old. The one lever that paid, a lagged importance of the ray energies drawn from the difference term's own contribution, acted on the difference term and not on the bank ($R=1.38$).
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=0.56\textwidth]{noise_budget_scan.pdf}
+\caption{Bank part of the per-generation pin noise against the bank's absolute weight in the scans of the Noise Budget round (graphite 1.26\,cm, traced configuration, fixed amplitude rule). The dashed line is the noise proportional to the weight from the reference.}\label{fig:nbscan}
+\end{figure}
+
+\section{Field defect and on-the-fly controls, patches 0066--0070}\label{sec:phIV}
+
+\subsection{Designs}
+The Water Benchmark round built the light-water pincell and found the first exact water run biased by $+1450$\,pcm, a mismatch between the field's energy domain and neutrons slowing below the $10^{-5}$\,eV data floor, which a kill at the floor in both methods removed. The exact water iteration then reached 0.02 of analog for the pins against 1.0--1.3 on graphite. The Field Defect round decomposed the add-back's residual at its own states and found that about 90\% of it is the defect $D=K\tilde\psi[Q_F]-Q_F$ of the stored field with respect to its own low-order operator and only about 0.04 the difference between continuous-energy and RESOLVE physics. Representations per region and group made the defect larger, and P$_1$ or P$_2$ emissions per region and fine bin removed 30--55\% of it. The Martingale Control round drew the energies at which the rays tally the pin difference term separately from those that carry the residual and tested a martingale control of analog histories. The Lattice Control round built two exact on-the-fly controls, an analytic in-fuel cone correction and a control variate of the add-back's line quadrature against a continuous-energy flat-source model of the lattice, and the Path 1 round repeated their comparison over 110 generations. Table~\ref{tab:phIV1} gives the ledger.
+
+\begin{table}[!htbp]\centering\small
+\caption{Field defect and on-the-fly controls, patches 0066--0070. Each column compares a design with the configuration it was added to (definitions in Section~\ref{sec:predict}, and $^r$ marks reports that gave relative figures of merit only).}
+\label{tab:phIV1}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.7cm}*{4}{>{\centering\arraybackslash}X}@{}}
+\toprule
+quantity & \textbf{IV1} tally-only ray energies (32) & \textbf{IV2} cone correction and lattice CV & \textbf{IV3} cone correction alone & \textbf{IV4} lattice CV alone\\
+\midrule
+compared with & production of the round & baseline, 110 generations & baseline, 110 generations & baseline, 110 generations\\
+lattice, quantity & graphite 1.26\,cm, pins & graphite 1.26\,cm, pins & graphite 1.26\,cm, pins & graphite 1.26\,cm, pins\\
+patch, report & 0068, Martingale Control & 0069--0070, Path 1 Assessment & 0069--0070, Path 1 Assessment & 0069--0070, Path 1 Assessment\\
+bank weight $W$ & 4.19 $\to$ 4.18 & 4.31 $\to$ 3.32 & 4.31 $\to$ 4.07 & 4.31 $\to$ 3.76\\
+time per generation (s) & 11.2 $\to$ 13.6 & 16.1 $\to$ 20.7 & 16.1 $\to$ 17.5 & 16.1 $\to$ 18.2\\
+noise per generation & 0.262 $\to$ 0.223 \% & 0.262 $\to$ 0.216 \% & 0.262 $\to$ 0.254 \% & 0.262 $\to$ 0.240 \%\\
+weight factor $(W_p/W_i)^2$ & 1.0 & 1.7 & 1.1 & 1.3\\
+cost factor $t_p/t_i$ & 0.82 & 0.78 & 0.92 & 0.88\\
+FOM ratio, bank-weight prediction & 0.83 & 1.3 & 1.0 & 1.2\\
+FOM ratio, measured & 1.2 & 1.1 & 0.89 & 1.0\\
+realization $R$ & \textbf{1.5} & \textbf{0.82} & \textbf{0.86} & \textbf{0.88}\\
+FOM against analog, predicted & 1.4 & 1.8 & 1.4 & 1.6\\
+FOM against analog, measured & 2.0 & 1.5 & 1.2 & 1.4\\
+ceiling $\mathrm{FOM}\,(W/\Vert r\Vert)^2$ & 324 & 148 & 184 & 180\\
+verdict & adopted & adopted & kept with CV & adopted\\
+\bottomrule\end{tabularx}\end{table}
+
+\subsection{What the measurements show}
+The water benchmark separated what the method's efficiency depends on. Against graphite, the water bank had nearly the same weight (3.6 against 4.1) and cost (13.5 against 12.1\,s), yet its pin noise per unit of bank weight was 19.5 times larger, while analog's per-batch noise was only 4.3 times larger and its histories 3.4 times cheaper. In the terms of Equation~\eqref{eq:decomp} the moderator changed $\kappa$, not $W$, which no bank-weight argument could anticipate.
+
+Tally-only energies cut the difference term's per-generation noise from 0.18--0.21\% to 0.046\% at constant weight ($R=1.5$), after which the pins rested entirely on the bank and the amplitudes. The cone and the lattice control variate lowered the bank's weight by 23\% and its noise by 18\%, but over 110 generations they gained 1.07 against a prediction of 1.31 ($R=0.82$), and the 30-generation comparison of the Lattice Control round had overstated that gain threefold through the error of a 30-sample standard deviation. The laboratory explained why the controls stop there. The cone removes 78\% of the second moment of the fuel's resonance-range defect, and the remainder resists a four-times finer table, the exact cone model, a lattice model with neighbouring pins, exact continuous-energy lines and a region-mean correction, because it is structure that no flat-emission model of the near field represents. The martingale control removed 70\% of the per-history variance of an analog eigenvalue estimate at 1.7 times the cost but did no better than an expected-value estimator for the pin shape, so analog histories cannot carry the pins at a gain, and every exact estimator built to that point reached analog efficiency and stopped.
+
+\section{Efficiency identity, flights and unit costs, patches 0071--0076}\label{sec:phV}
+
+\subsection{Designs}
+The Efficiency Theory round replaced the search for a lighter bank by an exact identity. With $\mu_R$ the variance of one generation's pin estimate times the number of add-back states $N_z$, $m_A$ the variance of an analog batch times its histories, and $c_R$, $c_A$ the cost per state and per history,
+\begin{equation}\label{eq:identity}
+\frac{\mathrm{FOM}_R}{\mathrm{FOM}_A}=\frac{m_A}{\mu_R}\cdot\frac{c_A}{c_R}\cdot\frac{\tau_A}{\tau_R},
+\end{equation}
+and both factors were measured. Each add-back state carried 51--74 times less pin-shape variance than an analog history and cost 28--36 times more, which reproduced the measured figures of merit of 1.68 and 1.76 to within 1\% (Figure~\ref{fig:identity}). The round also proved the floor~\eqref{eq:floor}, a bound on the effect of line noise, and a theorem that the within-cell part of the true emission passes into the residual undamped by any coarse improvement of the control, which accounts for the plateau of stored controls near 0.3 per unit scattering source. Its lineage-resolved diagnostic attributed 38\% of the pin variance to the add-back states of the previous generation and 58\% to their descendants. The Flight Count round then found that the descendants' noise was the collision sampling of the bank's flights, whose number had been fixed at 40\,000 per generation in every run of the project, and raised it to 300\,000 with add-back states made four times cheaper by the lattice control variate. The Unit Cost round profiled every kernel and derived the closed bank-weight model~\eqref{eq:Wmodel}, the Cancellation Kernel and Kernel Floor rounds rebuilt the two-collision kernel (analytic pin-cell paths, a complete interval root search, AVX2 run tests) until groups of 32 records paid, and the Exactness round checked the whole configuration against 16 analog replicas with interleaved timing. Tables~\ref{tab:phV1}--\ref{tab:phV2} give the ledger.
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=0.66\textwidth]{identity.pdf}
+\caption{Factors of the efficiency identity~\eqref{eq:identity} for the pin shape on graphite 1.26\,cm (Efficiency Theory round, 110 active generations). An add-back state is worth 51--74 analog histories in variance and costs 28--36 in time.}\label{fig:identity}
+\end{figure}
+
+\begin{table}[!htbp]\centering\small
+\caption{Efficiency identity and unit costs, patches 0071--0076 (1 of 2). Each column compares a design with the configuration it was added to (definitions in Section~\ref{sec:predict}, and $^r$ marks reports that gave relative figures of merit only).}
+\label{tab:phV1}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.7cm}*{4}{>{\centering\arraybackslash}X}@{}}
+\toprule
+quantity & \textbf{V1} cheaper states ($12\,000\times16$ lines) & \textbf{V2} 300\,000 flights per generation & \textbf{V3} groups of 8 at 300\,000 flights & \textbf{V4} raw precomputed shape importance\\
+\midrule
+compared with & $4000\times64$ lines & cheaper states, 40\,000 flights & groups of 32, 300\,000 flights & groups of 32, 300\,000 flights\\
+lattice, quantity & graphite 1.26\,cm, pins & graphite 1.26\,cm, pins & graphite 1.26\,cm, pins & graphite 1.26\,cm, pins\\
+patch, report & 0072, Flight Count & 0072, Flight Count & 0072, Flight Count & 0072, Flight Count\\
+bank weight $W$ & 3.32 $\to$ 3.82 & 3.82 $\to$ 3.84 & 3.84 $\to$ 5.68 & 3.84 $\to$ 4.02\\
+time per generation (s) & 20.7 $\to$ 22.6 & 22.6 $\to$ 35.3 & 35.3 $\to$ 26.5 & 35.3 $\to$ 36.4\\
+noise per generation & 0.192 $\to$ 0.182 \% & 0.182 $\to$ 0.099 \% & 0.099 $\to$ 0.115 \% & 0.099 $\to$ 0.193 \%\\
+weight factor $(W_p/W_i)^2$ & 0.76 & 0.99 & 0.46 & 0.91\\
+cost factor $t_p/t_i$ & 0.92 & 0.64 & 1.3 & 0.97\\
+FOM ratio, bank-weight prediction & 0.69 & 0.63 & 0.61 & 0.88\\
+FOM ratio, measured & 1.1 & 2.0 & 1.1 & 0.28\\
+realization $R$ & \textbf{1.6} & \textbf{3.1} & \textbf{1.7} & \textbf{0.32}\\
+FOM against analog, predicted & 1.2 & 1.2 & 2.3 & 3.4\\
+FOM against analog, measured & 1.9 & 3.8 & 4.0 & 1.1\\
+ceiling $\mathrm{FOM}\,(W/\Vert r\Vert)^2$ & 256 & 513 & 1188 & 157\\
+verdict & adopted & adopted & adopted then & rejected then\\
+\bottomrule\end{tabularx}\end{table}
+
+\begin{table}[!htbp]\centering\small
+\caption{Efficiency identity and unit costs, patches 0071--0076 (2 of 2). Each column compares a design with the configuration it was added to (definitions in Section~\ref{sec:predict}, and $^r$ marks reports that gave relative figures of merit only).}
+\label{tab:phV2}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.7cm}*{3}{>{\centering\arraybackslash}X}@{}}
+\toprule
+quantity & \textbf{V5} profiled unit costs, 250 rays & \textbf{V6} split add-back line & \textbf{V7} rebuilt kernel, groups of 32\\
+\midrule
+compared with & best of the flight round & best of the flight round & groups of 8\\
+lattice, quantity & graphite 1.26\,cm, pins & graphite 1.26\,cm, pins & graphite 1.26\,cm, pins\\
+patch, report & 0073, Unit Cost & 0073, Unit Cost & 0074, Cancellation Kernel\\
+bank weight $W$ & 5.73 $\to$ 5.76 & 5.73 $\to$ 6.54 & 5.76 $\to$ 3.81\\
+time per generation (s) & 30.9 $\to$ 27.3 & 30.9 $\to$ 28.2 & 27.3 $\to$ 31.5\\
+noise per generation & 0.113 $\to$ 0.117 \% & 0.113 $\to$ 0.132 \% & 0.117 $\to$ 0.099 \%\\
+weight factor $(W_p/W_i)^2$ & 0.99 & 0.77 & 2.3\\
+cost factor $t_p/t_i$ & 1.1 & 1.1 & 0.87\\
+FOM ratio, bank-weight prediction & 1.1 & 0.84 & 2.0\\
+FOM ratio, measured & 1.1 & 0.77 & 1.2\\
+realization $R$ & \textbf{0.96} & \textbf{0.91} & \textbf{0.61}\\
+FOM against analog, predicted & 4.0 & 3.0 & 7.5\\
+FOM against analog, measured & 3.8 & 2.7 & 4.6\\
+ceiling $\mathrm{FOM}\,(W/\Vert r\Vert)^2$ & 1161 & 1072 & 611\\
+verdict & adopted & rejected & adopted\\
+\bottomrule\end{tabularx}\end{table}
+
+\subsection{What the measurements show}
+The flight count is the clearest case of a gain at constant weight. At 300\,000 flights the bank weight was unchanged (3.84 against 3.82), the per-generation shape noise fell from 0.182\% to 0.099\%, and the figure of merit doubled at 1.6 times the time, a realization factor of 3.1. The Flight Count round fitted the per-generation shape variance of eleven runs by
+\begin{equation}\label{eq:varmodel}
+s^2=\frac{62.5}{N_z}+\frac{72\,W^2}{N_\delta}+0.0014\quad(\%^2),
+\end{equation}
+with $N_\delta$ the flights per generation and the constant the field's difference term. The bank weight enters through the middle term only, which is 60\% of the variance at groups of 8 records ($N_z=16\,000$, $N_\delta=300\,000$, $W=5.7$) and about a third at groups of 32 ($W=3.8$), where the add-back states take two fifths and the difference term a fifth. Groups of 8 records at 300\,000 flights raised the weight by 48\% and still gained, because they were 25\% cheaper ($R=1.74$). The rebuilt kernel made groups of 32 pay again, lowering $W$ from 5.76 to 3.81 for a figure of merit of 4.58 against 3.81, which is 0.61 of the weight's promise, as Equation~\eqref{eq:varmodel} anticipates when 40\% of the variance does not follow $W$. A raw precomputed shape importance in the state proposal raised the noise fourfold through noisy zeros above 1\,eV ($R=0.32$), the failure that a smoothed table later turned into a gain.
+
+The Unit Cost round's profile of a 28.5\,s generation on graphite placed 39\% in the add-back (line tracing 2.5\,s, elastic images 0.8, field sweep with cone 4.0, lattice control variate 3.7), 22\% in the long rays, 11\% in the flights with their expected-value tally, 12\% in the alternating two-collision reweighting, 8\% in the field constants and 9\% in Python bookkeeping. With Equation~\eqref{eq:Wmodel} the round showed that the figure of merit scales as $f^2/I^2$ over the cost, so that a pair kernel several times cheaper, rather than the remaining small kernel costs whose complete removal would be worth less than 30\%, is what the cancellation side can offer. The Kernel Floor round gained a further 1.24 from AVX2 run tests and showed that a further factor of several is out of reach for this kernel, since a third of its work is the evaluation of nuclear data at every root, and it bounded a scalar correction of the control per region and energy bin at about a fifth of the injection and 14\% in figure of merit. Figure~\ref{fig:cancel} shows the cancellation in the later production runs, which removes 40--50\% of the candidates' weight per reweighting generation on every lattice.
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=0.86\textwidth]{syn_cancellation.pdf}
+\caption{Two-collision cancellation per reweighting generation in production runs (detailed synthesis), as the candidates' share of the children's absolute weight and the removed share of the candidates' weight.}\label{fig:cancel}
+\end{figure}
+
+The Exactness round confirmed exactness on graphite ($+9.7\pm15.0$\,pcm, pin $\chi^2=68.4$ on 59 degrees of freedom) and in water ($+37\pm75$\,pcm), and corrected the accounting, giving $3.3\pm0.5$ for whole runs with seed spreads against the 4.58 of the round before and 0.06 in water, sixteen times below analog.
+
+\section{Spectra, allocation and completion, patches 0077--0084}\label{sec:phVI}
+
+\subsection{Designs}
+The Spectrum Dependence round ran the production configuration on three lattices and found 0.062 in water and 0.14 on graphite at 3.0\,cm against 4.5 at 1.26\,cm, and attributed the per-generation pin variance by lineage class. On every lattice the freshly injected add-back states carried 90--100\% of it (Figure~\ref{fig:wv}). Where fission is intermediate or fast, one state carried the pin information of about 50 analog histories, and where fission is thermal, a thermal particle near the fuel realizes most of its response in its first flight and one state carried only 2--3 histories' worth at a cost of 17--44. The 3.0\,cm run was biased by $-875$\,pcm, which the Floor Completion and Convergence Completion rounds traced to neutrons slowing below the data floor in the large graphite moderator and to a start-up transient of the correction whose length follows the slowing-down chain, 30--40 generations on that lattice. The same rounds and the Birth Pairing round tested an analog completion region below an energy $E_c$, exact for any $E_c$, with an exact pairing of the completion's fission births and the field's placed fission deficit. The Importance Add-Back round then multiplied the add-back's residual-magnitude proposal by a precomputed pin-shape importance per radial class and quarter decade of energy, the Difference Term round restricted the difference term's records to fissile regions so that 1000 rays fit in memory and smoothed the importance table, the Spectrum Range round fixed the field constants once per field and built the fast lattice, and the Tail Coverage round added defensive mixtures to every adaptive proposal. Tables~\ref{tab:phVI1}--\ref{tab:phVI3} give the ledger.
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=0.7\textwidth]{weight_vs_variance.pdf}
+\caption{Where the weight is and where the variance is (Spectrum Dependence round). The fresh add-back states carry about a tenth of the bank's absolute weight and 90--100\% of the per-generation variance of the bank's pin tally. The aged bank and the rays carry the rest of the weight, and their own variance is partly cancelled by their negative correlation $\rho$ with the fresh part.}\label{fig:wv}
+\end{figure}
+
+\begin{table}[!htbp]\centering\small
+\caption{Spectra, allocation and completion, patches 0077--0084 (1 of 3). Each column compares a design with the configuration it was added to (definitions in Section~\ref{sec:predict}, and $^r$ marks reports that gave relative figures of merit only).}
+\label{tab:phVI1}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.7cm}*{4}{>{\centering\arraybackslash}X}@{}}
+\toprule
+quantity & \textbf{VI1} analog completion region below 0.625\,eV & \textbf{VI2} analog completion region & \textbf{VI3} births paired as smooth parents & \textbf{VI4} importance-weighted add-back\\
+\midrule
+compared with & production & production & completion region & production (two seeds)\\
+lattice, quantity & water, pins & graphite 3.0\,cm, pins & graphite 3.0\,cm, pins & graphite 3.0\,cm, pins\\
+patch, report & 0078--0079, Floor Completion; Convergence Completion & 0079, Birth Pairing & 0080, Birth Pairing & 0081, Importance Add-Back\\
+bank weight $W$ & 3.20 $\to$ 9.80 & 6.13 $\to$ 15.6 & 15.6 $\to$ 13.2 & 3.70 $\to$ 3.70\\
+time per generation (s) & 29.9 $\to$ 28.7 & 28.0 $\to$ 30.1 & 30.1 $\to$ 30.9 & 33.0 $\to$ 32.6\\
+noise per generation & 1.85 $\to$ 1.58 \% & 1.44 $\to$ 3.37 \% & 3.37 $\to$ 3.16 \% & 0.83-1.11 $\to$ 0.63-0.69 \%\\
+weight factor $(W_p/W_i)^2$ & 0.11 & 0.16 & 1.4 & 1.0\\
+cost factor $t_p/t_i$ & 1.0 & 0.93 & 0.97 & 1.0\\
+FOM ratio, bank-weight prediction & 0.11 & 0.14 & 1.3 & 1.0\\
+FOM ratio, measured & 1.5 & 0.19 & 1.1$^r$ & 2.1\\
+realization $R$ & \textbf{13} & \textbf{1.3} & \textbf{0.82} & \textbf{2.0}\\
+FOM against analog, predicted & 0.0069 & 0.023 & -- & 0.38\\
+FOM against analog, measured & 0.092 & 0.030 & -- & 0.78\\
+ceiling $\mathrm{FOM}\,(W/\Vert r\Vert)^2$ & 141 & 59 & -- & 87\\
+verdict & rejected & rejected & neutral & adopted\\
+\bottomrule\end{tabularx}\end{table}
+
+\begin{table}[!htbp]\centering\small
+\caption{Spectra, allocation and completion, patches 0077--0084 (2 of 3). Each column compares a design with the configuration it was added to (definitions in Section~\ref{sec:predict}, and $^r$ marks reports that gave relative figures of merit only).}
+\label{tab:phVI2}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.7cm}*{4}{>{\centering\arraybackslash}X}@{}}
+\toprule
+quantity & \textbf{VI5} importance-weighted add-back & \textbf{VI6} 1000 rays for the difference term & \textbf{VI7} smoothed importance table & \textbf{VI8} defensive proposals\\
+\midrule
+compared with & production (two seeds) & 250 rays & production & production\\
+lattice, quantity & water, pins & graphite 3.0\,cm, pins & graphite 1.26\,cm, pins & fast, pins\\
+patch, report & 0081, Importance Add-Back & 0082, Difference Term & 0082, Difference Term & 0084, Tail Coverage\\
+bank weight $W$ & 3.20 $\to$ 3.20 & 3.70 $\to$ 3.70 & 3.90 $\to$ 3.90 & 0.870 $\to$ 0.880\\
+time per generation (s) & 30.4 $\to$ 30.9 & 32.1 $\to$ 39.1 & 27.7 $\to$ 31.5 & 30.8 $\to$ 30.0\\
+noise per generation & 1.85-2.19 $\to$ 0.78-0.80 \% & 0.685 $\to$ 0.435 \% & 0.099 $\to$ 0.087 \% & 0.18-0.21 $\to$ 0.080 \%\\
+weight factor $(W_p/W_i)^2$ & 1.0 & 1.0 & 1.0 & 0.98\\
+cost factor $t_p/t_i$ & 0.98 & 0.82 & 0.88 & 1.0\\
+FOM ratio, bank-weight prediction & 0.98 & 0.82 & 0.88 & 1.0\\
+FOM ratio, measured & 6.3 & 2.1 & 1.1 & 5.2\\
+realization $R$ & \textbf{6.4} & \textbf{2.5} & \textbf{1.2} & \textbf{5.2}\\
+FOM against analog, predicted & 0.059 & 0.58 & 4.2 & 0.28\\
+FOM against analog, measured & 0.38 & 1.5 & 5.1 & 1.4\\
+ceiling $\mathrm{FOM}\,(W/\Vert r\Vert)^2$ & 62 & 163 & 712 & 310\\
+verdict & adopted & adopted & adopted & adopted\\
+\bottomrule\end{tabularx}\end{table}
+
+\begin{table}[!htbp]\centering\small
+\caption{Spectra, allocation and completion, patches 0077--0084 (3 of 3). Each column compares a design with the configuration it was added to (definitions in Section~\ref{sec:predict}, and $^r$ marks reports that gave relative figures of merit only).}
+\label{tab:phVI3}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.7cm}*{2}{>{\centering\arraybackslash}X}@{}}
+\toprule
+quantity & \textbf{VI9} cheaper generation & \textbf{VI10} cheaper generation without defence\\
+\midrule
+compared with & defensive proposals & production\\
+lattice, quantity & fast, pins & fast, pins\\
+patch, report & 0084, Tail Coverage & 0084, Tail Coverage\\
+bank weight $W$ & 0.880 $\to$ 0.890 & 0.870 $\to$ 0.890\\
+time per generation (s) & 30.0 $\to$ 13.4 & 30.8 $\to$ 13.1\\
+noise per generation & 0.080 $\to$ 0.071-0.087 \% & 0.18-0.21 $\to$ 0.326 \%\\
+weight factor $(W_p/W_i)^2$ & 0.98 & 0.96\\
+cost factor $t_p/t_i$ & 2.2 & 2.4\\
+FOM ratio, bank-weight prediction & 2.2 & 2.2\\
+FOM ratio, measured & 2.5 & 0.84\\
+realization $R$ & \textbf{1.2} & \textbf{0.37}\\
+FOM against analog, predicted & 3.2 & 0.62\\
+FOM against analog, measured & 3.6 & 0.23\\
+ceiling $\mathrm{FOM}\,(W/\Vert r\Vert)^2$ & 803 & 51\\
+verdict & adopted & rejected\\
+\bottomrule\end{tabularx}\end{table}
+
+\subsection{What the measurements show}
+The importance-weighted add-back raised the pin figure of merit from 0.30--0.45 to 0.71--0.84 on graphite 3.0\,cm and from 0.05--0.07 to 0.34--0.42 in water at an unchanged cost and weight, realization factors of 2 and 6. A dump of the fresh states on graphite 3.0\,cm showed why. One fuel state below 1\,meV held 71\% of the response-weighted second moment and 3\% of the unweighted one, and a single state could contribute 3.6\% of a region's rate in one generation, because the residual is small there in absolute terms while the first-flight response to the pins is two orders of magnitude larger than at the epithermal energies where the residual's magnitude places most states. The 1000 rays for the difference term doubled graphite 3.0\,cm's figure of merit to 1.46 at constant weight ($R=2.5$), the first configuration to beat analog on a lattice with three-quarters thermal fission. Fixing the field constants once per field cut the eigenvalue's error from 90 to 29\,pcm on graphite 3.0\,cm and from 80 to 32\,pcm in water, eigenvalue gains of 10 and 7.6 with no weight change at all.
+
+On the fast lattice the bank is four times lighter than on any thermal one ($W=0.87$) and the residual four times smaller, yet the production configuration reached only 0.24--0.31 of analog, because analog is about thirty times more efficient there than on the thermal lattices while the iteration's cost per generation stays the same. Its per-generation noise was heavy-tailed, with one generation in twenty to forty deviating ten times more than the median, from thin coverage of adaptive proposals in the starved lowest group and in the fission spectrum's tail. Defensive mixtures fixed before the draws removed the tails and raised the figure of merit fivefold at constant weight and cost, and a cheaper generation then paid ($R=1.16$), while the same cheaper generation without the defence lost ($R=0.37$). The defensive options left water at 0.47 and graphite 3.0\,cm at 1.92.
+
+The analog completion region is the counterexample in the other direction. In water it tripled the bank's weight, from 3.2 to 9.8, because the field's fission emission and the completion's births form two opposite fission flows that no kernel cancelled, and the figure of merit still rose from 0.062 to 0.092 ($R=13$). On graphite 3.0\,cm the weight rose two- to ninefold and the figure of merit fell from 0.16 to 0.03. The Birth Pairing round paired the two flows exactly, removing 64\% of the paired candidates' weight, and the bank fell only from 15.6 to 13.2 while the pin noise fell from 3.37\% to 3.16\%. The completion's pin noise followed the number of its thermal histories, 3.2\% at 60\,000 and 12.9\% at 3800, and at equal numbers those histories were five times less informative than analog ones. Handing the thermal range to analog transport therefore cannot beat analog in thermal lattices, whatever the bank weighs.
+
+\section{Current-carrying field and audits, patches 0085--0090}\label{sec:phVII}
+
+\subsection{Designs}
+The Field Current round computed the field's first angular moment from its own transport, the current of the RESOLVE lane sweep turned into an anisotropic emission $3\bm\Omega\cdot\bm q_1/4\pi$ per region and fine bin by a lab-cosine elastic table, and found that it removes 41\% of the water add-back defect's $L^1$ and 69\% of its second moment, against 40\% and 67\% for a least-squares fit of the same states. The Eigenvalue Audit and its addendum rebuilt every analog reference with hashed seeds, which moved the fast reference by $-27$\,pcm and the graphite 3.0\,cm one by $+25$\,pcm, and reduced the fast lattice's apparent offset to $-52\pm16$\,pcm for one field and $-17\pm18$\,pcm for another. The Current Controls and Scans round tested a current term subtracted from the fission tag's $T_2$ and a first-moment control of the add-back booked back as antithetic dipoles, and scanned the cancellation's energy ordering, the hybrid depth and the number of states on all three lattices. The Current Field round gave the field's scattering emission the first moment and carried it exactly through every term, including the fission births of its own first flight, whose omission had raised the pin $\chi^2$ from 1.44 to 1.85. Table~\ref{tab:phVII1} and the following give the ledger.
+
+\begin{table}[!htbp]\centering\small
+\caption{Current-carrying field and audits, patches 0085--0090 (1 of 2). Each column compares a design with the configuration it was added to (definitions in Section~\ref{sec:predict}, and $^r$ marks reports that gave relative figures of merit only).}
+\label{tab:phVII1}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.7cm}*{4}{>{\centering\arraybackslash}X}@{}}
+\toprule
+quantity & \textbf{VII1} fission-tag current control & \textbf{VII2} add-back first-moment dipoles & \textbf{VII3} current-carrying field (seed 70\,000) & \textbf{VII4} current-carrying field (seed 72\,000)\\
+\midrule
+compared with & production & fission-tag current & same-session baseline & same-session baseline\\
+lattice, quantity & water, pins & water, pins & water, pins & water, pins\\
+patch, report & 0088, Current Controls and Scans & 0088, Current Controls and Scans & 0089, Current Field & 0089, Current Field\\
+bank weight $W$ & 3.18 $\to$ 2.66 & 2.66 $\to$ 3.25 & 2.67 $\to$ 2.47 & 2.69 $\to$ 2.48\\
+time per generation (s) & 30.3 $\to$ 30.3 & 27.7 $\to$ 27.7 & 32.3 $\to$ 36.0 & 35.2 $\to$ 35.6\\
+noise per generation & 0.765 $\to$ 0.757 \% & 0.757 $\to$ 0.866 \% & 0.757 $\to$ 0.629 \% & 0.752 $\to$ 0.655 \%\\
+weight factor $(W_p/W_i)^2$ & 1.4 & 0.67 & 1.2 & 1.2\\
+cost factor $t_p/t_i$ & 1.0 & 1.0 & 0.90 & 0.99\\
+FOM ratio, bank-weight prediction & 1.4 & 0.67 & 1.0 & 1.2\\
+FOM ratio, measured & 0.94$^r$ & 0.81 & 1.5 & 1.3\\
+realization $R$ & \textbf{0.66} & \textbf{1.2} & \textbf{1.4} & \textbf{1.1}\\
+FOM against analog, predicted & -- & 0.25 & 0.33 & 0.38\\
+FOM against analog, measured & -- & 0.30 & 0.47 & 0.43\\
+ceiling $\mathrm{FOM}\,(W/\Vert r\Vert)^2$ & -- & 51 & 46 & 42\\
+verdict & kept, neutral & rejected & adopted & adopted\\
+\bottomrule\end{tabularx}\end{table}
+
+\begin{table}[!htbp]\centering\small
+\caption{Current-carrying field and audits, patches 0085--0090 (2 of 2). Each column compares a design with the configuration it was added to (definitions in Section~\ref{sec:predict}, and $^r$ marks reports that gave relative figures of merit only).}
+\label{tab:phVII2}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.7cm}*{1}{>{\centering\arraybackslash}X}@{}}
+\toprule
+quantity & \textbf{VII5} first moment, scale 1.5\\
+\midrule
+compared with & same-session baseline\\
+lattice, quantity & water, pins\\
+patch, report & 0089, Current Field\\
+bank weight $W$ & 2.67 $\to$ 2.51\\
+time per generation (s) & 32.3 $\to$ 35.8\\
+noise per generation & 0.757 $\to$ 0.702 \%\\
+weight factor $(W_p/W_i)^2$ & 1.1\\
+cost factor $t_p/t_i$ & 0.90\\
+FOM ratio, bank-weight prediction & 1.0\\
+FOM ratio, measured & 1.2\\
+realization $R$ & \textbf{1.1}\\
+FOM against analog, predicted & 0.32\\
+FOM against analog, measured & 0.36\\
+ceiling $\mathrm{FOM}\,(W/\Vert r\Vert)^2$ & 36\\
+verdict & rejected\\
+\bottomrule\end{tabularx}\end{table}
+
+\subsection{What the measurements show}
+The fission-tag current lowered the tag's ray weight by 38\% and the bank's weight by 16\%, and the pin variance did not move (0.765\% against 0.757\%), a realization factor of 0.66 that confirms on water what the Spectrum Dependence round found on all lattices, that the aged and fission-tag weight is not where the pin noise is. The dipoles removed 22\% of the states' absolute weight and added back 60\% of it, and lost. The scans moved water's figure of merit between 0.32 and 0.41 and the fast and graphite figures within the 35\% resolution of 40-generation runs, which ended the search through settings. The current-carrying field, by contrast, cut the thermal moderator's injection by 37\% and the per-generation pin variance by 24--31\% at up to 11\% more time, raising water's figure of merit from 0.31 to 0.47 and from 0.33 to 0.43 in same-session pairs, while the bank weight fell by only 8\%. Its realization factors of 1.1--1.45 measure the gain that came from removing defect where the pins are sensitive rather than from the weight. Figure~\ref{fig:pinwater} shows that the gain is concentrated in the regions at the pin surface, and Figure~\ref{fig:fieldmoment} that the first moment is about 1\% of the scalar emission in water against 0.1\% in graphite and the fast lattice, as the lab mean cosine predicts, so the same device is not their lever. A scale of 1.5 on the first moment and an additional second moment both did worse.
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=0.9\textwidth]{syn_pin_sigma_water.pdf}
+\caption{Water lattice, per-generation pin noise of each fuel region against its distance from the axis for the baseline and the current-carrying field, and region by region (detailed synthesis). The dashed line is the mean ratio.}\label{fig:pinwater}
+\end{figure}
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=0.9\textwidth]{syn_field_moment.pdf}
+\caption{Scattering emission per lethargy of the three fields and the magnitude of the first moment relative to the scalar emission (detailed synthesis). The dashed line marks the 40\,keV cut of the current-carrying field.}\label{fig:fieldmoment}
+\end{figure}
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=0.92\textwidth]{syn_injection_groups.pdf}
+\caption{Add-back absolute weight per generation by region and outgoing energy for the water baseline, the water current-carrying field, graphite 3.0\,cm and the fast lattice (detailed synthesis). Water's injection sits in the thermal and epithermal moderator.}\label{fig:injgroups}
+\end{figure}
+
+\section{Lines, statepoint differences and depletion, patches 0091--0095}\label{sec:phVIII}
+
+\subsection{Single statepoints}
+The RQMC and Lines round tested what remained at one statepoint in water. Randomized quasi-Monte Carlo states from a scrambled Sobol' sequence did not change the rate, the fresh states' pin variance falling as $n^{-1.07}$ with independent placement and $n^{-0.96}$ with scrambled nets, because half of that variance is the independent noise of each state's backward lines and the other half an integrand that changes sign on the scale of the resonances and is discontinuous at every region boundary. Two thirds of the fresh states' second moment came from moderator states below 1\,eV, three quarters of it line noise. An allocation of the lines per cell of material and energy proportional to the square root of a lagged importance-weighted line variance, exact because the count is fixed before the lines are drawn, gained 1.10--1.42 in three production pairs at constant weight (Table~\ref{tab:phVIII1}), against 1.21 predicted by the laboratory and 1.97 for a per-state oracle. Feeding the bank's signed tag sums back into the amplitudes, importance sampling of the line cosines and the oracle bounds of a self-consistent current and of a scalar correction left no further room in water.
+
+\begin{table}[!htbp]\centering\small
+\caption{Lines, statepoint differences and depletion, patches 0091--0095. Each column compares a design with the configuration it was added to (definitions in Section~\ref{sec:predict}, and $^r$ marks reports that gave relative figures of merit only).}
+\label{tab:phVIII1}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.7cm}*{1}{>{\centering\arraybackslash}X}@{}}
+\toprule
+quantity & \textbf{VIII1} line allocation by lagged importance\\
+\midrule
+compared with & 16 lines per state\\
+lattice, quantity & water, pins\\
+patch, report & 0093, RQMC and Lines\\
+bank weight $W$ & 2.50 $\to$ 2.50\\
+time per generation (s) & 40.6 $\to$ 41.8\\
+noise per generation & 0.62-0.69 $\to$ 0.59-0.60 \%\\
+weight factor $(W_p/W_i)^2$ & 1.0\\
+cost factor $t_p/t_i$ & 0.97\\
+FOM ratio, bank-weight prediction & 0.97\\
+FOM ratio, measured & 1.3$^r$\\
+realization $R$ & \textbf{1.3}\\
+FOM against analog, predicted & --\\
+FOM against analog, measured & --\\
+ceiling $\mathrm{FOM}\,(W/\Vert r\Vert)^2$ & --\\
+verdict & adopted\\
+\bottomrule\end{tabularx}\end{table}
+
+\subsection{Differences between compositions}
+The correlated-statepoint rounds measured a different quantity, the change of pin rates and of $k$ between a node and a perturbed composition. Two runs with shared seeds kept the rays' correlation (0.98) but lost that of the add-back's states (0.09--0.31) and of the bank (0.1), for a variance gain of only 1.3--1.4 on the pin-shape difference. Sharing the node's lagged proposals and keying every flight, comb and group to lineage raised the bank's pin correlation to 0.5 and the gain to 2.5--2.6 at no cost. The twin carries one population with two weights, flies each particle once with the sum of their magnitudes and carries the step's weight by the likelihood ratio, and with the step's residual sites merged with the node's wherever both sample the same point it reached a pin-shape gain of 38 at 1.2--1.25 times the cost of two runs. The depletion round found that this twin had used the node's kernel tables for the step, which left $\Delta k$ right but the step's spectrum largely the node's, withdrew the gain of 38, and rebuilt the step's tables on the node's frozen band partition. With them, differences between 10 and 12\,MWd/kg gain 19--44 times analog for the regional $\nu$-fission shape, 11--46 for regional fission and U-238 absorption and 4--14 for $\Delta k$ on the three spectra (Figure~\ref{fig:depfom}). In the bank-weight framework the twin's bank is heavier than one run's, since it flies $|w|+|\tilde w|$, and its gain comes entirely from correlation, which is the extreme case of a design whose value is invisible in its weight.
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=0.92\textwidth]{dep_fom_bars.pdf}
+\caption{Figures of merit against analog of the node statepoint and of the step's difference for depletion quantities on the water, graphite and fast lattices (depletion round).}\label{fig:depfom}
+\end{figure}
+
+\subsection{Depletion statepoints}
+Single statepoints of burned fuel reached 0.06--0.17 of analog in water, 0.7--2.4 on graphite and 1.4--6 on the fast lattice, and U-238 absorption only 0.003--0.06 everywhere, because its resonance rate is sampled by tally energies chosen for fission. Two exact levers at constant weight raised water's statepoints about threefold. An MG low-order flux precomputed once per node removed a run-level noise of the accumulated flux that per-generation errors had hidden (pin shape 0.10 to 0.30), and tally energies proposed by all responses raised U-238 absorption from 0.063 to 0.142 and Pu-240 absorption 2.6-fold, though on the fast lattice the rare thermal rate of Xe-135 took over that proposal. For integrated quantities such as end-of-step densities the base statepoint's error is coherent across steps, so reuse of a node with cheap differences cannot beat the base's own figure of merit there, while for statepoint quantities an allocation that balances the base and the differences raised water's regional fission rates from 0.10 to about 0.29 (0.55 with the precomputed flux) in the estimate made after the campaign.
+
+\section{Comparison across designs}\label{sec:cross}
+
+\subsection{Predicted against measured}
+Figure~\ref{fig:predmeas} places every lever of the ledger at its bank-weight prediction and its measured outcome. Panel (a) removes the cost and compares the variance ratio that $(W_i/W_p)^2$ predicts with the measured ratio of $s^2\tau$, and panel (b) compares the figures of merit. If the bank's weight set the noise, the points would lie on the diagonal. They scatter over two orders of magnitude on either side of it, and the scatter is structured by what the levers acted on (Figure~\ref{fig:realization} and Tables~\ref{tab:Rclass}--\ref{tab:Rclass2}).
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{pred_vs_meas.pdf}
+\caption{Bank-weight prediction against measurement for the 55 levers of the ledger, as the ratio of the design to its predecessor. (a) Variance ratio predicted by the weight against the measured ratio of $s^2\tau$. (b) Figure-of-merit ratio predicted by the weight and the cost against the measured ratio. The solid line is equality and the dotted lines a factor of three either way. Open markers are eigenvalue levers.}\label{fig:predmeas}
+\end{figure}
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=0.86\textwidth]{realization.pdf}
+\caption{Realization factor $R$ of every lever by class, with the class median as a bar. Levers that lower the weight cluster below one, and levers that change the tally, the sampling or the allocation lie above it.}\label{fig:realization}
+\end{figure}
+
+\begin{table}[!htbp]\centering\small
+\caption{Realization factor $R$ by lever class over the ledger of Appendix~\ref{app:ledger}. $R<0.8$ means the figure of merit rose less than the bank weight and the cost predict, and $R>1.25$ that it rose more.}\label{tab:Rclass}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.3cm}>{\centering\arraybackslash}X>{\centering\arraybackslash}X>{\centering\arraybackslash}X>{\centering\arraybackslash}X>{\centering\arraybackslash}X>{\centering\arraybackslash}X@{}}
+\toprule
+quantity & lowers bank or injected weight & spreads the injection over more states & flight or bank sampling & tally estimator & importance allocation & low-order field\\
+\midrule
+levers & 21 & 4 & 4 & 3 & 7 & 5\\
+median $R$ & 0.82 & 1.2 & 1.4 & 2.5 & 1.4 & 1.1\\
+range of $R$ & 0.037--1.2 & 0.35--1.6 & 0.97--3.1 & 1.5--32 & 0.32--6.4 & 0.46--1.4\\
+levers with $R<0.8$ & 10 & 1 & 0 & 0 & 1 & 2\\
+levers with $R>1.25$ & 0 & 2 & 3 & 3 & 5 & 1\\
+\bottomrule\end{tabularx}\end{table}
+
+\begin{table}[!htbp]\centering\small
+\caption{Realization factor $R$ by lever class (continued).}\label{tab:Rclass2}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.3cm}>{\centering\arraybackslash}X>{\centering\arraybackslash}X>{\centering\arraybackslash}X>{\centering\arraybackslash}X>{\centering\arraybackslash}X@{}}
+\toprule
+quantity & cost per generation & analog completion region & exactness fix & amplitude persistence & eigenvalue estimators\\
+\midrule
+levers & 6 & 2 & 1 & 1 & 1\\
+median $R$ & 1.1 & 4.2 & 1.0 & 1.5 & 1.5\\
+range of $R$ & 0.37--1.7 & 1.3--13 & 1.0--1.0 & 1.5--1.5 & 1.5--1.5\\
+levers with $R<0.8$ & 1 & 0 & 0 & 0 & 0\\
+levers with $R>1.25$ & 2 & 2 & 0 & 1 & 1\\
+\bottomrule\end{tabularx}\end{table}
+
+Levers that lowered the weight, 21 of them, have a median realization of 0.82 and none exceeds 1.25. Within the class the spread is itself informative. Weight removed by better cancellation of independently signed aged particles (the reach and keys of the Bank Weight round, $R=0.91$, larger reweighting groups, $R=0.99$) delivered nearly what it promised, weight removed from anticorrelated or aged populations (the consistent field, $R=0.62$, the fission-tag current, $R=0.66$, groups of 32 once the state term dominated, $R=0.61$) delivered about two thirds, and weight removed by concentrating the injection into fewer common states (backward, hybrid without carve-out, traced hybrid, $R=0.04$--0.35) delivered a fraction, because each common state's sampling noise is shared by all the weight it carries. The levers that delivered more than their weight are the tally changes (expected-value path tally, field part and difference term on the rays, tally-only energies, 1000 rays), the flight count, and the allocations (sites per lane, ray proposals, importance-weighted add-back states, defensive mixtures, line allocation), with median realizations of 1.4--2.5 and individual factors up to 32. None of them changed the bank's weight appreciably.
+
+\subsection{Cumulative attribution}\label{sec:chain}
+Equation~\eqref{eq:decomp} is multiplicative, so it attributes a sequence of changes as well as a single one. Figure~\ref{fig:chain} applies it to the production path on graphite 1.26\,cm. From patch 0050 to patch 0082 the pin figure of merit rose from $6\times10^{-4}$ to 5.1, a factor of 8500. The bank weight fell from 12.8 to 3.9, worth a factor of 10.8, the time per generation rose from 6.9 to 31.5\,s, a loss of 4.5, and the noise per unit of weight, $R$, accounts for a factor of 3600. The steps that carried $R$ were the ray tally of the field part (about 19), the expected-value bank tally (32), tally-only energies (2.3), 300\,000 flights with cheaper states (11) and the smoothed importance (1.8), while the traced hybrid (0.36), the cone and lattice control variate in long runs (0.69), groups of 32 (0.58) and the honest timing (0.63) took some of it back. For the eigenvalue the corresponding factors from 0.10 to 2.9 are 10.8 for the weight, 0.22 for the cost and 12 for $R$, of which the fixed field constants contribute 2.9. The chain mixes bases across reports (30- and 110-generation runs, within-run and seed-spread errors), so its individual steps are less reliable than the ledger's, and its purpose is the attribution, in which the weight's share is unambiguous.
+
+The other lattices tell the same story on shorter paths. In water the pin figure of merit rose 28-fold from patch 0066 to 0089, with a weight factor of 2.1, a cost loss of 2.7 and $R=35$, mostly the importance-weighted add-back. On graphite 3.0\,cm it rose 14-fold to its peak of 1.92 with a weight factor of 2.8 (the data-floor fix), a cost loss of 1.6 and $R=7.8$, and on the fast lattice 18-fold with no weight change, a cost gain of 2.8 and $R=6.7$, the defensive proposals.
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{chain_g126.pdf}
+\caption{Cumulative decomposition of the figure of merit along the graphite 1.26\,cm production path, by Equation~\eqref{eq:decomp}, for the pin rates (a) and the eigenvalue (b). The bank weight's contribution saturates near a factor of ten after patch 0063, while the noise per unit weight carries the gain.}\label{fig:chain}
+\end{figure}
+
+\subsection{Injection excess and inflation}
+The bank weight factorizes as $W=\varepsilon\eta\nrm r$, and Figure~\ref{fig:excess} follows both factors on graphite 1.26\,cm. The injection excess fell from about 7.6 at patch 0050 to 1.6--1.8 after the traced hybrid of patch 0060, which is the measured part of the bank-weight progress, and it now leaves a factor of about three in variance between the fresh injection and the true residual. The inflation stayed between 3.7 and 9.7 throughout, lowest with the inexact every-generation cancellation and highest with groups of 8 records under the alternation, and it is set by Equation~\eqref{eq:Wmodel} through the removed fraction $f$ of one reweighting. Today $W/\nrm r\approx12$, almost all of it inflation. Figure~\ref{fig:weights} shows the production bank and injection per generation on the three later lattices, with the bank settling at seven to twelve times the injection.
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=0.72\textwidth]{excess_inflation.pdf}
+\caption{Injection excess $\varepsilon=W_0/\nrm r$, inflation $\eta=W/W_0$ and their product along the graphite 1.26\,cm path ($\nrm r=0.33$).}\label{fig:excess}
+\end{figure}
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=0.92\textwidth]{syn_weights.pdf}
+\caption{Bank absolute weight and fresh injection per generation in production runs on water, graphite 3.0\,cm and the fast lattice (detailed synthesis).}\label{fig:weights}
+\end{figure}
+
+\subsection{What sets the noise}
+Three measurements identify the quantity that the bank weight failed to predict. The lineage split of the Spectrum Dependence round (Figure~\ref{fig:wv}) gives the fresh add-back states, a tenth of the weight, 90--100\% of the per-generation pin variance, with the aged bank's own variance partly cancelled by its negative correlation with the fresh part. The variance model of the Flight Count round, Equation~\eqref{eq:varmodel}, gives the bank weight a share that falls from 60\% to a third as the cancellation improves, the remainder being the states and the difference term. And the efficiency identity~\eqref{eq:identity}, in which the bank weight does not appear, reproduces the measured figure of merit to 1\%. The quantity that sets the efficiency is therefore the information each fresh state carries about the pins per unit of its cost, $m_A/\mu_R$ against $c_R/c_A$, and by the floor~\eqref{eq:floor} the first factor is bounded by the importance-weighted $L^1$ norm of the residual and by the line noise of its evaluation. Every lever with $R>1$ in the ledger raised that information or lowered that cost without moving the weight, and every lever with $R\ll1$ concentrated the fresh injection into fewer, heavier states. Figure~\ref{fig:varparts} shows the remaining split between the bank part and the difference term per lattice.
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=0.6\textwidth]{syn_var_parts.pdf}
+\caption{Share of the per-generation pin variance in the bank part $B$ and the difference term $D$ for the production configurations (detailed synthesis). The two shares can exceed one together because they are negatively correlated.}\label{fig:varparts}
+\end{figure}
+
+\subsection{Ceilings}\label{sec:ceilings}
+Figure~\ref{fig:fomceil} shows the measured pin figure of merit and the residual-magnitude ceiling~\eqref{eq:ceiling} along each lattice's path, and Table~\ref{tab:ceil} collects the ceilings of the present configurations. The bank-weight ceiling has stayed at 40--1000 times analog through most of the project, rising when the noise per unit weight fell and falling when the weight did, because the two move together in a way the bank-weight model does not describe. Its distance from the measured figure of merit, a factor of 100--220 today, is $\varepsilon^2\eta^2$, and Section~\ref{sec:cross} has shown that the $\eta^2$ part, about 50, is aged weight that carries little noise, so removing it would not collect the ceiling. The part that is collectable is bounded by the fresh injection. With $\varepsilon\approx1.6$--2 the fresh injection's weight exceeds the true residual by a factor of 2.6--4 in variance, and the line allocation's per-state oracle ($\times1.97$ against the production $\times1.21$) and the importance-weighted effective sample fraction of the state proposal (0.14 against the optimum in the Efficiency Theory laboratory, before the importance tables) measure how much of that the sampling can still recover.
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=\textwidth]{fom_ceiling.pdf}
+\caption{Measured pin figure of merit against analog (solid) and the residual-magnitude ceiling $\mathrm{FOM}(W/\nrm r)^2$ (dashed) along the production path of each lattice.}\label{fig:fomceil}
+\end{figure}
+
+\begin{table}[!htbp]\centering\small
+\caption{Ceilings of the present configurations for the pin rates, as figures of merit against analog. The cost ceiling is the depletion round's generation that costs only its bank flights, applied as a factor to the present figure of merit, and the end-to-end factor includes inactive generations, setup and the node's precomputation amortized over one run.}\label{tab:ceil}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{5.2cm}CCCC@{}}
+\toprule
+quantity & graphite 1.26\,cm & graphite 3.0\,cm & water & fast\\
+\midrule
+measured, active generations & 5.1 & 1.5--1.9 & 0.45--0.6 & 4.9--5.4\\
+bank-weight ceiling $\mathrm{FOM}(W/\nrm r)^2$ & about 700 & about 200 & 45--60 & about 1100\\
+of which inflation $\eta^2$ & 46 & 44 & 23--40 & 160\\
+of which injection excess $\varepsilon^2$ & 3.0 & 2.6 & 4.0 & 1.4\\
+cost ceiling, factor (depletion waterfall) & 14.6 & -- & 16.3 & 7.1\\
+residual and add-back share of that factor & 7.6 & -- & 7.1 & 5.1\\
+two-collision reweighting share & 1.9 & -- & 2.2 & 1.3\\
+fresh-state sampling headroom (oracles) & importance optimum $\le7$ (lab, 0071) & -- & line oracle 1.6 beyond production & --\\
+end-to-end loss (inactive, setup, precompute) & 4.8 & -- & 4.1 & 4.8\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Figure~\ref{fig:depwf} reproduces the depletion round's waterfall for the node's pin shape and for the step's difference, and Figures~\ref{fig:time} and~\ref{fig:coststack} show where the time of a generation goes. On a single statepoint the residual's add-back and the two-collision reweighting take a factor of 7--15 from the cost ceiling, the inactive generations 1.4--2 and the setup and precomputation about 1.5--1.9 each. These are engineering factors, independent of the variance arguments above, and together with the fresh-state headroom they place what the present structure can reach on a single statepoint at roughly one more order of magnitude on graphite and the fast lattice, and near analog parity in water unless the add-back and the kernel become several times cheaper.
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=0.49\textwidth]{dep_wf_pin_r.pdf}\hfill
+\includegraphics[width=0.49\textwidth]{dep_wf_pin_d.pdf}
+\caption{Figure of merit of the regional $\nu$-fission shape from the cost ceiling (bank flights only) to the end-to-end run, for the node statepoint (left) and the step's difference (right), depletion round.}\label{fig:depwf}
+\end{figure}
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=0.66\textwidth]{syn_time.pdf}
+\caption{Time per generation by component for the production configurations of patch 0089 (detailed synthesis).}\label{fig:time}
+\end{figure}
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=0.72\textwidth]{dep_cost_stack.pdf}
+\caption{Time per generation of the depletion twin runs by component (depletion round). The add-back and the two-collision reweighting dominate the thermal lattices.}\label{fig:coststack}
+\end{figure}
+
+\subsection{Exactness record}
+Each exactness defect found in the period passed every local gate and appeared only as an eigenvalue offset or a raised pin $\chi^2$ against an analog reference. Table~\ref{tab:exact} lists them with their size and the price of the fix, and Figure~\ref{fig:pinz} shows the pin deviations from analog of the production configurations after the fixes. Two of the fixes cost a factor of two in figure of merit (the alternation and the precomputation implied by fixed constants and step tables), and every efficiency figure of this report is stated after them.
+
+\begin{table}[!htbp]\centering\small
+\caption{Exactness defects found between patches 0045 and 0095, their effect and the cost of the fix.}\label{tab:exact}
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{3.8cm}>{\raggedright\arraybackslash}p{1.6cm}LL@{}}
+\toprule
+defect & round & effect & fix and its cost\\
+\midrule
+binned netting of injection and bank & early rounds & $-75$ to $-113$\,pcm and $+664$\,pcm with coarse lifts & rejected as a method, exact injection only\\
+chained reweighting of non-analog intermediates & 0059 & 28--35\% of the field's eigenvalue error, gate at 7--8$\sigma$ & alternate-generation reweighting, half the cancellation, pin FOM $\times0.5$\\
+field domain against the data floor & 0066, 0079 & $+1250$\,pcm in water, $-875$\,pcm on graphite 3.0\,cm (with the transient) & kill at $10^{-5}$\,eV in both methods, no cost\\
+start-up transient of the correction & 0078, 0087 & proportional to the field's error times $e^{-N/\tau}$, 30--40 generations on graphite 3.0\,cm & 30 inactive generations on thermal lattices, end-to-end $\times0.5$--0.7\\
+omitted cone constants in the final $k$ & 0083 & $-10$ to $-20$\,pcm & booked, no cost\\
+consecutive-seed analog references & 0086--0087 & references off by up to 27\,pcm & hashed seeds\\
+births of the field's first moment & 0089 & pin $\chi^2$ 1.44 $\to$ 1.85, 1.2\% of the fission source & births booked, no cost\\
+likelihood-ratio collision term in the twin & 0092 & $\Delta k$ biased by 185\,pcm & full collision outcome booked\\
+node's kernel tables used for the step & 0095 & step's spectrum largely the node's, pin-shape gain of 38 withdrawn & step tables per node, 8--26\,min each\\
+run-level noise of the accumulated MG flux & 0095 & statepoint variance 3--4$\times$ the per-generation estimate in water & precomputed MG flux, statepoint FOM $\times3$\\
+remaining & 0087, 0095 & fast field \texttt{cc} $-52\pm16$\,pcm, burned graphite $+79\pm23$\,pcm, fast $-37\pm24$\,pcm & open, tied to particular fields\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=0.6\textwidth]{syn_pin_z.pdf}
+\caption{Pin deviations from analog divided by the combined error for the production configurations of patch 0089 (detailed synthesis).}\label{fig:pinz}
+\end{figure}
+
+\begin{correction}
+\begin{itemize}[leftmargin=12pt]
+\item The pin-shape gain of 38 for the twin (Correlated Statepoints II) used the node's kernel tables for the step and is withdrawn. With the step's tables the differences gain 19--44 against analog.
+\item The FOM of 4.58 on graphite 1.26\,cm used an analog pin noise of 0.0743\% instead of 0.0707\% and per-run errors that understate the seed spread, and the honest whole-run figure was $3.3\pm0.5$. The 5.1 of patch 0082 is a 30-generation asymptotic figure on that same basis as 4.58 and corresponds to about 3.7 on the honest one.
+\item The 30-generation gain of the cone and lattice control variate was overstated threefold, and the long-run figure is 1.07.
+\item The Noise Budget round's conclusion that the bank size does not matter rested on runs whose flight count was fixed at 40\,000, and the Flight Count round reversed it.
+\item The variance model with bank noise proportional to $W$ does not hold for placed anticorrelated populations or for aged weight, which this report quantifies as realization factors of 0.6--0.7 for such levers.
+\item The single-statepoint figures of merit before patch 0095 omitted the run-level noise of the accumulated MG flux, which matters in water (3--4 times the variance) and less elsewhere.
+\end{itemize}
+\end{correction}
+
+\section{Design register}\label{sec:register}
+Table~\ref{tab:register} lists every design of the period with what it helped, what it hurt and its status, grouped by the component it changed. Numbers are the measured effects of the ledger and of the laboratories, and the realization factor $R$ is quoted where the design entered the ledger.
+
+{\small
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{3.5cm}>{\raggedright\arraybackslash}p{5.2cm}>{\raggedright\arraybackslash}p{4.6cm}>{\raggedright\arraybackslash}p{1.9cm}@{}}
+\caption{Register of designs with what each helped, what it hurt and its status.}\label{tab:register}\\
+\toprule
+design (patch) & helped & hurt & status\\
+\midrule
+\endfirsthead
+\toprule
+design (patch) & helped & hurt & status\\
+\midrule
+\endhead
+\multicolumn{4}{@{}l}{\emph{Injection of the residual}}\\
+forward long rays (0045) & simplest exact injection, cheap, carries the MG sweeps and the difference term & $W_0\approx2.5$, $\varepsilon\approx7.6$, nothing combined before $|\cdot|$ & far part of production\\
+backward common states (0046) & $W_0$ $2.5\to0.74$, bank $\div2.9$ & clustering 44 in variance, $R=0.04$, heavy states in fuel resonances & rejected\\
+resonance carve-out (0047--0048) & stabilized common-state estimators, ESS $0.25\to0.43$ & gave back half the weight reduction, $R\approx0.3$ & superseded by tracing\\
+tabulated ordered paths (0051) & add-back 40--60\% cheaper, best eigenvalue FOM of its time (0.46) & path drift stopped the far part's decay at depth & superseded\\
+sites per lane 8 $\to$ 16 (0054) & $\sum w^2$ $-40\%$, $k$ FOM $0.32\to0.48$, $R=1.45$ & none measurable & adopted\\
+paired rays (0054) & clustering at 8 sites & 20\% more time, nothing beyond 16 sites, $R=0.99$ & rejected\\
+residual sites, adaptive lanes, site counts (0055) & ray clustering $\div6.3$, $k$ FOM $0.52\to0.64$, $R=1.55$ & a few \% time & adopted\\
+incident-first near part (0055) & exact by a symmetrization theorem & $W_0$ $+22\%$, FOM $-29\%$ & rejected\\
+traced hybrid $d=16$\,cm, no carve-out (0060) & rays $1.11\to0.04$, $W$ $8.6\to3.9$ & time $\times1.5$, pin FOM $\times0.9$--1.2, $R=0.28$--0.36 & adopted (basis of later gains)\\
+shadow proposal (0060) & add-back $\sum w^2$ $\div2.9$, no $k$ excursions & one extra density per state & adopted\\
+exact fast pin tracer (0061) & add-back time $-41\%$, exact to $10^{-12}$\,cm & specific to axially invariant pin cells & adopted\\
+surface-shell batch (0062) & heaviest state $0.021\to0.008$, excursions removed & 2.5$\times$ baseline time at $4000\times128$ lines & adopted\\
+records for add-back children (0062) & -- & measure-zero children, a fresh sweep per evaluation & rejected by derivation\\
+energy fan, antithetic directions, systematic placement (0065) & -- & within the seed spread, fan doubled the bank's pin noise & rejected\\
+16 lines per state with lattice CV (0072) & states four times cheaper, $R=1.57$ & injection $+15\%$ & adopted\\
+split add-back line (0073) & 9\% cheaper & far part carries most information, FOM $3.56\to2.73$ & rejected\\
+importance-weighted add-back (0081--0082) & pin FOM $\times2$ (graphite 3.0\,cm), $\times6$ (water), $\times1.2$ smoothed (graphite 1.26\,cm) & raw table starved cells above 1\,eV ($R=0.32$ at 0072) & adopted, smoothed\\
+defensive mixtures (0084) & fast pin FOM $0.3\to3$--5.6, tails removed, $R=5.2$ & half of the thermal gain if used on the add-back & adopted where tails exist\\
+more add-back states (0081, 0088) & -- & tripling states left water's noise unchanged at 15\,s more & rejected\\
+line allocation by lagged importance (0093) & pin FOM $\times1.1$--1.4, $R=1.34$ & a few \% time & adopted\\
+randomized QMC states (0093) & -- & rate unchanged ($n^{-0.96}$ against $n^{-1.07}$) & rejected\\
+\multicolumn{4}{@{}l}{\emph{Low-order field and control}}\\
+band field $128\times16$ (0045) & $\nrm r\approx0.3$--0.4, accurate & 355\,s solve, 10\,408 bands, not scalable & superseded\\
+MG field with lifts (0045, 0051) & scalable, no band solve & injection doubled by the flux-lift band split, $R=0.73$ & superseded\\
+swept band split (0052) & MG field at the band field's injection, bank halved, $k$ FOM $0.11\to0.23$ & 3\,s precompute & adopted\\
+RESOLVE (0057) & true residual $\div2.5$ in binned $L^1$, 26$\times$ fewer unknowns, $k$ to 30\,pcm & injection unchanged, pin FOM halved, $R=0.46$ & adopted for accuracy\\
+consistent field (0058) & $T_3$, $T_4$ cancel, injection $-18\%$, exactness of $T_4$ & noise unchanged, $R=0.62$ & adopted\\
+cone correction (0069) & 78\% of the fuel resonance defect's second moment & 1.4\,s per generation, $R=0.86$ alone & adopted\\
+lattice control variate (0069) & line variance $-90$--97\%, enables 16 lines & 2--4\,s per generation & adopted\\
+richer cone, neighbour model, exact CE lines (0070) & -- & remaining defect not representable by flat-emission models & rejected\\
+fission-tag current (0088) & tag ray weight $-38\%$, bank $-16\%$ & pin variance unchanged, $R=0.66$ & kept, neutral\\
+first-moment dipoles (0088) & states' weight $-22\%$ & dipoles add 60\%, FOM $0.37\to0.30$ & rejected\\
+current-carrying field (0089) & water thermal injection $-37\%$, pin FOM $\times1.3$--1.5, $R=1.1$--1.45 & up to 11\% time, needs its own births for exactness & adopted for water\\
+second angular moment, scale 1.5 (0089) & -- & worse than the first moment alone & rejected\\
+\multicolumn{4}{@{}l}{\emph{Cancellation}}\\
+two-collision mixture reweighting (before 0045) & holds $\eta$ near 5 instead of 57 & half a generation's time & core\\
+reach and energy keys (0056) & $e$ $0.48\to0.53$, $q$ $0.50\to0.72$, bank $9.7\to6.6$, $R=0.91$ & about 1\,s per generation & adopted\\
+$T_3+T_4$ absorbed into the add-back (0056) & $W_0$ $-8\%$ for nothing & -- & adopted\\
+first-generation lane kernel (0058) & ray children's weight $-35\%$, variance $-25$--30\% & $+40\%$ time, break-even, $R=0.85$ & not in production\\
+union groups of lanes and flights (0058) & -- & in-situ gate fails & rejected\\
+alternate-generation reweighting (0059) & removes the chained-reweighting bias & half the cancellation, pin FOM $\times0.5$ & required\\
+per-lineage phase bit (0064) & exact every-generation reweighting & removes 0.63 against 1.70 per generation, $R=0.48$ & rejected\\
+kernel rebuild, groups of 32 (0074--0075) & kernel $\times1.35\times1.24$, more complete roots, $W$ $5.8\to3.8$ & $R=0.61$, a third of the work is nuclear data at the roots & adopted\\
+births as smooth parents (0080) & exact pairing, paired weight $1.12\to0.39$ & pin noise $-6\%$ only, $R=0.82$ & neutral\\
+\multicolumn{4}{@{}l}{\emph{Tallies, eigenvalue and amplitudes}}\\
+matched amplitudes, collision production (0046) & $k$ FOM doubled to 0.23--0.24, $R=1.47$ & -- & adopted\\
+balance eigenvalue (before 0045) & removes the production update's random walk & -- & core\\
+gated field constants (0051) & constants at 6\% of the time and 5--8\% of the variance & -- & superseded by fixed constants\\
+importance-scored eigenvalue (0051) & variance ratio 0.64 by autocorrelation sum & 1.10 by batch means, $+19\%$ time & neutral\\
+ray tallies of the field part (0052--0055) & field part's noise $21\%\to0.02$--0.34\% per generation, pin FOM $\times20$--40 & 1\% bias if the low part is not the control's exact expectation & adopted\\
+expected-value bank tally (0057) & bank pin noise $2.30\to0.35\%$, pin FOM $0.044\to1.30$, $R=32$ & 0.4--0.7\,s per generation & adopted\\
+fixed amplitude rule (0063) & amplitude $\tau$ $4$--$14\to1$, $R=1.5$ & bank $+4\%$ & adopted\\
+martingale control of analog histories (0068) & $k$ per-history variance $-70\%$ & 1.7$\times$ cost, no gain for pins & rejected for pins\\
+tally-only ray energies (0068) & difference term $0.2\to0.046\%$, $R=1.5$ & 2.4\,s per generation & adopted\\
+1000 rays, fissile-only records (0082) & graphite 3.0\,cm FOM $0.71\to1.46$, $R=2.5$ & 7\,s per generation & adopted\\
+telescoped fresh-state tally (0081) & exact & needs about $10^9$ particles for 0.1\% per region & rejected\\
+fixed field constants (0083) & eigenvalue FOM $\times2$--10 & a precomputation per field, 10--17\,min & adopted\\
+precomputed MG low-order flux (0095) & removes run-level noise, water statepoint FOM $\times3$ & a precomputation per node & adopted\\
+response-aware tally energies (0095) & U-238 absorption $\times2.3$, Pu-240 $\times2.6$ in water & fails in the fast lattice (Xe-135 dominates) & adopted for thermal\\
+\multicolumn{4}{@{}l}{\emph{Sampling and structure}}\\
+systematic flight sampling (0050) & $k$ FOM $\times1.28$ & -- & adopted\\
+larger bank at 40\,000 flights (0050, 0064) & -- & resampled back to the same flights, no gain & rejected (confounded)\\
+300\,000 flights (0072) & pin noise halved at unchanged $W$, $R=3.1$ & 1.6$\times$ time & adopted\\
+analog completion region (0078--0079) & water pin noise $-15\%$ despite $W\times3$ ($R=13$) & graphite 3.0\,cm $W\times9$, FOM $0.16\to0.03$, cannot beat analog in thermal lattices & rejected\\
+data-floor cutoff (0079) & exactness, graphite 3.0\,cm bank $6.2\to3.8$ & -- & required\\
+\multicolumn{4}{@{}l}{\emph{Differences between compositions}}\\
+shared seeds (0091) & rays' correlation 0.98 & add-back and bank decorrelate, gain 1.3--1.4 & superseded\\
+frozen band partition (0091) & removed a 35-fold injection of perturbed runs & -- & required\\
+shared proposals and lineage keys (0092) & bank correlation 0.1 $\to$ 0.5, gain 2.5--2.6 at no cost & -- & adopted\\
+twin with paired residual sites (0092, 0095) & pin-shape differences 19--44 against analog, $\Delta k$ 4--14 & 2.4--2.5 times one run's cost, step tables per node, Pu-239 and densities in water still lose & adopted for differences\\
+linear twin (0093) & lower mean $\Delta k$ variance by 1.7 & within the scatter of two seeds & neutral\\
+\bottomrule
+\end{longtable}
+}
+
+\section{Conclusions}\label{sec:conclusions}
+The central lesson of the period is that the absolute weight of the signed bank, which organized the method's development for its first twenty rounds, is not the quantity that sets the method's efficiency. Weight that is aged, anticorrelated or concentrated in few states carries either little noise or noise that the weight does not measure, and the realization factors of the ledger show both cases, from 0.04 for the common-state estimators to about two thirds for the consistent field and the fission-tag current. What sets the efficiency is the information each freshly injected state carries about the quantity of interest per unit of the work it costs, and the efficiency identity in which no weight appears reproduces the measured figures of merit to 1\%. A residual method should therefore be designed and judged by the importance-weighted second moment of its fresh injection and by its cost, which the floor of the Efficiency Theory round bounds by the importance-weighted $L^1$ norm of the true residual and by the noise of the residual's evaluation at each state.
+
+A second lesson concerns where the gains came from. Of the roughly 8500-fold gain in pin figure of merit on the graphite lattice, the bank weight accounts for a factor of ten, and the rest came from estimating each stage with less noise at the same weight, through tallies that integrate rather than sample, enough flights to sample the bank, proposals and line counts that follow the response rather than the residual's magnitude, and defensive mixtures that keep adaptive proposals from starving parts of phase space. These devices are generic to any signed-weight or residual estimator and transfer to a full core more readily than any field improvement, because their tables are per material and energy rather than per region.
+
+A third lesson concerns the field. The defect that a stored field leaves is the part of the collided emission outside its representation, and its rough within-cell structure passes into the residual undamped by improvements at coarse scales. A better field pays only where it adds structure the pins see, which is why RESOLVE's smaller binned residual and the consistent field's cancelling placed terms did not lower the noise, while the current-carrying field in water and the cone in the fuel's resonances did, in proportion to the defect they removed at the important states.
+
+A fourth lesson concerns exactness, which in a composite estimator is a bookkeeping property that local gates cannot certify. Every defect of the period passed the gates of its ingredients and showed only in a comparison with an independent analog reference, and the fixes cost the method a factor of about two in figure of merit, which is the price of an estimator whose results need no bias correction.
+
+For the method's prospects these lessons place its competitive regime in problems where analog pays many collisions per unit of the requested information, such as intermediate and fast spectra, finely resolved quantities and, above all, differences between nearby compositions, where the twin carries one population under both physics and gains 10--44 times analog. Absolute light-water statepoints remain below analog because a thermal state near the fuel realizes its response in its first flight, so the fresh injection there must become several times more informative per unit cost before the method pays, and the measured headroom of allocation, angular field structure and a cheaper add-back and kernel is of that size but has not yet been collected.
+
+\appendix
+\section{Ledger}\label{app:ledger}
+Table~\ref{tab:ledger} lists all levers with the quantities of Section~\ref{sec:predict}. The figure of merit after the change is against analog where the report stated it on that basis, and the ceiling uses the $\nrm r$ of Table~\ref{tab:rnorm}.
+
+{\small
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.8cm}>{\raggedright\arraybackslash}p{3.6cm}>{\raggedright\arraybackslash}p{1.15cm}ccccccc@{}}
+\caption{Ledger of the levers. $W$ and $t$ (s per generation) before and after, the measured and predicted figure-of-merit ratios, the realization factor, the figure of merit against analog after the change where the report gave one, and the residual-magnitude ceiling.}\label{tab:ledger}\\
+\toprule
+id & design & lattice & $W_p\to W_i$ & $t_p\to t_i$ & meas. & pred. & $R$ & FOM & ceiling\\
+\midrule
+\endfirsthead
+\toprule
+id & design & lattice & $W_p\to W_i$ & $t_p\to t_i$ & meas. & pred. & $R$ & FOM & ceiling\\
+\midrule
+\endhead
+I1 & multigroup field (forward) (0045) & g 1.26, $k$ & 16.1$\to$29.2 & 4.50$\to$6.50 & 0.15 & 0.21 & 0.73 & 0.017 & 133\\
+I2 & matched amplitudes, collision production (0046) & g 1.26, $k$ & 16.1$\to$12.8 & 4.50$\to$4.90 & 2.1 & 1.5 & 1.5 & 0.23 & 354\\
+I3 & backward estimator, full range (0046) & g 1.26, $k$ & 12.8$\to$4.40 & 4.90$\to$6.40 & 0.24 & 6.5 & 0.037 & 0.057 & 10\\
+I4 & hybrid $d=8$\,cm, no carve-out (0047) & g 1.26, $k$ & 12.8$\to$5.50 & 4.95$\to$6.70 & 0.21 & 4.0 & 0.053 & 0.050 & 14\\
+I5 & hybrid $d=8$\,cm, resonance carve-out (0047) & g 1.26, $k$ & 12.8$\to$7.40 & 4.95$\to$6.47 & 0.81 & 2.3 & 0.35 & 0.19 & 96\\
+I6 & backward, carve-out (0048) & g 1.26, $k$ & 12.8$\to$6.50 & 4.95$\to$6.48 & 0.94 & 3.0 & 0.32 & 0.22 & 85\\
+I7 & systematic flight sampling (0050) & g 1.26, $k$ & 12.8$\to$12.8 & 6.94$\to$6.94 & 1.3 & 1.0 & 1.3 & -- & --\\
+I8 & bank doubled ($N_B=80\,000$) (0050) & g 1.26, $k$ & 12.8$\to$12.9 & 6.94$\to$10.6 & 1.0 & 0.64 & 1.6 & -- & --\\
+II1 & tabulated hybrid $d=4$\,cm (band field) (0051) & g 1.26, $k$ & 12.8$\to$9.00 & 5.63$\to$6.15 & 1.7 & 1.9 & 0.92 & 0.46 & 342\\
+II2 & swept band split of the MG control (0052) & g 1.26, $k$ & 17.4$\to$10.1 & 6.55$\to$6.66 & 2.1 & 2.9 & 0.72 & 0.23 & 215\\
+II3 & 16 sites per lane record (0054) & g 1.26, $k$ & 10.0$\to$9.90 & 6.24$\to$6.15 & 1.5 & 1.0 & 1.4 & 0.48 & 432\\
+II4 & paired rays (16 sites) (0054) & g 1.26, $k$ & 10.1$\to$9.98 & 6.15$\to$7.34 & 0.84 & 0.85 & 0.99 & -- & --\\
+II5 & residual sites, adaptive lanes, 4000 add-back states (0055) & g 1.26, $k$ & 9.90$\to$9.70 & 5.06$\to$6.65 & 1.2 & 0.79 & 1.6 & 0.64 & 553\\
+II6 & incident-first near part (0055) & g 1.26, $k$ & 9.80$\to$11.8 & 5.96$\to$6.39 & 0.71 & 0.64 & 1.1 & 0.41 & 524\\
+II7 & cancellation reach, $T_3+T_4$ absorbed (0056) & g 1.26, $k$ & 9.71$\to$6.56 & 7.98$\to$9.25 & 1.7 & 1.9 & 0.91 & 0.91 & 360\\
+II8 & traced hybrid $d=8$\,cm (0056) & g 1.26, $k$ & 6.56$\to$5.36 & 9.25$\to$12.5 & 0.93 & 1.1 & 0.84 & 0.85 & 224\\
+II9 & expected-value bank tally (0057) & g 1.26, pins & 6.56$\to$6.55 & 7.89$\to$8.67 & 30 & 0.91 & 32 & 1.3 & 512\\
+II10 & RESOLVE field and control (0057) & g 1.26, pins & 6.55$\to$6.33 & 8.04$\to$8.10 & 0.48 & 1.1 & 0.46 & 0.77 & 283\\
+II11 & consistent field (0058) & g 1.26, pins & 6.55$\to$5.50 & 8.04$\to$8.35 & 0.84 & 1.4 & 0.62 & 1.3 & 372\\
+II12 & first-generation lane cancellation (0058) & g 1.26, pins & 5.50$\to$4.68 & 8.35$\to$11.7 & 0.84 & 0.99 & 0.85 & 1.1 & 225\\
+II13 & alternate-generation reweighting (exact) (0059) & g 1.26, pins & 6.55$\to$10.3 & 9.55$\to$8.02 & 0.49 & 0.48 & 1.0 & 0.66 & 642\\
+III1 & traced hybrid $d=16$\,cm, shadow proposal (0060--0061) & g 1.26, pins & 8.57$\to$3.85 & 9.18$\to$13.9 & 0.90 & 3.3 & 0.28 & -- & --\\
+III2 & surface-shell batch, $4000\times128$ lines (0062) & g 1.26, pins & 8.57$\to$3.76 & 8.70$\to$21.6 & 0.73 & 2.1 & 0.35 & -- & --\\
+III3 & fixed amplitude rule (0063) & g 1.26, pins & 3.94$\to$4.08 & 14.8$\to$15.3 & 1.4 & 0.91 & 1.5 & -- & --\\
+III4 & bank of 160\,000 (0064) & g 1.26, pins & 4.04$\to$4.22 & 15.1$\to$24.6 & 0.55 & 0.56 & 0.97 & -- & --\\
+III5 & per-lineage phase bit (0064) & g 1.26, pins & 4.04$\to$4.51 & 15.1$\to$15.0 & 0.39 & 0.81 & 0.48 & -- & --\\
+III6 & reweighting groups of 64 (0065) & g 1.26, pins & 4.22$\to$3.63 & 12.2$\to$13.6 & 1.2 & 1.2 & 0.99 & 0.96 & 116\\
+III7 & lagged importance of ray energies (0065) & g 1.26, pins & 3.63$\to$3.67 & 13.6$\to$13.7 & 1.3 & 0.97 & 1.4 & 1.3 & 160\\
+IV1 & tally-only ray energies (32) (0068) & g 1.26, pins & 4.19$\to$4.18 & 11.2$\to$13.6 & 1.2 & 0.83 & 1.5 & 2.0 & 324\\
+IV2 & cone correction and lattice CV (0069--0070) & g 1.26, pins & 4.31$\to$3.32 & 16.1$\to$20.7 & 1.1 & 1.3 & 0.82 & 1.5 & 148\\
+IV3 & cone correction alone (0069--0070) & g 1.26, pins & 4.31$\to$4.07 & 16.1$\to$17.5 & 0.89 & 1.0 & 0.86 & 1.2 & 184\\
+IV4 & lattice CV alone (0069--0070) & g 1.26, pins & 4.31$\to$3.76 & 16.1$\to$18.2 & 1.0 & 1.2 & 0.88 & 1.4 & 180\\
+V1 & cheaper states ($12\,000\times16$ lines) (0072) & g 1.26, pins & 3.32$\to$3.82 & 20.7$\to$22.6 & 1.1 & 0.69 & 1.6 & 1.9 & 256\\
+V2 & 300\,000 flights per generation (0072) & g 1.26, pins & 3.82$\to$3.84 & 22.6$\to$35.3 & 2.0 & 0.63 & 3.1 & 3.8 & 513\\
+V3 & groups of 8 at 300\,000 flights (0072) & g 1.26, pins & 3.84$\to$5.68 & 35.3$\to$26.5 & 1.1 & 0.61 & 1.7 & 4.0 & 1188\\
+V4 & raw precomputed shape importance (0072) & g 1.26, pins & 3.84$\to$4.02 & 35.3$\to$36.4 & 0.28 & 0.88 & 0.32 & 1.1 & 157\\
+V5 & profiled unit costs, 250 rays (0073) & g 1.26, pins & 5.73$\to$5.76 & 30.9$\to$27.3 & 1.1 & 1.1 & 0.96 & 3.8 & 1161\\
+V6 & split add-back line (0073) & g 1.26, pins & 5.73$\to$6.54 & 30.9$\to$28.2 & 0.77 & 0.84 & 0.91 & 2.7 & 1072\\
+V7 & rebuilt kernel, groups of 32 (0074) & g 1.26, pins & 5.76$\to$3.81 & 27.3$\to$31.5 & 1.2 & 2.0 & 0.61 & 4.6 & 611\\
+VI1 & analog completion region below 0.625\,eV (0078--0079) & water, pins & 3.20$\to$9.80 & 29.9$\to$28.7 & 1.5 & 0.11 & 13 & 0.092 & 141\\
+VI2 & analog completion region (0079) & g 3.0, pins & 6.13$\to$15.6 & 28.0$\to$30.1 & 0.19 & 0.14 & 1.3 & 0.030 & 59\\
+VI3 & births paired as smooth parents (0080) & g 3.0, pins & 15.6$\to$13.2 & 30.1$\to$30.9 & 1.1 & 1.3 & 0.82 & -- & --\\
+VI4 & importance-weighted add-back (0081) & g 3.0, pins & 3.70$\to$3.70 & 33.0$\to$32.6 & 2.1 & 1.0 & 2.0 & 0.78 & 87\\
+VI5 & importance-weighted add-back (0081) & water, pins & 3.20$\to$3.20 & 30.4$\to$30.9 & 6.3 & 0.98 & 6.4 & 0.38 & 62\\
+VI6 & 1000 rays for the difference term (0082) & g 3.0, pins & 3.70$\to$3.70 & 32.1$\to$39.1 & 2.1 & 0.82 & 2.5 & 1.5 & 163\\
+VI7 & smoothed importance table (0082) & g 1.26, pins & 3.90$\to$3.90 & 27.7$\to$31.5 & 1.1 & 0.88 & 1.2 & 5.1 & 712\\
+VI8 & defensive proposals (0084) & fast, pins & 0.870$\to$0.880 & 30.8$\to$30.0 & 5.2 & 1.0 & 5.2 & 1.4 & 310\\
+VI9 & cheaper generation (0084) & fast, pins & 0.880$\to$0.890 & 30.0$\to$13.4 & 2.5 & 2.2 & 1.2 & 3.6 & 803\\
+VI10 & cheaper generation without defence (0084) & fast, pins & 0.870$\to$0.890 & 30.8$\to$13.1 & 0.84 & 2.2 & 0.37 & 0.23 & 51\\
+VII1 & fission-tag current control (0088) & water, pins & 3.18$\to$2.66 & 30.3$\to$30.3 & 0.94 & 1.4 & 0.66 & -- & --\\
+VII2 & add-back first-moment dipoles (0088) & water, pins & 2.66$\to$3.25 & 27.7$\to$27.7 & 0.81 & 0.67 & 1.2 & 0.30 & 51\\
+VII3 & current-carrying field (seed 70\,000) (0089) & water, pins & 2.67$\to$2.47 & 32.3$\to$36.0 & 1.5 & 1.0 & 1.4 & 0.47 & 46\\
+VII4 & current-carrying field (seed 72\,000) (0089) & water, pins & 2.69$\to$2.48 & 35.2$\to$35.6 & 1.3 & 1.2 & 1.1 & 0.43 & 42\\
+VII5 & first moment, scale 1.5 (0089) & water, pins & 2.67$\to$2.51 & 32.3$\to$35.8 & 1.2 & 1.0 & 1.1 & 0.36 & 36\\
+VIII1 & line allocation by lagged importance (0093) & water, pins & 2.50$\to$2.50 & 40.6$\to$41.8 & 1.3 & 0.97 & 1.3 & -- & --\\
+\bottomrule
+\end{longtable}
+}
+
+\section{Sources}\label{app:sources}
+{\small
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{2.0cm}>{\raggedright\arraybackslash}p{5.4cm}>{\raggedright\arraybackslash}p{7.8cm}@{}}
+\caption{Round reports used in this synthesis (LaTeX sources in \texttt{examples/rmc/reports} and in the project's \texttt{claude/} folder).}\label{tab:sources}\\
+\toprule
+patch & report & subject\\
+\midrule
+\endfirsthead
+\toprule
+patch & report & subject\\
+\midrule
+\endhead
+0045 & Common-State Diagnostics & common-state quadrature, MG field\\
+0046--0047 & Backward Estimator Tests & fast backward trace, amplitude and production channels\\
+0047 & Forward Controls & depth-limited band control, hybrid\\
+0048--0049 & Noise Floor, Carve-Outs and Birth States & eigenvalue noise decomposition, carve-out\\
+0050 & Methods and Limits & algorithms, characteristic noise, ceiling waterfall\\
+0051 & Improvements & MG field, ordered paths, importance-scored eigenvalue\\
+0052 & Control Split & band split of the MG control, ray tallies\\
+0054 & Pairing and Clustering & paired rays, sites per lane\\
+0055 & Proposals and Theory & proposal theory, ray tallies of pins\\
+0056 & Bank Weight & inflation model, reach, absorbed $T_3+T_4$\\
+0057 & Pins and RESOLVE & expected-value bank tally, RESOLVE\\
+0058 & Consistent Lane & consistent field, lane kernel\\
+0059 & Chain Exactness & alternation\\
+0060 & Injected Weight & traced hybrid, shadow proposal\\
+0061 & Fast Tracer & exact pin tracer, three-seed comparison\\
+0062 & Add-Back Clustering & surface shell\\
+0063 & Amplitude Split & fixed amplitude rule\\
+0064 & Noise Budget & scans, phase bit\\
+0065 & Noise Sources & timing, bank composition, injection variants\\
+0066 & Water Benchmark & water pincell, data-floor cutoff\\
+0067 & Field Defect & defect of the stored field, representations\\
+0068 & Martingale Control & tally-only energies, martingale control\\
+0069 & Lattice Control & cone correction, lattice control variate\\
+0070 & Path 1 Assessment & long runs, defect laboratories\\
+0071 & Efficiency Theory & efficiency identity, floor theorems, lineage split\\
+0072 & Flight Count & flights, variance model\\
+0073 & Unit Cost & profile, bank-weight model\\
+0074 & Cancellation Kernel & kernel rebuild, groups of 32\\
+0075 & Kernel Floor & AVX2 kernel, floor bound\\
+0076 & Exactness and FOM & gates, interleaved timing, seed spread\\
+0077 & Spectrum Dependence & three lattices, information per state\\
+0078 & Convergence Completion & transient, analog completion region\\
+0079 & Floor Completion & data-floor cutoff, completion region\\
+0080 & Birth Pairing & smooth-parent births\\
+0081 & Importance Add-Back & importance-weighted add-back\\
+0082 & Difference Term & 1000 rays, smoothed table\\
+0083 & Spectrum Range & fixed constants, fast lattice\\
+0084 & Tail Coverage & defensive proposals\\
+0085 & Field Current & first moment from the lane sweep\\
+0086--0087 & Eigenvalue Audit and Addendum & hashed-seed references, offsets\\
+0088 & Current Controls and Scans & fission-tag current, dipoles, scans\\
+0089 & Current Field & current-carrying field\\
+0090 & Synthesis and Detailed Synthesis & synthesis of 0051--0090\\
+0091 & Correlated Statepoints & shared seeds, frozen partition\\
+0092 & Correlated Statepoints II & keys, shared proposals, twin\\
+0093 & RQMC and Lines & RQMC states, line allocation, linear twin\\
+0095 & Depletion Campaign & responses, multi-nuclide twin, depletion FOMs, waterfall\\
+\bottomrule
+\end{longtable}
+}
+
+\end{document}
+
