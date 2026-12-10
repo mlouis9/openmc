@@ -61,6 +61,14 @@ import scipy.sparse as sp
 from mg import FINE  # fine lift bins per group (RMC_GROUPS)
 NUCLIDES = ['U234', 'U235', 'U236', 'U238', 'O16', 'O17'] + {
     'water': ['H1'], 'fast': []}.get(os.environ.get('RMC_MODERATOR', 'graphite'), ['C0'])
+# The union grid holds the points of the fresh fuel's and the moderator's
+# nuclides only. For other fuel nuclides (depletion states) the data term's
+# two-point Gauss quadrature on this grid (lethargy intervals below 2e-3) was
+# checked against a 64-point reference on the 10 MWd/kg water node: the
+# absolute error is below 2e-8 of the fission and elastic integrals for every
+# nuclide (Pu-239 fission 1.9e-8), far below the statistical noise, while
+# adding their grids (Pu-239, Pu-240 and the fission products more than double
+# the resonance group's grid) exhausts the memory of the table build.
 TEMPERATURE = '294K'
 KT = 294.0 * 8.617333262e-5
 

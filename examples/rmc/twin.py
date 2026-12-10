@@ -36,6 +36,9 @@ import driver
 
 
 def spec():
+    c = os.environ.get('RMC_TWIN_COMP')
+    if c:
+        return 'COMP', c
     s = os.environ.get('RMC_TWIN')
     if not s:
         return None
@@ -53,14 +56,31 @@ class Twin:
         self.rmc = rmc
         self.mat = ol.materials[fuel_id]
         self.mat_idx = self.mat._index
-        self.nuc_idx = ol.nuclides[nuc]._index
         self.names = list(self.mat.nuclides)
         self.dens_r = np.array(self.mat.densities, float)
-        j = self.names.index(nuc)
-        self.dens_t = self.dens_r.copy()
-        self.dens_t[j] *= fac
-        self.dN = float(self.dens_t[j] - self.dens_r[j])
-        self.rho = fac
+        if nuc == 'COMP':
+            # RMC_TWIN_COMP=file.json: the twin's whole fuel composition
+            # {nuclide: atoms/b-cm}; every nuclide of the twin must be in the
+            # node's fuel (the node's collisions sample the twin's reactions)
+            import json
+            comp = json.load(open(fac))
+            miss = [n for n, v in comp.items() if v > 0 and n not in self.names]
+            assert not miss, f'twin: nuclides absent from the node fuel {miss}'
+            self.dens_t = np.array([float(comp.get(n, 0.0)) for n in self.names])
+            self.nuc_idx, self.dN, self.rho = ol.nuclides[self.names[0]]._index, 0.0, 1.0
+        else:
+            self.nuc_idx = ol.nuclides[nuc]._index
+            j = self.names.index(nuc)
+            self.dens_t = self.dens_r.copy()
+            self.dens_t[j] *= fac
+            self.dN = float(self.dens_t[j] - self.dens_r[j])
+            self.rho = fac
+        # every changed nuclide: index, dN and the collision likelihood ratio N_t / N_r
+        ch = np.flatnonzero(self.dens_t != self.dens_r)
+        self.nucs_idx = np.array([ol.nuclides[self.names[j]]._index for j in ch], np.int32)
+        self.dNs = (self.dens_t - self.dens_r)[ch]
+        self.rhos = self.dens_t[ch] / self.dens_r[ch]
+        print(f'  twin: {len(ch)} nuclides changed, rho {self.rhos.min():.4f}..{self.rhos.max():.4f}', flush=True)
         self.k_field = None
         self.state = driver.initial_state(backend, k0)
         # twin constants: fixed, estimated with the twin composition
@@ -79,13 +99,58 @@ class Twin:
         self.rq = None
         if getattr(backend, 'ray_qoi', None) is not None:
             rq_r = backend.ray_qoi
-            self.rq = bctl.RayQoi(rmc, backend.lr, args.mg_lifts, args.balance_reset, rq_r.regions,
-                                  alt_lifts=args.qoi_lifts, nr_shapes=args.qoi_nr, band_rays=args.qoi_band_rays)
+            # the low part's sigma_rg = int nuSigma_f h dE with the twin's own
+            # composition, as its difference term's records carry it (with
+            # the node's, L + D would miss the composition's direct change)
+            self.to_t()
+            try:
+                self.rq = bctl.RayQoi(rmc, backend.lr, args.mg_lifts, args.balance_reset, rq_r.regions,
+                                      alt_lifts=args.qoi_lifts, nr_shapes=args.qoi_nr,
+                                      band_rays=args.qoi_band_rays)
+            finally:
+                self.to_r()
             self.rq.cone = self.cone
             self.rq.p1 = None
+            if getattr(rq_r, 'resp', None) is not None:
+                import responses as resp_mod
+                self.rq.resp = resp_mod.RegionResponses(rmc, backend.lr, self.rq, rq_r.resp.info,
+                                                        sig=rq_r.resp.sig)
         self.P_B = self.A_B = 0.0
         self.B = None
+        self.Bx = None
+        # the twin's kernel tables (T3, T4): RMC_TWIN_TABLES=DIR from
+        # twin_tables.py; without them the twin's T3 + T4 would carry the
+        # node's kernel (exact only for a twin that leaves the kernel's
+        # nuclides unchanged)
+        self.tables_t = self.dk_t = None
+        self.cache_t = (None, None)
+        td = os.environ.get('RMC_TWIN_TABLES')
+        if td:
+            import pickle
+            import band_field as bfm
+            from pathlib import Path
+            lr = backend.lr
+            self.tables_t = bfm.load_tables(rmc, None, None, 0, 0, cache=Path(td) / 'twin_tables.pkl')
+            tag = os.environ.get('RMC_DATA_TERM_TAG', '1_2_8')
+            with open(Path(td) / f'twin_data_term_{tag}.pkl', 'rb') as fh:
+                D = pickle.load(fh)
+            assert D['res']['n_sub'] == lr.n_sub and np.allclose(D['sub'], lr.sub), 'twin data term: sub-bins differ'
+            self.dk_t = D['dk']
+            share_node_tables(lr, self.tables_t, self.dk_t, fuel_id)
+            assert np.array_equal(bfm.offsets(self.tables_t), lr.off), 'twin tables: band offsets differ'
+            print(f'  twin: kernel tables and data term from {td}', flush=True)
+        else:
+            print('  twin: WARNING no RMC_TWIN_TABLES, the twin T3 + T4 use the node kernel', flush=True)
         self.rows = []
+
+    def rho_of(self, nuc):
+        """Collision likelihood ratio N_t / N_r by collision nuclide index
+        (1 for unchanged nuclides and for -1, no collision)."""
+        nuc = np.asarray(nuc)
+        out = np.ones(nuc.shape)
+        for i_, r_ in zip(self.nucs_idx, self.rhos):
+            out[nuc == i_] = r_
+        return out
 
     # ------------------------------------------------------------ physics
     def to_t(self):
@@ -106,7 +171,7 @@ class Twin:
         for k, v in d.items():
             if isinstance(v, np.ndarray) and v.size < 50_000_000:
                 d[k] = v.copy()
-            elif isinstance(v, (dict, list)) and k not in ('lib', 'files', 'tables'):
+            elif isinstance(v, (dict, list)) and k not in ('lib', 'files', 'tables', 'dk', 'ctx'):
                 try:
                     d[k] = copy.deepcopy(v)
                 except Exception:
@@ -117,6 +182,48 @@ class Twin:
     def _restore(lr, d):
         lr.__dict__.clear()
         lr.__dict__.update(d)
+
+
+def share_node_tables(lr, tables_t, dk_t, fuel_id):
+    """The twin changes the fuel alone: every other material's kernel tables
+    and data term, and the fission spectra (properties of the nuclides), are
+    the node's objects (shared, which halves the twin's table memory)."""
+    fi = [i for i, mid in lr.tables.mats.items() if int(mid) == int(fuel_id)]
+    assert len(fi) == 1
+    fi = fi[0]
+    tn = lr.tables
+    for name, v in list(tables_t.__dict__.items()):
+        vn = getattr(tn, name, None)
+        if name == 'chi':
+            setattr(tables_t, name, vn)
+        elif isinstance(v, dict) and isinstance(vn, dict):
+            for key in list(vn.keys()):
+                if isinstance(key, tuple) and key[0] != fi:
+                    v[key] = vn[key]
+    for key in list(lr.dk.keys()):
+        if key[0] != fi:
+            dk_t[key] = lr.dk[key]
+        else:
+            # the low side's fission spectra (the tables' chi, nuclide properties)
+            lo_t, lo_n = dk_t[key]['fp'].get('low', []), lr.dk[key]['fp'].get('low', [])
+            assert len(lo_t) == len(lo_n), 'twin data term: fissile nuclides differ'
+            dk_t[key]['fp']['low'] = [(V_, c_) for (V_, _), (_, c_) in zip(lo_t, lo_n)]
+
+
+def strip_twin_tables(tables_t, dk_t, fuel_index):
+    """Drop what share_node_tables restores (before saving the twin tables)."""
+    for name, v in list(tables_t.__dict__.items()):
+        if name == 'chi':
+            setattr(tables_t, name, None)
+        elif isinstance(v, dict):
+            for key in list(v.keys()):
+                if isinstance(key, tuple) and key[0] != fuel_index:
+                    v[key] = None
+    for key in list(dk_t.keys()):
+        if key[0] != fuel_index:
+            dk_t[key] = None
+        elif dk_t[key] is not None:
+            dk_t[key]['fp']['low'] = [(V_, None) for V_, _ in dk_t[key]['fp'].get('low', [])]
 
 
 def _rowview(d, n):
@@ -160,6 +267,9 @@ def generation(state, backend, cfg):
     t34_r = getattr(lr, '_t34_prop', None)
     tw._restore(lr, S0)
     crn._override['t34'] = {'_t34_prop': t34_r}
+    if tw.tables_t is not None:
+        lr.tables, lr.dk = tw.tables_t, tw.dk_t
+        lr._cache, lr._cache_n = tw.cache_t
     tw.to_t()
     t_r0 = time.perf_counter()
     try:
@@ -169,6 +279,8 @@ def generation(state, backend, cfg):
                                                              driver.seed_of(cfg.seed, n, 'res_' + t)))
         abk_t = backend._abk
         last_t = lr._last_tallies
+        if tw.tables_t is not None:
+            tw.cache_t = (getattr(lr, '_cache', None), getattr(lr, '_cache_n', None))
     finally:
         tw.to_r()
         crn._override.pop('t34', None)
@@ -287,9 +399,14 @@ def generation(state, backend, cfg):
     if tw.rq is not None and tw.B is not None:
         lt_r, dp_r = lr._last_tallies, getattr(lr, 'd_prop', None)
         lr._last_tallies = last_t
+        tw.rq.extra = {'rx': tw.Bx} if tw.Bx is not None else None
+        # the twin's records carry the twin's nuSigma_f: the responses' D
+        # term is rescaled with the twin composition's
+        tw.to_t()
         try:
             tw.rq.step(st.a, f_t, tw.B, backend.k_mg_field, st.k, int(lr.mg.get('stride', 1) or 1))
         finally:
+            tw.to_r()
             lr._last_tallies = lr_ = lt_r
             if dp_r is not None:
                 lr.d_prop = dp_r

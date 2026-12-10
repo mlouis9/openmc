@@ -1357,6 +1357,48 @@ def twin_records(R):
     return out
 
 
+def set_twin_nucs(nucs, dNs):
+    """Several twin nuclides (nuclide indices, dN atoms/b-cm), replacing the
+    single nuclide of set_twin; empty lists clear."""
+    nu = np.ascontiguousarray(nucs, dtype=np.int32)
+    d = np.ascontiguousarray(dNs, dtype=np.float64)
+    _dll.openmc_rmc_set_twin_nucs(c_int(len(nu)), nu.ctypes.data_as(POINTER(c_int)), _dp(d))
+
+
+def set_responses(mat_index, nucs, kinds):
+    """Responses of the regional expected-value and cone tallies: micro cross
+    section of kind (0 fission, 1 absorption, 2 unity, 3 nu-fission) of each
+    nuclide index, in material index mat_index (empty lists clear)."""
+    nu = np.ascontiguousarray(nucs, dtype=np.int32)
+    kd = np.ascontiguousarray(kinds, dtype=np.int32)
+    _dll.openmc_rmc_set_responses(c_int32(int(mat_index)), c_int(len(nu)), nu.ctypes.data_as(POINTER(c_int)),
+                                  kd.ctypes.data_as(POINTER(c_int)))
+
+
+def responses_n():
+    return int(_dll.openmc_rmc_responses_n())
+
+
+def response_tallies(R):
+    """Expected-value response tallies of the last propagate_aux: (ev, ev_t),
+    each [R, NX] (reference and twin)."""
+    NX = responses_n()
+    ev, evt = np.zeros(R * NX), np.zeros(R * NX)
+    _dll.openmc_rmc_response_tallies(c_int64(R * NX), _dp(ev), _dp(evt))
+    return ev.reshape(R, NX), evt.reshape(R, NX)
+
+
+def response_eval(mat_index, E, kT=294.0 * 8.617333262e-5):
+    """Responses [n, NX] and macroscopic nu-fission [n] of material index
+    mat_index at energies E."""
+    E = np.ascontiguousarray(E, dtype=float)
+    NX = responses_n()
+    out, nsf = np.zeros(E.size * NX), np.zeros(E.size)
+    _dll.openmc_rmc_response_eval(c_int32(int(mat_index)), c_int64(E.size), _dp(E), c_double(float(np.sqrt(kT))),
+                                  _dp(out), _dp(nsf))
+    return out.reshape(E.size, NX), nsf
+
+
 def twin_extra():
     """Twin data of the last propagate_aux: per flight, the loss per unit
     weight of the collision's outcome beyond Sigma_a / Sigma_t (kill weight
@@ -2113,9 +2155,14 @@ def cone_eval(x, u, E):
 def cone_first_flight(n, seed=1, zh=1.0, tau_max=12.0):
     """First-flight CE rates of the cone correction per unit a_s:
     (X nu-fission, L absorption, R_r nu-fission by field region)."""
-    out = np.zeros(2 + field_n_regions())
+    R = field_n_regions()
+    NX = int(_dll.openmc_rmc_responses_n())
+    out = np.zeros(2 + R + R * NX)
     _dll.openmc_rmc_cone_first_flight(c_int64(int(n)), c_uint64(int(seed)), c_double(zh), c_double(tau_max), _dp(out))
-    return out[0], out[1], out[2:]
+    if NX > 0:
+        # responses set: the regional response rates [R, NX] are cone_first_flight.last_rx
+        cone_first_flight.last_rx = out[2 + R:].reshape(R, NX)
+    return out[0], out[1], out[2:2 + R]
 
 def cone_p1_set(q1=None, edges=None, V=None, lam=1.0, q2=None):
     """Set (or clear, q1=None) the first-moment part of the control's

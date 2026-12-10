@@ -11,6 +11,7 @@
 #include "openmc/error.h"
 #include "openmc/material.h"
 #include "openmc/nuclide.h"
+#include "openmc/rmc/responses.h"
 #include "openmc/rmc/prof.h"
 #include "openmc/rmc/capi.h"
 #include "openmc/rmc/forward.h"
@@ -567,6 +568,8 @@ extern "C" int openmc_rmc_propagate_aux(int32_t in, int64_t n, double k,
       last_aux.region_nf_tl.assign(R, 0.0);
       last_aux.region_nf_ev.assign(R, 0.0);
       last_aux.region_nf_ev0.assign(R, 0.0);
+      if (rmc::responses().size() > 0)
+        last_aux.region_x_ev.assign(R * rmc::responses().size(), 0.0);
     }
     if (rmc::completion().E_c > 0.0) {
       last_aux.region_nf_comp.assign(R, 0.0);
@@ -645,6 +648,62 @@ extern "C" int openmc_rmc_twin_records(int64_t* n, double* dt, double* pt, doubl
   std::copy(last_aux.f_at.begin(), last_aux.f_at.end(), at);
   for (int64_t r = 0; r < R; ++r)
     ev_t[r] = r < static_cast<int64_t>(last_aux.region_nf_ev_t.size()) ? last_aux.region_nf_ev_t[r] : 0.0;
+  return 0;
+}
+
+//! Several twin nuclides (they replace the single nuclide of set_twin):
+//! dN[j] atoms/b-cm of nuclide index nuc[j] (n = 0 clears)
+extern "C" int openmc_rmc_set_twin_nucs(int n, const int* nuc, const double* dN)
+{
+  auto& t = rmc::twin();
+  t.nucs.assign(nuc, nuc + n);
+  t.dNs.assign(dN, dN + n);
+  return 0;
+}
+
+//! Responses of the regional tallies (responses.h): n pairs (nuclide index,
+//! kind) in material index mat (n = 0 clears)
+extern "C" int openmc_rmc_set_responses(int32_t mat, int n, const int* nuc, const int* kind)
+{
+  auto& r = rmc::responses();
+  r.mat = mat;
+  r.nuc.assign(nuc, nuc + n);
+  r.kind.assign(kind, kind + n);
+  return 0;
+}
+
+extern "C" int openmc_rmc_responses_n()
+{
+  return rmc::responses().size();
+}
+
+//! The last propagate's expected-value response tallies [R * NX], the
+//! reference's and the twin's (zeros if not scored)
+extern "C" int openmc_rmc_response_tallies(int64_t RN, double* ev, double* ev_t)
+{
+  for (int64_t i = 0; i < RN; ++i) {
+    ev[i] = i < static_cast<int64_t>(last_aux.region_x_ev.size()) ? last_aux.region_x_ev[i] : 0.0;
+    ev_t[i] = i < static_cast<int64_t>(last_aux.region_x_ev_t.size()) ? last_aux.region_x_ev_t[i] : 0.0;
+  }
+  return 0;
+}
+
+//! Responses and the macroscopic nu-fission of material index mat at n
+//! energies (cell temperature of the first instance, density 1): out [n * NX],
+//! nsf [n]
+extern "C" int openmc_rmc_response_eval(int32_t mat, int64_t n, const double* E, double sqrtkT,
+  double* out, double* nsf)
+{
+  if (int err = prepare())
+    return err;
+  rmc::XsProbe probe;
+  const int NX = rmc::responses().size();
+  for (int64_t i = 0; i < n; ++i) {
+    probe.total(mat, E[i], sqrtkT, 1.0);
+    nsf[i] = probe.particle().macro_xs().nu_fission;
+    if (NX > 0)
+      rmc::response_values(probe, mat, out + i * NX);
+  }
   return 0;
 }
 

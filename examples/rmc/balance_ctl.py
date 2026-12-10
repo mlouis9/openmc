@@ -20,6 +20,7 @@ left-hand side exceeds the right-hand side, so accumulation stops while the
 constants are precise enough and resumes when the bank's error has fallen
 below theirs again. The decision uses only earlier generations.
 """
+import os
 import numpy as np
 
 
@@ -473,6 +474,27 @@ class RayQoi:
             c = dd[fu] * tl['pE'][ok][fu] / Rref[reg[fu]]
             Eu, inv = np.unique(tl['E'][ok][fu], return_inverse=True)
             c2 = np.bincount(inv, weights=c ** 2, minlength=Eu.size)
+            rs_ = getattr(self, 'resp', None)
+            if rs_ is not None and os.environ.get('RMC_RESP_PROP') == '1':
+                # response-aware importance (depletion rates): the same relative
+                # contributions for every micro response, d sigma_x / nuSigma_f
+                # over the response's low part, averaged over the responses and
+                # given half the weight (any lagged proposal is exact)
+                vals, nsf = rs_.rmc.response_eval(rs_.info['mat_index'], Eu)
+                ratio = np.where(nsf[:, None] > 0, vals / np.where(nsf[:, None] > 0, nsf[:, None], 1.0), 0.0)
+                Lx = np.maximum(rs_.low_all(a), 1e-300)                     # [R, NX]
+                regf = reg[fu]
+                cx = (dd[fu] * tl['pE'][ok][fu])[:, None] * ratio[inv] / Lx[regf]
+                # each response normalized to unit total importance before the
+                # mean (RMC_RESP_PROP_NORM=0: the plain mean, which the response
+                # with the smallest rate dominates)
+                cx2 = cx ** 2
+                if os.environ.get('RMC_RESP_PROP_NORM', '1') == '1':
+                    cx2 = cx2 / np.maximum(cx2.sum(0, keepdims=True), 1e-300)
+                c2x = np.bincount(inv, weights=cx2.mean(1), minlength=Eu.size)
+                n1, n2 = c2.sum(), c2x.sum()
+                if n1 > 0 and n2 > 0:
+                    c2 = 0.5 * c2 / n1 + 0.5 * c2x / n2
             ee = lr.e_edges
             jb = np.clip(np.searchsorted(ee, Eu, side='right') - 1, 0, ee.size - 2)
             if not hasattr(self, '_dimp_s2'):
@@ -538,6 +560,13 @@ class RayQoi:
                 Dnr.append(np.bincount(reg, weights=d, minlength=R) * stride * k_mg / k_n)
         D2 = diff(*self.alt[:3]) if self.alt is not None else None
         if self.gen > self.reset:
+            rs_ = getattr(self, 'resp', None)
+            if rs_ is not None:
+                ex_ = getattr(self, 'extra', None) or {}
+                c_ = getattr(self, 'cone', None)
+                crx = (np.asarray(c_['Rx'], float) / c_['n']
+                       if c_ is not None and c_.get('n', 0) > 0 and 'Rx' in c_ else None)
+                rs_.step(a, f, tl, qsel, stride, k_mg, k_n, ex_.get('rx'), crx)
             self.a.append(np.asarray(a, float))
             self.D.append(D[self.regions])
             self.Dband = getattr(self, 'Dband', []) + [dband]
@@ -568,6 +597,8 @@ class RayQoi:
                 if not hasattr(self, 'Bx'):
                     self.Bx = {}
                 for key, v in ex.items():
+                    if key == 'rx':
+                        continue
                     self.Bx.setdefault(key, []).append(np.asarray(v, float)[self.regions])
 
     def low_band(self, a):
@@ -635,7 +666,9 @@ class RayQoi:
         sd_diff = bm(Dn / F[:, None])
         pos = R > 0
         rel = lambda s: float(np.sqrt(np.mean((s[pos] / R[pos]) ** 2)))
-        return dict(R=R.tolist(), sd=sd.tolist(), rel_rms=rel(sd), rel_bank_rms=rel(sd_bank), rel_diff_rms=rel(sd_diff),
+        rs_ = getattr(self, 'resp', None)
+        return dict(resp=rs_.summary() if rs_ is not None else None,
+                    R=R.tolist(), sd=sd.tolist(), rel_rms=rel(sd), rel_bank_rms=rel(sd_bank), rel_diff_rms=rel(sd_diff),
                     low_share=float((Ln.sum(0) / (Ln + Dn + Bn).sum(0)).mean()),
                     diff_share=float((Dn.sum(0) / (Ln + Dn + Bn).sum(0)).mean()), n_active=len(F),
                     B_gen=(Bn / F[:, None]).tolist(), D_gen=(Dn / F[:, None]).tolist(),

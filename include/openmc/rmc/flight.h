@@ -79,6 +79,10 @@ struct FlightAux {
   vector<double> f_x;
   vector<int> f_nuc;
   vector<double> region_nf_ev_t;
+  //! [R * NX] expected-value tallies of the responses (responses()), the
+  //! reference's and (twin) the twin's; sized by propagate when responses
+  //! are set and the path tally is on
+  vector<double> region_x_ev, region_x_ev_t;
 };
 
 //! Twin composition for correlated statepoints: the twin differs from the
@@ -91,7 +95,26 @@ struct TwinSpec {
   int32_t mat {-1};
   int nuc {-1};
   double dN {0.0};
+  //! several nuclides (when set, they replace nuc and dN): the twin differs
+  //! by dNs[j] atoms/b-cm of nuclide nucs[j]; every nuclide belongs to mat
+  std::vector<int> nucs;
+  std::vector<double> dNs;
   std::vector<double> ratio_r, ratio_t;
+  //! sum_j dN_j sigma_j of the micro data at the probe's last state, for
+  //! sigma the total (0), nu-fission (1) or absorption (2)
+  double dsig(const Particle& p, int which) const
+  {
+    auto one = [&](int n, double d) {
+      const auto& mi = p.neutron_xs(n);
+      return d * (which == 0 ? mi.total : (which == 1 ? mi.nu_fission : mi.absorption));
+    };
+    if (nucs.empty())
+      return one(nuc, dN);
+    double s = 0.0;
+    for (size_t j = 0; j < nucs.size(); ++j)
+      s += one(nucs[j], dNs[j]);
+    return s;
+  }
 };
 TwinSpec& twin();
 

@@ -1,0 +1,179 @@
+"""Regional reaction-rate responses (depletion rates) of the ray QOI.
+
+RMC_RESPONSES="U235:f,U235:a,U238:a,...,flux" lists microscopic responses of
+fuel nuclides: f fission, a absorption (capture = a - f), nf nu-fission, and
+flux (unity). For every fuel region r and response x the rate is decomposed
+exactly as the regional nu-fission of balance_ctl.RayQoi,
+
+    R_x,r = ( sum_n [ L_x,r(a_n) + D_x,r,n + a_s,n C_x,r ] + sum_n B_x,r,n ) / sum_n f_n,
+
+with the same lifts h, rays, bank paths and cone correction:
+
+* L_x,r(a) = sum_g sigma_x,rg (a_s Phi_s,rg + a_f Phi_f,rg), sigma_x,rg the
+  exact integral of the micro cross section (piecewise linear on its
+  nuclide's grid) against the region's lift h_rg on the union of that grid
+  and the lift's fine edges;
+* D_x the rays' tally-energy records rescaled by sigma_x(E) / nuSigma_f(E):
+  both parts of a record (CE first flight and lifted MG) carry the region
+  material's nuSigma_f at the record's energy as a common factor, so the
+  rescaled record is the same difference for the response sigma_x;
+* B_x the bank's expected-value path tally of sigma_x (C++ responses());
+* C_x the cone correction's first-flight rates of sigma_x per unit a_s.
+
+Any fixed h keeps L_x + D_x exact, as for the nu-fission. The responses are
+micro cross sections, so the twin's response functions are the node's and a
+difference of rates is a difference of the flux alone.
+"""
+import os
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+import numpy as np
+
+KINDS = {'f': 0, 'a': 1, 'flux': 2, 'nf': 3}
+
+
+def spec():
+    s = os.environ.get('RMC_RESPONSES')
+    if not s:
+        return None
+    out = []
+    for t in s.split(','):
+        t = t.strip()
+        if t == 'flux':
+            out.append(('flux', 'flux'))
+        else:
+            nuc, k = t.split(':')
+            out.append((nuc, k))
+    return out
+
+
+def nuclide_grid(nuc):
+    """294 K energy grid of a nuclide from the cross-section library."""
+    import h5py
+    xml = os.environ['OPENMC_CROSS_SECTIONS']
+    root = ET.parse(xml).getroot()
+    for lib in root.findall('library'):
+        if lib.get('materials') == nuc:
+            p = Path(lib.get('path'))
+            if not p.is_absolute():
+                p = Path(xml).parent / p
+            with h5py.File(p) as f:
+                return f[f'{nuc}/energy/294K'][()]
+    raise KeyError(nuc)
+
+
+def setup(rmc, fuel_id):
+    """Set the C++ response list; returns (labels, nuclide names, kinds) or None."""
+    sp = spec()
+    if sp is None:
+        return None
+    import openmc.lib as ol
+    mat = ol.materials[fuel_id]
+    idx, kinds = [], []
+    for nuc, k in sp:
+        if k == 'flux':
+            idx.append(int(ol.nuclides[mat.nuclides[0]]._index))
+        else:
+            idx.append(int(ol.nuclides[nuc]._index))
+        kinds.append(KINDS[k])
+    rmc.set_responses(mat._index, idx, kinds)
+    labels = [nuc if k == 'flux' else f'{nuc}:{k}' for nuc, k in sp]
+    return dict(labels=labels, sp=sp, mat_index=mat._index, mat_id=fuel_id)
+
+
+class RegionResponses:
+    """Per-generation L_x, D_x, B_x and the cone's C_x of the fuel regions."""
+
+    def __init__(self, rmc, lr, rq, info, sig=None):
+        self.rmc, self.lr, self.rq, self.info = rmc, lr, rq, info
+        self.regions = rq.regions
+        self.NX = len(info['labels'])
+        self.sig = self._tables() if sig is None else sig
+        self.a, self.D, self.B, self.f, self.C = [], [], [], [], []
+        self.time = 0.0
+
+    def _tables(self):
+        """sigma_x,rg [R, G, NX]: exact integrals of the micro responses
+        against the regions' lifts."""
+        rmc, lr, rq = self.rmc, self.lr, self.rq
+        edges = np.array(rmc.field_groups())
+        fine, hphi, rows = rq.fine, rq.hphi, rq.rows
+        R, G, NX = len(lr.V), edges.size - 1, self.NX
+        sig = np.zeros((R, G, NX))
+        fid = self.info['mat_id']
+        mis = [mi for mi, mid in lr.ctx['mats'].items() if int(mid) == int(fid)]
+        regs = np.flatnonzero(np.isin(lr.region_mat, mis))
+        grids = []
+        for nuc, k in self.info['sp']:
+            if k != 'flux':
+                grids.append(nuclide_grid(nuc))
+        base = np.unique(np.concatenate(grids + [fine, edges]))
+        for g in range(G):
+            lo, hi = max(edges[g], 1e-5), edges[g + 1]
+            pts = base[(base >= lo) & (base <= hi)]
+            pts = np.unique(np.r_[lo, pts, hi])
+            if pts.size < 2:
+                continue
+            vals, _ = rmc.response_eval(self.info['mat_index'], pts)      # [n, NX]
+            jb = np.clip(np.searchsorted(fine, 0.5 * (pts[:-1] + pts[1:]), side='right') - 1, 0, fine.size - 2)
+            seg = 0.5 * (vals[:-1] + vals[1:]) * np.diff(pts)[:, None]      # [n-1, NX]
+            for r in regs:
+                sig[r, g] = (seg * hphi[rows[r], jb][:, None]).sum(0)
+        return sig
+
+    def step(self, a, f, tl, qsel, stride, k_mg, k_n, Bx, cone_rx):
+        """One active generation's parts (called by RayQoi.step)."""
+        import time
+        t0 = time.perf_counter()
+        R = len(self.lr.V)
+        D = np.zeros((R, self.NX))
+        if tl is not None and len(tl.get('E', [])):
+            ok = np.isfinite(tl['m0']) & np.isfinite(tl['m1'])
+            if qsel is not None:
+                ok &= qsel
+            reg = tl['region'][ok]
+            E = tl['E'][ok]
+            jf = np.clip(np.searchsorted(self.rq.fine, E, side='right') - 1, 0, self.rq.fine.size - 2)
+            h = self.rq.hphi[self.rq.rows[reg], jf]
+            d = tl['fce'][ok] - tl['ck'][ok] * tl['pf'][ok] * h * (a[0] * tl['m0'][ok] + a[1] * tl['m1'][ok])
+            fu = np.isin(reg, self.regions)
+            if np.any(fu):
+                Eu, inv = np.unique(E[fu], return_inverse=True)
+                vals, nsf = self.rmc.response_eval(self.info['mat_index'], Eu)
+                ratio = np.where(nsf[:, None] > 0, vals / np.where(nsf[:, None] > 0, nsf[:, None], 1.0), 0.0)
+                w = d[fu][:, None] * ratio[inv]
+                for x in range(self.NX):
+                    D[:, x] = np.bincount(reg[fu], weights=w[:, x], minlength=R)
+                D *= stride * k_mg / k_n
+                # gate: the records' nuSigma_f against the probe's (pf = nuSigma_f / k)
+                pfk = tl['pf'][ok][fu]
+                self.pf_gate = float(np.max(np.abs(pfk / np.maximum(nsf[inv], 1e-300) - pfk[0] / max(nsf[inv][0], 1e-300))))
+        self.a.append(np.asarray(a, float))
+        self.D.append(D[self.regions])
+        self.B.append(np.asarray(Bx, float)[self.regions] if Bx is not None else np.zeros((len(self.regions), self.NX)))
+        self.f.append(float(f))
+        self.C.append(np.asarray(cone_rx, float)[self.regions] if cone_rx is not None else
+                      np.zeros((len(self.regions), self.NX)))
+        self.time += time.perf_counter() - t0
+
+    def low_all(self, a):
+        Phi = self.lr.mg_flux()
+        return np.einsum('rgx,rg->rx', self.sig, a[0] * Phi[0] + a[1] * Phi[1])
+
+    def low(self, a):
+        Phi = self.lr.mg_flux()          # [2, R, G]
+        L = np.einsum('rgx,rg->rx', self.sig, a[0] * Phi[0] + a[1] * Phi[1])
+        return L[self.regions]
+
+    def summary(self):
+        if not self.f:
+            return None
+        A = np.array(self.a)
+        F = np.array(self.f)
+        Ln = np.array([self.low(a) for a in A])                   # [n, nreg, NX]
+        Dn = np.array(self.D) + A[:, :1, None] * np.array(self.C)
+        Bn = np.array(self.B)
+        return dict(labels=self.info['labels'], L_gen=(Ln / F[:, None, None]).tolist(),
+                    D_gen=(Dn / F[:, None, None]).tolist(), B_gen=(Bn / F[:, None, None]).tolist(),
+                    F_gen=F.tolist(), time=self.time, pf_gate=getattr(self, 'pf_gate', None))

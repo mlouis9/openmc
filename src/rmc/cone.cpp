@@ -1,6 +1,7 @@
 //! \file cone.cpp
 //! \brief The analytic in-fuel correction of the control's emission, see cone.h.
 
+#include "openmc/rmc/responses.h"
 #include "openmc/rmc/cone.h"
 
 #include <algorithm>
@@ -403,7 +404,9 @@ void cone_first_flight(int64_t n, uint64_t seed, double zh, double tau_max, vect
     fatal_error("RMC cone: no table or no field.");
   // the cone part alone (the first-moment part has its own constants)
   const int64_t R = loaded_field->n_regions();
-  out.assign(2 + R, 0.0);
+  // with responses set, R * NX regional response rates follow
+  const int NX = responses().size();
+  out.assign(2 + R + R * NX, 0.0);
   // energy profile: mean |T - S| over the nodes at each table energy
   const int NN = t.nr * t.nz * t.nps;
   vector<double> prof(t.NE, 0.0);
@@ -428,7 +431,7 @@ void cone_first_flight(int64_t n, uint64_t seed, double zh, double tau_max, vect
   CharacteristicTracer tr(*loaded_field);
   SegmentList chunk;
   const int n_mat = model::materials.size();
-  vector<double> sg(n_mat), nf(n_mat), ab(n_mat);
+  vector<double> sg(n_mat), nf(n_mat), ab(n_mat), rxv(static_cast<size_t>(n_mat) * NX);
   vector<int64_t> stamp(n_mat, -1);
   const double vol = PI * t.R * t.R * 2.0 * zh;
   for (int64_t j = 0; j < n; ++j) {
@@ -467,13 +470,18 @@ void cone_first_flight(int64_t n, uint64_t seed, double zh, double tau_max, vect
           sg[m] = probe.total(m, E, chunk.sqrtkT[k], chunk.density_mult[k]);
           nf[m] = probe.particle().macro_xs().nu_fission;
           ab[m] = probe.particle().macro_xs().absorption;
+          if (NX > 0)
+            response_values(probe, m, &rxv[static_cast<size_t>(m) * NX]);
           stamp[m] = j;
         }
         const double fl = w * std::exp(-tau) * (sg[m] > 0.0 ? -std::expm1(-sg[m] * l) / sg[m] : l);
         out[0] += nf[m] * fl;
         out[1] += ab[m] * fl;
-        if (chunk.region[k] >= 0)
+        if (chunk.region[k] >= 0) {
           out[2 + chunk.region[k]] += nf[m] * fl;
+          for (int x = 0; x < NX; ++x)
+            out[2 + R + chunk.region[k] * NX + x] += rxv[static_cast<size_t>(m) * NX + x] * fl;
+        }
         tau += sg[m] * l;
         while (tau >= next && alive) {
           // roulette every 4 optical depths beyond tau_max: survive with 1/4

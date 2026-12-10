@@ -353,6 +353,13 @@ Environment-variable diagnostics:
 | `RMC_XL_BACK` | backward check of the constants |
 | `RMC_CV_GOUT` | lattice CV output |
 | `RMC_TRACEMALLOC` | memory snapshot |
+| `RMC_FUEL_COMP=file.json` | fuel atom densities {nuclide: atoms/b-cm} (problems.materials; depletion states) |
+| `RMC_TWIN_COMP=file.json` | the twin's whole fuel composition (replaces `RMC_TWIN=NUC:f`; every nuclide must be in the node's fuel) |
+| `RMC_TWIN_TABLES=DIR` | the step's band tables and data term (`twin_tables.py`), required for any twin that changes the kernel |
+| `RMC_DATA_TERM_TAG` | tag of the twin's data term (default `1_2_8`, must match `--lr-data-term`) |
+| `RMC_RESPONSES="U235:f,U238:a,...,flux"` | microscopic reaction-rate responses of the fuel (f, a, nf, flux), L+D+B+cone per region (`responses.py`) |
+| `RMC_MG_PRIOR=file.npz`, `RMC_MG_PRIOR_SEED` | precomputed multigroup flux of the low part (with `--mg-prior-rays N`; built and saved if missing) |
+| `RMC_RESP_PROP=1`, `RMC_RESP_PROP_NORM=0/1` | tally-energy proposal with half weight on the responses (each normalized with NORM=1) |
 
 ---
 
@@ -380,9 +387,13 @@ Every one of these was violated once and found only by comparison with analog. A
 11. **Code edits in the add-back's T3/T4 block.** A block inserted between `terms['s'] = ()` and `self._hy_t34 = None` made runs without it place *and* absorb tag-s T3+T4 (0088 round). After any edit there, check `s_T3_abs`, `s_T4_abs` and the eigenvalue.
 12. **Frozen band partition for any change of composition.** The band partition chose its reference material per group by the largest Σt range, so a 1–2 % U-235 change switched it and the step's injection rose from 0.23 to 7.9 (0091). Use `RMC_BAND_PARTITION` from the node.
 13. **Twin records book the complete collision outcome.** The bank's net loss is absorption less the gain of multiplying scatterings plus the weight killed below the cutoff. The first twin run booked $\Sigma_a/\Sigma_t$ only and read $k$ 185 ± 48 pcm low (0092). The likelihood ratio of a collision is $\rho_\nu e^{-\Delta\tau}$ and multiplies every booked term.
-14. **Twin support.** The flights are sampled under the node's composition, so a nuclide present in the step and absent at the node (Xe, Pu after a fresh-fuel step) has no support. A depletion twin needs flights under a defensive composition that contains every nuclide of both.
+14. **Twin support.** The flights are sampled under the node's composition, so a nuclide present in the step and absent at the node has no support. Depletion twins start from a burned node that contains every chain nuclide (0095).
 15. **Shared or allocated quantities are lagged.** Shared proposal statistics (`RMC_SHARE_LOAD`) are exact because the node's statistics of generation n depend only on earlier generations. Line counts must be fixed before a state's lines are drawn: a count chosen from the state's own lines biases its mean.
 16. **The twin's constants.** The twin runs use `--const-fixed` for both compositions (`RMC_TWIN_CONST` for the step), no `--exact-fission` and no P1 field (`crn_scripts/twin_run.sh`). The constant sampling does not depend on the run seed, so constants are a common error of all seeds.
+17. **The twin's kernel tables (0095).** T3 and T4 come from the band tables and the data term of the material, built for one composition. A twin must swap in the step's (`RMC_TWIN_TABLES`, `twin_tables.py`), or its collided emission is the node's. The 0092–0094 twins (U-235 ×1.02) did not: Δk was right (constants are live), but the step's spectrum and pin shape were largely the node's; the pin-shape gain of 38 is withdrawn. The twin's RayQoi σ_rg must also be built under the step's composition (now in `Twin.__init__`).
+18. **Run-level noise.** The low part uses Φ accumulated over the run; its noise is common to all generations and invisible to per-generation errors (water: true pin variance 3–4× the per-generation estimate). Use between-seed spreads, or precompute Φ (`RMC_MG_PRIOR`), which also removes the noise.
+19. **Responses and the first-moment field.** `RMC_RESPONSES` with `--field-p1` is refused (the p1 part has no response tally). The cone's response rates come with the fixed constants (`cone_Rx`); constants files without them are refused.
+20. **Data-term quadrature.** T3 is a quadrature (2 Gauss points per union-grid interval, 8 χ nodes per group, elastic within-bin shape at fine-bin level). Unexplained offsets remain (graphite node k +79 ± 23 pcm, fast −37 ± 24, thermal one-group σ ±0.1 %); 4 Gauss points and 32 χ nodes did not change the graphite k.
 
 ---
 
@@ -435,13 +446,14 @@ Rejected or neutral, with the reason:
 
 ## 11. Open threads (ordered by expected value)
 
+0. **Resonance capture (0095).** U-238 absorption (Pu-239 production) is 0.003–0.06× analog on every lattice: its D term is sampled at tally energies proposed for fission. The response-aware proposal helped in water (U-238 a ×2.3, Pu-240 ×2.6) but the plain mean over responses let Xe-135 dominate in the fast lattice; see the depletion report. Also: per-nuclide kernel tables combined per material (per-material tables cost 8–25 min each), the twin's three-way cancellation kernel (≈ half of a generation), the Gd pin (analog done, RMC needs ~2.5 GB of disk for the 28×28 mesh).
 1. **Residual sampled at common points for the twin.** About 30 % of the step's injected weight comes from residual sites whose sampling density depends on the cross sections, so the two compositions draw different points from the same numbers. Draw the ray sites and the add-back emission from a composition-independent density and weight them by each composition's source. This should lift the Δk gain toward the pin gain (the unpaired third drives a slow drift of the bank's net weight, τ ≈ 15).
 2. **Small core with vacuum boundaries** (3×3 or 5×5 assemblies): per-assembly amplitudes, a burnup-like multi-nuclide step with a defensive composition, the dominance-ratio effects that the pincell cannot show. The full-core projections of the 0092 discussion (pin-power differences ~5× analog, worths ~1–2×) rest on this.
 3. **Line noise of thermal moderator states.** They carry 69 % of the fresh states' second moment, 75 % of it line noise. A per-state allocation would gain 2× but needs a rule independent of the state's own lines; a smoother line estimator (deterministic quadrature of the slot, analytic thermal kernel integration) is the route.
 4. **Fast-lattice offset −52 ± 16 pcm** on field `cc` only: zero-emission gate.
 5. **Realism**: S(α,β) and inelastic kernels for the add-back and the two-collision kernel.
 6. **Cancellation kernel**: path tracing 21 %, pair evaluation 67 % of its time (0093 profile); micro-optimization worth ≤10 % of a generation. The densities must stay exact.
-7. **Pushing.** Everything through 0094 is on `origin/rmc-continuous-forward`. Push later rounds only when the user asks (the session needs the repository attached with push access).
+7. **Pushing.** Everything through 0094 is on `origin/rmc-continuous-forward`; 0095 is local. Push later rounds only when the user asks (the session needs the repository attached with push access).
 
 ---
 
@@ -470,6 +482,8 @@ Rejected or neutral, with the reason:
 **The twin** (one run, two weights). `RMC_TWIN=U235:1.02 RMC_TWIN_CONST=ct.json RMC_KEYED=1`, run with `gates/crn_scripts/twin_run.sh NAME SEED ACTIVE CONST_R CONST_T NSAMP` (constants are sampled on first use, 200 draws ≈ 7 min each). Each particle carries $w$ (node) and $\tilde w$ (step), is flown once with $|w|+|\tilde w|$, and the step's weight takes the likelihood ratio $\rho_\nu e^{-\Delta\tau}$; the comb acts on the mixture magnitude, and the two-collision reweighting computes both numerators over the mixture's denominator. The step's residual is computed in-process with the fuel densities switched and the long-ray state restored, and its sites are merged with the node's where they coincide (≈70 % of its weight). Cost 2.4–2.5 single runs. Measured (U-235 ×1.02, two seeds): pin-shape difference gain 38 (14–17× analog), Δk +527 ± 28 and +535 ± 9 pcm (gains 1.8 and 11.4) against analog +478 ± 65. Analysis: `crn_pair.py twin RUN.json`, `crn_scripts/twcomp.py`.
 
 **Linear twin** (`RMC_TWIN_LINEAR=1`): the step takes the node's normalization; Δk errors 18/14 pcm vs 9/28, inconclusive.
+
+**Depletion step** (0095, `examples/rmc/depletion/`, report `RMC_Depletion_Campaign_Report.tex`). Burned nodes (10 MWd/kg; Gd pin 1 MWd/kg) and 2 MWd/kg steps from `burn.py` (23-nuclide chain), node precompute `build_node.sh` (1.3–2 h plus the step tables), twin runs `twin_dep.sh` with 27 responses, analog replicas `ana_dep.py`, analysis `dana.py`/`wf.py`/`rings.py`. FOM vs analog: differences 19–44 (pin shape), 11–46 (regional rates), 4–14 (Δk); statepoints water 0.06–0.17, graphite 0.7–2.4, fast 1.4–6; U-238 absorption 0.003–0.06; end-of-step densities fast 6–10 for fission-driven nuclides, < 1 for Pu-239 everywhere and for all in water. Analog nuclide tallies cost 2.2–3.4× analog transport. Cloud speed changes between sessions: normalize times (`dana.speed_factor`).
 
 ---
 

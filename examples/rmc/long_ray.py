@@ -202,12 +202,33 @@ class LongRayResidual:
         rmc.long_ray_set_mg_stride(int(self.mg.get('stride', 1) or 1))
         # prior: a multigroup sweep of the frozen field on independent rays
         n0 = int(self.mg.get('prior_rays', 500))
-        if n0 > 0:
-            rmc.long_ray_residual(n0, 1, 0, self.e_edges, self.e_cdf, phi_cv=None, a=(1.0, 1.0), k=1.0,
-                                  tau_dead=self.tau_dead, active=self.active, seed=987654321)
-            m = rmc.long_ray_get_mg()
-            self.mg_I += m['I']
-            self.mg_len += m['len']
+        pc = os.environ.get('RMC_MG_PRIOR')
+        if pc and os.path.exists(pc):
+            # a precomputed multigroup sweep of the frozen field (a property of
+            # the field, estimated once on rays no run uses): any estimate of
+            # Phi keeps L + D exact, and a long one removes the run-level noise
+            # that the run's own accumulated Phi leaves in every generation's L
+            z_ = np.load(pc)
+            assert z_['I'].shape == self.mg_I.shape
+            self.mg_I += z_['I']
+            self.mg_len += z_['len']
+            self.mg_prior_rays = int(z_['n'])
+        elif n0 > 0:
+            t_ = time.time()
+            I_, L_ = np.zeros_like(self.mg_I), np.zeros_like(self.mg_len)
+            for c_ in range(0, n0, 2000):
+                rmc.long_ray_residual(min(2000, n0 - c_), 1, 0, self.e_edges, self.e_cdf, phi_cv=None,
+                                      a=(1.0, 1.0), k=1.0, tau_dead=self.tau_dead, active=self.active,
+                                      seed=987654321 + 7 * c_ + int(os.environ.get("RMC_MG_PRIOR_SEED", "0")))
+                m = rmc.long_ray_get_mg()
+                I_ += m['I']
+                L_ += m['len']
+            self.mg_I += I_
+            self.mg_len += L_
+            self.mg_prior_rays = n0
+            if pc:
+                np.savez(pc, I=I_, len=L_, n=n0, time=time.time() - t_)
+                print(f'  multigroup prior: {n0} rays in {time.time() - t_:.0f} s, saved to {pc}', flush=True)
         self._mg_ver = 1
 
     def _match_split(self, split, files):

@@ -1,0 +1,318 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{graphicx}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: a pincell depletion step}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+\newtcolorbox{correction}[1][Corrections to earlier statements]{colback=orange!4,colframe=orange!50!black,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=orange!12}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo for a pincell depletion step}\\[4pt]
+{\Large Reaction-rate responses, the multi-nuclide twin, figures of merit and costs}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, patch 0095 \textbullet{} 10 December 2026}
+\end{center}
+
+\begin{abstract}
+\noindent This round extended the exact residual iteration to the quantities a depletion step consumes and measured it against analog power iteration on burned pincells of three spectra. Microscopic reaction-rate responses of 26 nuclide reactions are decomposed into the same exact low, ray-difference and bank parts as the regional nu-fission, and the twin now carries a step that changes every nuclide of a 23-nuclide chain, with likelihood ratios from 0.9 to 1.5. The step's residual needs its own kernel tables. The earlier twin took them from the node, which left the eigenvalue difference right but the step's spectrum largely the node's, so the pin-shape gain of 38 reported for it is withdrawn. With the step's own tables, three seeds per lattice against 8--29 hashed analog replicas per state give the following. Differences between the 10 and 12\,MWd/kg compositions gain 19--44 times analog for the regional nu-fission shape, 11--46 for the regional fission and U-238 absorption rates and 4--14 for $\Delta k$. Single statepoints are 0.06--0.17 times analog in water, 0.7--2.4 in graphite and 1.4--6 in the fast lattice. U-238 absorption is 0.003--0.06 everywhere, because its resonance rate is sampled by tally energies chosen for fission. The end-of-step densities of a predictor--corrector step from one twin run gain 6--10 times for U-235 and the fission products in the fast lattice, but lose for Pu-239 on every lattice and for every nuclide in water. Two exact changes raise water's statepoints about threefold: a multigroup low-order flux precomputed once per node, which also removes a run-level noise that per-generation errors had hidden, and tally energies proposed by all responses, which raise U-238 absorption 2.3-fold and Pu-240 2.6-fold in water but fail in the fast lattice, where the rare thermal rate of Xe-135 takes over the proposal. The waterfall from a ceiling at which a generation costs only its bank flights shows that the residual and the cancellation kernel take a factor of 7--15, the inactive generations 1.4--2, and the setup and the 1.3--2\,h node precomputation 1.5--1.9 each. Eigenvalue offsets of $+79$\,pcm in graphite and $-37$\,pcm in the fast lattice, and 0.1\% in thermal one-group cross sections, remain unexplained, and a finer incident quadrature of the data term does not remove them. In practice the method is ready for what depletion analysis computes as differences, such as burnup-step changes of pin and ring rate distributions, branch calculations and perturbation studies, at one tenth to one fortieth of analog's cost on every spectrum. For absolute depletion it pays only in fast spectra, and only for fission-driven quantities. A full core would additionally need per-nuclide kernel tables combined per material, since per-material tables at 8--25\,min each would dominate a core with $10^5$ depletion zones. The next lever is the sampling of resonance capture, which limits Pu-239 production everywhere.
+
+\end{abstract}
+
+\begin{keypoints}
+\begin{itemize}[leftmargin=12pt]
+\item \textbf{Built.} Exact $L+D+B$ microscopic reaction-rate responses (26 nuclide reactions and the flux) per region, a multi-nuclide twin, the step's kernel tables on the node's band partition, a precomputed multigroup low-order flux and a response-aware tally-energy proposal. A 23-nuclide chain, burned nodes at 10\,MWd/kg and steps of 2\,MWd/kg, and analog references with matching tallies.
+\item \textbf{Corrected.} The earlier twin used the node's kernel tables for the step, so its pin-shape gain of 38 is withdrawn. The per-generation errors of single statepoints missed the run-level noise of the accumulated multigroup flux (true variance 3--4 times larger in water), which also explains the earlier pin $\chi^2$ of 1.4--1.9.
+\item \textbf{Differences.} Step minus node gains 19--44$\times$ analog for the regional nu-fission shape, 11--46$\times$ for regional fission and U-238 absorption, 4--14$\times$ for $\Delta k$, and 5--23$\times$ per ring.
+\item \textbf{Statepoints and depletion.} Water 0.06--0.17$\times$, graphite 0.7--2.4$\times$, fast 1.4--6$\times$; U-238 absorption 0.003--0.06$\times$. End-of-step densities gain 6--10$\times$ for fission-driven nuclides in the fast lattice and lose for Pu-239 everywhere and for everything in water.
+\item \textbf{Costs.} The cancellation kernel (8--46\,s) and the add-back (17--39\,s) dominate a 37--96\,s generation; setup takes 35--60\,min and the node precomputation 1.3--2\,h. Analog's nuclide tallies cost it 2.2--3.4$\times$ its transport.
+\item \textbf{Open.} Eigenvalue offsets of $+79\pm23$\,pcm (graphite) and $-37\pm24$\,pcm (fast), and 0.1\% thermal spectral shifts, which a finer incident data-term quadrature does not remove.
+\end{itemize}
+
+\end{keypoints}
+
+\section{Purpose}
+The previous rounds measured the residual iteration on single statepoints and on a twin that carried a 2\% change of the U-235 density, and found large gains for differences between compositions and losses or modest gains for single statepoints. This round asks the question a depletion code asks. For a burned pincell and one burnup step, it computes every quantity that a predictor--corrector step consumes, namely the eigenvalue, the regional nu-fission shape, the regional and pin-integrated microscopic fission and absorption rates of every nuclide of the chain and the end-of-step number densities, and compares the residual iteration with analog power iteration at equal cost on three spectra and on a gadolinium burnable-poison pin. It also decomposes the run's cost from an ideal ceiling down to the end-to-end figure of merit that includes the precomputation, so that the full-core cost can be projected from measured components.
+
+\section{Problems}\label{sec:problems}
+\subsection{Lattices and chain}
+The lattices are the benchmarks of the earlier reports, a UO$_2$ pin of radius 0.4096\,cm with reflective faces, a cross-section library without inelastic scattering, stationary targets and a cutoff at $10^{-5}$\,eV that both methods book as a loss. The water lattice has a 1.26\,cm pitch with light water at 0.74\,g/cm$^3$, the graphite lattice the same pitch with graphite, and the fast lattice 20\,wt\% UO$_2$ in an oxygen coolant at the atom density of sodium. The burnable-poison pin replaces the fuel by UO$_2$ (3.1\,wt\%) with 5\,wt\% Gd$_2$O$_3$ in water and resolves the fuel by a $28\times28$ mesh.
+
+The depletion chain has 23 nuclides (U-234 to U-238, Np-239, Pu-239 to Pu-241, I-135, Xe-135, Pm-149, Sm-149, Gd-154 to Gd-158, and the stable absorbers Xe-131, Rh-103, Tc-99, Cs-133 and Nd-143), with U-239 folded into the capture of U-238 and representative cumulative yields of the tracked products. The nuclides not in the original library were taken from the ENDF/B-VIII.0 HDF5 library and stripped of their neutron-producing non-elastic reactions and of their unresolved-resonance tables, so that every nuclide obeys the same physics rules as the original ones. The node compositions were obtained by analog depletion with \texttt{openmc.deplete} (CE/LI, 40\,W/gHM) to 10\,MWd/kgHM for the three lattices and to 1\,MWd/kgHM for the Gd pin, and the step compositions by one predictor step of 2 and 1\,MWd/kgHM from the node with four times the particles. Every chain nuclide is present in the node's fuel, so that the node's collisions sample every reaction of the step. Table~\ref{tab:comp} lists the step's largest changes.
+
+\begin{table}[h]\centering\small
+\caption{Node and step. Changes are the ratios of the step's to the node's atom densities.}\label{tab:comp}
+\begin{tabularx}{\textwidth}{l*{4}{C}}\toprule
+ & water & graphite & fast & Gd pin\\\midrule
+node burnup (MWd/kgHM) & 10 & 10 & 10 & 1\\
+step (MWd/kgHM) & 2 & 2 & 2 & 1\\
+analog $k$, node & 1.1844 & 0.8061 & 1.6535 & 0.3037\\
+analog $k$, step & 1.1673 & 0.8201 & 1.6519 & 0.3315\\
+U-235 & 0.915 & 0.946 & 0.990 & 0.970\\
+Pu-239 & 1.126 & 1.152 & 1.197 & 2.02\\
+Pu-240 & 1.30 & 1.335 & 1.443 & --\\
+Gd-157 & -- & -- & -- & 0.721\\
+nuclides changed & 18 & 18 & 18 & 23\\\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Quantities of interest}
+For each state the quantities are the eigenvalue; the regional nu-fission shape over the fuel regions of the field (60 regions in the $12\times12$ lattices); the regional microscopic rates $R_{x,r}=\int_r\sigma_x\phi\,dV\,dE$ of fission and absorption of the eight actinides and absorption of the ten fission products and poisons, normalized by the fuel's total nu-fission; the pin-integrated one-group cross sections $\bar\sigma_x=\sum_rR_{x,r}/\sum_r\int_r\phi$, which are what the burnup matrix consumes; and the end-of-step densities. The end-of-step densities follow from one predictor--corrector step, $N_1=\exp[\tfrac12(A_0+A_1)\Delta t]\,N_0$, with $A_0$ and $A_1$ the burnup matrices of the node's and the step's rates, each normalized to the same power density, so that the uncertainty of $N_1$ combines the uncertainties of both states' rates as a depletion code would.
+
+\section{Methods}\label{sec:methods}
+\subsection{Reaction-rate responses}\label{sec:resp}
+The residual iteration's regional nu-fission is a sum of three exact parts, $R_r=\big(\sum_n[L_r(a_n)+D_{r,n}]+\sum_nB_{r,n}\big)/\sum_nf_n$, where $L$ is the low part from the accumulated multigroup flux $\Phi$ and the region's lifts $h_{rg}$, $D$ is the rays' difference between the CE first flight of the field's emission and its lifted multigroup counterpart at tally-only energies, and $B$ is the bank's expected-value path tally. Each part extends to any response that is a function of energy within one material. For a microscopic response $\sigma_x(E)$ of nuclide $\nu$ in the fuel,
+\begin{equation}
+L_{x,r}(a)=\sum_g\sigma_{x,rg}\,(a_s\Phi_{s,rg}+a_f\Phi_{f,rg}),\qquad \sigma_{x,rg}=\int_g\sigma_x(E)\,h_{rg}(E)\,dE,
+\end{equation}
+is integrated exactly by the trapezoid rule on the union of the nuclide's own energy grid, the lift's fine edges and the group edges, since OpenMC interpolates the nuclide's cross sections linearly on its own grid and $h$ is constant on the fine bins. Both terms of a ray record, the CE first flight and the lifted multigroup flight, carry the region material's $\nu\Sigma_f$ at the record's energy as a common factor, so that the record rescaled by $\sigma_x(E)/\nu\Sigma_f(E)$ is the same difference for $\sigma_x$; the ratio is evaluated by the code's own cross-section probe, and a gate checks to $10^{-16}$ that the records' $\nu\Sigma_f$ is the probe's. The bank's path tally and the cone correction's first-flight constants score $\sigma_x$ in C++ along the same paths. Any fixed lift keeps $L+D$ exact for any response, so the decomposition is exact by the same argument as for nu-fission. As a check, the responses' $\sum_\nu N_\nu\,\nu\sigma_{f,\nu}$ reproduce the existing nu-fission tally part by part to $4\times10^{-5}$, the share of U-236 that the test's response list omitted. The responses are microscopic, so the node's and the step's response functions are the same and a difference of rates is a difference of fluxes.
+
+\subsection{Multi-nuclide twin}\label{sec:twin}
+The twin carries the step as a second weight on the node's population. With $\Delta N_\nu$ for every nuclide that changes, the twin's extra optical depth along a flight is $\int\sum_\nu\Delta N_\nu\sigma_{t,\nu}\,ds$ and the likelihood ratio of a collision with nuclide $\nu$ is $\tilde N_\nu/N_\nu$, which on the water step ranges from 0.91 (U-235) to 1.48 (Pu-241) over 18 nuclides. The expected-value tallies, the collision estimates of production and loss and the outcome-dependent losses (cutoff kills, multiplying scatterings) take the same sums.
+
+The step's residual is computed in process with the fuel's densities switched. Its T$_3$ and T$_4$ terms are formed from tables of the material's kernel, the band tables of the low-order kernel and the data term $\Delta K=K-K_{\rm low}$, which the earlier twin took from the node. For a change of U-235 alone the data term's fission part then lacked the 2\% change of the fission production, and the band tables' fission emission likewise, so the step's collided emission was largely the node's. The eigenvalue difference was still right, because the fixed constants are estimated with the live cross sections, but the step's spectrum was not. On the depletion step the first twin run gave a one-group U-235 fission cross section that fell by 0.4\% while analog said it rises by 1.1\%. This round builds the step's tables and data term once per step on the node's band partition (\texttt{twin\_tables.py}) and swaps them in for the step's residual, with every other material's entries and the nuclides' fission spectra shared with the node so that the step's tables occupy 60\,MB instead of 1.6\,GB. With them the step's one-group cross sections agree with analog (Section~\ref{sec:exact}).
+
+\begin{correction}
+The pin-shape gain of 38 (and the efficiency of 14--17 times analog) that the Correlated Statepoints II report gave for U-235 $\times1.02$ came from a twin whose step residual used the node's kernel tables. The step's fission production in T$_3$ and T$_4$ was the node's, so the measured pin-shape difference was not that of the stated perturbation, and the gain is not established by that run. The eigenvalue differences of that report are unaffected. The present report re-measures the twin with the step's own tables on realistic depletion steps (Section~\ref{sec:fom}).
+\end{correction}
+
+\subsection{Runs}
+Each lattice has three twin runs (seeds 81\,000--83\,000) with the production options of patch 0094 and the twin's requirements (fixed constants for both compositions from 200 draws each, the fission births flown analogously, the current-carrying field's first moment off; water keeps the fission-tag current control). Water and the Gd pin run 16 inactive and 40 active generations, graphite 20 and 40, and the fast lattice 30 and 100. Analog power iteration uses 100\,000 neutrons per batch with hashed seeds, 20 inactive and 30 active batches for water and graphite and 10 and 30 for the fast lattice and the Gd pin, with track-length tallies of every response on the same fuel mesh; 16--29 replicas per state for water and 8 for the others. All runs are single-threaded on the same two-core machine, each RMC run sharing it with one analog replica so that both see the same memory traffic.
+
+\subsection{Statistics}\label{sec:stats}
+Every quantity is a ratio of sums over generations (or batches), $Q=\sum_n u_n/\sum_n v_n$. Its per-run variance is that of the linearized series $z_n=(u_n-Qv_n)/\bar v$ times its integrated autocorrelation time over the number of generations; a difference between the step and the node uses the series $z^t_n-z^r_n$ of the same run. The eigenvalue's variance adds the fixed constants' own error, computed from their 200 paired draws with the run's mean amplitudes (it is common to all runs on the same field). The analog variance is the variance between replicas, and an independent analog difference costs two replicas. A quantity's figure of merit is $1/(e^2T)$ with $e$ its relative error (normalized by the node's value for differences, and averaged as $e^2$ over regions for regional quantities) and $T$ the active time; the reported ratio is RMC's over analog's, with a 68\% bootstrap interval over seeds and replicas.
+
+The per-generation variance misses one component. The low part $L$ uses the multigroup flux accumulated over the run, whose noise is the same in every generation. With three seeds the between-seed variance of the regional rates is 3--4 times the per-generation estimate in water (0.267\% against 0.151\% per region for the pin shape), which also explains the pin $\chi^2$ of 1.4--1.9 per region against analog that earlier reports found. The regional ratios below therefore use the larger of the two variances, pooled over regions; scalars use the per-generation variance, since three seeds give two degrees of freedom. Differences are unaffected, because node and step share $\Phi$ (between-seed 0.023\%, per-generation 0.025\%). Section~\ref{sec:probes} removes the component by precomputing $\Phi$.
+
+\subsection{Time}\label{sec:time}
+The cloud machine restarted many times during the campaign, and its speed changed between sessions. Every run's time is therefore normalized by the ratio of the water analog replica's active time in its session to that of the first sessions; the replica was run in every session and its time varied by 1--2\% among the first four sessions and by a factor of 1.44 in the last. All runs shared the machine's two cores with one other job (an RMC run with an analog replica), so both methods see the same memory traffic. Every figure of merit uses the active time, and the waterfall of Section~\ref{sec:waterfall} adds the rest.
+
+\section{Agreement with analog}\label{sec:exact}
+Table~\ref{tab:exact} compares the means of the three seeds with the analog means. In water the eigenvalues of both states agree to $1\pm28$ and $9\pm26$\,pcm and the difference to $8\pm19$\,pcm, the regional rates of the step's difference have $\chi^2$ per region of 1.0--1.3, and the statepoints' regional $\chi^2$ of 1.9--2.3 is the multigroup-flux noise of Section~\ref{sec:stats}, which falls to 0.9--1.0 when $\Phi$ is precomputed (Section~\ref{sec:probes}). The water step's one-group cross sections, which the first twin had wrong by 1.5\%, agree to 0.1\%.
+
+Small systematic deviations remain at a precision that earlier campaigns could not resolve. Pooled over four water runs, the rates per unit nu-fission differ from analog by $-0.03\%$ for U-235 fission ($6\sigma$), $+0.18\%$ for U-238 fission ($4\sigma$) and $+0.08\%$ for the flux ($3\sigma$), so that the thermal one-group cross sections come out about 0.1\% low while the eigenvalue agrees. The graphite lattice's node eigenvalue is $+79\pm23$\,pcm above analog ($+59$, $+36$ and $+113$\,pcm at the three seeds), its step $+42\pm22$\,pcm, its thermal one-group cross sections are $0.13\pm0.03\%$ high, and the difference of its one-group U-238 absorption has $\chi^2=23$. The fast lattice's eigenvalues are $-37\pm24$ and $-30\pm19$\,pcm low, like the earlier field-specific deviation of $-52\pm16$\,pcm on this lattice. None of the deviations is a transient that the runs can see: the fast lattice converges within about 30 active generations, which the analysis discards, and the graphite eigenvalue is flat after its first 10 active generations, which are discarded as well. The data term T$_3$ is the part of the residual that is evaluated by quadrature rather than sampled, with two Gauss points per union-grid interval for the incident energy, eight incident nodes per group for the fission spectrum and the elastic within-bin shape taken at the fine-bin resolution. A graphite run with four Gauss points and 32 spectrum nodes (rebuilt in 4\,min for the node and 7\,min for the step) gave $+124\pm40$\,pcm for the node and $+0.07\pm0.04\%$ for the thermal one-group cross sections, so the incident quadrature and the spectrum nodes do not account for the eigenvalue offset. The elastic within-bin shape is untested, since refining it changes the sub-bins on which the consistent field is built. A missing nuclide grid is not the cause either. The burned fuel's nuclides were left out of the union grid to keep the tables within memory, and a 64-point reference shows that their quadrature error is below $2\times10^{-8}$ of every fission and elastic integral.
+
+\begin{table}[h]\centering\small
+\caption{RMC (mean of three seeds) against analog. $\chi^2$ per region uses the per-generation variance, which omits the multigroup-flux noise of the statepoints (Section~\ref{sec:stats}).}\label{tab:exact}
+\begin{tabularx}{\textwidth}{l*{3}{C}}\toprule
+ & water & graphite & fast\\\midrule
+$k$ node $-$ analog (pcm) & $+1\pm28$ & $+79\pm23$ & $-37\pm24$\\
+$k$ step $-$ analog (pcm) & $+9\pm26$ & $+42\pm22$ & $-30\pm19$\\
+$\Delta k$ $-$ analog (pcm) & $+8\pm19$ & $-37\pm18$ & $+7\pm36$\\
+pin shape, node, $\chi^2$/region & 1.89 & 1.53 & 1.75\\
+pin shape, difference, $\chi^2$/region & 1.03 & 0.94 & 1.22\\
+U-235 fission, node, $\chi^2$/region & 2.25 & 2.54 & 1.47\\
+U-235 fission, difference, $\chi^2$/region & 1.09 & 0.59 & 0.50\\
+U-238 absorption, node, $\chi^2$/region & 0.61 & 1.03 & 1.21\\
+U-238 absorption, difference, $\chi^2$/region & 1.25 & 7.24 & 1.55\\
+$\bar\sigma_f$ U-235, node (\%) & $-0.10\pm0.05$ & $+0.13\pm0.03$ & $-0.00\pm0.01$\\
+$\bar\sigma_a$ U-238, node (\%) & $+0.05\pm0.19$ & $-0.25\pm0.44$ & $-0.12\pm0.09$\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Figures of merit}\label{sec:fom}
+Table~\ref{tab:fom} gives the figure of merit of each quantity relative to analog at equal active time. The node's figures are those of one RMC run against one analog replica, and the difference's those of one twin run against two independent analog replicas. Times are normalized between the cloud sessions by the active time of the water analog replica, which ran in every session (Section~\ref{sec:time}).
+
+\begin{table}[h]\centering\small
+\caption{Figure of merit relative to analog power iteration (active time). Regional rates use the larger of the per-generation and between-seed variances; the eigenvalue includes the error of the fixed constants. Differences are one twin run against two independent analog runs.}\label{tab:fom}
+\begin{tabularx}{\textwidth}{l*{3}{C}}\toprule
+ & water & graphite & fast\\\midrule
+\multicolumn{4}{l}{\emph{node statepoint}}\\
+$k$ & 0.17 & 0.074 & 2.89\\
+pin $\nu\Sigma_f$ shape & 0.097 & 1.23 & 1.80\\
+U-235 fission & 0.10 & 0.73 & 2.01\\
+Pu-239 fission & 0.091 & 0.74 & 1.42\\
+U-238 absorption & 0.063 & 0.060 & 0.015\\
+Xe-135 absorption & 0.098 & 0.45 & 6.4e-08\\
+$\bar\sigma_f$ U-235 & 0.16 & 2.37 & 6.24\\
+$\bar\sigma_f$ Pu-239 & 0.095 & 1.63 & 1.15\\
+$\bar\sigma_a$ U-238 & 5.8e-03 & 2.7e-03 & 0.017\\
+$\bar\sigma_a$ Xe-135 & 0.17 & 0.69 & 1.5e-07\\
+\multicolumn{4}{l}{\emph{step $-$ node}}\\
+$k$ & 11.0 & 3.61 & 14.1\\
+pin $\nu\Sigma_f$ shape & 43.6 & 19.2 & 27.3\\
+U-235 fission & 44.4 & 10.8 & 13.1\\
+Pu-239 fission & 35.4 & 14.2 & 18.1\\
+U-238 absorption & 16.3 & 25.4 & 46.4\\
+Xe-135 absorption & 38.6 & 4.06 & 1.7e-03\\
+$\bar\sigma_f$ U-235 & 2.48 & 12.2 & 31.4\\
+$\bar\sigma_f$ Pu-239 & 2.20 & 6.29 & 33.9\\
+$\bar\sigma_a$ U-238 & 3.80 & 14.9 & 9.92\\
+$\bar\sigma_a$ Xe-135 & 2.22 & 3.26 & 5.7e-03\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[h]\centering
+\includegraphics[width=0.92\textwidth]{figs_depletion/fom_bars.pdf}
+\caption{Figure of merit relative to analog (log scale) of the node statepoint and of the step's difference, for the eigenvalue, the regional nu-fission shape and rates, and the pin-integrated one-group cross sections.}\label{fig:fom}
+\end{figure}
+
+Three results stand out. First, the differences between step and node gain by one to two orders of magnitude on every spectrum: 19--44 times analog for the regional nu-fission shape, 11--44 for the regional fission rates, 16--46 for U-238 absorption, 4--14 for $\Delta k$ and 2--34 for the one-group cross sections. The twin's paired residual and shared bank make the per-generation noise of the difference a fifth to a tenth of either state's, so these gains hold for realistic steps that change 18--23 nuclides by up to 50\%, not only for a 2\% perturbation.
+
+Second, the statepoints follow the spectrum, as the earlier single-statepoint campaigns found. In water every absolute rate is 0.06--0.17 times analog. Graphite reaches 0.7--1.2 for the regional fission rates and 1.6--2.4 for the thermal one-group cross sections, and the fast lattice 1.4--2.0 for regional fission, 2.9 for the eigenvalue and 6.2 for the one-group U-235 fission cross section.
+
+Third, the absorption of U-238 is the worst quantity everywhere, 0.015--0.06 times analog regionally and $3\times10^{-3}$--0.017 for its one-group cross section. Its rate lives in narrow resonances where the difference term $D$, sampled at 32 tally energies per ray from a proposal built for the nu-fission, has a per-generation noise of 4\% against 0.7\% for fission (Section~\ref{sec:noise}). Xe-135 in the fast lattice is the extreme case of the same mechanism. Its rate comes from the rare thermal flux, the tally energies almost never fall there, and its estimate is heavy-tailed. Both are properties of the tally-energy proposal, not of the method's exactness, and Section~\ref{sec:probes} tests a response-aware proposal.
+
+\subsection{End-of-step densities}
+A depletion code consumes absolute pin-integrated rates at the node and at the predicted step, and the end-of-step densities inherit the noise of both. Table~\ref{tab:eos} compares one twin run with two independent analog runs at equal total cost.
+
+\begin{table}[h]\centering\small
+\caption{Figure of merit of the end-of-step densities (predictor--corrector with rates averaged over node and step), one twin run against two analog runs at equal time.}\label{tab:eos}
+\begin{tabularx}{\textwidth}{l*{3}{C}}\toprule
+ & water & graphite & fast\\\midrule
+U-235 & 0.16 & 0.80 & 9.60\\
+Pu-239 & 9.0e-03 & 0.011 & 0.050\\
+Pu-240 & 0.066 & 0.26 & 3.50\\
+Pu-241 & 0.075 & 0.15 & 0.046\\
+Xe-135 & 0.089 & 9.0e-03 & 0.54\\
+Sm-149 & 0.21 & 0.54 & 0.40\\
+Nd-143 & 0.040 & 0.19 & 6.43\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The fast lattice gains 6--10 times analog for the fission-driven densities (U-235, U-236 and most fission products) and 3.5 for Pu-240, because its absolute fission rates already gain and the twin evaluates both states in one run at about 1.2 times the cost of one. Graphite is near parity for U-235 (0.8) and loses on the rest. Pu-239, which grows from the capture of U-238, loses by a factor of 20 to 100 on every lattice, and in water every density loses. The correlation that makes the differences cheap does not help here, since the step's rates enter the average $\tfrac12(A_0+A_1)$ with the same sign as the node's and their errors add.
+
+\section{Noise and cost}\label{sec:noise}
+\subsection{Where the variance is}
+Per generation the regional fission rates' noise is shared about equally between the rays' difference term $D$ and the bank $B$ (water: 0.63\% and 0.62\% for the pin shape), with the low part's per-generation share negligible and its run-level share the multigroup flux of Section~\ref{sec:stats}. For U-238 absorption $D$ carries 4.0\% against 1.5\% from the bank. The differences have a tenth of the noise, with the bank's part dominant (0.13\% against 0.04\%), since the paired residual makes the two states' $D$ nearly identical while the bank's persistent net weight differs.
+
+\subsection{Cost of a generation}
+Table~\ref{tab:cost} decomposes the generation and lists every precomputed item. The two-collision reweighting is the largest single item in water and graphite (46 and 43\,s of 92 and 96\,s), because the twin evaluates the mixture's denominator and both numerators in three kernel calls on alternate generations. The add-back lines of both states come next (17--39\,s), then the flights (5--7\,s) and the long rays (4--5\,s). The step's residual costs the same as the node's, about half of the residual time.
+
+\begin{table}[h]\centering\small
+\caption{Cost of the twin runs (seconds, one core). Per-generation items are averages over all generations of a run, from the C++ profile. Setup items are paid by the first run on a field, precomputation items once per node.}\label{tab:cost}
+\begin{tabularx}{\textwidth}{l*{3}{C}}\toprule
+ & water & graphite & fast\\\midrule
+bank flights & 5.6 & 6.6 & 5.2\\
+long rays (node and step) & 4.3 & 4.0 & 4.9\\
+add-back lines (node and step) & 29.9 & 39.3 & 16.6\\
+two-collision reweighting & 45.6 & 43.0 & 8.3\\
+tallies, pairing, comb, normalization & 6.2 & 2.6 & 2.2\\
+total per generation & 91.7 & 95.5 & 37.3\\
+\midrule
+inactive / active generations & 16 / 40 & 30 / 30 & 60 / 70\\
+run, active part (s) & 3714 & 2915 & 2709\\
+run, inactive part (s) & 1420 & 2815 & 2141\\
+cone table (s) & 1377 & 2086 & 1402\\
+fixed constants, node (s) & 612 & 673 & 989\\
+fixed constants, step (s) & 589 & 673 & 1000\\
+state importance table (s) & 90 & 257 & 148\\
+\midrule
+CE model, MG field, band tables, data term (A) (s) & 3904 & 3610 & 3504\\
+collision-matched lifts (B) (s) & 14 & 20 & 16\\
+region relift (C) (s) & 77 & 93 & 83\\
+RESOLVE low order (D) (s) & 647 & 328 & 321\\
+consistent field (E) (s) & 62 & 70 & 80\\
+current-carrying field (E') (s) & 1030 & 0 & 0\\
+step tables and data term (T) (s) & 1566 & 469 & 634\\
+analog replica, active (s) & 389 & 1499 & 1572\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Analog's cost also depends on the tallies. Track-length tallies of the fission and absorption of 18--23 nuclides on the fuel mesh make an analog batch 2.2 (water), 3.2 (fast) and 3.4 (Gd pin) times slower than one without tallies, which is the price OpenMC's direct reaction-rate tallies pay in a depletion calculation. All ratios here use the analog time with tallies; against an analog run whose tallies were free, every ratio would be 2.2--3.4 times lower.
+
+\subsection{Waterfall}\label{sec:waterfall}
+Figure~\ref{fig:wf} starts from a ceiling at which a generation costs only its bank flights, with the measured variance, and adds the cost items in turn, ending with the inactive generations, the per-field setup and the node's precomputation amortized over one 40-generation run.
+
+\begin{figure}[h]\centering
+\includegraphics[width=0.49\textwidth]{figs_depletion/wf_pin_r.pdf}\hfill
+\includegraphics[width=0.49\textwidth]{figs_depletion/wf_pin_d.pdf}
+\caption{Figure of merit of the regional nu-fission shape relative to analog, from the ceiling (bank flights only) to the end-to-end run of one depletion step, for the node (left) and the step's difference (right).}\label{fig:wf}
+\end{figure}
+
+\begin{table}[h]\centering\small
+\caption{Waterfall of the figure of merit relative to analog. Each column adds one cost to the previous.}\label{tab:wf}
+\begin{tabularx}{\textwidth}{l*{7}{C}}\toprule
+ & ceiling & + residual & + reweight & + other & + inactive & + setup & + precompute\\\midrule
+pin shape, node (water) & 1.59 & 0.224 & 0.104 & 0.0973 & 0.0704 & 0.0463 & 0.0239\\
+pin shape, node (graphite) & 17.9 & 2.36 & 1.27 & 1.23 & 0.626 & 0.381 & 0.256\\
+pin shape, node (fast) & 12.8 & 2.5 & 1.91 & 1.8 & 1 & 0.579 & 0.373\\
+pin shape, difference (water) & 711 & 100 & 46.8 & 43.6 & 31.6 & 20.8 & 10.7\\
+pin shape, difference (graphite) & 280 & 36.8 & 19.7 & 19.2 & 9.77 & 5.94 & 3.99\\
+pin shape, difference (fast) & 195 & 38.1 & 29 & 27.3 & 15.3 & 8.82 & 5.68\\
+$\Delta k$ (water) & 179 & 25.3 & 11.8 & 11 & 7.96 & 5.23 & 2.7\\
+$\Delta k$ (graphite) & 52.5 & 6.92 & 3.71 & 3.61 & 1.84 & 1.12 & 0.751\\
+$\Delta k$ (fast) & 101 & 19.7 & 15 & 14.1 & 7.89 & 4.56 & 2.93\\
+$\bar\sigma_f$ U-235, node (water) & 2.66 & 0.375 & 0.175 & 0.163 & 0.118 & 0.0776 & 0.0401\\
+$\bar\sigma_f$ U-235, node (graphite) & 34.5 & 4.55 & 2.44 & 2.37 & 1.21 & 0.734 & 0.493\\
+$\bar\sigma_f$ U-235, node (fast) & 44.6 & 8.69 & 6.63 & 6.24 & 3.48 & 2.01 & 1.3\\
+U-238 abs., difference (water) & 266 & 37.5 & 17.5 & 16.3 & 11.8 & 7.75 & 4.01\\
+U-238 abs., difference (graphite) & 369 & 48.6 & 26.1 & 25.4 & 12.9 & 7.84 & 5.27\\
+U-238 abs., difference (fast) & 332 & 64.7 & 49.3 & 46.4 & 25.9 & 15 & 9.65\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The residual and the reweighting each take a factor of 2--7 from the ceiling, together a factor of 14--15 in water and graphite and 7 in the fast lattice. The inactive generations take a further factor of 1.4--2, more on the lattices whose convergence transients had to be discarded. The setup (cone table 23--35\,min, fixed constants 10--17\,min per composition, importance table 2--4\,min) and the node's precomputation (field, lifts, RESOLVE low order, current-carrying field and the step's tables, 1.3--2.0\,h) cost a further factor of 1.5--1.9 each when they are charged to a single run. End to end, the water difference keeps a gain of 11, graphite 4 and the fast lattice 6, while every statepoint ends below analog (0.02, 0.26 and 0.37 for the pin shape).
+
+\section{Rings}\label{sec:rings}
+A depletion code with radial rings needs the same rates resolved by ring. The water lattice's 60 fuel regions were grouped into four equal-area rings by the radius of their mesh cell's centre (12, 12, 8 and 28 regions, the outer ring taking the partial cells of the rim). Table~\ref{tab:rings} gives the rim effect and the figures of merit per ring. The ring rates agree with analog within $|z|<3$ for every ring, state and nuclide. The node's ring figures of merit are 0.2--0.7 times analog for fission and Xe-135 and 0.01--0.02 for U-238 absorption, from the per-generation variance and therefore optimistic by the multigroup-flux noise. The step's changes per ring gain 15--23 times for U-235 fission, 6--15 for Pu-239 fission, 7--11 for U-238 absorption and 11--22 for Xe-135. Pu-240 absorption is the exception at 0.2--0.4. Its 1\,eV resonance is self-shielded differently at the step, so the change of its ring rates is carried by the resonance-region tally energies that the nu-fission proposal rarely draws (the response-aware proposal raises its regional difference from 1.4 to 10 times analog, Section~\ref{sec:probes}).
+
+\begin{table}[h]\centering\small
+\caption{Water lattice, four equal-area rings (inner to outer): rate per unit volume relative to the outer ring at the node, and figure of merit relative to analog of the node's ring rates and of the step's change per ring.}\label{tab:rings}
+\begin{tabularx}{\textwidth}{l*{3}{C}}\toprule
+ & shape (inner $\to$ outer) & node FOM & difference FOM\\\midrule
+U-235 fission & 0.64 / 0.72 / 0.80 / 1.00 & 0.70 / 0.39 / 0.26 / 0.43 & 23.1 / 18.2 / 20.2 / 14.9\\
+U-238 absorption & 0.64 / 0.68 / 0.73 / 1.00 & 0.01 / 0.02 / 0.01 / 0.02 & 8.4 / 10.6 / 7.0 / 9.8\\
+Pu-239 fission & 0.72 / 0.79 / 0.85 / 1.00 & 0.35 / 0.24 / 0.18 / 0.31 & 14.9 / 6.0 / 9.0 / 8.4\\
+Pu-240 absorption & 0.84 / 0.89 / 0.92 / 1.00 & 0.08 / 0.05 / 0.07 / 0.14 & 0.3 / 0.2 / 0.4 / 0.3\\
+Xe-135 absorption & 0.66 / 0.74 / 0.81 / 1.00 & 0.30 / 0.23 / 0.23 / 0.41 & 22.2 / 13.6 / 12.9 / 10.7\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The gadolinium pin was meant to show the same decomposition where it matters most. Its analog references are complete (16 replicas per state, five equal-area rings of the $28\times28$ mesh). They show the self-shielding that ring depletion resolves: the one-group absorption cross section of Gd-157 rises from 41\,b in the inner ring to 470\,b in the outer ring at the node (88\,b in the fourth ring), and from 50 to 603\,b at the step as the poison burns, with errors of 0.02--0.07\% per ring. The RMC precomputation for the $28\times28$ mesh needs about 2.5\,GB of disk for its lifts, RESOLVE low order and consistent field, and the machine had 1.4\,GB free after this round's own scratch files were removed, so the Gd pin's RMC runs were not made. They need either the removal of older diagnostic snapshots (4.8\,GB under \texttt{vwork/r8}) or a $12\times12$ mesh.
+
+\section{Improvements}\label{sec:probes}
+Two exact changes were tested on the water lattice, each with two seeds, and the second also on the fast lattice.
+
+\emph{Precomputed multigroup flux.} The low part's $\Phi$ was estimated once per node from 100\,000 independent rays (19\,min, \texttt{RMC\_MG\_PRIOR}) instead of the run's own rays. Any estimate of $\Phi$ keeps $L+D$ exact. The between-seed and per-generation errors of the regional rates then agree (0.159\% and 0.150\% for the pin shape), the regional $\chi^2$ against analog falls from 1.7--2.4 to 0.8--1.1, and the regional statepoint figure of merit rises from 0.10 to 0.29--0.30 times analog, a factor of three, while the differences are unchanged (44--45). The per-node cost is a fifth of the node's other precomputation.
+
+\emph{Response-aware tally energies.} The ray tally energies were drawn from a lagged proposal that gives half its weight to the nu-fission importance used so far and half to the mean over all responses of the same relative contributions (\texttt{RMC\_RESP\_PROP=1}); any lagged proposal is exact. U-238 absorption's per-generation noise in $D$ fell from 4.1\% to 2.2\% and its total from 4.3\% to 2.6\%, with the fission responses unchanged, so its regional figure of merit rose from 0.062 to 0.14 times analog and its differences from 16 to 20. Pu-240 absorption, whose 1\,eV resonance is equally under-sampled, rose from 0.17 to 0.49 regionally and from 1.4 to 10 for its difference, and the end-of-step Pu-240 density from 0.16 to 0.77 times analog, while Pu-239's stayed at 0.03. In the fast lattice the plain mean over responses failed. Xe-135's relative contributions there are enormous, since its rate comes from a rare thermal flux, so the proposal went to thermal energies: U-238 absorption did not improve (0.045 to 0.031) and U-235 fission fell from 2.4 to 1.2 times analog. Normalizing each response to unit total importance before the mean (a second fast seed) did not help either (U-235 fission 1.2, U-238 absorption 0.013 times analog), since every response, Xe-135 included, then takes an equal share of the tally energies. In a fast spectrum a response whose rate comes from a part of the spectrum that carries almost no flux needs its own tally-energy stream or estimator rather than a share of a common proposal, and the mixture weights should follow each response's contribution to the variance of the quantities that matter.
+
+Together the two changes raise the water statepoints by a factor of about three for fission rates and two to three for U-238 and Pu-240 absorption, which leaves water's absolute fission rates at 0.25--0.3 and its U-238 absorption at 0.14 times analog. The remaining gap is the bank's per-generation noise and the cost of the reweighting, which no proposal changes.
+
+\section{Projection to a full core}\label{sec:core}
+The measurements give the figure of merit per region relative to analog and the cost of every component, which allows a projection under stated assumptions rather than an extrapolation of a single number.
+
+\emph{What carries over.} The ratio of figures of merit per region is a local property, set by how much pin information an add-back state, a ray and a bank flight carry and how much each costs, against the same for an analog history. In a core with $P$ pins both methods spread their samples over $P$ times as many regions, so each method's per-region figure of merit falls by about $P$ and the ratio is preserved, provided the add-back's and the rays' sampling scales with the number of regions as the bank's does. This is the assumption of the projection; it neglects the better source convergence that RMC's deterministic low order gives in a loosely coupled core and the longer transients that a core's dominance ratio imposes on both.
+
+\emph{What does not.} Three costs scale differently. (i) The node precomputation (MG random ray, lifts, RESOLVE, consistent field) scales with the number of regions and not with the required precision, so its share falls as the target error falls: the pincell runs reached 0.15--0.3\% per region with the precomputation costing 1.4--2.1 times the run, and a core run aiming at the same per-pin error needs $P$ times the histories but only about $P$ times the precomputation, so the share stays roughly constant, while a tighter target lowers it in proportion to $e^2$. (ii) The step's kernel tables and data term are per material: 8--25\,min per material per step on one core. A core with $5\times10^4$ pins and ten rings each has $5\times10^5$ depletion materials, which at this cost is $10^5$ core-hours per step and rules the present construction out; the tables are linear in the atom densities on a frozen band partition, so per-nuclide tables built once and combined per material are the necessary design, at a cost of one table set per nuclide (23 here). (iii) The fixed constants (8--16\,min per composition) and the cone table (23\,min) are per field and per step, small against a core run.
+
+\emph{Projected figures.} With the per-region ratios of Table~\ref{tab:fom} and the amortization of item (i) at the pincell's level, a full-core PWR depletion with the present estimator would cost about ten times analog per step for absolute pin rates and about three to four times with the two improvements of Section~\ref{sec:probes}; a fast core about 0.5--0.7 times analog's cost for the regional fission rates and a tenth for the fission-driven end-of-step densities, but 20 times for Pu-239; and the differences between steps, branches and perturbations a tenth to a thirtieth of analog's cost on every spectrum. Pu-239 production remains the limiting quantity everywhere until the U-238 resonance capture is sampled as efficiently as fission.
+
+\section{Conclusions}
+A residual method gains where its low-order model already contains most of the answer and the Monte Carlo only has to carry what differs, and this campaign shows that a depletion step is such a case only for the part of the calculation that is posed as a difference. When the node and the step are carried by one population with two weights, the paired residual and the shared bank make the error of the change a fraction of the error of either state, and that holds for realistic compositions that change every nuclide of the chain. Codes that compute burnup-step changes, branch cases or sensitivities can use it directly. For absolute rates the low-order model's quality relative to the cost of analog histories decides, exactly as for single statepoints, which favours long, expensive analog histories (graphite, fast) and penalizes light water.
+
+Three lessons concern the design of the estimator. First, every tally response needs its own importance in the sampled parts of the estimator: tally energies chosen for fission leave resonance capture, and with it plutonium production, badly sampled, and a proposal that mixes the responses fixes much of that at no cost to fission. Second, every precomputed table that enters the residual belongs to a composition, and a perturbation estimator must swap all of them or it estimates a different perturbation; the safe rule is that anything the residual evaluates deterministically from cross sections is recomputed for the twin. Third, run-level components of an estimator, such as a low-order flux accumulated over the run, are invisible to per-generation error estimates, so efficiency claims need between-seed checks, and precomputing such components removes both the noise and the blind spot.
+
+For a full core the per-region efficiency carries over under the stated locality assumption, but the per-material kernel tables do not. They must become per-nuclide tables combined linearly per material on a frozen band partition before depletion with many zones is practical. The method's next gain is in resonance capture, which a capture-aware add-back and tally design should target, and in the cancellation kernel's three-way evaluation for the twin, which now costs as much as the rest of the generation.
+
+
+
+\end{document}

@@ -5,6 +5,7 @@
 #include "openmc/rmc/production.h"
 #include "openmc/rmc/prof.h"
 #include "openmc/rmc/residual.h"
+#include "openmc/rmc/responses.h"
 
 #include <algorithm>
 #include <cmath>
@@ -203,6 +204,9 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
   const bool tw_on = tw.on && rec && static_cast<int64_t>(tw.ratio_r.size()) == m &&
                      static_cast<int64_t>(tw.ratio_t.size()) == m;
   double tw_wr = 1.0, tw_wt = 0.0;
+  const int NX = path_tally ? responses().size() : 0;
+  const bool rx_on = NX > 0 && aux->region_x_ev.size() == aux->region_nf_ev.size() * NX;
+  vector<double> xc_rx;
   if (tw_on) {
     aux->f_dt.clear();
     aux->f_pt.clear();
@@ -211,6 +215,8 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
     aux->f_nuc.clear();
     if (path_tally)
       aux->region_nf_ev_t.assign(aux->region_nf_ev.size(), 0.0);
+    if (rx_on)
+      aux->region_x_ev_t.assign(aux->region_x_ev.size(), 0.0);
   }
   auto path_scores = [&](Position r0, Direction u0, double E, double wgt,
                        double path, uint64_t sseed, double w0) {
@@ -220,6 +226,7 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
     double next_cp = aux->ev_rr_tau;
     int32_t xc_mat[8];
     double xc_skT[8], xc_dm[8], xc_sig[8], xc_nsf[8], xc_dst[8], xc_dnsf[8];
+    xc_rx.assign(8 * static_cast<size_t>(NX), 0.0);
     int n_xc = 0;
     ptr->begin(r0, u0);
     bool alive = true;
@@ -232,6 +239,7 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
         const int64_t reg = pchunk.region[j];
         const int32_t mt_ = pchunk.material[j];
         double sig = 0.0, nsf = 0.0, dst = 0.0, dnsf = 0.0;
+        const double* rx = nullptr;
         if (mt_ != MATERIAL_VOID) {
           // The energy is fixed along the path, so the cross sections depend
           // only on the segment's material state: a few cached entries
@@ -253,16 +261,18 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
             xc_nsf[hit] = nsf;
             xc_dst[hit] = xc_dnsf[hit] = 0.0;
             if (tw_on && mt_ == tw.mat) {
-              const auto& mi = probe_.particle().neutron_xs(tw.nuc);
-              xc_dst[hit] = dmu * tw.dN * mi.total;
-              xc_dnsf[hit] = dmu * tw.dN * mi.nu_fission;
+              xc_dst[hit] = dmu * tw.dsig(probe_.particle(), 0);
+              xc_dnsf[hit] = dmu * tw.dsig(probe_.particle(), 1);
             }
+            if (NX > 0)
+              response_values(probe_, mt_, &xc_rx[hit * NX]);
           } else {
             sig = xc_sig[hit];
             nsf = xc_nsf[hit];
           }
           dst = xc_dst[hit];
           dnsf = xc_dnsf[hit];
+          rx = NX > 0 ? &xc_rx[hit * NX] : nullptr;
         }
         if (reg >= 0 && nsf > 0.0) {
           // track length up to the realized collision
@@ -276,9 +286,23 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
             const double sgt = sig + dst;
             const double ext = sgt > 0.0 ? -std::expm1(-sgt * l) / sgt : l;
             aux->region_nf_ev[reg] += wgt * tw_wr * evc;
-            aux->region_nf_ev_t[reg] += wgt * tw_wt * wrr * (nsf + dnsf) * std::exp(-tau_t) * ext;
-          } else
+            const double evt = wgt * tw_wt * wrr * std::exp(-tau_t) * ext;
+            aux->region_nf_ev_t[reg] += evt * (nsf + dnsf);
+            if (rx_on && rx) {
+              const double evr = wgt * tw_wr * wrr * std::exp(-tau) * ex;
+              for (int x = 0; x < NX; ++x) {
+                aux->region_x_ev[reg * NX + x] += evr * rx[x];
+                aux->region_x_ev_t[reg * NX + x] += evt * rx[x];
+              }
+            }
+          } else {
             aux->region_nf_ev[reg] += wgt * evc;
+            if (rx_on && rx) {
+              const double evr = wgt * wrr * std::exp(-tau) * ex;
+              for (int x = 0; x < NX; ++x)
+                aux->region_x_ev[reg * NX + x] += evr * rx[x];
+            }
+          }
           if (ev0_on && w0 != 0.0)
             aux->region_nf_ev0[reg] += w0 * evc;
         }
@@ -441,7 +465,7 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
         bool hit = sigma * d_b > tau;
         double d = hit ? tau / sigma : d_b;
         if (tw_on && mat == tw.mat)
-          dtau += cell.density_mult(inst) * tw.dN * probe_.particle().neutron_xs(tw.nuc).total * d;
+          dtau += cell.density_mult(inst) * tw.dsig(probe_.particle(), 0) * d;
         if (e_bin >= 0) {
           auto it =
             std::find(tally->materials.begin(), tally->materials.end(), mat);
@@ -498,10 +522,9 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
           if (tw_on) {
             double dnsf = 0.0, dsa = 0.0;
             if (probe_.material() == tw.mat) {
-              const auto& mi = probe_.particle().neutron_xs(tw.nuc);
-              const double f = probe_.particle().density_mult() * tw.dN;
-              dnsf = f * mi.nu_fission;
-              dsa = f * mi.absorption;
+              const double f = probe_.particle().density_mult();
+              dnsf = f * tw.dsig(probe_.particle(), 1);
+              dsa = f * tw.dsig(probe_.particle(), 2);
             }
             aux->f_dt.push_back(dtau);
             aux->f_pt.push_back(xs.total > 0.0 ? (xs.nu_fission + dnsf) / xs.total : 0.0);

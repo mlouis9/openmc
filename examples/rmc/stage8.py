@@ -208,6 +208,8 @@ class Stage8Backend(driver.OpenMCBackend):
         if c is None or c.get('fixed'):
             return
         X, L, Rr = self.rmc.cone_first_flight(c['nper'], seed=int(seed) * 7 + 12345)
+        if 'Rx' in c:
+            c['Rx'] = c['Rx'] + self.rmc.cone_first_flight.last_rx
         c['X'] += X
         c['L'] += L
         c['R'] = c['R'] + Rr
@@ -728,6 +730,7 @@ class Stage8Backend(driver.OpenMCBackend):
             core = dict(core)
             core['w'] = mm_
             rmc.set_twin(True, tw_.mat_idx, tw_.nuc_idx, tw_.dN, twr_[0], twr_[1])
+            rmc.set_twin_nucs(tw_.nucs_idx, tw_.dNs)
         b = rmc.Bank(**core)
         if bdiag and 'age' in bank and os.environ.get('RMC_BANK_DIAG_P'):
             # expected one-flight production of every bank particle, summed by
@@ -843,7 +846,7 @@ class Stage8Backend(driver.OpenMCBackend):
             dt_ = np.zeros(m_)
             dt_[fr_['parent']] = trc_['dt']
             par_ = aux['parent']
-            lr_c = np.exp(-dt_[par_]) * np.where(aux['nuclide'] == tw_.nuc_idx, tw_.rho, 1.0)
+            lr_c = np.exp(-dt_[par_]) * tw_.rho_of(aux['nuclide'])
             wm_ = np.array(arr['w'], copy=True)
             arr['wm'] = np.abs(wm_)
             arr['w'] = wm_ * twr_[0][par_]
@@ -857,11 +860,13 @@ class Stage8Backend(driver.OpenMCBackend):
             # unpaired flights book it in absorption - multiplied
             ex_ = rmc.twin_extra()
             assert len(ex_['x']) == len(fr_['parent']) == len(trc_['dt']), 'twin: record lengths'
-            xt_ = ex_['x'] * np.where(ex_['nuc'] == tw_.nuc_idx, tw_.rho, 1.0)
+            xt_ = ex_['x'] * tw_.rho_of(ex_['nuc'])
             self._twin_PA = (float((wr_f * fr_['p']).sum()), float((wr_f * (fr_['a'] + ex_['x'])).sum()))
             tw_.P_B, tw_.A_B = (float((wt_f * trc_['pt']).sum()),
                                 float((wt_f * (trc_['at'] + xt_)).sum()))
             tw_.B = np.asarray(trc_['ev_t'], float)
+            if rmc.responses_n() > 0:
+                _, tw_.Bx = rmc.response_tallies(rmc.field_n_regions())
         w_an_ = np.array(arr['w'], copy=True)
         self._xrw_idx = []
         b.free()
@@ -932,6 +937,8 @@ class Stage8Backend(driver.OpenMCBackend):
             self._bank_tally_all.update(tl=np.asarray(aux['region_nf_tl'], float) + cpt_,
                                         ev=np.asarray(aux['region_nf_ev'], float) + cpt_)
             self.info['comp_nf'] = float(np.sum(cpt_))
+            if rmc.responses_n() > 0:
+                self._bank_tally_all['rx'] = rmc.response_tallies(rmc.field_n_regions())[0]
             if getattr(self, 'ev_rb', 1) > 1 and 'region_nf_ev0' in aux:
                 self._bank_tally_all['ev0'] = np.asarray(aux['region_nf_ev0'], float)
             kind = getattr(self, 'bank_tally_kind', 'coll')
@@ -1713,7 +1720,7 @@ def const_fixed(backend, path, samples):
     rmc, cb = backend.rmc, backend.cbal
     if not p.exists():
         t0 = time.perf_counter()
-        X, L, cX, cL, cR = [], [], [], [], []
+        X, L, cX, cL, cR, cRx = [], [], [], [], [], []
         c = getattr(backend, 'cone', None)
         for i in range(samples):
             sd = 900_000_000 + 7919 * i
@@ -1723,6 +1730,8 @@ def const_fixed(backend, path, samples):
             if c is not None:
                 x_, l_, r_ = rmc.cone_first_flight(c['nper'], seed=sd + 2)
                 cX.append(x_); cL.append(l_); cR.append(np.asarray(r_, float))
+                if rmc.responses_n() > 0:
+                    cRx.append(np.array(rmc.cone_first_flight.last_rx, float))
             if (i + 1) % 50 == 0:
                 print(f'  const-fixed: {i + 1}/{samples} samples, {time.perf_counter() - t0:.0f} s', flush=True)
         X, L = np.array(X), np.array(L)
@@ -1736,6 +1745,8 @@ def const_fixed(backend, path, samples):
                        cone_X_se=float(np.std(cX, ddof=1) / np.sqrt(samples)),
                        cone_L_se=float(np.std(cL, ddof=1) / np.sqrt(samples)),
                        cone_R=np.mean(cR, axis=0).tolist())
+            if cRx:
+                out.update(cone_Rx=np.mean(cRx, axis=0).tolist())
         p.write_text(json.dumps(out))
         print(f'  const-fixed: wrote {p} ({out["time"]:.0f} s)', flush=True)
     d = json.loads(p.read_text())
@@ -1745,6 +1756,9 @@ def const_fixed(backend, path, samples):
     if c is not None and 'cone_X' in d:
         c.update(X=d['cone_X'], L=d['cone_L'], n=1, R=np.asarray(d['cone_R'], float), fixed=True,
                  X2=d['cone_X'] ** 2, L2=d['cone_L'] ** 2)
+        if rmc.responses_n() > 0:
+            assert 'cone_Rx' in d, f'{path}: fixed constants without the cone response rates'
+            c['Rx'] = np.asarray(d['cone_Rx'], float)
     print(f'  const-fixed: X {d["X"]} L {d["L"]} from {d["samples"]} samples', flush=True)
 
 
@@ -2672,6 +2686,10 @@ def main():
             if cone_on:
                 backend.cone = dict(X=0.0, L=0.0, X2=0.0, L2=0.0, R=np.zeros(rmc.field_n_regions()), n=0,
                                     nper=args.cone_ff)
+            import responses as resp_mod
+            backend.resp_info = resp_mod.setup(rmc, problems.MAT_FUEL)
+            if backend.resp_info is not None and getattr(backend, "cone", None) is not None:
+                backend.cone['Rx'] = np.zeros((rmc.field_n_regions(), len(backend.resp_info['labels'])))
             if args.const_balance:
                 import balance_ctl as bctl
                 backend.cbal = bctl.ConstantBalancer(args.balance_reset)
@@ -2688,6 +2706,13 @@ def main():
                                               nr_shapes=args.qoi_nr, band_rays=args.qoi_band_rays)
                 backend.ray_qoi.cone = getattr(backend, 'cone', None)
                 backend.ray_qoi.p1 = getattr(backend, 'p1', None)
+                if getattr(backend, 'resp_info', None) is not None:
+                    assert backend.ray_qoi.p1 is None, 'responses: the first-moment part has no response tally'
+                    t_ = time.perf_counter()
+                    backend.ray_qoi.resp = resp_mod.RegionResponses(rmc, backend.lr, backend.ray_qoi,
+                                                                    backend.resp_info)
+                    print(f"  responses: {len(backend.resp_info['labels'])} "
+                          f"({time.perf_counter() - t_:.1f} s for the lifted tables)", flush=True)
             if args.qoi_active and args.tally_points > 0:
                 import balance_ctl as bctl
                 backend.qoi = bctl.QoiAccumulator(args.balance_reset, fuel_regions(files)[0])
@@ -2729,6 +2754,15 @@ def main():
                         if sm_ is not None:
                             with open(os.environ['RMC_QOI_SNAP'], 'w') as fq_:
                                 json.dump(sm_, fq_)
+                        tw_s = getattr(backend, 'twin', None)
+                        if tw_s is not None and tw_s.rq is not None:
+                            try:
+                                smt_ = tw_s.rq.summary()
+                            except Exception:
+                                smt_ = None
+                            if smt_ is not None:
+                                with open(os.environ['RMC_QOI_SNAP'] + '.twin', 'w') as fq_:
+                                    json.dump(smt_, fq_)
                 if os.environ.get('RMC_TRACEMALLOC') and d['n'] == int(os.environ['RMC_TRACEMALLOC']):
                     # diagnostic: the largest live Python/numpy allocations
                     import tracemalloc

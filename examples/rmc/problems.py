@@ -94,6 +94,17 @@ def materials():
     # RMC_NUC_SCALE="U235:1.02[,NUC:f...]" scales single fuel nuclides' atom densities
     # (composition perturbations for correlated-statepoint tests), keeping every other
     # nuclide's atom density: the fuel's density is then given as a sum of atom densities
+    fc = os.environ.get('RMC_FUEL_COMP')
+    if fc:
+        # RMC_FUEL_COMP=file.json: the fuel's atom densities {nuclide: atoms/b-cm}
+        # (depletion states: a burned node or a burnable-poison pin)
+        import json
+        comp = json.load(open(fc))
+        fuel = openmc.Material(material_id=MAT_FUEL, name='fuel')
+        for nuc, n in sorted(comp.items()):
+            if n > 0.0:
+                fuel.add_nuclide(nuc, float(n))
+        fuel.set_density('sum')
     ns = os.environ.get('RMC_NUC_SCALE')
     if ns:
         fac = {k: float(v) for k, v in (t.split(':') for t in ns.split(','))}
