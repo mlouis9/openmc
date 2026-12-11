@@ -2366,3 +2366,64 @@ def long_ray_qoi_seconds(reset=True):
     _dll.openmc_rmc_long_ray_qoi_seconds.argtypes = [c_int]
     _dll.openmc_rmc_long_ray_qoi_seconds.restype = c_double
     return float(_dll.openmc_rmc_long_ray_qoi_seconds(int(bool(reset))))
+
+
+def lane_line_set(slot, phid, off, fine, gof, P, scale=1.0, tau_rr=4.0, rr_p=0.5):
+    """The lane adjoint along a line (patch 0099): vr_trace_u and
+    flight_expect_trace then evaluate I_LO(x, u, E), the RESOLVE lanes of
+    library slot `slot` (crossing matrices, lane cross sections), the lane
+    adjoint source phid [R, NL] (offsets off [G + 1]) and the projection rows
+    P [n_mat, nF, Lmax] of the fine bins (edges fine, group gof [nF]). None
+    switches it off."""
+    if phid is None:
+        _dll.openmc_rmc_lane_line_set(c_int(0), c_int64(0), c_int(0), None, c_int(0), None, c_int(0), None,
+                                      None, c_int(0), c_int(0), None, c_double(1.0), c_double(4.0),
+                                      c_double(0.5))
+        return
+    phid = np.ascontiguousarray(phid, float)
+    off = np.ascontiguousarray(off, np.int32)
+    fine = np.ascontiguousarray(fine, float)
+    gof = np.ascontiguousarray(gof, np.int32)
+    P = np.ascontiguousarray(P, float)
+    ip = POINTER(c_int)
+    _dll.openmc_rmc_lane_line_set(c_int(slot), c_int64(phid.shape[0]), c_int(phid.shape[1]),
+                                  off.ctypes.data_as(ip), c_int(off.size - 1), _dp(phid), c_int(fine.size - 1),
+                                  _dp(fine), gof.ctypes.data_as(ip), c_int(P.shape[0]), c_int(P.shape[2]),
+                                  _dp(P), c_double(scale), c_double(tau_rr), c_double(rr_p))
+
+
+def lane_flat_set(u):
+    """Flat control of expect_trace's children (patch 0099): u [R, nF] on the lane
+    line's fine bins; each traced child then scores u_t(child) - u(region, bin),
+    whose sum with flight_expect_multi's flat children is unbiased for the traced
+    children. None switches it off."""
+    if u is None:
+        _dll.openmc_rmc_lane_flat_set(None, c_int64(0))
+        return
+    global _lane_flat_keep
+    _lane_flat_keep = np.ascontiguousarray(u, float)
+    _dll.openmc_rmc_lane_flat_set(_dp(_lane_flat_keep), c_int64(_lane_flat_keep.size))
+
+
+def long_ray_set_qoi_lanes(slot, q, off):
+    """RESOLVE lanes of the QOI's low part on the long rays (patch 0099): q [2, R, NL]
+    the frozen field's lane source per tag per unit solid angle, off [G + 1] the lane
+    offsets of library slot `slot` (whose blocks must carry their basis U). None
+    switches it off."""
+    if q is None:
+        _dll.openmc_rmc_long_ray_set_qoi_lanes(c_int(0), c_int64(0), c_int(0), None, c_int(0), None)
+        return
+    q = np.ascontiguousarray(q, float)
+    off = np.ascontiguousarray(off, np.int32)
+    _dll.openmc_rmc_long_ray_set_qoi_lanes(c_int(slot), c_int64(q.shape[1]), c_int(q.shape[2]),
+                                           off.ctypes.data_as(POINTER(c_int)), c_int(off.size - 1), _dp(q))
+
+
+def long_ray_get_qoi_lanes():
+    """(I [2 * R * NL] of the last long-ray call, ml0, ml1 per tally-only record)."""
+    dims = (c_int64 * 2)()
+    _dll.openmc_rmc_long_ray_get_qoi_lanes(None, None, None, dims)
+    I = np.zeros(dims[0])
+    m0, m1 = np.zeros(dims[1]), np.zeros(dims[1])
+    _dll.openmc_rmc_long_ray_get_qoi_lanes(_dp(I), _dp(m0), _dp(m1), dims)
+    return I, m0, m1

@@ -55,6 +55,7 @@ def u238_capture_lanes(rmc, lo, ctx, b, m, verbose=True):
     exactly as in resolve_lo.ResolveLO (checked against the stored D)."""
     rmc.long_ray_set_qoi_capture('U238')
     out, dmax = {}, 0.0
+    u238_capture_lanes.U = {}
     for g, e in ctx['grids'].items():
         Em = np.sqrt(e[:-1] * e[1:])
         w = np.diff(np.log(e))
@@ -69,6 +70,7 @@ def u238_capture_lanes(rmc, lo, ctx, b, m, verbose=True):
             dmax = max(dmax, float(np.abs(np.sort(D) - np.sort(lo.D[(mi, g)])).max() / np.abs(lo.D[(mi, g)]).max()))
             U = np.where(sw[:, None] > 0, (Q @ S) / np.where(sw > 0, sw, 1.0)[:, None], 0.0)
             out[(mi, g)] = (w[:, None] * U).T @ rmc.xs_capture(mid, Em)
+            u238_capture_lanes.U[(mi, g)] = U
         if verbose:
             print(f'  U-238 capture lanes, group {g}: max |D - stored| / max D {dmax:.2e}', flush=True)
     return out, dmax
@@ -119,7 +121,7 @@ def run(rmc, lo, V, e0, k0, n_iter, n_rays, n_avg, seed, hc, verbose=True, check
     e = e0.copy()
     u = np.zeros((R, nF))
     u0 = np.ones((R, nF))
-    acc = dict(Phi=None, u=None, u0=None, EF=None)
+    acc = dict(Phi=None, u=None, u0=None, EF=None, phid=None, phid0=None)
     n_acc, hist = 0, []
     k = k0
     checks = {}
@@ -204,7 +206,7 @@ def run(rmc, lo, V, e0, k0, n_iter, n_rays, n_avg, seed, hc, verbose=True, check
         lam_adj = None
         e, u, u0, k = e_next, uG_new, u0_new, lam
         if it >= n_iter - n_avg:
-            for key, val in (('Phi', Phi_n), ('u', u), ('u0', u0), ('EF', EN)):
+            for key, val in (('Phi', Phi_n), ('u', u), ('u0', u0), ('EF', EN), ('phid', yG), ('phid0', y0)):
                 acc[key] = val.copy() if acc[key] is None else acc[key] + val
             n_acc += 1
         hist.append(dict(k=lam, R=R_now, f=f.tolist(), t=time.time() - t0, t_sweep=t_sw,
@@ -281,6 +283,19 @@ def main():
                     k_last=[h['k'] for h in hist[-5:]],
                     field_emission_importance=float((out['u'] * out['EF']).sum()),
                     fund_norm=float((out['u0'] * out['EF']).sum()))
+        # the lane line's data (patch 0099): the lane adjoint source of the averaged
+        # iterations and the projection rows of the fine bins per material
+        Lmax = int(max(lo.off[g + 1] - lo.off[g] for g in range(lo.G)))
+        gof_ = bfm.group_of_fine(lo.fine, np.array(rmc.field_groups()))
+        Pd = np.zeros((max(lo.mats) + 1, lo.nF, Lmax))
+        for (mi, g), Pm in lo.P.items():
+            js = np.flatnonzero(gof_ == g)
+            Pd[mi, js, :Pm.shape[1]] = Pm[js]
+        Us = {f'U_{mi}_{g}': U_ for (mi, g), U_ in u238_capture_lanes.U.items()}
+        Gs = {f'grid_{g}': np.asarray(e_, float) for g, e_ in ctx['grids'].items()}
+        Ds = {f'D_{mi}_{g}': np.asarray(lo.D[(mi, g)], float) for (mi, g) in lo.D}
+        np.savez(a.out.replace('.npz', '_lanes.npz'), phid=out['phid'], phid0=out['phid0'], off=lo.off,
+                 gof=gof_, P=Pd, fine=lo.fine, region_mat=lo.region_mat, **Us, **Gs, **Ds)
         np.savez(a.out, u=out['u'], u0=out['u0'], EF=out['EF'], Phi=out['Phi'], fine=lo.fine,
                  region_mat=lo.region_mat, V=V, info=json.dumps(info), hist=json.dumps(hist))
         print('vr_resolve:', json.dumps(info), flush=True)

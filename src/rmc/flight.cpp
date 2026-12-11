@@ -760,8 +760,172 @@ void set_vr_trace(int64_t R, int G, const double* qdag, int n_mat, const double*
   vrt.tau_max = tau_max;
 }
 
+namespace {
+//! The lane adjoint along a line (patch 0099): the RESOLVE lanes of library
+//! slot `slot`, the lane adjoint source phid [R, NL] and the emission-to-lane
+//! projection rows P [n_mat][nF][Lmax] of the fine bins
+struct LaneLine {
+  bool on {false};
+  int slot {2}, nF {0}, Lmax {0}, n_mat {0};
+  int64_t R {0};
+  int NL {0};
+  vector<int> off, gof;
+  vector<double> phid, fine, P;
+  double scale {1.0}, tau_rr {4.0}, rr_p {0.5}, d_max {400.0};
+  //! flat control of the children (expect_trace): uflat [R, nF] on the same fine bins
+  vector<double> uflat;
+} lln;
+}
+
+void set_lane_flat(const double* u, int64_t n)
+{
+  if (u == nullptr || n == 0)
+    lln.uflat.clear();
+  else
+    lln.uflat.assign(u, u + n);
+}
+
+static double lane_flat_u(int64_t r, double E)
+{
+  if (lln.uflat.empty() || r < 0 || r >= lln.R)
+    return 0.0;
+  int j = static_cast<int>(std::upper_bound(lln.fine.begin(), lln.fine.end(), E) - lln.fine.begin()) - 1;
+  if (j < 0 || j >= lln.nF)
+    return 0.0;
+  return lln.uflat[r * lln.nF + j];
+}
+
+void set_lane_line(int slot, int64_t R, int NL, const int* off, int G, const double* phid,
+  int nF, const double* fine, const int* gof, int n_mat, int Lmax, const double* P, double scale,
+  double tau_rr, double rr_p)
+{
+  lln.slot = slot;
+  lln.R = R;
+  lln.NL = NL;
+  lln.off.assign(off, off + G + 1);
+  lln.phid.assign(phid, phid + R * NL);
+  lln.nF = nF;
+  lln.fine.assign(fine, fine + nF + 1);
+  lln.gof.assign(gof, gof + nF);
+  lln.n_mat = n_mat;
+  lln.Lmax = Lmax;
+  lln.P.assign(P, P + static_cast<int64_t>(n_mat) * nF * Lmax);
+  lln.scale = scale;
+  lln.tau_rr = tau_rr;
+  lln.rr_p = rr_p;
+  lln.on = R > 0;
+}
+
+void lane_line_off()
+{
+  lln.on = false;
+}
+
+double lane_line_u(Position x, Direction u, double E)
+{
+  // I_LO(x, u, E): a unit emission at E projected on the lanes of its
+  // material, transported along u through the lanes (crossing matrices at
+  // material changes), scored with the lane adjoint source phid. Unbiased
+  // roulette beyond the least-attenuated lane's optical depth tau_rr.
+  if (!lln.on || !loaded_field)
+    return 0.0;
+  int j = static_cast<int>(std::upper_bound(lln.fine.begin(), lln.fine.end(), E) - lln.fine.begin()) - 1;
+  if (j < 0 || j >= lln.nF)
+    return 0.0;
+  const int g = lln.gof[j];
+  const int o = lln.off[g], L = lln.off[g + 1] - lln.off[g];
+  if (L <= 0)
+    return 0.0;
+  const auto& lib = resolve_library(lln.slot);
+  thread_local CharacteristicTracer* tr = nullptr;
+  thread_local SegmentList seg;
+  thread_local vector<double> psi, tmp;
+  thread_local uint64_t rs = 0x9E3779B97F4A7C15ULL;
+  if (!tr)
+    tr = new CharacteristicTracer(*loaded_field);
+  psi.assign(L, 0.0);
+  tmp.assign(L, 0.0);
+  tr->begin(x, u);
+  int32_t cur = -1;
+  double val = 0.0, dist = 0.0, wgt = 1.0, thr = 0.0;
+  const double* D = nullptr;
+  while (true) {
+    tr->extend(64, seg);
+    if (seg.size() == 0)
+      break;
+    for (int s = 0; s < seg.size(); ++s) {
+      const int32_t m = seg.material[s];
+      const int64_t r = seg.region[s];
+      const double l = seg.length[s];
+      dist += l;
+      if (m == MATERIAL_VOID || r < 0 || m >= lln.n_mat)
+        continue;
+      if (m != cur) {
+        const ResolveBlock* b = lib.get(m, g);
+        if (!b || b->L != L)
+          return lln.scale * val * wgt;
+        if (cur < 0) {
+          const double* pr = &lln.P[(static_cast<int64_t>(m) * lln.nF + j) * lln.Lmax];
+          double mx = 0.0;
+          for (int k = 0; k < L; ++k) {
+            psi[k] = pr[k];
+            mx = std::max(mx, std::abs(pr[k]));
+          }
+          thr = mx * std::exp(-lln.tau_rr);
+        } else {
+          auto it = lib.cross.find(ResolveLibrary::cross_key(cur, m, g));
+          if (it == lib.cross.end())
+            return lln.scale * val * wgt;
+          const double* C = it->second.data();
+          for (int a = 0; a < L; ++a) {
+            double t = 0.0;
+            for (int c = 0; c < L; ++c)
+              t += C[a * L + c] * psi[c];
+            tmp[a] = t;
+          }
+          std::swap(psi, tmp);
+        }
+        cur = m;
+        D = b->D.data();
+      }
+      const double* q = &lln.phid[r * lln.NL + o];
+      // per-lane attenuation; lanes below lln.tau_rr's threshold (exp(-tau_rr) of
+      // the line's initial largest component) play roulette one by one, which
+      // keeps the expectation of every component (the crossings are linear)
+      bool alive = false;
+      for (int k = 0; k < L; ++k) {
+        if (psi[k] == 0.0)
+          continue;
+        const double sl = D[k] * l;
+        const double e = std::exp(-sl);
+        val += q[k] * psi[k] * (D[k] > 0.0 ? (1.0 - e) / D[k] : l);
+        psi[k] *= e;
+        if (std::abs(psi[k]) < thr) {
+          rs += 0x9E3779B97F4A7C15ULL;
+          uint64_t z = rs;
+          z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
+          z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
+          z ^= z >> 31;
+          const double xi = (z >> 11) * 0x1.0p-53;
+          psi[k] = xi < lln.rr_p ? psi[k] / lln.rr_p : 0.0;
+        }
+        alive = alive || psi[k] != 0.0;
+      }
+      if (!alive)
+        return lln.scale * val * wgt;
+      if (dist > lln.d_max)
+        return lln.scale * val * wgt;
+    }
+    if (seg.ends_in_vacuum)
+      break;
+  }
+  return lln.scale * val * wgt;
+}
+
 double vr_trace_u(Position x, Direction u, double E)
 {
+  if (lln.on)
+    return lane_line_u(x, u, E);
   if (vrt.G == 0 || !loaded_field)
     return 0.0;
   int g = static_cast<int>(std::upper_bound(vrt.edges.begin(), vrt.edges.end(), E) - vrt.edges.begin()) - 1;
@@ -830,6 +994,7 @@ void FlightPropagator::expect_trace(const SignedBank& in, double k, int M, int J
       Position xc;
       Direction dc;
       int32_t mc = 0;
+      int64_t rc = -1;
       double sqk = 0.0, dmc = 1.0;
       while (!done) {
         tracer.extend(64, chunk);
@@ -846,6 +1011,7 @@ void FlightPropagator::expect_trace(const SignedBank& in, double k, int M, int J
             xc = chunk.start[j] + d * chunk.direction[j];
             dc = chunk.direction[j];
             mc = m;
+            rc = chunk.region[j];
             sqk = chunk.sqrtkT[j];
             dmc = chunk.density_mult[j];
             found = true;
@@ -867,8 +1033,14 @@ void FlightPropagator::expect_trace(const SignedBank& in, double k, int M, int J
       double acc = 0.0;
       for (int jj = 0; jj < J; ++jj) {
         Collision col = collide(dc, k, &s);
-        if (col.kind == 1 || col.kind == 2)
-          acc += col.factor * vr_trace_u(xc, col.u, col.E);
+        if (col.kind == 1 || col.kind == 2) {
+          // with a flat control set: the traced importance less the flat table's
+          // value of the same child (its expectation is expect_multi's)
+          double v = vr_trace_u(xc, col.u, col.E);
+          if (lln.on && !lln.uflat.empty())
+            v -= lane_flat_u(rc, col.E);
+          acc += col.factor * v;
+        }
       }
       out_e[i] += acc / (static_cast<double>(J) * M);
     }

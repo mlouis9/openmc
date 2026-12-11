@@ -472,6 +472,15 @@ Rejected or neutral, with the reason:
 - g30 results (x1e-5 per gen; analog R 0.351184 +- 0.000069, relvar 6.13e-7, 160 s): production plain 4.91 (FOM 0.11, agrees with analog to 0.03 sigma), D term 2.2 (45 %). Variational unbiased everywhere but 2.1x plain in production; helps only with a noisy bank (0.41-0.59). Per particle s^2/a^2 = 0.84 (fresh 0.50, aged 1.26); s-term tau 4-9 = coarse adjoint inconsistency. `--vr-addback-imp` (|u| importance) and `--vr-bank-prop 0.3` raise the bank term to 15.4 / 8.5 (43 together): keep the pin-shape importance.
 - Next: control-consistent adjoint (CE adjoint collision of the lane adjoint on the rays' energies); lane low part for the capture QOI; pin-resolved capture.
 
+## 10f. Lanes on the rays and the directional lane trial (patch 0099)
+
+Rebuild `vr_resolve.py` (it now writes `u_resolve_lanes.npz`: lane adjoint source, projections, basis U, grids). Production with lanes: `bash production/run_g30.sh NAME --qoi-capture U238 --qoi-alloc 8 256 --const-fixed $ROOT/g30/const_fixed_u238.json --qoi-lanes $ROOT/g30/r2 $LN --qoi-lanes-primary`; analysis `gates/ql_plain.py RUN.json`. Variational: add `--vr-adjoint u_resolve.npz` (flat) and optionally `--vr-lane $ROOT/g30/r2 $LN --vr-lane-mj 2 2 --vr-lane-sub 1e9 --vr-lane-inj 1e9`; `gates/vr3_analyze.py RUN.json --lane --r0 lane`. Long runs: set RMC_ROWS_JSONL / RMC_QOI_SNAP (the container restarted once mid-run); `--snap` reads them.
+- Lanes on the rays (`qoi_lanes`): the frozen field's RESOLVE lanes swept on each long ray; records get sum_l U_l(E) int psi_l / E per tag; L_l = S Phi_lane with S = int Sigma U_l / E dE. D_l -0.6 % of L (MG lifts -5.6 %), variance 0.28 vs 4.7e-5 at the same records, K 25 vs 239, plain FOM 0.26 vs 0.11 (run F1). Default for depletion tallies.
+- Lane line (`lane_line_u`): lane adjoint along a line, crossing matrices, per-lane roulette; matches P T^T phid / V to 1e-4 (`gates/lane_line_check.py`). The stored iterated u differs from that transpose by 2.5-8.6 % per group (coarse correction).
+- F2: flat variational with lanes 1.91e-5 (ratio 0.42 +- 0.35, tau 8 -> 0.8, FOM 0.27); directional 2.80 (0.62 +- 0.54), fresh s/a 0.30 but aged 1.42, lines 37 s/gen. Floor <u,r> on injected 2.2e-5 (add-back 1.9). Fresh field states for the frozen part: ~30x noisier per state than injected; dropped.
+- The vr lane pass changes the main random sequence (F1 and F2 diverge after the inactives); not yet found.
+- Next: joint frozen part on the rays, tally of h + C_CE^dag u~ (table per region and fine bin) with u~ the clean transpose so the lane low part cancels.
+
 ## 11. Open threads (ordered by expected value)
 
 1. **Residual sampled at common points for the twin.** About 30 % of the step's injected weight comes from residual sites whose sampling density depends on the cross sections, so the two compositions draw different points from the same numbers. Draw the ray sites and the add-back emission from a composition-independent density and weight them by each composition's source. This should lift the Δk gain toward the pin gain (the unpaired third drives a slow drift of the bank's net weight, τ ≈ 15).
@@ -568,7 +577,8 @@ Rejected or neutral, with the reason:
 | 0095 | second-moment budget of the production estimator: `sm_importance.py` (two symmetry-pooled half-tables of the deflated future pin tally), `--sm-importance`/`--sm-build`, `diag['sm']` hooks in `driver.generation`, `gates/sm_budget.py`, `production/run_g30_sm.sh`; g30 data-term fix in `build_lattice.sh` |
 | 0096 | second-moment theory and design study: `FlightPropagator::expect_multi` expected tally, `--sm-control`, direction diagnostic `RMC_SM_ANTI`, region tables in the state proposal, `gates/sm_design.py`, `sm_lookahead.py`, `sm_state_prop.py`, `production/run_water_sm.sh`  |
 | 0097 | variational double residual: `vr_adjoint.py` (generalized adjoint + P1 on shared rays), `--vr-adjoint/--vr-trace/--vr-r0`, diag['vr'], expected-pass P1/capture modes with reflection rule, `expect_trace`, field-tally capture/sub-box/lifted control, `trace_dir`, `xs_capture`, `gates/vr_analyze.py`, `vr_state_prop.py`, `analog_capture.py` |
-| 0098 | tandem lane adjoint (`resolve_sweep_tandem`, `vr_resolve.py`), `--qoi-capture` (one nuclide's capture through records, tables, bank tally, cone), `--qoi-alloc` (variance-optimal tally-only energies), RESOLVE mode of `--vr-adjoint`, `--vr-addback-imp`, `--vr-bank-prop`, `gates/vr2_analyze.py`, `analog_u238.py` (next 0099) |
+| 0098 | tandem lane adjoint (`resolve_sweep_tandem`, `vr_resolve.py`), `--qoi-capture` (one nuclide's capture through records, tables, bank tally, cone), `--qoi-alloc` (variance-optimal tally-only energies), RESOLVE mode of `--vr-adjoint`, `--vr-addback-imp`, `--vr-bank-prop`, `gates/vr2_analyze.py`, `analog_u238.py` |
+| 0099 | RESOLVE lanes on the long rays as the QOI low part (`--qoi-lanes`), lane adjoint line (`lane_line_u`, `--vr-lane`), children flat control, frozen part at field states (`--vr-lane-q`), `gates/lane_line_check.py`, `ql_plain.py`, `vr3_analyze.py` (next 0100) |
 
 ## Appendix B. Reports since the last large report (project `claude/` namespace)
 

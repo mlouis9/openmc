@@ -271,6 +271,11 @@ class LongRayResidual:
         self.mg_split = split
         self._phi_n = -10**9
 
+    def ql_flux(self):
+        """Region-integrated QOI lane flux per tag at unit amplitude [2, R, NL] (patch 0099)."""
+        L = np.where(self.ql_len > 0, self.ql_len, np.inf)
+        return 4.0 * np.pi * self.V[None, :, None] * self.ql_I / L[None, :, None]
+
     def mg_flux(self):
         """Region-integrated multigroup flux per tag at unit amplitude [2, R, G]
         (ratio estimate: 4 pi V_R int psi ds / realized track length)."""
@@ -996,6 +1001,16 @@ class LongRayResidual:
             self.mg_I += m['I']
             self.mg_len += m['len']
             self._mg_last = (np.array(m['I'], float), np.array(m['len'], float))
+            if getattr(self, 'ql_on', False):
+                # the QOI's RESOLVE lanes on the same rays (patch 0099)
+                I_, m0_, m1_ = rmc.long_ray_get_qoi_lanes()
+                if I_.size:
+                    if getattr(self, 'ql_I', None) is None:
+                        self.ql_I = np.zeros((2, len(self.V), I_.size // (2 * len(self.V))))
+                        self.ql_len = np.zeros(len(self.V))
+                    self.ql_I += I_.reshape(self.ql_I.shape)
+                    self.ql_len += np.asarray(m['len'], float).reshape(-1)
+                self._ql_rec = (m0_, m1_)
             self.XLt['X'] += m['X']
             self.XLt['L'] += m['L']
             self.XLt['n'] += 1
@@ -1017,6 +1032,15 @@ class LongRayResidual:
         # at these amplitudes (for running constants)
         self.XL = (st['X'], st['L'], tuple(a))
         self._last_tallies = pts.get('tallies')
+        if getattr(self, 'ql_on', False) and self._last_tallies is not None and getattr(self, '_ql_rec', None) is not None:
+            tl_ = self._last_tallies
+            idx_ = np.flatnonzero(np.asarray(tl_.get('lane', [])) == -2)
+            m0_, m1_ = self._ql_rec
+            if len(idx_) == len(m0_):
+                tl_['ml0'] = np.full(len(tl_['lane']), np.nan)
+                tl_['ml1'] = np.full(len(tl_['lane']), np.nan)
+                tl_['ml0'][idx_] = m0_
+                tl_['ml1'][idx_] = m1_
         if self.lane_control:
             t1 = time.time()
             tl = pts['tallies']

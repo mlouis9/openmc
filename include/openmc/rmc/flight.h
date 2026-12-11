@@ -194,6 +194,13 @@ void set_vr_trace(int64_t R, int G, const double* qdag, int n_mat, const double*
   const double* H, const double* edges, double tau_max);
 //! u(x, Omega, E) = int_0^tau_max e^{-tau} qdag_g(x + s Omega) ds + e^{-tau_max} H
 double vr_trace_u(Position x, Direction u, double E);
+//! The lane adjoint along a line (patch 0099); vr_trace_u dispatches to it when set
+void set_lane_line(int slot, int64_t R, int NL, const int* off, int G, const double* phid,
+  int nF, const double* fine, const int* gof, int n_mat, int Lmax, const double* P, double scale,
+  double tau_rr, double rr_p);
+void lane_line_off();
+void set_lane_flat(const double* u, int64_t n);
+double lane_line_u(Position x, Direction u, double E);
 
 class FlightPropagator {
 public:

@@ -461,6 +461,12 @@ bool& lr_qoi_fissile()
   return f;
 }
 
+QoiLanes& qoi_lanes()
+{
+  static QoiLanes v;
+  return v;
+}
+
 double& lr_qoi_seconds()
 {
   static double v = 0.0;
@@ -3079,6 +3085,8 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
   const double C0_all = 4.0 * PI * vbox / (tot_len_active * static_cast<double>(o.n_rays) * o.K);
   double dead_sum = 0.0;
   vector<double> seg_mg;   // per scored segment: MG track integrals [seg][tag][group]
+  vector<double> seg_ql;   // per scored segment: QOI lane track integrals [seg][tag][lane]
+  vector<double> ql_psi, ql_tmp;
   // Latin hypercube over the rays (lr_lhs): energy strata (kk, n) of the
   // proposal's CDF, polar and azimuthal strata of the direction, each with an
   // independent random permutation of the rays, so that every ray's
@@ -3283,11 +3291,79 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
           }
         }
     }
+    // the frozen field's RESOLVE lanes on the same segments (patch 0099): the QOI's
+    // low part and, at each tally-only record, its lane flux at the record's energy
+    const auto& qln = qoi_lanes();
+    const bool ql_on = qln.on && Kq > 0 && mg_ray;
+    seg_ql.clear();
+    if (ql_on) {
+      const auto& qlib = resolve_library(qln.slot);
+      const int NL = qln.NL, G = static_cast<int>(qln.off.size()) - 1;
+      if (out.ql_I.empty())
+        out.ql_I.assign(static_cast<size_t>(2) * R * NL, 0.0);
+      seg_ql.assign(NS * 2 * NL, 0.0);
+      ql_psi.assign(2 * NL, 0.0);
+      ql_tmp.assign(NL, 0.0);
+      int32_t cur = -1;
+      for (size_t j = 0; j < NS; ++j) {
+        const Seg& q = segs[j];
+        if (q.m == MATERIAL_VOID || q.r < 0 || q.m >= qlib.n_mat)
+          continue;
+        if (cur >= 0 && q.m != cur) {
+          for (int g = 0; g < G; ++g) {
+            const int L = qln.off[g + 1] - qln.off[g];
+            if (L == 0)
+              continue;
+            auto it = qlib.cross.find(ResolveLibrary::cross_key(cur, q.m, g));
+            if (it == qlib.cross.end())
+              continue;
+            const double* Cm = it->second.data();
+            for (int y = 0; y < 2; ++y) {
+              double* pp = &ql_psi[y * NL + qln.off[g]];
+              for (int a_ = 0; a_ < L; ++a_) {
+                double t_ = 0.0;
+                for (int c_ = 0; c_ < L; ++c_)
+                  t_ += Cm[a_ * L + c_] * pp[c_];
+                ql_tmp[a_] = t_;
+              }
+              std::copy(ql_tmp.begin(), ql_tmp.begin() + L, pp);
+            }
+          }
+        }
+        cur = q.m;
+        const double lo_t = std::max(0.0, dead - seg_start[j]);
+        for (int g = 0; g < G; ++g) {
+          const ResolveBlock* b = qlib.get(q.m, g);
+          if (!b)
+            continue;
+          for (int k_ = 0; k_ < b->L; ++k_) {
+            const int l_ = qln.off[g] + k_;
+            const double sg = b->D[k_];
+            const double e_ = std::exp(-sg * q.l);
+            for (int y = 0; y < 2; ++y) {
+              const double qv = qln.q[(static_cast<size_t>(y) * R + q.r) * NL + l_];
+              double& p_ = ql_psi[y * NL + l_];
+              const double qs = sg > 0.0 ? qv / sg : 0.0;
+              auto I0 = [&](double t) {
+                return sg > 0.0 ? qs * t + (p_ - qs) * (-std::expm1(-sg * t)) / sg : p_ * t + 0.5 * qv * t * t;
+              };
+              if (lo_t < q.l) {
+                const double Iv = I0(q.l) - (lo_t > 0.0 ? I0(lo_t) : 0.0);
+                out.ql_I[(static_cast<size_t>(y) * R + q.r) * NL + l_] += Iv;
+                seg_ql[(j * 2 + y) * NL + l_] = Iv;
+              }
+              p_ = sg > 0.0 ? qs + (p_ - qs) * e_ : p_ + qv * q.l;
+            }
+          }
+        }
+      }
+    }
     if (Kq > 0 && mg_ray && !seg_mg.empty()) {
       const auto t_q0 = std::chrono::steady_clock::now();
       const double C0q = C0 * static_cast<double>(o.K) / Kq;
       const int MGq = o.mg_G;
-      std::unordered_map<int64_t, std::array<double, 6>> accq;
+      std::unordered_map<int64_t, std::array<double, 8>> accq;
+      const auto& qlib_r = resolve_library(qln.slot);
       for (int kk = 0; kk < Kq; ++kk) {
         const double E = Eq[kk];
         int g, fi;
@@ -3317,6 +3393,23 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
             a4[1] += seg_mg[(j * 2 + 0) * MGq + g];
             a4[2] += seg_mg[(j * 2 + 1) * MGq + g];
             a4[3] = c.pq;
+            if (ql_on) {
+              // the lanes' flux per unit energy at E: sum_l U_l(E) int psi_l / E
+              const ResolveBlock* b = qlib_r.get(q.m, g);
+              if (b && !b->U.empty()) {
+                int ib = static_cast<int>(std::upper_bound(b->edges.begin(), b->edges.end(), E) - b->edges.begin()) - 1;
+                if (ib >= 0 && ib < b->n) {
+                  const double* Ur = &b->U[static_cast<size_t>(ib) * b->L];
+                  for (int y = 0; y < 2; ++y) {
+                    const double* sq = &seg_ql[(j * 2 + y) * qln.NL + qln.off[g]];
+                    double v_ = 0.0;
+                    for (int k_ = 0; k_ < b->L; ++k_)
+                      v_ += Ur[k_] * sq[k_];
+                    a4[6 + y] += v_ / E;
+                  }
+                }
+              }
+            }
             // local parts (flux q / Sigma over the scored length): CE, and
             // the MG lanes of E's group at the amplitudes
             const double ls = q.l - lo_t;
@@ -3347,6 +3440,10 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
           out.tl_m0.push_back(kv.second[1]);
           out.tl_m1.push_back(kv.second[2]);
           out.tl_pf.push_back(kv.second[3]);
+          if (ql_on) {
+            out.tl_ml0.push_back(kv.second[6]);
+            out.tl_ml1.push_back(kv.second[7]);
+          }
         }
       }
       xs_cache.clear();

@@ -1588,6 +1588,37 @@ extern "C" int openmc_rmc_long_ray_get_tallies4(double* E, double* m0, double* m
   return 0;
 }
 
+extern "C" int openmc_rmc_long_ray_set_qoi_lanes(int slot, int64_t R, int NL, const int* off, int G,
+  const double* q)
+{
+  auto& v = openmc::rmc::qoi_lanes();
+  if (R <= 0) {
+    v.on = false;
+    return 0;
+  }
+  v.slot = slot;
+  v.R = R;
+  v.NL = NL;
+  v.off.assign(off, off + G + 1);
+  v.q.assign(q, q + 2 * R * NL);
+  v.on = true;
+  return 0;
+}
+
+extern "C" int openmc_rmc_long_ray_get_qoi_lanes(double* I, double* ml0, double* ml1, int64_t* dims)
+{
+  auto& p = long_ray_store();
+  dims[0] = static_cast<int64_t>(p.ql_I.size());
+  dims[1] = static_cast<int64_t>(p.tl_ml0.size());
+  if (I)
+    std::copy(p.ql_I.begin(), p.ql_I.end(), I);
+  if (ml0) {
+    std::copy(p.tl_ml0.begin(), p.tl_ml0.end(), ml0);
+    std::copy(p.tl_ml1.begin(), p.tl_ml1.end(), ml1);
+  }
+  return 0;
+}
+
 extern "C" int openmc_rmc_prof_get(double* out)
 {
   for (int i = 0; i < 16; ++i) {
@@ -1940,6 +1971,24 @@ extern "C" int openmc_rmc_vr_trace_set(int64_t R, int G, const double* qdag, int
   const double* st, const double* H, const double* edges, double tau_max)
 {
   openmc::rmc::set_vr_trace(R, G, qdag, n_mat, st, H, edges, tau_max);
+  return 0;
+}
+
+extern "C" int openmc_rmc_lane_line_set(int slot, int64_t R, int NL, const int* off, int G,
+  const double* phid, int nF, const double* fine, const int* gof, int n_mat, int Lmax, const double* P,
+  double scale, double tau_rr, double rr_p)
+{
+  if (R <= 0) {
+    openmc::rmc::lane_line_off();
+    return 0;
+  }
+  openmc::rmc::set_lane_line(slot, R, NL, off, G, phid, nF, fine, gof, n_mat, Lmax, P, scale, tau_rr, rr_p);
+  return 0;
+}
+
+extern "C" int openmc_rmc_lane_flat_set(const double* u, int64_t n)
+{
+  openmc::rmc::set_lane_flat(u, n);
   return 0;
 }
 

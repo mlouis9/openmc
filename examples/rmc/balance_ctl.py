@@ -300,7 +300,8 @@ class RayQoi:
         if len(self.f) < n_min:
             return K, None
         F = np.array(self.f)
-        yD = np.array(self.D).sum(1) / F
+        Dsrc = self.Dl if (getattr(self, 'ql_primary', False) and getattr(self, 'Dl', None)) else self.D
+        yD = np.array(Dsrc[-len(F):]).sum(1) / F
         yB = np.array(self.B).sum(1) / F
         Kn = np.array(self._K_hist[-len(F):], float)
         v1 = float(np.mean(Kn * (yD - yD.mean()) ** 2) * len(F) / (len(F) - 1))
@@ -485,6 +486,16 @@ class RayQoi:
             return D
         self._dband = np.zeros(4)
         D = diff(self.fine, self.hphi, self.rows)
+        Dl = None
+        if getattr(self, 'ql', None) is not None and tl is not None and 'ml0' in tl:
+            # the QOI's RESOLVE lanes on the same rays (patch 0099): d = CE less the lanes'
+            # flux at the record's energy, sum_l U_l(E) int psi_l / E per tag
+            okq = np.isfinite(tl['ml0']) & np.isfinite(tl['ml1'])
+            if qsel is not None:
+                okq &= qsel
+            regq = tl['region'][okq]
+            dq = tl['fce'][okq] - tl['ck'][okq] * tl['pf'][okq] * (a[0] * tl['ml0'][okq] + a[1] * tl['ml1'][okq])
+            Dl = np.bincount(regq, weights=dq, minlength=R) * stride * k_mg / k_n
         if qsel is not None and self.gen > self.reset:
             # local parts of the tally-only records (diagnostic of a known-mean
             # control): CE q/Sigma and the lifted MG q_g/Sigma_g over each
@@ -582,6 +593,8 @@ class RayQoi:
             self._K_hist = getattr(self, '_K_hist', []) + [getattr(self, 'K_cur', 1)]
             self.a.append(np.asarray(a, float))
             self.D.append(D[self.regions])
+            if Dl is not None:
+                self.Dl = getattr(self, 'Dl', []) + [Dl[self.regions]]
             self.Dband = getattr(self, 'Dband', []) + [dband]
             for i_, d_ in enumerate(Dnr):
                 self.Dnr[i_].append(d_[self.regions])
@@ -649,6 +662,20 @@ class RayQoi:
                     Lb_gen=(Lb / F[:, None]).tolist(), band_gate=float(np.sum(gate[pos] / gate_sd[pos] ** 2) / np.sum(1 / gate_sd[pos] ** 2)),
                     band_gate_sd=float(1 / np.sqrt(np.sum(1 / gate_sd[pos] ** 2))), band_sweeps=self.n_b, **extra)
 
+    def _lane_summary(self, A, F):
+        Dl = np.array(self.Dl)
+        for c_ in (getattr(self, 'cone', None), getattr(self, 'p1', None)):
+            if c_ is not None and c_['n'] > 0:
+                Dl = Dl + A[-len(Dl):, :1] * (c_['R'] / c_['n'])[self.regions][None, :]
+        Ll = np.array([self.low_lane(a) for a in A[-len(Dl):]])
+        return dict(Dl_gen=(Dl / F[-len(Dl):, None]).tolist(), Ll_gen=(Ll / F[-len(Dl):, None]).tolist())
+
+    def low_lane(self, a):
+        """L with the QOI's RESOLVE lanes: S [R, NL] (int Sigma U_l / E dE) times the rays'
+        accumulated lane flux (patch 0099)."""
+        Phi = self.lr.ql_flux()
+        return (self.ql['S'] * (a[0] * Phi[0] + a[1] * Phi[1])).sum(1)[self.regions]
+
     def low(self, a, sig=None):
         Phi = self.lr.mg_flux()          # [2, R, G] region-integrated, unit amplitude
         L = ((self.sig if sig is None else sig) * (a[0] * Phi[0] + a[1] * Phi[1])).sum(1)
@@ -690,6 +717,7 @@ class RayQoi:
                     Dnr_gen=[(np.array(v) / F[:len(v), None]).tolist() for v in self.Dnr],
                     Lnr_gen=[(np.array([self.low(a_, t_['sig']) for a_ in A]) / F[:, None]).tolist() for t_ in self.nr],
                     L_gen=(Ln / F[:, None]).tolist(), F_gen=F.tolist(),
+                    **(self._lane_summary(A, F) if getattr(self, 'Dl', None) else {}),
                     Dloc_gen=(np.array(getattr(self, 'Dloc', [])) / F[:len(getattr(self, 'Dloc', [])), None]).tolist(),
                     L_own_gen=(np.array(getattr(self, 'L_own', [])) / F[:len(getattr(self, 'L_own', [])), None]).tolist(),
                     Bx_gen={key: (np.array(v) / F[:, None]).tolist() for key, v in getattr(self, 'Bx', {}).items()},

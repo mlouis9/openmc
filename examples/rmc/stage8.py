@@ -227,6 +227,7 @@ class Stage8Backend(driver.OpenMCBackend):
 
     def residual(self, t, n, a, b, k, seed):
         self._k_cur = k
+        self._amp = (tuple(float(x) for x in a), tuple(float(x) for x in b))
         self.cone_update(seed)
         if self.v.get('tandem'):
             return self._tandem_points(t, n, a, b, k, seed)
@@ -636,6 +637,134 @@ class Stage8Backend(driver.OpenMCBackend):
         v0[reg < 0] = 0.0
         return v, v0
 
+    def vr_lane_setup(self, resolve_dir, lanes_npz, M, J, n_sub, n_q, n_inj=20000, tau_rr=4.0):
+        """Directional trial importance u_t = I_LO(x, Omega, E), the lane adjoint along
+        each state's line (patch 0099), and the frozen part's states."""
+        import pickle
+        rmc = self.rmc
+        lo = pickle.load(open(Path(resolve_dir) / 'lo.pkl', 'rb'))
+        ln = np.load(lanes_npz)
+        # the lanes with their basis U (as --qoi-lanes loads them), so that the two share slot 2
+        blocks = {(mi, g): (ln[f'grid_{g}'], ln[f'U_{mi}_{g}'], lo.D[(mi, g)]) if f'U_{mi}_{g}' in ln
+                  else (lo.grids[g], None, lo.D[(mi, g)]) for (mi, g) in lo.D}
+        rmc.resolve_load(len(lo.mats), lo.G, blocks, lo.cross, {}, slot=2)
+        rmc.lane_line_set(2, ln['phid'], ln['off'], ln['fine'], ln['gof'], ln['P'], scale=1.0, tau_rr=tau_rr,
+                          rr_p=0.5)
+        vr = self._vr
+        vr['trace'] = dict(M=int(M), J=int(J), tau=tau_rr)
+        # the children's flat control: the stored u on the same fine bins (expect_multi's table)
+        rmc.lane_flat_set(vr['U'][:, :, 0])
+        vr['lane'] = dict(n_sub=int(n_sub), n_q=int(n_q), n_inj=int(n_inj))
+        # frozen part's proposal: regions by |Q0| |u| mass, fine bins within, energy
+        # log-uniform in the bin; Q0 per tag from the field itself
+        u = vr['U'][:, :, 0]
+        fe = vr['e']
+        nF = fe.size - 1
+        R_ = u.shape[0]
+        Em = np.sqrt(np.maximum(fe[:-1], 1e-5) * fe[1:])
+        reg_all = np.repeat(np.arange(R_), nF)
+        Eall = np.tile(Em, R_)
+        dE = np.tile(np.diff(fe), R_)
+        q_s = np.abs(rmc.field_evaluate(reg_all, Eall, 's')).reshape(R_, nF) * dE.reshape(R_, nF)
+        q_f = np.abs(rmc.field_evaluate(reg_all, Eall, 'f')).reshape(R_, nF) * dE.reshape(R_, nF)
+        imp = np.abs(u) + 0.05 * np.abs(u).mean()
+        tgt = (q_s + q_f) * imp                              # per unit volume
+        Vr = self._vr_V
+        mass_r = (tgt.sum(1) * Vr)
+        vr['q0'] = dict(p_bin=tgt / np.maximum(tgt.sum(1, keepdims=True), 1e-300), mass_r=mass_r,
+                        V=Vr, fe=fe)
+        print(f"  vr lane: lanes {ln['phid'].shape}, M {M} J {J}, bank subsample {n_sub}, field states {n_q}",
+              flush=True)
+
+    def _vr_q0_states(self, n_q, seed):
+        """Fresh states of the frozen field: uniform box points thinned by region, a fine
+        bin by the proposal, log-uniform energy in it, isotropic direction. Returns
+        the states and their Horvitz-Thompson weights W_s, W_f (Q0_t 4 pi / density)."""
+        rmc = self.rmc
+        q0 = self._vr['q0']
+        rng = np.random.default_rng(seed)
+        lo_, hi_ = self._vr_box
+        Vb = float(np.prod(np.asarray(hi_) - np.asarray(lo_)))
+        Vr = q0['V']
+        # region acceptance alpha_r so that accepted states follow mass_r
+        n_box = int(max(20 * n_q, 200_000))
+        dens = q0['mass_r'] / q0['mass_r'].sum() * n_q / (n_box * Vr / Vb)
+        alpha = np.minimum(1.0, dens)
+        X = lo_ + (np.asarray(hi_) - lo_) * rng.random((n_box, 3))
+        reg = rmc.field_locate(X)
+        ok = reg >= 0
+        acc = np.zeros(n_box, bool)
+        acc[ok] = rng.random(ok.sum()) < alpha[reg[ok]]
+        X, reg = X[acc], reg[acc]
+        n = len(reg)
+        pb = q0['p_bin'][reg]
+        cdf = np.cumsum(pb, axis=1)
+        j = np.minimum((cdf < rng.random(n)[:, None] * cdf[:, -1:]).sum(1), pb.shape[1] - 1)
+        fe = q0['fe']
+        a_, b_ = np.log(np.maximum(fe[j], 1e-5)), np.log(fe[j + 1])
+        E = np.exp(a_ + (b_ - a_) * rng.random(n))
+        mu = rng.uniform(-1, 1, n)
+        ph = rng.uniform(0, 2 * np.pi, n)
+        sq = np.sqrt(1 - mu ** 2)
+        U = np.column_stack([sq * np.cos(ph), sq * np.sin(ph), mu])
+        pE = pb[np.arange(n), j] / (E * (b_ - a_))            # density per unit energy
+        ht = Vb / (n_box * alpha[reg])                        # 1 / density of the position
+        W_s = rmc.field_evaluate(reg, E, 's') * 4 * np.pi * ht / pE
+        W_f = rmc.field_evaluate(reg, E, 'f') * 4 * np.pi * ht / pE
+        return X, U, E, W_s, W_f
+
+    def _vr_lane_pass(self, b, bank, k, seed, aZ, w, exf=None):
+        """Bank part S = sum w s_t (a Poisson subsample by |w|) and the frozen part F at
+        fresh field states, s_t = a_Z + E[u_t(children)] - u_t(z)."""
+        vr = self._vr
+        rmc = self.rmc
+        tr = vr['trace']
+        L = vr['lane']
+        out = {}
+        t0 = time.perf_counter()
+        rng = np.random.default_rng(seed + 80808)
+        aw = np.abs(w)
+        p = np.minimum(1.0, L['n_sub'] * aw / aw.sum())
+        sel = np.flatnonzero(rng.random(len(w)) < p)
+        sub = rmc.Bank(np.asarray(bank['r'], float)[sel], np.asarray(bank['u'], float)[sel],
+                       np.asarray(bank['E'], float)[sel], w[sel] / p[sel],
+                       np.asarray(bank["tag"])[sel] if "tag" in bank else np.zeros(len(sel), np.int32))
+        ut, et = rmc.flight_expect_trace(sub, k, M=tr['M'], J=tr['J'], seed=seed + 70707)
+        ws = w[sel] / p[sel]
+        # children: flat control from the whole-line pass (exf) plus the traced deviation
+        st = aZ[sel] + exf[sel] + et - ut
+        age = np.asarray(bank['age'], int)[sel] if 'age' in bank else np.ones(len(sel), int)
+        out.update(S_t=float((ws * st).sum()), M_t=float((ws * ut).sum()), E_t=float((ws * (exf[sel] + et)).sum()),
+                   E_dev=float((ws * et).sum()),
+                   aZ_sub=float((ws * aZ[sel]).sum()), n_sub=int(len(sel)),
+                   w2aZ2_sub=float(((w[sel] * aZ[sel]) ** 2 / p[sel]).sum()),
+                   w2st2_sub=float(((w[sel] * st) ** 2 / p[sel]).sum()))
+        for nm_, m_ in (('fresh', age == 0), ('aged', age > 0)):
+            out['w2aZ2_sub_' + nm_] = float(((w[sel][m_] * aZ[sel][m_]) ** 2 / p[sel][m_]).sum())
+            out['w2st2_sub_' + nm_] = float(((w[sel][m_] * st[m_]) ** 2 / p[sel][m_]).sum())
+        t1 = time.perf_counter()
+        # the frozen part at fresh field states
+        if L['n_q'] <= 0:
+            out.update(time_bank=t1 - t0)
+            return out
+        a_amp, b_amp = getattr(self, '_amp', ((1.0, 1.0), (1.0, 1.0)))
+        X, U, E, W_s, W_f = self._vr_q0_states(L['n_q'], seed + 90909)
+        qb = rmc.Bank(X, U, E, np.ones(len(E)), np.zeros(len(E), np.int32))
+        ex2, ot = rmc.flight_expect_multi(qb, k, self._vr_U2, vr['e'], J=vr['J'], rr_tau=2.0, rr_p=0.6,
+                                          seed=seed + 61601, qmap=vr['qmap'], p1=False, tally='both')
+        aZq = ot[:, 0] - vr['R'] * ot[:, 1]
+        uq, eq = rmc.flight_expect_trace(qb, k, M=tr['M'], J=tr['J'], seed=seed + 71717)
+        eq = eq + ex2[:, 0]
+        A = aZq + eq
+        Wa = a_amp[0] * W_s + a_amp[1] * W_f
+        Wb = b_amp[0] * W_s + b_amp[1] * W_f
+        Fz = Wa * A - Wb * uq
+        out.update(F=float(Fz.sum()), F_R0=float((Wa * aZq).sum()), F_ur=float((Wa * eq - Wb * uq).sum()),
+                   F_n=int(len(E)), F_w2=float((Fz ** 2).sum()), F_R0w2=float(((Wa * aZq) ** 2).sum()),
+                   F_u0=float(((W_s + W_f) * uq).sum()), F_Q=float((W_s + W_f).sum()),
+                   time_bank=t1 - t0, time_field=time.perf_counter() - t1)
+        return out
+
     def _vr_score(self, pop, split=None):
         """M_u = sum_i w_i u(z_i) of a population, with classes."""
         if len(pop['w']) == 0:
@@ -645,7 +774,27 @@ class Stage8Backend(driver.OpenMCBackend):
         wu = w * uv
         out = dict(n=int(len(w)), all=float(wu.sum()), abs=float(np.abs(wu).sum()), w2u2=float((wu ** 2).sum()),
                    p0=float((w * u0v).sum()), W=float(np.abs(w).sum()))
-        if split == 'org' and self._vr.get('trace'):
+        rq_ = getattr(self, 'ray_qoi', None)
+        if split == 'org' and self._vr.get('lane') and (rq_ is None or rq_.gen >= rq_.reset - 1):
+            # <u_t, r>: the traced importance on a Poisson subsample of the injected (by |w|)
+            t_ = time.perf_counter()
+            self._vr_inj_ctr = getattr(self, '_vr_inj_ctr', 0) + 1
+            rng = np.random.default_rng(424242 + 7919 * self._vr_inj_ctr)
+            aw = np.abs(w)
+            p = np.minimum(1.0, self._vr['lane']['n_inj'] * aw / aw.sum())
+            sel = np.flatnonzero(rng.random(len(w)) < p)
+            ut = self.rmc.vr_trace_u(np.asarray(pop['r'], float)[sel], np.asarray(pop['u'], float)[sel],
+                                     np.asarray(pop['E'], float)[sel])
+            wt = w[sel] / p[sel] * ut
+            out['tr'] = float(wt.sum())
+            out['tr_w2'] = float(((w[sel] * ut) ** 2 / p[sel]).sum())
+            if 'org' in pop:
+                o = np.asarray(pop['org'], int)[sel]
+                for c_, m_ in (('addback', np.isin(o, (4, 5))), ('rays', np.isin(o, (1, 6))),
+                               ('placed', np.isin(o, (2, 3, 7, 8)))):
+                    out['tr_' + c_] = float(wt[m_].sum())
+            out['tr_n'], out['tr_time'] = int(len(sel)), time.perf_counter() - t_
+        if split == 'org' and self._vr.get('trace') and not self._vr.get('lane'):
             ut = self.rmc.vr_trace_u(np.asarray(pop['r'], float), np.asarray(pop['u'], float),
                                      np.asarray(pop['E'], float))
             out['tr'] = float((w * ut).sum())
@@ -689,7 +838,7 @@ class Stage8Backend(driver.OpenMCBackend):
                    w2aZ2=float(((w * aZ) ** 2).sum()), w2s2=float(((w * sd) ** 2).sum()),
                    E_u0=float((w * ex0).sum()), M_bank0=float((w * uz0).sum()), S_dag0=float((w * sd0).sum()),
                    w2s02=float(((w * sd0) ** 2).sum()), time=0.0)
-        tr = vr.get('trace')
+        tr = vr.get('trace') if not vr.get('lane') else None
         if tr:
             t1 = time.perf_counter()
             ut, et = self.rmc.flight_expect_trace(b, k, M=tr['M'], J=tr['J'], seed=seed + 70707)
@@ -705,6 +854,10 @@ class Stage8Backend(driver.OpenMCBackend):
             out['T_p_' + nm_] = float((w[m_] * nf[m_]).sum())
             out['w2aZ2_' + nm_] = float(((w[m_] * aZ[m_]) ** 2).sum())
             out['w2s2_' + nm_] = float(((w[m_] * sd[m_]) ** 2).sum())
+        rq_ = getattr(self, 'ray_qoi', None)
+        self._vr_lane_now = bool(vr.get('lane')) and (rq_ is None or rq_.gen >= rq_.reset - 1)
+        if self._vr_lane_now:
+            out.update(self._vr_lane_pass(b, bank, k, seed, aZ, w, exf=ex))
         out['time'] = time.perf_counter() - t0
         self._vr_last = out
 
@@ -2169,6 +2322,70 @@ def reference(model, mesh, files, workdir, particles, batches, inactive, replica
                 batches=batches, inactive=inactive)
 
 
+def qoi_lanes_setup(rmc, backend, resolve_dir, lanes_npz, primary=False):
+    """The ray QOI's low part on the RESOLVE lanes (patch 0099): load the lanes with
+    their basis U into slot 2, project the frozen field's emission onto them per tag,
+    and give RayQoi the response per lane S [R, NL] = int Sigma(E) U_l(E) / E dE."""
+    import pickle
+    import balance_ctl as bctl_
+    t0 = time.perf_counter()
+    lo = pickle.load(open(Path(resolve_dir) / 'lo.pkl', 'rb'))
+    ln = np.load(lanes_npz)
+    off = np.asarray(ln['off'], int)
+    G = off.size - 1
+    blocks = {(mi, g): (ln[f'grid_{g}'], ln[f'U_{mi}_{g}'], lo.D[(mi, g)]) for (mi, g) in lo.D}
+    rmc.resolve_load(len(lo.mats), lo.G, blocks, lo.cross, {}, slot=2)
+    rm = np.asarray(lo.region_mat, int)
+    R, NL, nF = rm.size, int(off[-1]), lo.nF
+    fine = np.asarray(lo.fine, float)
+    # the frozen field's emission per unit volume per fine bin (3-point log Gauss)
+    xg = np.array([-np.sqrt(0.6), 0.0, np.sqrt(0.6)])
+    wg = np.array([5.0, 8.0, 5.0]) / 18.0
+    lo_e = np.log(np.maximum(fine[:-1], 1e-5))
+    hi_e = np.log(fine[1:])
+    q = np.zeros((2, R, NL))
+    for y, tag in enumerate('sf'):
+        e = np.zeros((R, nF))
+        for xx, ww in zip(xg, wg):
+            Ep = np.exp(0.5 * (lo_e + hi_e) + 0.5 * (hi_e - lo_e) * xx)
+            jac = Ep * (hi_e - lo_e)              # weights wg sum to one
+            for r0 in range(0, R, 64):
+                rs = np.arange(r0, min(R, r0 + 64))
+                v = rmc.field_evaluate(np.repeat(rs, nF), np.tile(Ep, rs.size), tag).reshape(rs.size, nF)
+                e[rs] += 4.0 * np.pi * ww * v * jac[None, :]
+        for mi in lo.mats:
+            rs = np.flatnonzero(rm == mi)
+            for g in range(G):
+                if (mi, g) in lo.P:
+                    q[y, rs, off[g]:off[g + 1]] = e[rs] @ lo.P[(mi, g)]
+    rmc.long_ray_set_qoi_lanes(2, q / (4.0 * np.pi), off)
+    backend.lr.ql_on = True
+    # response per lane: int Sigma(E) U_l(E) / E dE on each grid bin (3-point log Gauss)
+    S = np.zeros((R, NL))
+    for mi, mid in lo.mats.items():
+        rs = np.flatnonzero(rm == mi)
+        if rs.size == 0:
+            continue
+        row = np.zeros(NL)
+        for g in range(G):
+            if (mi, g) not in lo.D:
+                continue
+            e_ = np.asarray(ln[f'grid_{g}'], float)
+            U = ln[f'U_{mi}_{g}']
+            a_, b_ = np.log(np.maximum(e_[:-1], 1e-5)), np.log(e_[1:])
+            acc = np.zeros(e_.size - 1)
+            for xx, ww in zip(xg, wg):
+                Ep = np.exp(0.5 * (a_ + b_) + 0.5 * (b_ - a_) * xx)
+                xs = rmc.xs_capture(mid, Ep) if bctl_.RayQoi.capture else rmc.xs(mid, Ep)[2]
+                acc += ww * xs * (b_ - a_)
+            row[off[g]:off[g] + U.shape[1]] = U.T @ acc
+        S[rs] = row[None, :]
+    backend.ray_qoi.ql = dict(S=S)
+    backend.ray_qoi.ql_primary = bool(primary)
+    print(f'  QOI lanes: {NL} lanes, field emission projected per tag (sum q_s {q[0].sum():.4e}, '
+          f'q_f {q[1].sum():.4e}), {time.perf_counter() - t0:.1f} s', flush=True)
+
+
 def main():
     if os.environ.get('RMC_TRACEMALLOC'):
         import tracemalloc
@@ -2249,6 +2466,11 @@ def main():
     ap.add_argument('--qoi-alloc', type=int, nargs=2, default=None, metavar=('KMIN', 'KMAX'),
                     help='variance-optimal tally-only energies per ray, re-chosen every active generation '
                          '(RayQoi.allocate: K* = sqrt(v1 C_B / (V_B c1))) within [KMIN, KMAX]')
+    ap.add_argument('--qoi-lanes', nargs=2, default=None, metavar=('RESOLVE_DIR', 'LANES_NPZ'),
+                    help='the ray QOI\'s low part on the RESOLVE lanes carried by the long rays (patch 0099), '
+                         'alongside the multigroup one')
+    ap.add_argument('--qoi-lanes-primary', action='store_true',
+                    help='--qoi-alloc on the lanes\' difference term')
     ap.add_argument('--lr-qoi-k', type=int, default=0,
                     help='tally-only energies per long ray for the pins difference term (0: the rays own K)')
     ap.add_argument('--mg-field', action='store_true',
@@ -2308,6 +2530,13 @@ def main():
     ap.add_argument('--vr-trace', type=int, nargs=2, default=None, metavar=('M', 'J'),
                     help='also score the traced trial importance (M collision points, J children)')
     ap.add_argument('--vr-trace-tau', type=float, default=12.0)
+    ap.add_argument('--vr-lane', nargs=2, default=None, metavar=('RESOLVE_DIR', 'LANES_NPZ'),
+                    help='directional trial importance: the lane adjoint along each line (patch 0099); '
+                         'with a RESOLVE --vr-adjoint')
+    ap.add_argument('--vr-lane-mj', type=int, nargs=2, default=(2, 2), metavar=('M', 'J'))
+    ap.add_argument('--vr-lane-sub', type=int, default=20000, help='bank states traced per generation')
+    ap.add_argument('--vr-lane-q', type=int, default=0, help='fresh field states per generation (diagnostic)')
+    ap.add_argument('--vr-lane-inj', type=int, default=20000, help='injected particles traced per generation')
     ap.add_argument('--vr-r0', nargs=3, default=None, metavar=('OUT', 'BATCHES', 'POINTS'))
     ap.add_argument('--vr-addback-imp', action='store_true',
                     help='with a RESOLVE --vr-adjoint: the add-back proposal follows |r| |u| (the low-order '
@@ -3112,6 +3341,8 @@ def main():
                 backend.ray_qoi.p1 = getattr(backend, 'p1', None)
                 backend.ray_qoi.K_cur = args.lr_qoi_k
                 backend.qoi_alloc = args.qoi_alloc
+                if args.qoi_lanes:
+                    qoi_lanes_setup(rmc, backend, args.qoi_lanes[0], args.qoi_lanes[1], args.qoi_lanes_primary)
             if args.qoi_active and args.tally_points > 0:
                 import balance_ctl as bctl
                 backend.qoi = bctl.QoiAccumulator(args.balance_reset, fuel_regions(files)[0])
@@ -3119,6 +3350,13 @@ def main():
                 backend.vr_load(args.vr_adjoint, fuel_regions(files)[0], J=args.vr_J, mode=args.vr_mode,
                                 trace=args.vr_trace, trace_tau=args.vr_trace_tau, field_path=files['field'])
                 backend.vr_field_points = args.vr_field_points
+                if args.vr_lane:
+                    with h5py.File(files['volumes']) as f_:
+                        backend._vr_V = f_['V_A'][()]
+                    fp_ = args.fast_pin
+                    backend._vr_box = (np.array([fp_[0], fp_[2], fp_[4]]), np.array([fp_[1], fp_[3], fp_[5]]))
+                    backend.vr_lane_setup(args.vr_lane[0], args.vr_lane[1], args.vr_lane_mj[0], args.vr_lane_mj[1],
+                                          args.vr_lane_sub, args.vr_lane_q, args.vr_lane_inj)
                 if backend._vr['mode'] == 'resolve' and getattr(backend, 'lr', None) is not None:
                     if args.vr_addback_imp:
                         backend.lr.adj_imp = (backend._vr['U'][:, :, 0], backend._vr['e'])
