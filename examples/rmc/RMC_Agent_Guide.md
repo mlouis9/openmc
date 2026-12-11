@@ -481,6 +481,13 @@ Rebuild `vr_resolve.py` (it now writes `u_resolve_lanes.npz`: lane adjoint sourc
 - The vr lane pass changes the main random sequence (F1 and F2 diverge after the inactives); not yet found.
 - Next: joint frozen part on the rays, tally of h + C_CE^dag u~ (table per region and fine bin) with u~ the clean transpose so the lane low part cancels.
 
+## 10g. The variational control under replicas (patch 0100)
+
+`python gates/vr_telescoped.py RUN.json [--r0 lane]` (telescoped form, increments, boundary) and `python gates/rep_spread.py rep1.json ... rep6.json` (run-to-run spread; runs `$ROOT/g30/tq/rep1..6`, seeds 95000-100000, lane low part + flat --vr-adjoint).
+- Joint frozen part on the rays is not feasible: <|u|,Q0> = 13.1 per unit production against <u,r> = -0.004, so the lane low part would need the CE kernel's lane integrals to ~1e-5; only the residual's own paired sampler estimates <u, BQ0 - Q0>.
+- y + c = y - increments + (M_N - M_0)/N exactly (closure 7e-18); M is slow (lag-1 0.98, ~15 gens) at 4 % of R, so the boundary is +-(2-10)e-4 relative at 120 gens. Batch means of y + c cannot see it; telescoped series is never below plain.
+- Six replicas: plain sd 2.18e-4 (batch-means 2.41e-4), variational 1.61e-4 (ratio 0.55, not significant), paired shift -8.7 +- 3.8e-5; pooled children increment +1.5 +- 0.6e-4 of R (pass's expected children importance vs realized). Variational control not for production until the offset is found.
+
 ## 11. Open threads (ordered by expected value)
 
 1. **Residual sampled at common points for the twin.** About 30 % of the step's injected weight comes from residual sites whose sampling density depends on the cross sections, so the two compositions draw different points from the same numbers. Draw the ray sites and the add-back emission from a composition-independent density and weight them by each composition's source. This should lift the Δk gain toward the pin gain (the unpaired third drives a slow drift of the bank's net weight, τ ≈ 15).
@@ -578,7 +585,8 @@ Rebuild `vr_resolve.py` (it now writes `u_resolve_lanes.npz`: lane adjoint sourc
 | 0096 | second-moment theory and design study: `FlightPropagator::expect_multi` expected tally, `--sm-control`, direction diagnostic `RMC_SM_ANTI`, region tables in the state proposal, `gates/sm_design.py`, `sm_lookahead.py`, `sm_state_prop.py`, `production/run_water_sm.sh`  |
 | 0097 | variational double residual: `vr_adjoint.py` (generalized adjoint + P1 on shared rays), `--vr-adjoint/--vr-trace/--vr-r0`, diag['vr'], expected-pass P1/capture modes with reflection rule, `expect_trace`, field-tally capture/sub-box/lifted control, `trace_dir`, `xs_capture`, `gates/vr_analyze.py`, `vr_state_prop.py`, `analog_capture.py` |
 | 0098 | tandem lane adjoint (`resolve_sweep_tandem`, `vr_resolve.py`), `--qoi-capture` (one nuclide's capture through records, tables, bank tally, cone), `--qoi-alloc` (variance-optimal tally-only energies), RESOLVE mode of `--vr-adjoint`, `--vr-addback-imp`, `--vr-bank-prop`, `gates/vr2_analyze.py`, `analog_u238.py` |
-| 0099 | RESOLVE lanes on the long rays as the QOI low part (`--qoi-lanes`), lane adjoint line (`lane_line_u`, `--vr-lane`), children flat control, frozen part at field states (`--vr-lane-q`), `gates/lane_line_check.py`, `ql_plain.py`, `vr3_analyze.py` (next 0100) |
+| 0099 | RESOLVE lanes on the long rays as the QOI low part (`--qoi-lanes`), lane adjoint line (`lane_line_u`, `--vr-lane`), children flat control, frozen part at field states (`--vr-lane-q`), `gates/lane_line_check.py`, `ql_plain.py`, `vr3_analyze.py` |
+| 0100 | `gates/vr_telescoped.py`, `gates/rep_spread.py`: telescoped control and six-replica check (next 0101) |
 
 ## Appendix B. Reports since the last large report (project `claude/` namespace)
 
