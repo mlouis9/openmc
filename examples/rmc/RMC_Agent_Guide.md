@@ -488,6 +488,15 @@ Rebuild `vr_resolve.py` (it now writes `u_resolve_lanes.npz`: lane adjoint sourc
 - y + c = y - increments + (M_N - M_0)/N exactly (closure 7e-18); M is slow (lag-1 0.98, ~15 gens) at 4 % of R, so the boundary is +-(2-10)e-4 relative at 120 gens. Batch means of y + c cannot see it; telescoped series is never below plain.
 - Six replicas: plain sd 2.18e-4 (batch-means 2.41e-4), variational 1.61e-4 (ratio 0.55, not significant), paired shift -8.7 +- 3.8e-5; pooled children increment +1.5 +- 0.6e-4 of R (pass's expected children importance vs realized). Variational control not for production until the offset is found.
 
+## 10h. Response atlas, research program Phase A (patch 0101)
+
+Data and scripts in `$ROOT/g30/atlas` (dump.sh, chain*.sh, measured.json, gate_a.json, maps.npz). Trace nuclides: `RMC_TRACE=Pu239:1e-10,Pu240:1e-10,Pu241:1e-10,Xe135:1e-10,Sm149:1e-10` (problems.materials; no-inelastic copies added to `/home/claude/xs_noinel`). Dumps: `RMC_INJ_DUMP=PREFIX RMC_INJ_DUMP_GENS=36,...` (driver.generation: injected population and the flying bank). Laboratory `gates/atlas.py tables|states|flights|directions|comb|predict`, analog `gates/analog_atlas.py SEED OUT.npz` (~395 s each with the tallies), table `gates/atlas_gate.py ATLAS_DIR measured.json OUT.json`, maps `gates/atlas_report.py` (maps()).
+- Library: `rmc.atlas_set(names, kinds)` scores EV (mode 0) or collision (mode 1, `atlas_mode`) rates of several nuclides along every flight (history mode) or the one flight; `atlas_per_site(fpos, Q)` + `atlas_get_sites` keep them per site (batched flights 0.67 ms per EV history, 0.10 collision; per-call Bank creation costs 4 ms, so never fly states one by one).
+- Importance per state from two whole-history realizations + birth table (deflated, births / lambda). Fundamental rates agree with analog to 0.1-0.8 %. The sm table (`sm_g30_ab.npz`) is in the production field's region numbering, not r2's: do not compare per-pin values across fields.
+- Independent-state identity overpredicts production by 17 (pin) and 4.3 (U-238 capture): do not rank levers with it in long-history lattices. Martingale budget (x1e-5 per gen): pin inj (strata) 0.22, bank flights 2.27, comb 0.35, D 1.30 -> 4.15 vs 4.58 measured (FOM 2.46 vs 2.23): Gate A passes. Capture 0.26 + 0.17 + 0.41 + 0.28 = 1.11 vs 5.0 (six replicas): fails by 4.5x; candidate missing term the x2 reweighting increment within 40/decade energy keys that span U-238 resonances.
+- Where: pin shape's injection term is 88 % thermal near the fuel surface, inward; its flights term 95 % thermal, 74 % aged >= 3. Capture's injection term 70 % in 4-100 eV moderator states. Direction conditioning keeps 0.30 (pin) / 0.86 (capture) of the injection term -> Phase B conditioned injection gains at most ~20 % for pin shape on g30.
+- Next: measure the reweighting increment with resolved importance on a dumped generation; run the atlas on water before building Phase B; for pin shape, the thermal aged bank's flights (--ev-rb, Phase C thermal field).
+
 ## 11. Open threads (ordered by expected value)
 
 1. **Residual sampled at common points for the twin.** About 30 % of the step's injected weight comes from residual sites whose sampling density depends on the cross sections, so the two compositions draw different points from the same numbers. Draw the ray sites and the add-back emission from a composition-independent density and weight them by each composition's source. This should lift the Δk gain toward the pin gain (the unpaired third drives a slow drift of the bank's net weight, τ ≈ 15).
@@ -586,7 +595,8 @@ Rebuild `vr_resolve.py` (it now writes `u_resolve_lanes.npz`: lane adjoint sourc
 | 0097 | variational double residual: `vr_adjoint.py` (generalized adjoint + P1 on shared rays), `--vr-adjoint/--vr-trace/--vr-r0`, diag['vr'], expected-pass P1/capture modes with reflection rule, `expect_trace`, field-tally capture/sub-box/lifted control, `trace_dir`, `xs_capture`, `gates/vr_analyze.py`, `vr_state_prop.py`, `analog_capture.py` |
 | 0098 | tandem lane adjoint (`resolve_sweep_tandem`, `vr_resolve.py`), `--qoi-capture` (one nuclide's capture through records, tables, bank tally, cone), `--qoi-alloc` (variance-optimal tally-only energies), RESOLVE mode of `--vr-adjoint`, `--vr-addback-imp`, `--vr-bank-prop`, `gates/vr2_analyze.py`, `analog_u238.py` |
 | 0099 | RESOLVE lanes on the long rays as the QOI low part (`--qoi-lanes`), lane adjoint line (`lane_line_u`, `--vr-lane`), children flat control, frozen part at field states (`--vr-lane-q`), `gates/lane_line_check.py`, `ql_plain.py`, `vr3_analyze.py` |
-| 0100 | `gates/vr_telescoped.py`, `gates/rep_spread.py`: telescoped control and six-replica check (next 0101) |
+| 0100 | `gates/vr_telescoped.py`, `gates/rep_spread.py`: telescoped control and six-replica check |
+| 0101 | response atlas (Phase A): `rmc.atlas_*` (flight.cpp), `RMC_TRACE`, `RMC_INJ_DUMP`, `gates/atlas.py`, `atlas_gate.py`, `atlas_report.py`, `analog_atlas.py` (next 0102) |
 
 ## Appendix B. Reports since the last large report (project `claude/` namespace)
 

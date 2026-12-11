@@ -25,6 +25,7 @@ code runs on the deterministic toy (ToyBackend, gate G6.1) and on OpenMC
 """
 from dataclasses import dataclass, field
 import math
+import os
 import time
 import zlib
 
@@ -246,6 +247,14 @@ def generation(state, backend, cfg):
     residual_f = backend.tag_sum(cand, 'f')
     if crn.keyed() and 'w' in cand:
         cand['key'] = crn.injection_keys(n, len(cand['w']))
+    # response atlas (patch 0101): the injected population and the bank of chosen generations
+    dmp_ = os.environ.get('RMC_INJ_DUMP')
+    if dmp_ and str(n) in os.environ.get('RMC_INJ_DUMP_GENS', '').split(','):
+        sv_ = {('inj_' + k_): np.asarray(v_) for k_, v_ in cand.items()
+               if k_ in ('r', 'u', 'E', 'w', 'tag', 'org', 'age')}
+        sv_.update({('bank_' + k_): np.asarray(v_) for k_, v_ in state.bank.items()
+                    if k_ in ('r', 'u', 'E', 'w', 'tag', 'org', 'age')})
+        np.savez(f'{dmp_}_{n:03d}.npz', k=float(k), **sv_)
     imp = getattr(backend, 'imp_score', None)
     H = {}
     if imp is not None:

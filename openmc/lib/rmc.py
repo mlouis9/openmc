@@ -2427,3 +2427,59 @@ def long_ray_get_qoi_lanes():
     m0, m1 = np.zeros(dims[1]), np.zeros(dims[1])
     _dll.openmc_rmc_long_ray_get_qoi_lanes(_dp(I), _dp(m0), _dp(m1), dims)
     return I, m0, m1
+
+
+def atlas_set(names, kinds, rr_tau=2.0, rr_p=0.5):
+    """Response atlas (patch 0101): history-mode propagations (propagate_aux with
+    history=True) also score, along every flight, the expected-value reaction rate of
+    each (nuclide, kind) by field region: kind 0 fission, 1 capture (absorption minus
+    fission), 2 macroscopic nu-fission (name '-'). An empty list switches it off."""
+    n = len(kinds)
+    k = np.ascontiguousarray(kinds, dtype=np.int32)
+    _dll.openmc_rmc_atlas_set.argtypes = [c_int, c_char_p, POINTER(c_int), c_double, c_double]
+    _dll.openmc_rmc_atlas_set.restype = c_int
+    rc = _dll.openmc_rmc_atlas_set(n, ','.join(names).encode(), k.ctypes.data_as(POINTER(c_int)),
+                                   float(rr_tau), float(rr_p))
+    if rc != 0:
+        raise ValueError(f'atlas_set failed ({rc}): a nuclide is not loaded or no field is loaded')
+    _atlas_n[0] = n
+
+
+_atlas_n = [0]
+
+
+def atlas_get(reset=True):
+    """The atlas accumulator [response, region] since the last reset."""
+    n = _atlas_n[0]
+    out = np.zeros((n, field_n_regions()))
+    if n:
+        _dll.openmc_rmc_atlas_get.argtypes = [POINTER(c_double), c_int]
+        _dll.openmc_rmc_atlas_get(_dp(out), int(bool(reset)))
+    return out
+
+
+def atlas_mode(mode):
+    """Atlas estimator: 0 expected value along every flight (default), 1 collision estimator."""
+    _dll.openmc_rmc_atlas_mode.argtypes = [c_int]
+    _dll.openmc_rmc_atlas_mode(int(mode))
+
+
+def atlas_per_site(fpos, Qf):
+    """Atlas per site: scores of each flown site are kept apart over the fuel regions
+    (fpos maps a field region to its fuel index or -1); None switches it off."""
+    _dll.openmc_rmc_atlas_per_site.argtypes = [c_int, POINTER(c_int), c_int64, c_int]
+    if fpos is None:
+        _dll.openmc_rmc_atlas_per_site(0, None, c_int64(0), 0)
+        return
+    f = np.ascontiguousarray(fpos, dtype=np.int32)
+    _dll.openmc_rmc_atlas_per_site(1, f.ctypes.data_as(POINTER(c_int)), c_int64(len(f)), int(Qf))
+
+
+def atlas_get_sites(m, Qf):
+    """Per-site atlas scores [m, K, Qf] of the last propagation."""
+    _dll.openmc_rmc_atlas_sites_size.restype = c_int64
+    sz = _dll.openmc_rmc_atlas_sites_size()
+    out = np.zeros(sz)
+    if sz:
+        _dll.openmc_rmc_atlas_get_sites(_dp(out))
+    return out.reshape(m, -1, Qf)

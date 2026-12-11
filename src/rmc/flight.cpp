@@ -150,6 +150,31 @@ FlightPropagator::Collision FlightPropagator::collide(
   return c;
 }
 
+// Response atlas (patch 0101): expected-value reaction rates of several
+// nuclides by field region along every flight of a history-mode propagation
+// (the laboratory's per-state importance, gates/atlas.py). kind 0 fission,
+// 1 capture (absorption - fission), 2 macroscopic nu-fission (nuclide -1).
+struct Atlas {
+  vector<int> nuc, kind;
+  vector<double> acc;          // [response][region]
+  vector<vector<double>> N;    // [material][response] atom density
+  int64_t R {0};
+  double rr_tau {2.0}, rr_p {0.5};
+  int mode {0};               // 0 expected value along flights, 1 collision estimator
+  // per-site accumulation over the fuel regions: [site][response][fuel index]
+  bool per_site {false};
+  vector<int> fpos;
+  int Qf {0};
+  vector<double> acc_site;
+  int64_t cur {0};
+  bool on() const { return !kind.empty(); }
+};
+Atlas& atlas()
+{
+  static Atlas a;
+  return a;
+}
+
 FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
   double k, uint64_t seed, SignedBank& out, FlightTally* tally,
   FlightAux* aux, bool history)
@@ -200,6 +225,97 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
     ptr = ptr_own.get();
   }
   const bool ev0_on = path_tally && !aux->region_nf_ev0.empty();
+  Atlas& atl = atlas();
+  // every flight of a history-mode propagation, or the one flight of each site otherwise
+  const bool atlas_on = atl.on() && loaded_field && atl.R == loaded_field->n_regions();
+  std::unique_ptr<CharacteristicTracer> atr;
+  SegmentList ach;
+  vector<double> atl_x;
+  if (atlas_on) {
+    atr = std::make_unique<CharacteristicTracer>(*loaded_field);
+    atl_x.resize(8 * atl.kind.size());
+    if (atl.per_site)
+      atl.acc_site.assign(static_cast<size_t>(m) * atl.kind.size() * atl.Qf, 0.0);
+  }
+  auto atlas_path = [&](Position r0, Direction u0, double E, double wgt, double path, uint64_t sseed) {
+    const int K = static_cast<int>(atl.kind.size());
+    uint64_t sr = sseed;
+    double tau = 0.0, wrr = 1.0, s_done = 0.0, next_cp = atl.rr_tau;
+    int32_t cm[8];
+    double cskT[8], cdm[8], csig[8];
+    int ncache = 0;
+    atr->begin(r0, u0);
+    bool alive = true;
+    while (alive) {
+      atr->extend(64, ach);
+      if (ach.size() == 0)
+        break;
+      for (int j = 0; j < ach.size() && alive; ++j) {
+        const double l = ach.length[j];
+        const int64_t reg = ach.region[j];
+        const int32_t mt_ = ach.material[j];
+        double sig = 0.0;
+        const double* xr = nullptr;
+        if (mt_ != MATERIAL_VOID) {
+          const double skT = ach.sqrtkT[j], dmu = ach.density_mult[j];
+          int hit = -1;
+          for (int q = 0; q < ncache; ++q)
+            if (cm[q] == mt_ && cskT[q] == skT && cdm[q] == dmu) {
+              hit = q;
+              break;
+            }
+          if (hit < 0) {
+            hit = ncache < 8 ? ncache++ : 7;
+            cm[hit] = mt_;
+            cskT[hit] = skT;
+            cdm[hit] = dmu;
+            csig[hit] = probe_.total(mt_, E, skT, dmu);
+            for (int k = 0; k < K; ++k) {
+              double x = 0.0;
+              if (atl.kind[k] == 2)
+                x = probe_.particle().macro_xs().nu_fission;
+              else {
+                const double Nk = mt_ < static_cast<int32_t>(atl.N.size()) ? atl.N[mt_][k] : 0.0;
+                if (Nk > 0.0) {
+                  const auto& mx = probe_.particle().neutron_xs(atl.nuc[k]);
+                  x = dmu * Nk * (atl.kind[k] == 0 ? mx.fission : mx.absorption - mx.fission);
+                }
+              }
+              atl_x[hit * K + k] = x;
+            }
+          }
+          sig = csig[hit];
+          xr = &atl_x[hit * K];
+        }
+        if (reg >= 0 && xr) {
+          const double ex = sig > 0.0 ? -std::expm1(-sig * l) / sig : l;
+          const double f = wgt * wrr * std::exp(-tau) * ex;
+          for (int k = 0; k < K; ++k)
+            if (xr[k] != 0.0) {
+              if (atl.per_site) {
+                const int qf = atl.fpos[reg];
+                if (qf >= 0)
+                  atl.acc_site[(atl.cur * K + k) * atl.Qf + qf] += f * xr[k];
+              } else
+                atl.acc[k * atl.R + reg] += f * xr[k];
+            }
+        }
+        s_done += l;
+        tau += sig * l;
+        while (tau >= next_cp) {
+          if (s_done >= path && prn(&sr) >= atl.rr_p) {
+            alive = false;
+            break;
+          }
+          if (s_done >= path)
+            wrr /= atl.rr_p;
+          next_cp += atl.rr_tau;
+        }
+      }
+      if (ach.ends_in_vacuum)
+        break;
+    }
+  };
   const TwinSpec& tw = twin();
   const bool tw_on = tw.on && rec && static_cast<int64_t>(tw.ratio_r.size()) == m &&
                      static_cast<int64_t>(tw.ratio_t.size()) == m;
@@ -369,6 +485,7 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
       s = future_seed(jkey * 999983ULL + 1, seed);
     const SignedSite par = in[i];
     const double sign = (par.w < 0.0) ? -1.0 : 1.0;
+    atl.cur = i;
     if (tw_on) {
       tw_wr = tw.ratio_r[i];
       tw_wt = tw.ratio_t[i];
@@ -416,6 +533,8 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
       continue;
     }
     for (int64_t n_col = 0;; ++n_col) {
+      const Position atl_r0 = g_.r();
+      const Direction atl_u0 = g_.u();
       if (n_col >= 1'000'000) {
         fatal_error("RMC flight: more than 10^6 collisions in one history.");
       }
@@ -466,6 +585,8 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
       }
       if (!collided) {
         ++st.leaked;
+        if (atlas_on && atl.mode == 0)
+          atlas_path(atl_r0, atl_u0, E, wgt, path, future_seed(static_cast<uint64_t>(n_col) * 31ULL + 11, s));
         if (path_tally && n_col == 0 && !in_comp)
           ev_scores(i, par.r, par.u, E, wgt, path,
             future_seed(jkey * 7919ULL + 3, seed ^ 0x5bd1e995ULL));
@@ -539,8 +660,39 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
         }
       }
 
+      // atlas, collision estimator: the probe holds the collision cell's state
+      if (atlas_on && atl.mode == 1) {
+        const int64_t reg = loaded_field->locate(g_);
+        const auto& xs = probe_.particle().macro_xs();
+        const int32_t mt_ = probe_.material();
+        if (reg >= 0 && xs.total > 0.0) {
+          const int K = static_cast<int>(atl.kind.size());
+          for (int kk = 0; kk < K; ++kk) {
+            double x = 0.0;
+            if (atl.kind[kk] == 2)
+              x = xs.nu_fission;
+            else {
+              const double Nk = mt_ >= 0 && mt_ < static_cast<int32_t>(atl.N.size()) ? atl.N[mt_][kk] : 0.0;
+              if (Nk > 0.0) {
+                const auto& mx = probe_.particle().neutron_xs(atl.nuc[kk]);
+                x = probe_.density_mult() * Nk * (atl.kind[kk] == 0 ? mx.fission : mx.absorption - mx.fission);
+              }
+            }
+            if (x != 0.0) {
+              if (atl.per_site) {
+                const int qf = atl.fpos[reg];
+                if (qf >= 0)
+                  atl.acc_site[(atl.cur * K + kk) * atl.Qf + qf] += wgt * x / xs.total;
+              } else
+                atl.acc[kk * atl.R + reg] += wgt * x / xs.total;
+            }
+          }
+        }
+      }
       // The collision, at the probe's state (material of the collision cell)
       Collision col = collide(g_.u(), k, &s);
+      if (atlas_on && atl.mode == 0)
+        atlas_path(atl_r0, atl_u0, E, wgt, path, future_seed(static_cast<uint64_t>(n_col) * 31ULL + 11, s));
       if (tw_on && n_col == 0 && !aux->f_x.empty()) {
         aux->f_x.back() = col.kind == 3 ? col.factor
                           : (col.kind == 1 ? -(col.factor - 1.0) : 0.0);
@@ -1219,5 +1371,94 @@ extern "C" int openmc_rmc_set_ev_rb(int M, int64_t n, const double* ru, const in
   }
   r.ru.assign(ru, ru + 3 * n);
   r.mode.assign(mode, mode + n);
+  return 0;
+}
+
+extern "C" int openmc_rmc_atlas_set(int n, const char* names, const int* kind, double rr_tau, double rr_p)
+{
+  using namespace openmc;
+  auto& A = rmc::atlas();
+  A.nuc.clear();
+  A.kind.clear();
+  A.acc.clear();
+  A.N.clear();
+  A.R = 0;
+  if (n <= 0)
+    return 0;
+  if (!rmc::loaded_field)
+    return -2;
+  // names: comma-separated nuclide names ("-" for the macroscopic nu-fission)
+  std::string all(names ? names : "");
+  vector<std::string> nm;
+  size_t p0 = 0;
+  while (true) {
+    size_t p1 = all.find(',', p0);
+    nm.push_back(all.substr(p0, p1 == std::string::npos ? std::string::npos : p1 - p0));
+    if (p1 == std::string::npos)
+      break;
+    p0 = p1 + 1;
+  }
+  if (static_cast<int>(nm.size()) != n)
+    return -3;
+  for (int k = 0; k < n; ++k) {
+    int idx = -1;
+    if (kind[k] != 2) {
+      auto it = data::nuclide_map.find(nm[k]);
+      if (it == data::nuclide_map.end())
+        return -1;
+      idx = it->second;
+    }
+    A.nuc.push_back(idx);
+    A.kind.push_back(kind[k]);
+  }
+  A.R = rmc::loaded_field->n_regions();
+  A.acc.assign(static_cast<size_t>(n) * A.R, 0.0);
+  A.N.assign(model::materials.size(), vector<double>(n, 0.0));
+  for (size_t m = 0; m < model::materials.size(); ++m) {
+    const auto& mat = *model::materials[m];
+    for (int k = 0; k < n; ++k)
+      for (size_t i = 0; i < mat.nuclide_.size(); ++i)
+        if (mat.nuclide_[i] == A.nuc[k])
+          A.N[m][k] = mat.atom_density(i);
+  }
+  A.rr_tau = rr_tau;
+  A.rr_p = rr_p;
+  return 0;
+}
+
+extern "C" int openmc_rmc_atlas_per_site(int on, const int* fpos, int64_t nreg, int Qf)
+{
+  auto& A = openmc::rmc::atlas();
+  A.per_site = on != 0;
+  A.fpos.assign(fpos, fpos + (on ? nreg : 0));
+  A.Qf = Qf;
+  A.acc_site.clear();
+  return 0;
+}
+
+extern "C" int64_t openmc_rmc_atlas_sites_size()
+{
+  return static_cast<int64_t>(openmc::rmc::atlas().acc_site.size());
+}
+
+extern "C" int openmc_rmc_atlas_get_sites(double* out)
+{
+  auto& A = openmc::rmc::atlas();
+  std::copy(A.acc_site.begin(), A.acc_site.end(), out);
+  return 0;
+}
+
+extern "C" int openmc_rmc_atlas_mode(int mode)
+{
+  openmc::rmc::atlas().mode = mode;
+  return 0;
+}
+
+extern "C" int openmc_rmc_atlas_get(double* out, int reset)
+{
+  auto& A = openmc::rmc::atlas();
+  std::copy(A.acc.begin(), A.acc.end(), out);
+  if (reset)
+    std::fill(A.acc.begin(), A.acc.end(), 0.0);
   return 0;
 }
