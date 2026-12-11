@@ -255,6 +255,11 @@ def generation(state, backend, cfg):
         sv_.update({('bank_' + k_): np.asarray(v_) for k_, v_ in state.bank.items()
                     if k_ in ('r', 'u', 'E', 'w', 'tag', 'org', 'age')})
         np.savez(f'{dmp_}_{n:03d}.npz', k=float(k), **sv_)
+    # atlas booking (patch 0102, atlas_book.py): identities and importance sums; no particle changes
+    abk = getattr(backend, 'atlas_book', None)
+    bank_in = state.bank
+    if abk is not None:
+        cand, bank_in = abk.begin(n, cand, state.bank)
     imp = getattr(backend, 'imp_score', None)
     H = {}
     if imp is not None:
@@ -274,7 +279,15 @@ def generation(state, backend, cfg):
         VR['inj'] = vrf(cand, split='org')
         VR['bank'] = vrf(state.bank)
     t1 = time.perf_counter()
-    children = backend.propagate(state.bank, cfg.N_delta, k, seed_of(cfg.seed, n, 'flight'))
+    backend._gen_n = n
+    bbk = getattr(backend, 'bank_book', None)
+    if bbk is not None:
+        bbk.before_flights(n)
+    children = backend.propagate(bank_in, cfg.N_delta, k, seed_of(cfg.seed, n, 'flight'))
+    if bbk is not None:
+        bbk.after_flights(n)
+    if abk is not None:
+        children = abk.flights(n, children)
     children_f = backend.tag_sum(children, 'f')
     if imp is not None:
         H['children'] = imp(children)
@@ -301,6 +314,8 @@ def generation(state, backend, cfg):
     cancel_info = None
     if hasattr(backend, 'cancel'):
         cand, cancel_info = backend.cancel(cand, b, seed_of(cfg.seed, n, 'cancel'))
+    if abk is not None:
+        abk.point(n, 'cancelled', cand)
     if imp is not None:
         H['cancelled'] = imp(cand)
     if vrf is not None:
@@ -340,6 +355,8 @@ def generation(state, backend, cfg):
     s_s, s_f = 1.0 / g, k / (k_next * g)
     cand = backend.scale(cand, s_s, s_f)
     a_next = (b[0] * s_s, b[1] * s_f)
+    if abk is not None:
+        abk.point(n, 'scaled', cand)
     if vrf is not None:
         VR['scaled'] = vrf(cand)
         VR['s_s'], VR['s_f'] = s_s, s_f
@@ -377,6 +394,11 @@ def generation(state, backend, cfg):
     else:
         cand = backend.resample(cand, cfg.N_B, seed_of(cfg.seed, n, 'resample'))
     diag['size_resampled'] = backend.size(cand)
+    if abk is not None:
+        abk.point(n, 'combed', cand)
+        abk.end(n, cand)
+    if bbk is not None:
+        bbk.end_of_generation(n, cand)
     if vrf is not None:
         VR['combed'] = vrf(cand)
         diag['vr'] = VR

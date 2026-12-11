@@ -59,8 +59,10 @@ def session(field_dir):
 
 
 def geometry(rmc, problems, fd):
-    """Fuel regions (field regions inside the pin), their centroid radii and rings."""
-    rmc.field_load(f'{fd}/rmc_field.h5', f'{fd}/rmc_lifts.h5', f'{fd}/rmc_volumes.h5')
+    """Fuel regions (field regions inside the pin), their centroid radii and rings. With fd
+    None the session's loaded field is used."""
+    if fd is not None:
+        rmc.field_load(f'{fd}/rmc_field.h5', f'{fd}/rmc_lifts.h5', f'{fd}/rmc_volumes.h5')
     rng = np.random.default_rng(3)
     Rf = problems.R_FUEL
     n = 400_000
@@ -81,42 +83,57 @@ class Flyer:
         self.rmc, self.fuel, self.k = rmc, np.asarray(fuel), k
         mode = int(os.environ.get('RMC_ATLAS_MODE', '0')) if mode is None else mode
         R = rmc.field_n_regions()
-        self.fpos = -np.ones(R, int)
+        self.mode = mode
+        self.fpos = -np.ones(R, np.int64)
         self.fpos[self.fuel] = np.arange(len(self.fuel))
         self.rx = reactions()
         rmc.atlas_set([x[1] for x in self.rx], [x[2] for x in self.rx])
         rmc.atlas_mode(mode)
         rmc.atlas_get(True)
 
-    def fly_batch(self, r, u, E, seed, Tb, lam, Acoef, Rj, P, chunk=4000):
-        """One whole history from each of the states (r, u, E), unit weight each, flown in
-        chunks with the per-site atlas: the relative responses X [m, J]."""
+    def fly_raw(self, r, u, E, seed, chunk=4000):
+        """One whole history from each state with unit weight, in chunks with the per-site
+        atlas (in the atlas mode of this flyer): per-site rates [m, K, Q] and the fission
+        births (parent, fuel index, weight)."""
         rmc = self.rmc
         m = len(E)
         Q = len(self.fuel)
-        out = np.zeros((m, len(Rj)))
+        A = np.zeros((m, len(self.rx), Q))
+        par, qq, ww = [], [], []
         rmc.set_flight_systematic(True)
+        rmc.atlas_mode(self.mode)
+        rmc.atlas_get(True)
         for s0 in range(0, m, chunk):
             s1 = min(m, s0 + chunk)
             n = s1 - s0
-            rmc.atlas_per_site(np.where(self.fpos >= 0, self.fpos, -1), Q)
+            rmc.atlas_per_site(self.fpos, Q)
             B = rmc.Bank(r=r[s0:s1], u=u[s0:s1], E=E[s0:s1], w=np.ones(n), tag=np.zeros(n, np.int32))
             o, _, aux = rmc.propagate_aux(B, n, self.k, seed=int(seed) + s0, children=True, region_tally=True,
                                           history=True)
-            A = rmc.atlas_get_sites(n, Q)
+            A[s0:s1] = rmc.atlas_get_sites(n, Q)
             rmc.atlas_per_site(None, 0)
             ch = o.arrays()
             o.free()
             B.free()
-            Bm = np.zeros((n, Q))
             if len(ch['w']):
                 q = self.fpos[np.maximum(rmc.field_locate(ch['r']), 0)]
                 ok = q >= 0
-                np.add.at(Bm, (aux['parent'][ok], q[ok]), ch['w'][ok] / lam)
-            Xk = A + np.einsum('kiq,mq->mki', Tb, Bm)
-            out[s0:s1] = (np.einsum('jkq,mkq->mj', Acoef, Xk) - Rj[None, :] * Xk[:, 0, :].sum(1)[:, None]) / (Rj * P)
+                par.append(aux['parent'][ok] + s0)
+                qq.append(q[ok])
+                ww.append(ch['w'][ok])
         rmc.atlas_get(True)
-        return out
+        cat = (lambda x, t: np.concatenate(x) if x else np.zeros(0, t))
+        return A, cat(par, np.int64), cat(qq, np.int64), cat(ww, float)
+
+    def fly_batch(self, r, u, E, seed, Tb, lam, Acoef, Rj, P, chunk=4000):
+        """One whole history from each of the states (r, u, E): the relative responses X [m, J]."""
+        m = len(E)
+        Q = len(self.fuel)
+        A, par, q, w = self.fly_raw(r, u, E, seed, chunk)
+        Bm = np.zeros((m, Q))
+        np.add.at(Bm, (par, q), w / lam)
+        Xk = A + np.einsum('kiq,mq->mki', Tb, Bm)
+        return (np.einsum('jkq,mkq->mj', Acoef, Xk) - Rj[None, :] * Xk[:, 0, :].sum(1)[:, None]) / (Rj * P)
 
     def fly(self, r, u, E, seed):
         """One whole history from (r, u, E) with unit weight: the regional responses
@@ -146,6 +163,35 @@ def _iso(rng, n):
     ph = 2 * np.pi * rng.random(n)
     st = np.sqrt(1 - mu * mu)
     return np.stack([st * np.cos(ph), st * np.sin(ph), mu], 1)
+
+
+def tables_in_session(rmc, problems, k, births=400, mode=1, seed=11):
+    """The birth table in an open session (the loaded field's own region numbering), with
+    batched flights: a dict like the tables file."""
+    fuel, rad, ring, pts, reg = geometry(rmc, problems, None)
+    fl = Flyer(rmc, fuel, k, mode=mode)
+    Q, K = len(fuel), len(fl.rx)
+    rng = np.random.default_rng(seed)
+    C = np.zeros((K, Q, Q))
+    A = np.zeros((Q, Q))
+    for iq, q in enumerate(fuel):
+        p = pts[reg == q]
+        sel = p[rng.integers(0, len(p), births)]
+        As, par, qb, wb = fl.fly_raw(sel, _iso(rng, births), _watt(rng, births), rng.integers(1 << 40))
+        C[:, :, iq] = As.mean(0)
+        np.add.at(A[:, iq], qb, wb / births)
+    w, vr = np.linalg.eig(A)
+    i0 = int(np.argmax(w.real))
+    lam = float(w[i0].real)
+    phi = np.abs(vr[:, i0].real)
+    phi /= phi.sum()
+    wl, vl = np.linalg.eig(A.T)
+    psi = np.abs(vl[:, int(np.argmax(wl.real))].real)
+    Pi = np.outer(phi, psi) / (psi @ phi)
+    G = np.linalg.inv(np.eye(Q) - A / lam + Pi) - Pi
+    return dict(fuel=fuel, rad=rad, ring=ring, cxy=geometry.cxy, C=C, A=A, G=G,
+                Tb=np.einsum('kiq,qp->kip', C, G), Y=np.einsum('kiq,q->ki', C, phi), phi=phi, lam=lam,
+                rx=np.array([x[0] for x in fl.rx]), k=k), fl
 
 
 def build_tables(fd, out, births, k):
@@ -520,6 +566,45 @@ def comb(fd, tabf, prefix, gens, out, trials=0, seed=17):
     np.savez(out, **sv)
 
 
+def reweight(fd, tabf, prefix, gens, out, seed=21):
+    """The reweighting's moved importance per generation: dS = sum_i (w_i - w_an,i) g(z_i) over
+    the children whose weight the production changed (RMC_RW_DUMP), with dS1 dS2 from two
+    independent realizations an unbiased estimate of dS^2. If the reweighting is a conditional
+    expectation of the analog weight, E dS^2 is the variance it removes."""
+    tab = dict(np.load(tabf))
+    resp, P = responses(tab)
+    Acoef = np.stack([a for _, a, _ in resp])
+    Rj = np.array([r_ for _, _, r_ in resp])
+    ctx, rmc, problems = session(fd)
+    res = {}
+    with ctx:
+        fuel, rad, ring, pts, reg = geometry(rmc, problems, fd)
+        fl = Flyer(rmc, fuel, float(tab['k']))
+        rng = np.random.default_rng(seed)
+        for g in gens:
+            d = np.load(f'{prefix}_{g:03d}.npz')
+            if not bool(d['same']):
+                print(f'  gen {g}: children count changed, skipped', flush=True)
+                continue
+            dw = (d['w'] - d['w_an']) / float(tab['k'])
+            ch = np.flatnonzero(dw != 0)
+            t0 = time.perf_counter()
+            X = [fl.fly_batch(d['r'][ch], d['u'][ch], d['E'][ch], rng.integers(1 << 40), tab['Tb'],
+                              float(tab['lam']), Acoef, Rj, P) for _ in range(2)]
+            dS = np.stack([dw[ch] @ X[0], dw[ch] @ X[1]])
+            an = d['w_an'][ch] / float(tab['k'])
+            San = np.stack([an @ X[0], an @ X[1]])
+            res[g] = dict(dS=dS, San=San, n=len(ch), active=bool(d['active']), W_an=np.abs(d['w_an']).sum(),
+                          W=np.abs(d['w']).sum(), Wch_an=np.abs(an).sum(), Wch=np.abs(dw[ch] + an).sum())
+            print(f'  gen {g}: {len(ch)} reweighted children (active {bool(d["active"])}), |w| analog '
+                  f'{np.abs(an).sum():.3f} -> {np.abs(dw[ch] + an).sum():.3f}, {time.perf_counter() - t0:.0f} s', flush=True)
+    sv = dict(names=np.array([nm for nm, _, _ in resp]), gens=np.array(list(res)))
+    for g, v in res.items():
+        for k_, x in v.items():
+            sv[f'g{g}_{k_}'] = x
+    np.savez(out, **sv)
+
+
 def predict_flights(files):
     """Per generation: sum_b w_b^2 Var_1(z_b) from a flights file, averaged over generations."""
     vals = []
@@ -635,5 +720,7 @@ if __name__ == '__main__':
         directions(a.args[0], a.args[1], a.args[2], [int(x) for x in a.args[3].split(',')], a.args[4], a.nmax)
     elif a.cmd == 'comb':
         comb(a.args[0], a.args[1], a.args[2], [int(x) for x in a.args[3].split(',')], a.args[4])
+    elif a.cmd == 'reweight':
+        reweight(a.args[0], a.args[1], a.args[2], [int(x) for x in a.args[3].split(',')], a.args[4])
     elif a.cmd == 'predict':
         predict(a.args, a.out)

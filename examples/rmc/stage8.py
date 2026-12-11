@@ -1481,6 +1481,15 @@ class Stage8Backend(driver.OpenMCBackend):
             else:
                 f_ = np.ones(len(arr['w']), bool)
             arr['xrw'] = f_.astype(np.int8)
+        # response atlas (patch 0102): the children with their analog and final weights
+        rwd_ = os.environ.get('RMC_RW_DUMP')
+        if rwd_ and str(getattr(self, '_gen_n', -1)) in os.environ.get('RMC_RW_DUMP_GENS', '').split(','):
+            same_ = len(arr['w']) == len(w_an_)
+            np.savez(f'{rwd_}_{self._gen_n:03d}.npz', r=np.asarray(arr['r']), u=np.asarray(arr['u']),
+                     E=np.asarray(arr['E']), w=np.asarray(arr['w']), tag=np.asarray(arr['tag']),
+                     w_an=w_an_ if same_ else np.zeros(0), same=same_, active=bool(self._canc_active),
+                     bank_r=np.asarray(bank['r']), bank_u=np.asarray(bank['u']), bank_E=np.asarray(bank['E']),
+                     bank_w=np.asarray(bank['w']), parent=np.asarray(aux['parent']) if 'parent' in aux else np.zeros(0))
         return arr
 
     def _lane_children(self, bank, arr, aux):
@@ -3410,6 +3419,18 @@ def main():
                                              batches=len(c0_), points=100_000, time=time.perf_counter() - t_r0_)
                     print(f"  vr: R_0 constants {backend._vr['C0']['mean']} +- {backend._vr['C0']['se']} "
                           f"in {backend._vr['C0']['time']:.0f} s; adjoint {backend._vr['info']}", flush=True)
+            if os.environ.get('RMC_BANK_BOOK'):
+                import atlas_book
+                backend.bank_book = atlas_book.BankBook(
+                    rmc, problems, k_mg, os.environ['RMC_BANK_BOOK'], int(os.environ.get('RMC_BANK_BOOK_FROM', '30')),
+                    int(os.environ.get('RMC_BANK_BOOK_EVERY', '10')), R=int(os.environ.get('RMC_BANK_BOOK_R', '8')),
+                    keep=os.environ.get('RMC_ATLAS_BOOK_KEEP', 'shape_,U238_c,U235_f,U235_c').split(','))
+            if os.environ.get('RMC_ATLAS_BOOK'):
+                import atlas_book
+                backend.atlas_book = atlas_book.AtlasBook(
+                    rmc, problems, k_mg, os.environ['RMC_ATLAS_BOOK'], int(os.environ.get('RMC_ATLAS_BOOK_FROM', '30')),
+                    births=int(os.environ.get('RMC_ATLAS_BOOK_BIRTHS', '300')),
+                    keep=os.environ.get('RMC_ATLAS_BOOK_KEEP', 'shape_,U238_c,U235_f,U235_c').split(','))
             if args.sm_importance:
                 import sm_importance as smi
                 smp_ = Path(args.sm_importance)

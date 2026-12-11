@@ -497,6 +497,15 @@ Data and scripts in `$ROOT/g30/atlas` (dump.sh, chain*.sh, measured.json, gate_a
 - Where: pin shape's injection term is 88 % thermal near the fuel surface, inward; its flights term 95 % thermal, 74 % aged >= 3. Capture's injection term 70 % in 4-100 eV moderator states. Direction conditioning keeps 0.30 (pin) / 0.86 (capture) of the injection term -> Phase B conditioned injection gains at most ~20 % for pin shape on g30.
 - Next: measure the reweighting increment with resolved importance on a dumped generation; run the atlas on water before building Phase B; for pin shape, the thermal aged bank's flights (--ev-rb, Phase C thermal field).
 
+## 10i. The missing capture term (patch 0102)
+
+Tools: `RMC_RW_DUMP=PREFIX RMC_RW_DUMP_GENS=...` (children with analog and final weights, stage8 propagate), `gates/atlas.py reweight`; `RMC_ATLAS_BOOK=OUT.npz RMC_ATLAS_BOOK_FROM=G` (identities + importance sums at every fixed point, `atlas_book.AtlasBook`, 36 s/gen), `gates/atlas_book_analyze.py`; `RMC_BANK_BOOK=OUT.npz RMC_BANK_BOOK_FROM/EVERY/R` (bank marks, own rate and production apart, `atlas_book.BankBook`, 60 s per mark with R 8), `gates/bank_book_analyze.py`. Wrappers `$ROOT/g30/atlas/{rwdump,book,bbook}.sh`. `atlas.Flyer.fly_raw` / `tables_in_session` build the birth table in a production session (2 s).
+- Reweighting moved importance (capture) 7.7 +- 4.7e-5 per active gen, pin ~0: unresolved (two realizations too noisy; a mixture reweighting should only remove variance).
+- Full booking telescopes to 1e-17 but per-gen products are realization-noise dominated (~4e-3 for capture injection): useless below 1e-3 without many realizations.
+- Bank marks (bb2): analog importance of the production bank does not predict the bank tally (corr -0.04, mean +15 % of R vs tally -0.5 %/gen); correcting blocks with it multiplies their variance by 15-27. The atlas (analog) importance is not the production estimator's importance; patch 0101's pin-shape Gate A pass is not confirmation. Do not build end/variational corrections on analog importance.
+- Water in this workspace: k 0.927 vs analog 1.320, bank weight drifting; repair before any water atlas.
+- Next: lineage-keyed production importance (descendants' scores in every estimator term), then redo the budget.
+
 ## 11. Open threads (ordered by expected value)
 
 1. **Residual sampled at common points for the twin.** About 30 % of the step's injected weight comes from residual sites whose sampling density depends on the cross sections, so the two compositions draw different points from the same numbers. Draw the ray sites and the add-back emission from a composition-independent density and weight them by each composition's source. This should lift the Δk gain toward the pin gain (the unpaired third drives a slow drift of the bank's net weight, τ ≈ 15).
@@ -596,7 +605,8 @@ Data and scripts in `$ROOT/g30/atlas` (dump.sh, chain*.sh, measured.json, gate_a
 | 0098 | tandem lane adjoint (`resolve_sweep_tandem`, `vr_resolve.py`), `--qoi-capture` (one nuclide's capture through records, tables, bank tally, cone), `--qoi-alloc` (variance-optimal tally-only energies), RESOLVE mode of `--vr-adjoint`, `--vr-addback-imp`, `--vr-bank-prop`, `gates/vr2_analyze.py`, `analog_u238.py` |
 | 0099 | RESOLVE lanes on the long rays as the QOI low part (`--qoi-lanes`), lane adjoint line (`lane_line_u`, `--vr-lane`), children flat control, frozen part at field states (`--vr-lane-q`), `gates/lane_line_check.py`, `ql_plain.py`, `vr3_analyze.py` |
 | 0100 | `gates/vr_telescoped.py`, `gates/rep_spread.py`: telescoped control and six-replica check |
-| 0101 | response atlas (Phase A): `rmc.atlas_*` (flight.cpp), `RMC_TRACE`, `RMC_INJ_DUMP`, `gates/atlas.py`, `atlas_gate.py`, `atlas_report.py`, `analog_atlas.py` (next 0102) |
+| 0101 | response atlas (Phase A): `rmc.atlas_*` (flight.cpp), `RMC_TRACE`, `RMC_INJ_DUMP`, `gates/atlas.py`, `atlas_gate.py`, `atlas_report.py`, `analog_atlas.py` |
+| 0102 | missing-term tools: `RMC_RW_DUMP`, `atlas_book.py` (`RMC_ATLAS_BOOK`, `RMC_BANK_BOOK`), `gates/atlas.py reweight`, `atlas_book_analyze.py`, `bank_book_analyze.py` (next 0103) |
 
 ## Appendix B. Reports since the last large report (project `claude/` namespace)
 
