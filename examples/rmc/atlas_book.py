@@ -26,7 +26,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'gat
 
 
 class AtlasBook:
-    def __init__(self, rmc, problems, k, out, start, births=300, keep=None):
+    def __init__(self, rmc, problems, k, out, start, births=300, keep=None, R=2, backend=None):
         import atlas as at
         self.at, self.rmc = at, rmc
         t0 = time.perf_counter()
@@ -40,7 +40,7 @@ class AtlasBook:
         self.names = [names[i] for i in sel]
         self.Acoef = np.stack([resp[i][1] for i in sel])
         self.Rj = np.array([resp[i][2] for i in sel])
-        self.out, self.start = out, int(start)
+        self.out, self.start, self.R, self.backend = out, int(start), max(2, int(R) // 2 * 2), backend
         self.X = {}                 # aid -> row index in the store
         self.store1, self.store2 = [], []
         self.next_aid = 0
@@ -72,13 +72,14 @@ class AtlasBook:
             ua, first = np.unique(aid[ia], return_index=True)
             src = ia[first]
             Tb, lam = self.tab['Tb'], float(self.tab['lam'])
-            Xs = []
-            for rp in range(2):
+            # two independent halves of R realizations each give the products
+            Xs = [np.zeros((len(src), len(self.names)), np.float32) for _ in range(2)]
+            for rp in range(self.R):
                 A, par, q, w = self.fl.fly_raw(np.asarray(pop['r'])[src], np.asarray(pop['u'])[src],
                                                np.asarray(pop['E'])[src], self.rng.integers(1 << 40))
                 Bm = np.zeros((len(src), len(self.tab['fuel'])))
                 np.add.at(Bm, (par, q), w / lam)
-                Xs.append(self._rel(A + np.einsum('kiq,mq->mki', Tb, Bm)).astype(np.float32))
+                Xs[rp % 2] += (self._rel(A + np.einsum('kiq,mq->mki', Tb, Bm)) / (self.R // 2)).astype(np.float32)
             base = sum(len(x) for x in self.store1)
             self.store1.append(Xs[0])
             self.store2.append(Xs[1])
@@ -99,7 +100,7 @@ class AtlasBook:
 
     # generation hooks -------------------------------------------------------
     def active(self, n):
-        return n >= self.start
+        return self.start <= n <= int(os.environ.get('RMC_ATLAS_BOOK_TO', '1000000000'))
 
     def begin(self, n, cand, bank):
         self.cur = dict(n=n)
@@ -124,6 +125,11 @@ class AtlasBook:
             Bj = self._rel(Bk[None])[0]
             self.cur['B'] = np.stack([Bj, Bj])
             self.cur['children'] = self.M(children)
+            wan = getattr(self.backend, '_w_an_last', None)
+            if wan is not None and len(wan) == len(children['w']):
+                self.cur['children_an'] = self.M(dict(children, w=np.asarray(wan)))
+            else:
+                self.cur['children_an'] = self.cur['children'] * np.nan
             self.cur['t'] += time.perf_counter() - t0
         return children
 
@@ -140,7 +146,8 @@ class AtlasBook:
         c = self.cur
         inc = dict(inj=c['inj'], flight=c['B'] + c['children'] - c['bank'],
                    cancel=c['cancelled'] - c['inj'] - c['children'],
-                   scale=c['scaled'] - c['cancelled'], comb=c['combed'] - c['scaled'])
+                   scale=c['scaled'] - c['cancelled'], comb=c['combed'] - c['scaled'],
+                   flight_an=c['B'] + c['children_an'] - c['bank'], rw=c['children'] - c['children_an'])
         self.rows.append(dict(n=n, **{k: v for k, v in inc.items()}, M_bank=c['bank'], B=c['B'][0], t=c['t']))
         self._gc(combed)
         self.save()
@@ -160,7 +167,7 @@ class AtlasBook:
 
     def save(self):
         sv = dict(names=np.array(self.names), R=self.Rj, n=np.array([r['n'] for r in self.rows]))
-        for key in ('inj', 'flight', 'cancel', 'scale', 'comb', 'M_bank'):
+        for key in ('inj', 'flight', 'cancel', 'scale', 'comb', 'M_bank', 'flight_an', 'rw'):
             sv[key] = np.stack([r[key] for r in self.rows])      # [gen, 2, J]
         sv['B'] = np.stack([r['B'] for r in self.rows])
         sv['t'] = np.array([r['t'] for r in self.rows])

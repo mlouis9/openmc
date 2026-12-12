@@ -506,6 +506,14 @@ Tools: `RMC_RW_DUMP=PREFIX RMC_RW_DUMP_GENS=...` (children with analog and final
 - Water in this workspace: k 0.927 vs analog 1.320, bank weight drifting; repair before any water atlas.
 - Next: lineage-keyed production importance (descendants' scores in every estimator term), then redo the budget.
 
+## 10j. The normalization loop (patch 0103)
+
+`RMC_ATLAS_BOOK_R=16` (two halves of eight realizations; 280 s per booked generation), `RMC_ATLAS_BOOK_TO=G`, and the children's analog weights (`backend._w_an_last`) give per-step increments resolved per generation: `flight_an` (analog flight) and `rw` (reweighting) beside inj/flight/cancel/scale/comb. Runs `$ROOT/g30/atlas/book2.npz` (damping 1), `d0.npz` + `$ROOT/g30/tq/d0.json` (damping 0).
+- U-238 capture per gen: injection 1.97e-3 (!), analog flights 3.3e-5, reweighting 3.7e-6 (not the missing term), comb 7e-6, lag 1-4 covariance -5.7e-3.
+- The injection importance is the amplitude loop: corr -1.00 with a_s, slope -26 (U-235 fission +4). a_n = b / f_{n-1}, so each generation injects (a_n - b) Q0 (78 units of emission) and the bank carries it back; f sd 0.20 %, lag-1 -0.44.
+- --damping 0: injection variance 2.8e-7, but the lane estimator is unchanged (2.6 vs 2.2e-5; B 1.2 vs 2.0e-5, L - R f 1.3e-5 with tau 5.9). The normalization decides which term carries f's noise.
+- Next: split f into field-sampled (--field-production 20000) and bank parts; try 200000 points and the const_fixed field production; then Phase E1 deterministic normalization.
+
 ## 11. Open threads (ordered by expected value)
 
 1. **Residual sampled at common points for the twin.** About 30 % of the step's injected weight comes from residual sites whose sampling density depends on the cross sections, so the two compositions draw different points from the same numbers. Draw the ray sites and the add-back emission from a composition-independent density and weight them by each composition's source. This should lift the Δk gain toward the pin gain (the unpaired third drives a slow drift of the bank's net weight, τ ≈ 15).
@@ -606,7 +614,8 @@ Tools: `RMC_RW_DUMP=PREFIX RMC_RW_DUMP_GENS=...` (children with analog and final
 | 0099 | RESOLVE lanes on the long rays as the QOI low part (`--qoi-lanes`), lane adjoint line (`lane_line_u`, `--vr-lane`), children flat control, frozen part at field states (`--vr-lane-q`), `gates/lane_line_check.py`, `ql_plain.py`, `vr3_analyze.py` |
 | 0100 | `gates/vr_telescoped.py`, `gates/rep_spread.py`: telescoped control and six-replica check |
 | 0101 | response atlas (Phase A): `rmc.atlas_*` (flight.cpp), `RMC_TRACE`, `RMC_INJ_DUMP`, `gates/atlas.py`, `atlas_gate.py`, `atlas_report.py`, `analog_atlas.py` |
-| 0102 | missing-term tools: `RMC_RW_DUMP`, `atlas_book.py` (`RMC_ATLAS_BOOK`, `RMC_BANK_BOOK`), `gates/atlas.py reweight`, `atlas_book_analyze.py`, `bank_book_analyze.py` (next 0103) |
+| 0102 | missing-term tools: `RMC_RW_DUMP`, `atlas_book.py` (`RMC_ATLAS_BOOK`, `RMC_BANK_BOOK`), `gates/atlas.py reweight`, `atlas_book_analyze.py`, `bank_book_analyze.py` |
+| 0103 | booking with R realizations, analog children (`_w_an_last`), `RMC_ATLAS_BOOK_TO`; normalization-loop finding (next 0104) |
 
 ## Appendix B. Reports since the last large report (project `claude/` namespace)
 

@@ -1481,6 +1481,7 @@ class Stage8Backend(driver.OpenMCBackend):
             else:
                 f_ = np.ones(len(arr['w']), bool)
             arr['xrw'] = f_.astype(np.int8)
+        self._w_an_last = w_an_ if len(arr['w']) == len(w_an_) else None
         # response atlas (patch 0102): the children with their analog and final weights
         rwd_ = os.environ.get('RMC_RW_DUMP')
         if rwd_ and str(getattr(self, '_gen_n', -1)) in os.environ.get('RMC_RW_DUMP_GENS', '').split(','):
@@ -3430,7 +3431,8 @@ def main():
                 backend.atlas_book = atlas_book.AtlasBook(
                     rmc, problems, k_mg, os.environ['RMC_ATLAS_BOOK'], int(os.environ.get('RMC_ATLAS_BOOK_FROM', '30')),
                     births=int(os.environ.get('RMC_ATLAS_BOOK_BIRTHS', '300')),
-                    keep=os.environ.get('RMC_ATLAS_BOOK_KEEP', 'shape_,U238_c,U235_f,U235_c').split(','))
+                    keep=os.environ.get('RMC_ATLAS_BOOK_KEEP', 'shape_,U238_c,U235_f,U235_c').split(','),
+                    R=int(os.environ.get('RMC_ATLAS_BOOK_R', '2')), backend=backend)
             if args.sm_importance:
                 import sm_importance as smi
                 smp_ = Path(args.sm_importance)

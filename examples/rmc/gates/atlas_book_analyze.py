@@ -17,7 +17,7 @@ ap.add_argument('--skip', type=int, default=0)
 a = ap.parse_args()
 d = np.load(a.book)
 names = [str(x) for x in d['names']]
-keys = ['inj', 'flight', 'cancel', 'scale', 'comb']
+keys = [k for k in ['inj', 'flight', 'cancel', 'scale', 'comb', 'flight_an', 'rw'] if k in d.files]
 I = {k: d[k][a.skip:] for k in keys}        # [gen, 2, J]
 B = d['B'][a.skip:]
 n = len(B)
@@ -32,6 +32,7 @@ def cov(x1, x2):
 
 
 def bm(x, nb=10):
+    nb = max(2, min(nb, len(x) // 2))
     k = len(x) // nb
     m = x[:k * nb].reshape(nb, k, -1).mean(1)
     return m.var(0, ddof=1) * k
@@ -41,9 +42,11 @@ print(f'{n} generations booked; mean booking time {d["t"].mean():.0f} s per gene
 print(f'{"response":16s} ' + ' '.join(f'{k:>9s}' for k in keys) + f' {"sum":>9s} {"total":>9s} {"lags1-4":>9s} {"B bm":>9s}')
 for g, ix in groups.items():
     v = {k: cov(I[k][:, 0, ix], I[k][:, 1, ix]).mean() for k in keys}
-    T1 = sum(I[k][:, 0, ix] for k in keys)
-    T2 = sum(I[k][:, 1, ix] for k in keys)
+    tk = ['inj', 'flight', 'cancel', 'scale', 'comb']
+    T1 = sum(I[k][:, 0, ix] for k in tk)
+    T2 = sum(I[k][:, 1, ix] for k in tk)
     tot = cov(T1, T2).mean()
     lags = sum(2 * ((T1[L:] - T1.mean(0)) * (T2[:-L] - T2.mean(0))).mean(0).mean() for L in range(1, 5))
-    print(f'{g:16s} ' + ' '.join(f'{v[k]:9.2e}' for k in keys) + f' {sum(v.values()):9.2e} {tot:9.2e} {lags:9.2e} '
+    mean = {k: I[k][:, :, ix].mean() for k in keys}
+    print(f'{g:16s} ' + ' '.join(f'{v[k]:9.2e}' for k in keys) + f' {sum(v[k] for k in tk):9.2e} {tot:9.2e} {lags:9.2e} '
           f'{bm(B[:, ix]).mean():9.2e}')
