@@ -2820,6 +2820,8 @@ def main():
     ap.add_argument('--field-production', type=int, default=0,
                     help='backward points per generation of the direct estimate of the '
                          "field's fission production (0: through the fission residual)")
+    ap.add_argument('--amp-gamma-f', type=float, default=None,
+                    help='--amplitudes bankfb: share for the fission tag (default: --amp-gamma)')
     ap.add_argument('--k-fixed', type=float, default=0.0,
                     help="--k-update fixed: the eigenvalue held at this value from the first generation (patch 0104)")
     ap.add_argument('--k-update', choices=['production', 'balance', 'fixed'], default='production',
@@ -3329,7 +3331,7 @@ def main():
                                             if args.amplitudes == 'matched'
                                             else driver.BlendedAmplitudes(k_mg, args.amp_gamma)
                                             if args.amplitudes == 'blend'
-                                            else driver.BankFeedbackAmplitudes(k_mg, args.amp_gamma)
+                                            else driver.BankFeedbackAmplitudes(k_mg, args.amp_gamma, args.amp_gamma_f)
                                             if args.amplitudes == 'bankfb'
                                             else driver.FixedAmplitudes(tuple(args.b_fixed))))
             if cone_on:

@@ -129,16 +129,19 @@ class BankFeedbackAmplitudes:
     samples, so the iteration is exact for any gamma; the rule has no memory
     in a (unlike the matched rule), so it adds no random walk."""
 
-    def __init__(self, k_field, gamma):
+    def __init__(self, k_field, gamma, gamma_f=None):
         self.k_field = float(k_field)
         self.gamma = float(gamma)
+        # per-tag shares (patch 0105): the fission tag's field mass is small, so the same share
+        # there moves a large field-shaped weight and destabilizes the bank
+        self.gammas = (self.gamma, self.gamma if gamma_f is None else float(gamma_f))
 
     def __call__(self, state, backend):
         bk = (1.0, self.k_field / state.k)
         if state.bank is None or len(state.bank.get('w', ())) == 0:
             return bk
-        return tuple(x + self.gamma * backend.tag_sum(state.bank, t) / backend.field_mass(t)
-                     for x, t in zip(bk, 'sf'))
+        return tuple(x + g_ * backend.tag_sum(state.bank, t) / backend.field_mass(t)
+                     for x, t, g_ in zip(bk, 'sf', self.gammas))
 
 
 class FollowAmplitudes:
