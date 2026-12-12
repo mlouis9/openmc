@@ -1310,6 +1310,29 @@ def propagate_aux(bank, n, k, seed=1, out=None, children=True, region_tally=True
     return out, dict(zip(names, stats)), aux
 
 
+def ev_first_flight(bank, rr_tau=4.0, rr_p=0.25, seed=1):
+    """Conditioned first flight (flight.cpp ev_first_flight): the sum over the
+    bank's sites of w times the expected-value regional nu-fission of the
+    site's first flight along its own direction, [R]."""
+    R = field_n_regions()
+    out = np.zeros(max(R, 1))
+    err = _dll.openmc_rmc_ev_first_flight(c_int32(bank.handle), c_double(rr_tau), c_double(rr_p),
+                                          c_uint64(int(seed)), _dp(out))
+    if err:
+        raise RuntimeError('ev_first_flight: no field or bank')
+    return out[:R]
+
+
+def set_ff_skip(mask=None):
+    """Bank entries whose path tally the next propagate() skips (their first
+    flight booked by ev_first_flight); None clears."""
+    if mask is None or len(mask) == 0:
+        _dll.openmc_rmc_set_ff_skip(c_int64(0), None)
+        return
+    mask = np.ascontiguousarray(mask, dtype=np.int8)
+    _dll.openmc_rmc_set_ff_skip(c_int64(len(mask)), mask.ctypes.data_as(POINTER(c_int8)))
+
+
 def set_ev_rb(M, ru=None, mode=None):
     """Directions per bank entry of the expected-value path tally (mode 1:
     M azimuths about ru, mode 2: M isotropic directions, 0: own direction)."""

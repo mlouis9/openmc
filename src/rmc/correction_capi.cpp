@@ -485,6 +485,9 @@ extern "C" int openmc_rmc_propagate_aux(int32_t in, int64_t n, double k,
   int64_t* n_children, double* region_fission, double* region_nu_fission,
   double* stats);
 
+extern "C" int openmc_rmc_ev_first_flight(int32_t in, double rr_tau, double rr_p,
+  uint64_t seed, double* out);
+
 extern "C" int openmc_rmc_flight_children_incident(
   double* E_in, double* u_in, int* mt)
 {
@@ -1942,5 +1945,16 @@ extern "C" int openmc_rmc_lmodel_kpsi(int64_t n, const double* x, const double* 
     uint64_t s = future_seed(static_cast<uint64_t>(i) * 7919ULL + 3, seed);
     out[i] = m.kpsi({x[3 * i], x[3 * i + 1], x[3 * i + 2]}, {u[3 * i], u[3 * i + 1], u[3 * i + 2]}, E[i], Mg, &s);
   }
+  return 0;
+}
+
+extern "C" int openmc_rmc_ev_first_flight(int32_t in, double rr_tau, double rr_p,
+  uint64_t seed, double* out)
+{
+  auto* bi = rmc::bank_of(in);
+  if (!bi || !rmc::loaded_field)
+    return -1;
+  rmc::FlightPropagator prop;
+  prop.ev_first_flight(*bi, rr_tau, rr_p, seed, out);
   return 0;
 }

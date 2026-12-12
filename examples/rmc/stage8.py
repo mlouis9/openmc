@@ -124,6 +124,20 @@ class Stage8Backend(driver.OpenMCBackend):
         """With an analog completion region and comp_entries > 0, the
         entries below E_c and above it are compressed separately (n and
         comp_entries sites), each unbiased; otherwise the usual compression."""
+        if getattr(self, 'ff_cond', 0) and 'age' in bank and len(bank['w']):
+            # conditioned first flight: the fresh (age 0) particles of the
+            # normalized candidate book the expectation of what their combed
+            # copies' first flights would tally (comb, flight selection and
+            # flight distance integrated out); the copies then fly untallied
+            fr_ = np.asarray(bank['age']) == 0
+            t_ff = time.perf_counter()
+            if fr_.any():
+                bf_ = self.rmc.Bank(**{key: np.ascontiguousarray(bank[key][fr_]) for key in ('r', 'u', 'E', 'w', 'tag')})
+                self._ff_pending = self.rmc.ev_first_flight(bf_, 4.0, 0.25, seed=int(seed) % (2 ** 62) + 17)
+                bf_.free()
+            else:
+                self._ff_pending = np.zeros(self.rmc.field_n_regions())
+            self._ff_time = time.perf_counter() - t_ff
         na = int(getattr(self, 'comp_entries', 0) or 0)
         comp = getattr(self, 'completion', None)
         if na <= 0 or comp is None or len(bank['w']) == 0:
@@ -761,6 +775,7 @@ class Stage8Backend(driver.OpenMCBackend):
                 [float(v) for v in (np.abs(w_)[:, None] * np.abs(ex)).sum(0)] + \
                 [time.perf_counter() - t_e]
         bsplit = os.environ.get('RMC_B_SPLIT')
+        t_bs0 = time.perf_counter()
         if bsplit and 'age' in bank and 'org' in bank:
             # diagnostic: the bank's regional fission tally by lineage class
             # (origin of the fresh injection, then age), each class flown
@@ -790,8 +805,13 @@ class Stage8Backend(driver.OpenMCBackend):
             if st_ is None:
                 st_ = self._bsplit = dict(coll=[], ev=[], W=[])
             st_['coll'].append(np.array(rows_c)); st_['ev'].append(np.array(rows_e))
+            st_.setdefault('ff', []).append(np.asarray(getattr(self, '_ff_pending', None)
+                                                       if getattr(self, '_ff_pending', None) is not None
+                                                       else np.zeros(R_), float))
             st_['W'].append([float(np.abs(np.asarray(bank['w'])[cls_ == c_]).sum()) for c_ in range(8)])
-            np.savez(bsplit, coll=np.array(st_['coll']), ev=np.array(st_['ev']), W=np.array(st_['W']))
+            np.savez(bsplit, coll=np.array(st_['coll']), ev=np.array(st_['ev']), W=np.array(st_['W']),
+                     ff=np.array(st_['ff']))
+            self.info['bsplit_time'] = time.perf_counter() - t_bs0
         comp_ = getattr(self, 'completion', None)
         if self.grouped is not None:
             gid, goff, gmem = self.grouped.groups(bank, np.random.default_rng(seed + 2))
@@ -826,6 +846,11 @@ class Stage8Backend(driver.OpenMCBackend):
             rmc.set_ev_rb(self.ev_rb, ru_, mode_)
             self.info['ev_rb'] = [int((mode_ == q_).sum()) for q_ in range(3)] + \
                 [float(np.abs(bank['w'])[mode_ > 0].sum() / max(np.abs(bank['w']).sum(), 1e-300))]
+        ffp_ = None
+        if getattr(self, 'ff_cond', 0) and 'age' in bank and getattr(self, '_ff_pending', None) is not None:
+            rmc.set_ff_skip((np.asarray(bank['age']) == 0).astype(np.int8))
+            ffp_ = self._ff_pending
+            self._ff_pending = None
         t_fl = time.perf_counter()
         if hasattr(rmc, 'set_flight_keys'):
             rmc.set_flight_keys(bank['key'] if kz_ else np.zeros(0, np.uint64))
@@ -838,6 +863,11 @@ class Stage8Backend(driver.OpenMCBackend):
                                          history=bool(self.v.get('history')))
         arr = out.arrays()
         out.free()
+        if ffp_ is not None:
+            rmc.set_ff_skip(None)
+            aux['region_nf_ev'] = np.asarray(aux['region_nf_ev'], float) + ffp_
+            self.info['ff_cond'] = [float(np.sum(ffp_)), float(getattr(self, '_ff_time', 0.0))]
+            self._ff_last = ffp_
         if twr_ is not None:
             fr_ = rmc.flight_records()
             trc_ = rmc.twin_records(rmc.field_n_regions())
@@ -2081,6 +2111,14 @@ def main():
     ap.add_argument('--hybrid-anti', action='store_true',
                     help='antithetic add-back directions: each primary state paired with the opposite '
                          'direction at the same position and energy; exact')
+    ap.add_argument('--hybrid-dirs', type=int, default=1,
+                    help='direction clusters of the add-back: each primary position and energy carries K '
+                         'directions of a randomly rotated K-point spherical set (Nz counts every state); exact')
+    ap.add_argument('--ff-cond', type=int, default=0,
+                    help='1: conditioned first flight of the fresh injection: before the comb, every fresh '
+                         '(lineage age 0) particle books w times the expected-value first-flight pin tally '
+                         'along its own direction, and its combed copies are flown without being tallied '
+                         '(exact; the bank tally then scores from the second flight on)')
     ap.add_argument('--hybrid-fan', type=float, nargs=2, default=None, metavar=('K', 'DELTA'),
                     help='energy fan of the add-back: K - 1 siblings of each primary state at its '
                          'position and direction, lethargy offsets U(-DELTA, DELTA); exact (summed densities)')
@@ -2435,6 +2473,7 @@ def main():
                                  **({'fan': (int(args.hybrid_fan[0]), float(args.hybrid_fan[1]))}
                                     if args.hybrid_fan else {}),
                                  **({'anti': True} if args.hybrid_anti else {}),
+                                 **({'dirs': int(args.hybrid_dirs)} if args.hybrid_dirs > 1 else {}),
                                  **({'sys': True} if args.hybrid_sys else {}),
                                  **({'rqmc': args.hybrid_rqmc} if args.hybrid_rqmc else {}),
                                  **({'lines': tuple(args.hybrid_lines)} if args.hybrid_lines else {}),
@@ -2532,6 +2571,7 @@ def main():
                 if args.bank_path_tally:
                     rmc.set_flight_path_tally(True, *args.bank_path_tally)
                 backend.bank_tally_kind = args.bank_tally
+                backend.ff_cond = int(args.ff_cond)
                 if args.fixed_control:
                     backend.lr.fixed_control = np.load(args.fixed_control)
                 if args.resolve_field and args.resolve_control > 0:

@@ -209,6 +209,11 @@ struct BellmanTables {
   void reset_outputs();
 };
 
+//! Bank entries whose expected-value path tally propagate() skips (nonzero),
+//! because their first flight was booked by ev_first_flight before the comb.
+//! Ignored unless its size equals the bank's.
+vector<int8_t>& ff_skip();
+
 class FlightPropagator {
 public:
   FlightPropagator();
@@ -248,6 +253,14 @@ public:
   void expect(const SignedBank& in, double k, const double* h, int G,
     const double* edges, int J, double rr_tau, double rr_p, uint64_t seed,
     double* out);
+
+  //! Conditioned first flight: for each site of in, its weight times the
+  //! expected-value regional nu-fission of its first flight along its own
+  //! direction (uncollided attenuation integrated along the straight path,
+  //! roulette every rr_tau optical depths with survival rr_p, so unbiased),
+  //! summed into out[R].
+  void ev_first_flight(const SignedBank& in, double rr_tau, double rr_p,
+    uint64_t seed, double* out);
 
 private:
   //! Outcome of the collision at the probe's state, for direction u

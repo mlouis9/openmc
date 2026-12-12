@@ -42,6 +42,12 @@ EvRb& ev_rb()
   return r;
 }
 
+vector<int8_t>& ff_skip()
+{
+  static vector<int8_t> v;
+  return v;
+}
+
 double SignedBank::abs_weight() const
 {
   double s = 0.0;
@@ -328,8 +334,12 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
   const EvRb& rb = ev_rb();
   const bool rb_on = path_tally && rb.M > 1 && static_cast<int64_t>(rb.mode.size()) == m;
   vector<Direction> rb_dirs;
+  const auto& ffs = ff_skip();
+  const bool ffs_on = path_tally && static_cast<int64_t>(ffs.size()) == m;
   auto ev_scores = [&](int64_t ip, Position r0, Direction u0, double E, double wgt,
                      double path, uint64_t sseed) {
+    if (ffs_on && ffs[ip])
+      return;
     const int md = rb_on ? rb.mode[ip] : 0;
     if (md == 0) {
       path_scores(r0, u0, E, wgt, path, sseed, wgt);
@@ -733,8 +743,87 @@ void FlightPropagator::expect(const SignedBank& in, double k, const double* h,
   }
 }
 
+void FlightPropagator::ev_first_flight(const SignedBank& in, double rr_tau,
+  double rr_p, uint64_t seed, double* out)
+{
+  const int64_t m = in.size();
+  const int64_t R = loaded_field->n_regions();
+  std::fill(out, out + R, 0.0);
+  CharacteristicTracer tr(*loaded_field);
+  SegmentList ch;
+  for (int64_t i = 0; i < m; ++i) {
+    const SignedSite site = in[i];
+    if (site.w == 0.0 || site.E < neutron_cutoff())
+      continue;
+    const double E = site.E;
+    uint64_t sr = future_seed(static_cast<uint64_t>(i) * 7919ULL + 3ULL, seed);
+    double tau = 0.0, wrr = 1.0, next_cp = rr_tau;
+    int32_t xm[8];
+    double xk[8], xd[8], xs[8], xn[8];
+    int nx = 0;
+    tr.begin(site.r, site.u);
+    bool alive = true;
+    while (alive) {
+      tr.extend(64, ch);
+      if (ch.size() == 0)
+        break;
+      for (int j = 0; j < ch.size() && alive; ++j) {
+        const double l = ch.length[j];
+        const int64_t reg = ch.region[j];
+        const int32_t mt = ch.material[j];
+        double sig = 0.0, nsf = 0.0;
+        if (mt != MATERIAL_VOID) {
+          const double skT = ch.sqrtkT[j], dmu = ch.density_mult[j];
+          int hit = -1;
+          for (int q = 0; q < nx; ++q)
+            if (xm[q] == mt && xk[q] == skT && xd[q] == dmu) {
+              hit = q;
+              break;
+            }
+          if (hit < 0) {
+            hit = nx < 8 ? nx++ : 7;
+            xm[hit] = mt;
+            xk[hit] = skT;
+            xd[hit] = dmu;
+            xs[hit] = probe_.total(mt, E, skT, dmu);
+            xn[hit] = probe_.particle().macro_xs().nu_fission;
+          }
+          sig = xs[hit];
+          nsf = xn[hit];
+        }
+        if (reg >= 0 && nsf > 0.0) {
+          const double ex = sig > 0.0 ? -std::expm1(-sig * l) / sig : l;
+          out[reg] += site.w * wrr * nsf * std::exp(-tau) * ex;
+        }
+        tau += sig * l;
+        while (tau >= next_cp) {
+          if (prn(&sr) >= rr_p) {
+            alive = false;
+            break;
+          }
+          wrr /= rr_p;
+          next_cp += rr_tau;
+        }
+      }
+      if (ch.ends_in_vacuum)
+        break;
+    }
+  }
+}
+
 } // namespace rmc
 } // namespace openmc
+
+extern "C" int openmc_rmc_set_ff_skip(int64_t n, const int8_t* mask)
+{
+  auto& v = openmc::rmc::ff_skip();
+  if (n <= 0 || !mask) {
+    v.clear();
+    return 0;
+  }
+  v.assign(mask, mask + n);
+  return 0;
+}
 
 extern "C" int openmc_rmc_set_ev_rb(int M, int64_t n, const double* ru, const int8_t* mode)
 {

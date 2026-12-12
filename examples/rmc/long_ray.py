@@ -26,6 +26,44 @@ import band_field as bfm
 import data_term as dtm
 
 
+def _sphere_set(K):
+    """A fixed K-point set on the unit sphere: antipodes, tetrahedron,
+    octahedron, or a spherical Fibonacci set."""
+    if K == 2:
+        return np.array([[0.0, 0.0, 1.0], [0.0, 0.0, -1.0]])
+    if K == 4:
+        return np.array([[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]], float) / np.sqrt(3.0)
+    if K == 6:
+        return np.vstack([np.eye(3), -np.eye(3)])
+    i = np.arange(K) + 0.5
+    mu = 1.0 - 2.0 * i / K
+    ph = np.pi * (1.0 + 5.0 ** 0.5) * i
+    st = np.sqrt(np.maximum(0.0, 1.0 - mu * mu))
+    return np.column_stack([st * np.cos(ph), st * np.sin(ph), mu])
+
+
+def _random_rotations(n, rng):
+    """n uniformly (Haar) random rotation matrices [n, 3, 3] from unit quaternions."""
+    q = rng.normal(size=(n, 4))
+    q /= np.linalg.norm(q, axis=1, keepdims=True)
+    w, x, y, z = q.T
+    return np.stack([np.stack([1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)], -1),
+                     np.stack([2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)], -1),
+                     np.stack([2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)], -1)], 1)
+
+
+def _direction_clusters(pz, K, rng):
+    """Every state of pz repeated K times with the K directions of a randomly
+    rotated fixed spherical set (members consecutive)."""
+    n = len(pz['E'])
+    F = _sphere_set(K)
+    Rm = _random_rotations(n, rng)
+    U = np.einsum('nij,kj->nki', Rm, F).reshape(n * K, 3)
+    out = {k_: np.repeat(v_, K, axis=0) for k_, v_ in pz.items()}
+    out['u'] = U / np.linalg.norm(U, axis=1, keepdims=True)
+    return out
+
+
 class LongRayResidual:
     def __init__(self, rmc, rep, band_files, base_files, ctx, b, m, n_rays=500, K=4, n_sites=8,
                  tau_dead=30.0, active=200.0, band_rays=0, n_prior=25, merge=1,
@@ -1213,18 +1251,30 @@ class LongRayResidual:
                 rim = hy.get('rim')
                 fan = hy.get('fan')
                 Kf = int(fan[0]) if fan else 1
+                Kd = int(hy.get('dirs', 1) or 1)
                 Ns = int(round(float(rim[0]) * Nz)) if rim else 0
-                # with a fan, Nz counts every state: (Nz - Ns) / K primaries
-                anti = bool(hy.get('anti')) and Kf == 1
+                # with a fan, Nz counts every state: (Nz - Ns) / K primaries;
+                # with direction clusters, (Nz - Ns) / (K Kd) positions and
+                # energies, each with Kd directions
+                anti = bool(hy.get('anti')) and Kf == 1 and Kd == 1
                 Uq = None
                 rot_q = None
                 if hy.get('rqmc'):
-                    if anti or Kf > 1:
-                        raise ValueError('hybrid rqmc: not with antithetic or fan states')
+                    if anti or Kf > 1 or Kd > 1:
+                        raise ValueError('hybrid rqmc: not with antithetic, fan or direction-cluster states')
                     Uq = self._rqmc_points(hy['rqmc'], Nz - Ns, seed)
                     rot_q = Uq[:, 7:10]
-                pz = self._place(Fs, (Nz - Ns) // (2 if anti else Kf), pedges, 0, rng,
+                pz = self._place(Fs, (Nz - Ns) // (2 if anti else Kf * Kd), pedges, 0, rng,
                                  systematic=bool(hy.get('sys')), U=(Uq[:, :7] if Uq is not None else None))
+                if Kd > 1:
+                    # direction clusters: every primary position and energy
+                    # carries Kd directions, a fixed Kd-point spherical set
+                    # under an independent uniformly random rotation, so every
+                    # member is marginally a draw of the isotropic cell
+                    # proposal and the expected state density is Kd times the
+                    # primaries' (exact); their first flights together are a
+                    # Kd-point quadrature of the state's outgoing directions
+                    pz = _direction_clusters(pz, Kd, rng)
                 if anti:
                     # antithetic directions: every primary is paired with the
                     # same position and energy and the opposite direction;
@@ -1328,7 +1378,8 @@ class LongRayResidual:
                         if os.environ.get('RMC_ADDBACK_TEST') != '2' else 1.0
                     # (test 2: energy-only, total exactly sum of the base proposal = 1)
                     rr[:, 0] = sp_ * self._fs_base.ravel()[ci_t] / (self.V[reg] * dE * 4.0 * np.pi)
-                n_exp = ((2 * ((Nz - Ns) // 2)) if anti else ((Nz - Ns) // Kf)) / Fs.sum()
+                n_exp = ((2 * ((Nz - Ns) // 2)) if anti else (Kd * ((Nz - Ns) // (Kf * Kd)))) / Fs.sum()
+                info['s_hyb_dirs'] = int(Kd)
                 cm_ = self.V[reg] * dE * 4.0 * np.pi
                 ci_ = cidx(reg, pz['E'])
                 if f_sh is not None:
