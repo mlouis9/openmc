@@ -39,6 +39,8 @@ RING_NAMES = ('inner', 'middle', 'rim')
 def reactions():
     """(name, nuclide, kind) of the atlas: kind 0 fission, 1 capture, 2 macro nu-fission."""
     out = [('nf', '-', 2), ('U235_f', 'U235', 0), ('U235_c', 'U235', 1), ('U238_c', 'U238', 1)]
+    if os.environ.get('RMC_ATLAS_ABS'):
+        out.append(('abs', '-', 3))          # macroscopic absorption (patch 0106)
     for t in os.environ.get('RMC_TRACE', '').split(','):
         if not t:
             continue

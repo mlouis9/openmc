@@ -33,6 +33,16 @@ import crn
 import numpy as np
 
 
+_CLOG = {}
+
+
+def _cell_log_append(path, row):
+    """Accumulate the generation's cell sums and rewrite the log (patch 0106)."""
+    for k_, v_ in row.items():
+        _CLOG.setdefault(k_, []).append(np.asarray(v_, float))
+    np.savez(path, **{k_: np.stack(v_) for k_, v_ in _CLOG.items()})
+
+
 class EstimatorFailure(RuntimeError):
     """The estimated fission production f was not positive. It is never
     clipped: the run stops so that the cause can be diagnosed."""
@@ -259,6 +269,12 @@ def generation(state, backend, cfg):
         sv_.update({('bank_' + k_): np.asarray(v_) for k_, v_ in state.bank.items()
                     if k_ in ('r', 'u', 'E', 'w', 'tag', 'org', 'age')})
         np.savez(f'{dmp_}_{n:03d}.npz', k=float(k), **sv_)
+    # cell log (patch 0106): signed and absolute weight per coarse cell at each fixed point
+    clog = os.environ.get('RMC_CELL_LOG')
+    CL = None
+    if clog:
+        import cells
+        CL = dict(n=n, k=k, a=np.asarray(state.a, float), inj=cells.sums(cand), bank=cells.sums(state.bank))
     # atlas booking (patch 0102, atlas_book.py): identities and importance sums; no particle changes
     abk = getattr(backend, 'atlas_book', None)
     bank_in = state.bank
@@ -290,6 +306,8 @@ def generation(state, backend, cfg):
     children = backend.propagate(bank_in, cfg.N_delta, k, seed_of(cfg.seed, n, 'flight'))
     if bbk is not None:
         bbk.after_flights(n)
+    if CL is not None:
+        CL['children'] = cells.sums(children)
     if abk is not None:
         children = abk.flights(n, children)
     children_f = backend.tag_sum(children, 'f')
@@ -318,6 +336,8 @@ def generation(state, backend, cfg):
     cancel_info = None
     if hasattr(backend, 'cancel'):
         cand, cancel_info = backend.cancel(cand, b, seed_of(cfg.seed, n, 'cancel'))
+    if CL is not None:
+        CL['cancelled'] = cells.sums(cand)
     if abk is not None:
         abk.point(n, 'cancelled', cand)
     if imp is not None:
@@ -361,6 +381,9 @@ def generation(state, backend, cfg):
     s_s, s_f = 1.0 / g, k / (k_next * g)
     cand = backend.scale(cand, s_s, s_f)
     a_next = (b[0] * s_s, b[1] * s_f)
+    if CL is not None:
+        CL.update(scaled=cells.sums(cand), f=f, k_next=k_next, b=np.asarray(b, float), s_s=s_s, s_f=s_f,
+                  P_B=(bank_bal[0] if bank_bal is not None else np.nan))
     if abk is not None:
         abk.point(n, 'scaled', cand)
     if vrf is not None:
@@ -405,6 +428,9 @@ def generation(state, backend, cfg):
         abk.end(n, cand)
     if bbk is not None:
         bbk.end_of_generation(n, cand)
+    if CL is not None:
+        CL['combed'] = cells.sums(cand)
+        _cell_log_append(clog, CL)
     if vrf is not None:
         VR['combed'] = vrf(cand)
         diag['vr'] = VR

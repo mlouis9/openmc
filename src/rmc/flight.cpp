@@ -160,7 +160,8 @@ struct Atlas {
   vector<vector<double>> N;    // [material][response] atom density
   int64_t R {0};
   double rr_tau {2.0}, rr_p {0.5};
-  int mode {0};               // 0 expected value along flights, 1 collision estimator
+  int mode {0};               // 0 expected value along flights, 1 collision estimator,
+                              // 2 expected value for nuclide rates and collision for nu-fission
   // per-site accumulation over the fuel regions: [site][response][fuel index]
   bool per_site {false};
   vector<int> fpos;
@@ -274,6 +275,8 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
               double x = 0.0;
               if (atl.kind[k] == 2)
                 x = probe_.particle().macro_xs().nu_fission;
+              else if (atl.kind[k] == 3)
+                x = probe_.particle().macro_xs().absorption;
               else {
                 const double Nk = mt_ < static_cast<int32_t>(atl.N.size()) ? atl.N[mt_][k] : 0.0;
                 if (Nk > 0.0) {
@@ -291,7 +294,7 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
           const double ex = sig > 0.0 ? -std::expm1(-sig * l) / sig : l;
           const double f = wgt * wrr * std::exp(-tau) * ex;
           for (int k = 0; k < K; ++k)
-            if (xr[k] != 0.0) {
+            if (xr[k] != 0.0 && !(atl.mode == 2 && atl.kind[k] >= 2)) {
               if (atl.per_site) {
                 const int qf = atl.fpos[reg];
                 if (qf >= 0)
@@ -585,7 +588,7 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
       }
       if (!collided) {
         ++st.leaked;
-        if (atlas_on && atl.mode == 0)
+        if (atlas_on && atl.mode != 1)
           atlas_path(atl_r0, atl_u0, E, wgt, path, future_seed(static_cast<uint64_t>(n_col) * 31ULL + 11, s));
         if (path_tally && n_col == 0 && !in_comp)
           ev_scores(i, par.r, par.u, E, wgt, path,
@@ -661,16 +664,20 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
       }
 
       // atlas, collision estimator: the probe holds the collision cell's state
-      if (atlas_on && atl.mode == 1) {
+      if (atlas_on && atl.mode >= 1) {
         const int64_t reg = loaded_field->locate(g_);
         const auto& xs = probe_.particle().macro_xs();
         const int32_t mt_ = probe_.material();
         if (reg >= 0 && xs.total > 0.0) {
           const int K = static_cast<int>(atl.kind.size());
           for (int kk = 0; kk < K; ++kk) {
+            if (atl.mode == 2 && atl.kind[kk] < 2)
+              continue;
             double x = 0.0;
             if (atl.kind[kk] == 2)
               x = xs.nu_fission;
+            else if (atl.kind[kk] == 3)
+              x = xs.absorption;
             else {
               const double Nk = mt_ >= 0 && mt_ < static_cast<int32_t>(atl.N.size()) ? atl.N[mt_][kk] : 0.0;
               if (Nk > 0.0) {
@@ -691,7 +698,7 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
       }
       // The collision, at the probe's state (material of the collision cell)
       Collision col = collide(g_.u(), k, &s);
-      if (atlas_on && atl.mode == 0)
+      if (atlas_on && atl.mode != 1)
         atlas_path(atl_r0, atl_u0, E, wgt, path, future_seed(static_cast<uint64_t>(n_col) * 31ULL + 11, s));
       if (tw_on && n_col == 0 && !aux->f_x.empty()) {
         aux->f_x.back() = col.kind == 3 ? col.factor
@@ -1402,7 +1409,7 @@ extern "C" int openmc_rmc_atlas_set(int n, const char* names, const int* kind, d
     return -3;
   for (int k = 0; k < n; ++k) {
     int idx = -1;
-    if (kind[k] != 2) {
+    if (kind[k] < 2) {
       auto it = data::nuclide_map.find(nm[k]);
       if (it == data::nuclide_map.end())
         return -1;
