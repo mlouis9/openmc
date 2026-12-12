@@ -199,6 +199,7 @@ class Config:
     # sums once instead of being carried by k for a neutron lifetime. Needs
     # backend.field_loss and backend.bank_balance.
     k_update: str = 'production'
+    k_fixed: float = 0.0            # k_update 'fixed' (patch 0104): the eigenvalue held at this value
     balance_window: int = 0
     # Generation at which the balance sums restart (negative: never). Set it
     # to a generation after the start-up transient, so that the cumulative
@@ -350,6 +351,8 @@ def generation(state, backend, cfg):
         k_next = sum(x[0] for x in balance) / sum(x[1] for x in balance)
         if not k_next > 0.0:
             raise EstimatorFailure(f'generation {n}: balance eigenvalue {k_next}')
+    elif cfg.k_update == 'fixed':
+        k_next = cfg.k_fixed
     else:
         k_next = k * g
     s_s, s_f = 1.0 / g, k / (k_next * g)

@@ -2820,7 +2820,9 @@ def main():
     ap.add_argument('--field-production', type=int, default=0,
                     help='backward points per generation of the direct estimate of the '
                          "field's fission production (0: through the fission residual)")
-    ap.add_argument('--k-update', choices=['production', 'balance'], default='production',
+    ap.add_argument('--k-fixed', type=float, default=0.0,
+                    help="--k-update fixed: the eigenvalue held at this value from the first generation (patch 0104)")
+    ap.add_argument('--k-update', choices=['production', 'balance', 'fixed'], default='production',
                     help='eigenvalue update (driver.Config.k_update)')
     ap.add_argument('--balance-window', type=int, default=0,
                     help='generations in the balance sums (0: all)')
@@ -3314,7 +3316,7 @@ def main():
                 time_mg = float(mf['time'])
             cfg = driver.Config(N={'s': args.N, 'f': args.N_f or args.N}, N_delta=args.N_delta,
                                 N_B=args.N_B, seed=args.seed_base + rep,
-                                damping=args.damping, k_update=args.k_update,
+                                damping=args.damping, k_update=args.k_update, k_fixed=args.k_fixed,
                                 balance_window=args.balance_window,
                                 balance_reset=args.balance_reset,
                                 collision_production=args.collision_production,
