@@ -1,0 +1,176 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.2cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{graphicx}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\graphicspath{{figs_cond/}}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: conditioned injection}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.96\textwidth}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newcommand{\nrm}[1]{\lVert #1\rVert}
+\newtheorem{proposition}{Proposition}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+\newtcolorbox{correction}[1][Corrections to earlier statements]{colback=orange!4,colframe=orange!50!black,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=orange!12}
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Conditioned Injection of Add-Back States}\\[4pt]
+{\Large Expected-value first flights and direction and energy clusters}\\[8pt]
+{\normalsize Matthew Louis \textbullet{} OpenMC fork, \texttt{examples/rmc}, patch 0104 \textbullet{} 12 December 2026}
+\end{center}
+
+\begin{abstract}
+\noindent The freshly injected add-back states of the exact residual Monte Carlo iteration score their first flight from a single sampled direction and energy, so the sign cancellation of the residual over those coordinates enters the pin tallies as noise, and this report measures how much of that noise is removed by conditioning the injection on them. Two devices were built and run on the production configurations of the light-water pincell and the 3.0 cm graphite lattice. The first books each fresh state's first flight by its expected regional $\nu\Sigma_f$ along its sampled line before the bank is combed, and flies the combed copies without tallying their first flight, which keeps the estimator exact because the comb is unbiased. The second replaces each sampled state by a cluster of $K=4$ states that share its position, at the vertices of a randomly rotated tetrahedron in direction or at four energies within a lethargy window of $\pm0.2$, with every member weighted by the summed density of all clusters. A lineage-resolved re-flight of the bank, which reproduces the production pin variance at correlation 1.00, splits the per-generation pin-shape variance into the difference term $D$, the first flight and four classes of later flights. Booking the first flight lowers its variance by 19\% in water and 9\% in graphite on paired random histories, or 7\% and 2\% of the total, and leaves the figure of merit at $0.455$ against $0.459$ in water and $1.282$ against $1.280$ in graphite because the booking costs about as much time as it saves in variance. Both clusters raise the first-flight variance, by 30--80\% in water and by factors of 2--11 in graphite, where the energy cluster is in addition heavy-tailed, with one generation carrying about two thirds of its first-flight variance, and their figures of merit fall to 0.42--0.44 in water and 0.31--0.90 in graphite. A variance decomposition over the birth position shows why, since at a fixed number of states a cluster of $K$ multiplies the between-position variance of the first-flight response by $K$ and can win only if the within-position variance it stratifies away exceeds $K-1$ times that term, and the measurements place most of the first-flight variance between positions. In practice the injection can no longer be quieted by integrating over direction or a narrow energy window when each integration node costs a residual evaluation, and the first-flight booking is worth keeping only where it is cheap relative to a generation. The variance that remains, the difference term and the later flights that together make up 60\% of the water total and 75\% of the graphite total, is out of reach of any conditioning of the injection, so further gains at a fixed bank size have to come from sampling the birth position against the pin response, from sharing the residual's line evaluations across the directions of one position, or from lowering the difference term's variance on the graphite lattice.
+\end{abstract}
+
+\section{Motivation}
+
+The lineage-resolved tallies of the synthesis report attributed nearly all of the per-generation pin variance to the add-back states injected each generation, in the sense that the variance of the bank tally originates in the randomness of those states and is carried forward by their descendants. A fresh state $z=(\bm x,\bm\Omega,E)$ carries the weight $\hat r(z)/p(z)$, whose sign follows the residual, and its first flight scores the regional fission response $g^{(0)}_j(z)$ along a single line. Since $\hat r$ changes sign over direction and energy at a fixed birth position, one natural device integrates the product $\hat r\,g^{(0)}_j$ over those coordinates before the score is taken, which is the conditioning studied here. Its limit is set by how the first-flight variance divides between birth positions and between directions and energies at one position, and it acts only on the first flight, so a second purpose of the measurement is to establish how large a share of the total that flight is.
+
+\section{Methods}
+
+\subsection{Expected-value first flight}
+
+After the normalization of generation $n$ and before the comb, each fresh entry $i$ of the candidate bank, with weight $w_i$ at $(\bm x_i,\bm\Omega_i,E_i)$, books
+\begin{equation}
+  \Delta T_j \;=\; w_i\sum_{s\in\text{line}_i\cap V_j}\nu\Sigma_f(E_i)\,e^{-\tau(\bm x_i,\bm x_s)}\,\frac{1-e^{-\Sigma_t(E_i)\ell_s}}{\Sigma_t(E_i)},
+\end{equation}
+the expected track-length $\nu\Sigma_f$ over the segments $s$ of its line inside fuel region $V_j$, with the optical depth $\tau$ accumulated from the birth point and Russian roulette every four optical depths with survival 0.25. The combed copies of fresh entries are flown in generation $n+1$ with their first-flight tally suppressed and every later collision tallied as before. Because the comb preserves expected weight per entry, the booked score has the expectation of the flown first-flight score it replaces, and the change is in variance alone. A smoke test against the flown first flight of the same bank gave per-region correlations of 0.99--1.00 and totals within flight noise. The booking costs about 1.6 s per generation in water.
+
+\subsection{Direction and energy clusters}
+
+With the direction cluster, $N_z/K$ primary positions and energies are drawn from the production proposal and each receives the $K$ directions $R\,\bm\Omega^{(k)}$, with $\bm\Omega^{(k)}$ the vertices of a regular tetrahedron for $K=4$ and $R$ a Haar-random rotation per primary, so that every member is marginally isotropic and the state density is $K$ times the primary density. With the energy cluster, $K-1$ siblings of each primary share its position and direction at energies $E\,e^{\varepsilon}$ with $\varepsilon\sim U(-\delta,\delta)$ and $\delta=0.2$, and every state carries the weight $\hat r(z)/\bigl(p_1(z)+p_{\rm s}(z)\bigr)$ with
+\begin{equation}
+  p_{\rm s}(\bm x,\bm\Omega,E) \;=\; \frac{K-1}{2\delta E}\int_{Ee^{-\delta}}^{Ee^{\delta}} p_1(\bm x,\bm\Omega,E')\,dE',
+\end{equation}
+the exact density of the siblings. In both cases the number of states $N_z$, and hence the number of residual evaluations, is held at its production value, and the clusters were run with the first-flight booking on, except for the direction cluster in water, which was run without it.
+
+\subsection{Lineage split}
+
+At every generation the bank is re-flown with its entries partitioned by age class and the expected-value path tally of each class recorded, and with the conditioned first flight the booked score takes the place of the age-0 class. With $X^{(c)}_{n,j}$ the class-$c$ score in fuel region $j$ at generation $n$ and $\bar Y_j$ the mean total pin score, the contribution of class $c$ to the error of the normalized pin shape is linearized as
+\begin{equation}
+  c^{(c)}_{n,j} \;=\; \frac{X^{(c)}_{n,j}-\bar X^{(c)}_j}{\bar Y_j} \;-\; \frac{\sum_{j'}\bigl(X^{(c)}_{n,j'}-\bar X^{(c)}_{j'}\bigr)}{\sum_{j'}\bar Y_{j'}},
+\end{equation}
+and the tables report the per-generation variance of $c^{(c)}$ averaged over fuel regions. The split total equals the production pin variance to within 0.5\% in every run, with a correlation of 1.00 between the production bank tally and the sum of the classes.
+
+\subsection{Runs}
+
+Water uses 16{,}000 states with 16 lines each and a bank of $3\times10^5$, and graphite 6{,}000 states and a bank of $10^5$, with 16 and 30 inactive generations and 60 active generations for every variant. The figure of merit is the asymptotic pin FOM against analog power iteration with the time of the lineage split removed, and the base and booked runs share their random history exactly, so their difference is a paired comparison.
+
+\section{Results}
+
+\begin{table}[ht]
+\centering
+\caption{Light-water pincell. Per-generation variance of the relative pin shape in units of $10^{-6}$ by lineage class, with the time per generation and the pin FOM. ff denotes the booked first flight, d4 the direction cluster without booking and e4ff the energy cluster with booking.}
+\label{tab:water}
+\begin{tabularx}{0.86\textwidth}{l*{4}{C}}
+\toprule
+quantity & base & ff & d4 & e4ff \\
+\midrule
+bank weight $\sum|w|$ & 2.58 & 2.58 & 2.58 & 2.58 \\
+$D$ & 11.73 & 11.73 & 11.72 & 11.73 \\
+first flight & 11.73 & 9.54 & 15.19 & 17.33 \\
+age 1 & 4.81 & 4.81 & 4.78 & 4.86 \\
+ages 2--3 & 5.17 & 5.17 & 5.15 & 5.12 \\
+ages 4--7 & 3.39 & 3.39 & 3.34 & 3.06 \\
+age 8+ & 1.11 & 1.11 & 1.09 & 1.06 \\
+first flight, covariance with rest & $+1.43$ & $+1.10$ & $-1.05$ & $-0.20$ \\
+total & 42.14 & 39.29 & 40.27 & 41.93 \\
+autocorrelation factor $\tau$ & 1.26 & 1.25 & 1.22 & 1.28 \\
+time per generation (s) & 32.7 & 35.6 & 37.0 & 35.4 \\
+pin FOM & 0.459 & 0.455 & 0.441 & 0.419 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[ht]
+\centering
+\caption{Graphite lattice at 3.0 cm pitch, in the units of Table~\ref{tab:water}. d4ff denotes the direction cluster with booking. The row with the worst three generations removed shows how much of each first-flight variance sits in a few generations.}
+\label{tab:g30}
+\begin{tabularx}{0.86\textwidth}{l*{4}{C}}
+\toprule
+quantity & base & ff & d4ff & e4ff \\
+\midrule
+bank weight $\sum|w|$ & 3.98 & 3.98 & 4.03 & 4.18 \\
+$D$ & 28.65 & 28.66 & 28.67 & 28.76 \\
+first flight & 17.94 & 16.41 & 32.85 & 180.64 \\
+first flight, worst 3 generations removed & 14.9 & 13.5 & 18.1 & 30.3 \\
+largest to median generation & 6.1 & 6.8 & 39 & 349 \\
+age 1 & 4.25 & 4.25 & 5.32 & 5.26 \\
+ages 2--3 & 4.70 & 4.70 & 3.92 & 3.95 \\
+ages 4--7 & 3.96 & 3.96 & 4.01 & 3.83 \\
+age 8+ & 3.25 & 3.25 & 2.59 & 2.69 \\
+total & 59.99 & 58.96 & 80.67 & 222.90 \\
+autocorrelation factor $\tau$ & 1.12 & 1.12 & 1.18 & 1.22 \\
+time per generation (s) & 17.1 & 17.4 & 17.1 & 17.4 \\
+pin FOM & 1.280 & 1.282 & 0.900 & 0.313 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[ht]
+\centering
+\includegraphics[width=\textwidth]{cond_parts.pdf}
+\caption{Per-generation pin-shape variance by lineage class for each variant, with the pin FOM above each bar. The stacked heights are sums of class variances and differ from the totals of Tables~\ref{tab:water} and~\ref{tab:g30} by the covariances between classes. The graphite energy cluster is clipped.}
+\label{fig:parts}
+\end{figure}
+
+The booked first flight behaves as designed on both lattices. Its random history is that of the base run, so the drop of the first-flight variance from 11.73 to 9.54 in water and from 17.94 to 16.41 in graphite is the variance that the sampled line added to the expected score, while every later class is identical to the last digit. That drop is 7\% of the water total and 2\% of the graphite total, and the booking adds 9\% to the water generation and 2\% to the graphite generation, so the FOM is unchanged within its statistical uncertainty on both.
+
+Both clusters increase the first-flight variance. In water the direction cluster without booking raises it from 11.73 to 15.19 and the energy cluster with booking from the booked 9.54 to 17.33, and in graphite the direction cluster with booking roughly doubles the booked value even after the three worst generations are removed. Neither cluster changes the later classes beyond the noise of the estimate of their variance, and the negative covariance of the clustered first flight with the rest in water recovers part of the loss in the total without changing the conclusion. The direction cluster in water also took 13\% longer per generation, spread over the residual evaluation and the flights, which these runs do not explain.
+
+The graphite energy cluster is in addition heavy-tailed. One generation carries about two thirds of its first-flight variance and the largest generation is about 350 times the median, while the add-back's absolute weight rose to 2--2.5 times its typical value in a few generations and the largest single state weight stayed below 0.008. The pin-shape mean agrees with the reference at $\chi^2/\text{dof}=1.32$, consistent with an unbiased estimator of large variance, but the mechanism of the tail has not been identified and the variant should be treated as unreliable until it is.
+
+\section{Analysis}
+
+\begin{proposition}
+Let a fresh state's first-flight score be $Y=w(\bm x,\bm\eta)\,g^{(0)}_j(\bm x,\bm\eta)$, where $\bm\eta$ collects direction and energy, with $m(\bm x)=\mathbb E[Y\mid\bm x]$ and $v(\bm x)=\operatorname{Var}[Y\mid\bm x]$. With $N$ states drawn independently, the variance of the mean score is $\bigl(\operatorname{Var}_{\bm x}m+\mathbb E_{\bm x}v\bigr)/N$. With the same $N$ states drawn as $N/K$ clusters of $K$ members at one position, whose members have conditional variance $v_K(\bm x)$ for their cluster mean, it is
+\begin{equation}
+  \frac{K}{N}\Bigl(\operatorname{Var}_{\bm x}m+\mathbb E_{\bm x}v_K\Bigr),
+\end{equation}
+so the cluster lowers the variance only if $\mathbb E_{\bm x}v-K\,\mathbb E_{\bm x}v_K>(K-1)\operatorname{Var}_{\bm x}m$.
+\end{proposition}
+
+With independent members $v_K=v/K$ and the cluster always loses $(K-1)\operatorname{Var}_{\bm x}m/N$, and a stratified cluster such as the rotated tetrahedron can win only through the part of $v$ that its stratification removes. The measured increases therefore place most of the first-flight variance in $\operatorname{Var}_{\bm x}m$, the variation of the direction- and energy-averaged score between birth positions, which agrees with the earlier deterministic pin-cell estimate that integration over direction lowers the first-flight variance by 5\% or less. In graphite the between-position term weighs more than in water, since a first flight in a weakly absorbing moderator reaches several pins and the conditional mean $m(\bm x)$ varies strongly with the distance of the birth point from the fuel.
+
+The proposition also identifies what a useful conditioning would require. The integral over $\bm\eta$ at a fixed position lowers the variance at no loss of positions only if its nodes cost much less than a state, and in the present solver each node is a residual evaluation along its own lines, which is the dominant cost of the add-back. A device that shares the line evaluations of one position across its directions, or that evaluates the direction-integrated residual at a position directly, would change this balance, and the measured $\mathbb E_{\bm x}v$, at most the 2.2 units that booking removed in water and 1.5 in graphite plus the part stratification could reach, bounds what it could gain on these lattices.
+
+\begin{correction}
+The synthesis report stated that the fresh add-back states carry 90--100\% of the per-generation pin variance. That statement concerns the origin of the bank's noise, which includes the later flights of those states' descendants, and the present split shows that only 28\% of the water total and 30\% of the graphite total is scored on the first flight, which is the share that conditioning of the injection can reach. The descendants' share is injection noise carried forward through collisions, and it is unchanged by every variant tested here.
+\end{correction}
+
+\begin{keypoints}
+\begin{itemize}[leftmargin=12pt]
+\item The expected-value first flight is exact, lowers the first-flight variance by 19\% in water and 9\% in graphite on paired histories, and leaves the FOM unchanged because its cost matches its gain.
+\item Clusters in direction or energy at a fixed number of states lose birth positions faster than they integrate sign structure, and lower the FOM by 4--9\% in water and 30--76\% in graphite.
+\item The difference term and the later flights make up 60\% of the water variance and 75\% of the graphite variance and are untouched by conditioning of the injection.
+\end{itemize}
+\end{keypoints}
+
+\section{Implications}
+
+For the design of the add-back this round closes the conditioning of the injection over direction and energy as a variance lever at a fixed bank size, because its gain is bounded by the within-position variance of the first flight and every node of the integral costs a residual evaluation. The booked first flight can be kept as an option where the generation is long relative to the 1.6 s it costs, and it is a natural component of any later scheme that samples birth positions against the pin response, since such a scheme raises the share of the first flight in the total. The remaining levers at a fixed bank size act on the birth position, where the measured between-position variance is largest, on the cost of a node through shared line evaluations, and on the difference term $D$, which alone is half of the graphite variance and should be the next target on that lattice.
+
+\section*{Reproduction}
+
+The options are \texttt{--ff-cond 1} for the booked first flight, \texttt{--hybrid-dirs K} for the direction cluster and \texttt{--hybrid-fan K delta} for the energy cluster in \texttt{examples/rmc/stage8.py}, with the lineage split enabled by the environment variable \texttt{RMC\_B\_SPLIT}. The C API adds \texttt{openmc\_rmc\_ev\_first\_flight} and \texttt{openmc\_rmc\_set\_ff\_skip}, exposed as \texttt{rmc.ev\_first\_flight} and \texttt{rmc.set\_ff\_skip}. The run script \texttt{run.sh}, the analysis \texttt{ana.py} and the figure script are in \texttt{examples/rmc/cond\_injection/}.
+
+\end{document}

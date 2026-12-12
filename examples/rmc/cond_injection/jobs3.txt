@@ -1,0 +1,4 @@
+g30 base --active 60
+g30 ff --active 60 --ff-cond 1
+g30 e4ff --active 60 --hybrid-fan 4 0.2 --ff-cond 1
+g30 d4ff --active 60 --hybrid-dirs 4 --ff-cond 1
