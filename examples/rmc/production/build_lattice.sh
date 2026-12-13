@@ -7,7 +7,7 @@ source $(dirname $0)/env.sh
 lat=$1; p1=$2
 case $lat in
   water) export RMC_MODERATOR=water; W=$ROOT/e2e/water; BM="5:16:4 6:12:4"; DT="--data-term 1_2_8"; FINE="200 200 200 200 200 4000 800 200";;
-  g30)   export RMC_PITCH=3.0 RMC_MESH_N=28; W=$ROOT/e2e/g30; BM="5:16:4 6:12:4"; DT=""; FINE="200 200 200 200 200 4000 800 200";;
+  g30)   export RMC_PITCH=3.0 RMC_MESH_N=28; W=$ROOT/e2e/g30; BM="5:16:4 6:12:4"; DT="--data-term 1_2_8"; FINE="200 200 200 200 200 4000 800 200";;
   g126)  W=$ROOT/e2e/noinel; BM="5:16:4 6:12:4"; DT=""; FINE="200 200 200 200 200 4000 800 200";;
   fast)  export RMC_MODERATOR=fast RMC_GROUPS=FAST-8; W=$ROOT/e2e/fast; BM="1:16:4 2:16:4 3:16:4 4:12:4"; DT="--data-term 1_2_8"; FINE="200 1600 1600 1600 400 400 400 200";;
   *) echo "unknown lattice $lat"; exit 1;;

@@ -26,9 +26,9 @@ This document is the maintained overview of the residual Monte Carlo (RMC) proje
 | item | rmc-continuous-forward ("cf") | rmc-second-moment ("sm") |
 |---|---|---|
 | where it lives | origin (mlouis9/openmc), pushed through `cde35ac7e` on 13 Dec | the user's machine only (`Claude outputs/patches_0103-0108/`); not on origin |
-| common history | patches ≤ 0096 | branched after 0096 |
-| own patches | cf-0104 conditioned first flight and direction clusters; cf-0105 first-flight bisection diagnostic; cf-0106 guide | sm-0097 variational double residual; sm-0098 lane adjoint; sm-0099 capture allocation (run F1); sm-0100 first capture replicas; sm-0101 response atlas; sm-0102 missing term; sm-0103 normalization loop; sm-0104 replica baseline and `--k-update fixed`; sm-0105 per-tag bank feedback (`--amp-gamma-f`); sm-0106/0107 linear-noise variance model and lane logging; sm-0108 control-bound option |
-| guide | `examples/rmc/RMC_Agent_Guide.md` (project `claude/RMC_Agent_Guide.md`) | `RMC_Agent_Guide_rmc-second-moment.md` (75 KB, section 10l) on the user's machine |
+| common history | patches ≤ 0094 (`0c4625dbc`) | branched after 0094 (`0c4625dbc`) |
+| own patches | cf-0095 pincell depletion step; cf-0096 design synthesis; cf-0104 conditioned first flight and direction clusters; cf-0105 first-flight bisection diagnostic; cf-0106 guide | sm-0095 second-moment budget; sm-0096 second-moment theory and design study; sm-0097 variational double residual; sm-0098 tandem lane adjoint and U-238 capture QOI with allocation; sm-0099 RESOLVE lanes on the long rays as the QOI low part; sm-0100 telescoped variational control and replica-spread gates; sm-0101 response atlas (Gate A); sm-0102 atlas missing term; sm-0103 resolved step booking and normalization loop; sm-0104 capture replica baseline and `--k-update fixed`; sm-0105 per-tag bank feedback (`--amp-gamma-f`); sm-0106/0107 linear-noise model and lane run-level term; sm-0108 control bound |
+| guide | `examples/rmc/RMC_Agent_Guide.md` (project `claude/RMC_Agent_Guide.md`) | `examples/rmc/RMC_Agent_Guide_rmc-second-moment.md` (section 10l) |
 
 Numbers 0104–0106 mean different things on the two branches. Always write cf-NNNN or sm-NNNN. The next free number on both branches is 0109.
 
@@ -164,7 +164,7 @@ Rows are responses and columns are lattices. A dash means not measured.
 | to 0084 | 0071–0084 | Efficiency identity (one state carries 51–74 analog histories of pin information at 28–36× the cost, ET). Data-floor exactness (worth 2430 pcm). Analog completion region (exact, fails on g30). Importance-weighted add-back (FOM ×2 on graphite, ×6 in water). 1000 rays for $D$. Fixed constants (k FOM ×1.8–10). Defensive proposals. |
 | to 0090 | 0085–0090 | Current-carrying field (water); eigenvalue audit; guide. |
 | to 0095 | 0091–0095 | Correlated statepoints and the twin (19–44 on differences). RQMC gives no rate change. Line allocation. Depletion campaign (capture 0.003–0.06). |
-| 10–13 Dec | cf-0096, sm-0097–0108, cf-0104–0106 | Design and research syntheses. Variational double residual ("mixed"). Response atlas, missing term, normalization loop, replica baseline, fixed k, bank feedback, linear-noise model, variance calculus. Conditioned injection (fails, C29). |
+| 8–13 Dec | cf-0095/0096, sm-0095–0108, cf-0104–0106 | Design and research syntheses. Variational double residual ("mixed"). Response atlas, missing term, normalization loop, replica baseline, fixed k, bank feedback, linear-noise model, variance calculus. Conditioned injection (fails, C29). |
 
 ---
 
@@ -484,3 +484,4 @@ $$\delta Q_A=\big(r_A+B_{AQ}(I-B_{QQ})^{-1}r_Q\big)+\big(B_{AA}+B_{AQ}(I-B_{QQ})
   - the linear-budget proposition and the routing-price reading of the atlas (C17–C18);
   - the floor reading of "small correction" (C14–C16);
   - the program S1–S8 and the paradigm catalog.
+- 2026-12-13: Branch table corrected (sm branched after 0094 and has its own 0095/0096); sm-0095–0108 applied as branch rmc-second-moment and merged into rmc-continuous-forward. Merged build passes 2-generation g30 smoke runs, with and without `--qoi-capture U238`.

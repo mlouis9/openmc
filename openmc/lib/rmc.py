@@ -61,6 +61,8 @@ for _name, _args in [
                                _f64p]),
     ('openmc_rmc_trace', [_f64p, _f64p, c_int, POINTER(c_int), _f64p, _i32p, _i64p,
                           POINTER(c_int)]),
+    ('openmc_rmc_trace_dir', [_f64p, _f64p, c_int, POINTER(c_int), _f64p, _i32p, _i64p,
+                              _f64p, POINTER(c_int)]),
 ]:
     _fn = getattr(_dll, _name)
     _fn.argtypes, _fn.restype, _fn.errcheck = _args, c_int, _error_handler
@@ -247,6 +249,23 @@ def trace(r, u, max_segments=10_000):
     k = n.value
     return {'length': length[:k], 'material': material[:k], 'region': region[:k],
             'ends_in_vacuum': bool(vac.value)}
+
+
+def trace_dir(r, u, max_segments=10_000):
+    """trace() with each segment's direction (reflections included): dict with
+    length, material, region, direction [n, 3], ends_in_vacuum."""
+    m = int(max_segments)
+    n, vac = c_int(), c_int()
+    length = np.empty(m)
+    material = np.empty(m, dtype=np.int32)
+    region = np.empty(m, dtype=np.int64)
+    direc = np.empty(3 * m)
+    _dll.openmc_rmc_trace_dir(np.ascontiguousarray(r, dtype=float),
+                              np.ascontiguousarray(u, dtype=float), m, n, length,
+                              material, region, direc, vac)
+    k = n.value
+    return {'length': length[:k], 'material': material[:k], 'region': region[:k],
+            'direction': direc[:3 * k].reshape(k, 3), 'ends_in_vacuum': bool(vac.value)}
 
 
 # ---------------------------------------------------------------------------
@@ -748,7 +767,30 @@ def propagate(bank, n, k, seed=1, out=None, tally_materials=None, tally_edges=No
 # Correction tallies and exact cancellation
 # ---------------------------------------------------------------------------
 
-def field_tally(n_points, n_E=4, tail='roulette', cutoff=math.exp(-8.0), seed=1, mg=False):
+def xs_capture(material_id, E, kT=294.0 * 8.617333262e-5, density_mult=1.0):
+    """Capture (absorption less fission) macroscopic cross section [1/cm]."""
+    E = np.ascontiguousarray(E, dtype=float)
+    out = np.empty_like(E)
+    _dll.openmc_rmc_xs_capture(c_int32(int(material_id)), c_int64(E.size), _dp(E), c_double(np.sqrt(kT)),
+                               c_double(float(density_mult)), _dp(out))
+    return out
+
+
+def field_tally_box(lo=None, hi=None):
+    """Draw field_tally's points in the box [lo, hi] (None: the field's box)."""
+    if lo is None:
+        _dll.openmc_rmc_field_tally_box(c_int(0), None, None)
+    else:
+        a, b = np.ascontiguousarray(lo, dtype=float), np.ascontiguousarray(hi, dtype=float)
+        _dll.openmc_rmc_field_tally_box(c_int(1), _dp(a), _dp(b))
+
+
+def field_tally_capture(on=True):
+    """field_tally's first output holds capture (absorption less fission) instead of fission."""
+    _dll.openmc_rmc_field_tally_capture(c_int(int(bool(on))))
+
+
+def field_tally(n_points, n_E=4, tail='roulette', cutoff=math.exp(-8.0), seed=1, mg=False, extra=False):
     """The field's CE fission and nu-fission rates by field region and
     source tag ([R, 2]; columns s, f; a = 1, no 1/k), from backward traces
     at n_points uniform points (only those in fissionable material score).
@@ -763,7 +805,7 @@ def field_tally(n_points, n_E=4, tail='roulette', cutoff=math.exp(-8.0), seed=1,
     _dll.openmc_rmc_field_tally(int(n_points), int(n_E), TAILS[tail], float(cutoff),
                                 int(seed), f, nf, sq, int(bool(mg)), nm, dq)
     out = (f.reshape(R, 2), nf.reshape(R, 2), sq.reshape(R, 2))
-    if mg:
+    if mg or extra:
         out = out + (nm.reshape(R, 2), dq.reshape(R, 2))
     return out
 
@@ -1153,6 +1195,24 @@ def resolve_sweep(n_rays, source, dead=40.0, active=200.0, seed=1, slot=2):
     _dll.openmc_rmc_resolve_sweep(c_int(slot), c_int64(0), c_double(0), c_double(0), c_uint64(0),
                                   byref(m), _dp(phi), off.ctypes.data_as(POINTER(c_int32)))
     return phi[:R * m.value].reshape(R, m.value), off
+
+
+def resolve_sweep_tandem(n_rays, source, adjoint_sources, dead=40.0, active=200.0, seed=1, slot=2):
+    """resolve_sweep with adjoint sources swept backwards along the same rays in
+    tandem (patch 0098): adjoint_sources [n_adj, regions, lanes]. Returns
+    (Phi, Phi_adj [n_adj, regions, lanes], offset). The rays are dead + active +
+    dead long; the forward result equals resolve_sweep's."""
+    qa = np.ascontiguousarray(adjoint_sources, dtype=np.float64)
+    if qa.ndim == 2:
+        qa = qa[None]
+    _dll.openmc_rmc_resolve_set_adjoint(c_int(qa.shape[0]), c_int64(qa.size), _dp(qa.ravel()))
+    try:
+        Phi, off = resolve_sweep(n_rays, source, dead=dead, active=active, seed=seed, slot=slot)
+        out = np.empty(qa.size)
+        _dll.openmc_rmc_resolve_get_adjoint(_dp(out))
+    finally:
+        _dll.openmc_rmc_resolve_set_adjoint(c_int(0), c_int64(0), None)
+    return Phi, out.reshape(qa.shape), off
 
 
 def set_hybrid_ce(on):
@@ -2037,6 +2097,75 @@ _dll.openmc_rmc_flight_expect.restype = c_int
 _dll.openmc_rmc_flight_expect.errcheck = _error_handler
 
 
+def vr_trace_set(qdag, st, H, edges, tau_max=12.0):
+    """Traced trial importance data (patch 0097): qdag [R, G], st [n_model_materials, G],
+    H [R, G], edges [G + 1] ascending."""
+    q = np.ascontiguousarray(qdag, dtype=np.float64)
+    t = np.ascontiguousarray(st, dtype=np.float64)
+    h = np.ascontiguousarray(H, dtype=np.float64)
+    e = np.ascontiguousarray(edges, dtype=np.float64)
+    _dll.openmc_rmc_vr_trace_set(c_int64(q.shape[0]), c_int(q.shape[1]), _dp(q), c_int(t.shape[0]), _dp(t),
+                                 _dp(h), _dp(e), c_double(float(tau_max)))
+
+
+def vr_trace_u(r, u, E):
+    """Traced trial importance u(z) at states (r [n, 3], u [n, 3], E [n])."""
+    r = np.ascontiguousarray(r, dtype=np.float64)
+    u = np.ascontiguousarray(u, dtype=np.float64)
+    E = np.ascontiguousarray(E, dtype=np.float64)
+    out = np.zeros(len(E))
+    _dll.openmc_rmc_vr_trace_u(c_int64(len(E)), _dp(r), _dp(u), _dp(E), _dp(out))
+    return out
+
+
+def flight_expect_trace(bank, k, M=2, J=2, seed=1):
+    """(u(z), estimate of the children's expected traced importance) per site of bank."""
+    n = len(bank)
+    ou, oe = np.zeros(n), np.zeros(n)
+    _dll.openmc_rmc_flight_expect_trace(c_int32(bank.handle), c_double(k), c_int(int(M)), c_int(int(J)),
+                                        c_uint64(int(seed)), _dp(ou), _dp(oe))
+    return ou, oe
+
+
+def set_expect_mode(p1=False, tally='nu_fission'):
+    """Mode of flight_expect_multi: p1 reads the table's columns in blocks of
+    four (u0, u1x, u1y, u1z) evaluated on each child's direction; tally
+    'nu_fission' or 'capture' (absorption less fission) for the flight tally."""
+    _dll.openmc_rmc_set_expect_mode(c_int(int(bool(p1))),
+                                    c_int({'nu_fission': 0, 'capture': 1, 'both': 2}[tally]))
+
+
+_dll.openmc_rmc_set_expect_mode.restype = c_int
+
+
+def flight_expect_multi(bank, k, h, edges, J=4, rr_tau=2.0, rr_p=0.6, seed=1, qmap=None, p1=False, tally='nu_fission'):
+    """Expected importance of the children of one flight per site of bank (unit
+    weight) under a C-column table h[region, group, C] (FlightPropagator::
+    expect_multi). Returns an (n, C) array; with qmap (fuel index per field
+    region, -1 elsewhere), also the (n, Q) expected collision-estimated
+    nu-fission of the flight per fuel region."""
+    h = np.ascontiguousarray(h, dtype=np.float64)
+    edges = np.ascontiguousarray(edges, dtype=np.float64)
+    G, C = h.shape[1], h.shape[2]
+    set_expect_mode(p1, tally)
+    out = np.zeros((len(bank), C // 4 if p1 else C))
+    if qmap is not None:
+        qm = np.ascontiguousarray(qmap, dtype=np.int32)
+        Q = int(qm.max()) + 1
+        ot = np.zeros((len(bank), 2 * Q if tally == 'both' else Q))
+        qp, op = qm.ctypes.data_as(POINTER(c_int32)), _dp(ot)
+    else:
+        Q, ot, qp, op = 0, None, None, None
+    _dll.openmc_rmc_flight_expect_multi(c_int32(bank.handle), c_double(k), _dp(h), c_int(G), c_int(C), _dp(edges),
+                                        c_int(int(J)), c_double(rr_tau), c_double(rr_p), c_uint64(int(seed)),
+                                        _dp(out), qp, c_int(Q), op)
+    return out if ot is None else (out, ot)
+
+
+_dll.openmc_rmc_flight_expect_multi.restype = c_int
+_dll.openmc_rmc_flight_expect_multi.errcheck = _error_handler
+
+
 def long_ray_set_mg_stride(stride=1):
     """Carry the multigroup lanes on every stride-th long ray only (their
     track integrals are normalized by the scored length, so any stride is
@@ -2288,3 +2417,139 @@ def lmodel_kpsi(x, u, E, Mg=256, seed=1):
 
 _dll.openmc_rmc_lmodel_kpsi.restype = c_int
 _dll.openmc_rmc_lmodel_kpsi.errcheck = _error_handler
+
+
+def long_ray_set_qoi_capture(nuclide):
+    """Long-ray tally-only QOI records score the capture (absorption minus
+    fission) of one nuclide instead of nu-fission; None or '' restores
+    nu-fission."""
+    _dll.openmc_rmc_long_ray_set_qoi_capture.argtypes = [c_char_p]
+    _dll.openmc_rmc_long_ray_set_qoi_capture.restype = c_int
+    rc = _dll.openmc_rmc_long_ray_set_qoi_capture((nuclide or '').encode())
+    if rc != 0:
+        raise ValueError(f'nuclide {nuclide} not loaded')
+
+
+def long_ray_qoi_seconds(reset=True):
+    """Thread-seconds spent in the long rays' tally-only QOI records since the
+    last reset (summed over threads)."""
+    _dll.openmc_rmc_long_ray_qoi_seconds.argtypes = [c_int]
+    _dll.openmc_rmc_long_ray_qoi_seconds.restype = c_double
+    return float(_dll.openmc_rmc_long_ray_qoi_seconds(int(bool(reset))))
+
+
+def lane_line_set(slot, phid, off, fine, gof, P, scale=1.0, tau_rr=4.0, rr_p=0.5):
+    """The lane adjoint along a line (patch 0099): vr_trace_u and
+    flight_expect_trace then evaluate I_LO(x, u, E), the RESOLVE lanes of
+    library slot `slot` (crossing matrices, lane cross sections), the lane
+    adjoint source phid [R, NL] (offsets off [G + 1]) and the projection rows
+    P [n_mat, nF, Lmax] of the fine bins (edges fine, group gof [nF]). None
+    switches it off."""
+    if phid is None:
+        _dll.openmc_rmc_lane_line_set(c_int(0), c_int64(0), c_int(0), None, c_int(0), None, c_int(0), None,
+                                      None, c_int(0), c_int(0), None, c_double(1.0), c_double(4.0),
+                                      c_double(0.5))
+        return
+    phid = np.ascontiguousarray(phid, float)
+    off = np.ascontiguousarray(off, np.int32)
+    fine = np.ascontiguousarray(fine, float)
+    gof = np.ascontiguousarray(gof, np.int32)
+    P = np.ascontiguousarray(P, float)
+    ip = POINTER(c_int)
+    _dll.openmc_rmc_lane_line_set(c_int(slot), c_int64(phid.shape[0]), c_int(phid.shape[1]),
+                                  off.ctypes.data_as(ip), c_int(off.size - 1), _dp(phid), c_int(fine.size - 1),
+                                  _dp(fine), gof.ctypes.data_as(ip), c_int(P.shape[0]), c_int(P.shape[2]),
+                                  _dp(P), c_double(scale), c_double(tau_rr), c_double(rr_p))
+
+
+def lane_flat_set(u):
+    """Flat control of expect_trace's children (patch 0099): u [R, nF] on the lane
+    line's fine bins; each traced child then scores u_t(child) - u(region, bin),
+    whose sum with flight_expect_multi's flat children is unbiased for the traced
+    children. None switches it off."""
+    if u is None:
+        _dll.openmc_rmc_lane_flat_set(None, c_int64(0))
+        return
+    global _lane_flat_keep
+    _lane_flat_keep = np.ascontiguousarray(u, float)
+    _dll.openmc_rmc_lane_flat_set(_dp(_lane_flat_keep), c_int64(_lane_flat_keep.size))
+
+
+def long_ray_set_qoi_lanes(slot, q, off):
+    """RESOLVE lanes of the QOI's low part on the long rays (patch 0099): q [2, R, NL]
+    the frozen field's lane source per tag per unit solid angle, off [G + 1] the lane
+    offsets of library slot `slot` (whose blocks must carry their basis U). None
+    switches it off."""
+    if q is None:
+        _dll.openmc_rmc_long_ray_set_qoi_lanes(c_int(0), c_int64(0), c_int(0), None, c_int(0), None)
+        return
+    q = np.ascontiguousarray(q, float)
+    off = np.ascontiguousarray(off, np.int32)
+    _dll.openmc_rmc_long_ray_set_qoi_lanes(c_int(slot), c_int64(q.shape[1]), c_int(q.shape[2]),
+                                           off.ctypes.data_as(POINTER(c_int)), c_int(off.size - 1), _dp(q))
+
+
+def long_ray_get_qoi_lanes():
+    """(I [2 * R * NL] of the last long-ray call, ml0, ml1 per tally-only record)."""
+    dims = (c_int64 * 2)()
+    _dll.openmc_rmc_long_ray_get_qoi_lanes(None, None, None, dims)
+    I = np.zeros(dims[0])
+    m0, m1 = np.zeros(dims[1]), np.zeros(dims[1])
+    _dll.openmc_rmc_long_ray_get_qoi_lanes(_dp(I), _dp(m0), _dp(m1), dims)
+    return I, m0, m1
+
+
+def atlas_set(names, kinds, rr_tau=2.0, rr_p=0.5):
+    """Response atlas (patch 0101): history-mode propagations (propagate_aux with
+    history=True) also score, along every flight, the expected-value reaction rate of
+    each (nuclide, kind) by field region: kind 0 fission, 1 capture (absorption minus
+    fission), 2 macroscopic nu-fission (name '-'). An empty list switches it off."""
+    n = len(kinds)
+    k = np.ascontiguousarray(kinds, dtype=np.int32)
+    _dll.openmc_rmc_atlas_set.argtypes = [c_int, c_char_p, POINTER(c_int), c_double, c_double]
+    _dll.openmc_rmc_atlas_set.restype = c_int
+    rc = _dll.openmc_rmc_atlas_set(n, ','.join(names).encode(), k.ctypes.data_as(POINTER(c_int)),
+                                   float(rr_tau), float(rr_p))
+    if rc != 0:
+        raise ValueError(f'atlas_set failed ({rc}): a nuclide is not loaded or no field is loaded')
+    _atlas_n[0] = n
+
+
+_atlas_n = [0]
+
+
+def atlas_get(reset=True):
+    """The atlas accumulator [response, region] since the last reset."""
+    n = _atlas_n[0]
+    out = np.zeros((n, field_n_regions()))
+    if n:
+        _dll.openmc_rmc_atlas_get.argtypes = [POINTER(c_double), c_int]
+        _dll.openmc_rmc_atlas_get(_dp(out), int(bool(reset)))
+    return out
+
+
+def atlas_mode(mode):
+    """Atlas estimator: 0 expected value along every flight (default), 1 collision estimator."""
+    _dll.openmc_rmc_atlas_mode.argtypes = [c_int]
+    _dll.openmc_rmc_atlas_mode(int(mode))
+
+
+def atlas_per_site(fpos, Qf):
+    """Atlas per site: scores of each flown site are kept apart over the fuel regions
+    (fpos maps a field region to its fuel index or -1); None switches it off."""
+    _dll.openmc_rmc_atlas_per_site.argtypes = [c_int, POINTER(c_int), c_int64, c_int]
+    if fpos is None:
+        _dll.openmc_rmc_atlas_per_site(0, None, c_int64(0), 0)
+        return
+    f = np.ascontiguousarray(fpos, dtype=np.int32)
+    _dll.openmc_rmc_atlas_per_site(1, f.ctypes.data_as(POINTER(c_int)), c_int64(len(f)), int(Qf))
+
+
+def atlas_get_sites(m, Qf):
+    """Per-site atlas scores [m, K, Qf] of the last propagation."""
+    _dll.openmc_rmc_atlas_sites_size.restype = c_int64
+    sz = _dll.openmc_rmc_atlas_sites_size()
+    out = np.zeros(sz)
+    if sz:
+        _dll.openmc_rmc_atlas_get_sites(_dp(out))
+    return out.reshape(m, -1, Qf)

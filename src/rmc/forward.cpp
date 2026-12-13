@@ -461,6 +461,38 @@ bool& lr_qoi_fissile()
   return f;
 }
 
+QoiLanes& qoi_lanes()
+{
+  static QoiLanes v;
+  return v;
+}
+
+double& lr_qoi_seconds()
+{
+  static double v = 0.0;
+  return v;
+}
+
+int& lr_qoi_capture_nuclide()
+{
+  static int v = -1;
+  return v;
+}
+
+double qoi_capture_macro(XsProbe& probe, int32_t m, double dm)
+{
+  const int inuc = lr_qoi_capture_nuclide();
+  if (inuc < 0 || m == MATERIAL_VOID)
+    return 0.0;
+  const auto& mat = *model::materials[m];
+  for (size_t i = 0; i < mat.nuclide_.size(); ++i)
+    if (mat.nuclide_[i] == inuc) {
+      const auto& x = probe.particle().neutron_xs(inuc);
+      return dm * mat.atom_density(i) * (x.absorption - x.fission);
+    }
+  return 0.0;
+}
+
 int& lr_qoi_K()
 {
   static int v = 0;
@@ -1697,6 +1729,7 @@ void band_sweep(const FrozenField& field, int slot, int64_t n_rays, double dead,
   const double scale = 4.0 * PI * vbox / (static_cast<double>(n_rays) * active);
   for (auto& v : Phi)
     v *= scale;
+
   for (auto& v : bmg.phi)
     v *= scale;
   for (int64_t r = 0; r < R && GM > 0; ++r) {
@@ -1889,6 +1922,30 @@ bool& resolve_moment2_on()
   return on;
 }
 
+// Tandem adjoint of resolve_sweep (patch 0098): n_adj adjoint sources
+// [n_adj][R][NL] (per unit volume, angle-integrated) swept backwards along the
+// same rays, in the same tally window, with the forward pass's attenuation
+// factors reused; output [n_adj][R][NL] region-integrated. Each ray is
+// dead + active + dead long so that the reversed traversal also enters the
+// tally window after a dead length.
+vector<double>& resolve_adjoint_source()
+{
+  static vector<double> v;
+  return v;
+}
+
+vector<double>& resolve_adjoint_flux()
+{
+  static vector<double> v;
+  return v;
+}
+
+int& resolve_adjoint_n()
+{
+  static int n = 0;
+  return n;
+}
+
 void resolve_sweep(const FrozenField& field, int slot, int64_t n_rays, double dead,
   double active, uint64_t seed, vector<double>& Phi, vector<int>& offset)
 {
@@ -1944,16 +2001,49 @@ void resolve_sweep(const FrozenField& field, int slot, int64_t n_rays, double de
   if (want_J)
     Jc.assign(ncomp * static_cast<size_t>(R) * NL, 0.0);
   Direction udir {0.0, 0.0, 1.0};
+  // tandem adjoint: recorded segments and their attenuation factors
+  const int n_adj = resolve_adjoint_n();
+  const auto& qadj_ext = resolve_adjoint_source();
+  if (n_adj > 0 && static_cast<int64_t>(qadj_ext.size()) != n_adj * R * NL)
+    throw std::runtime_error("resolve_sweep: the adjoint source has the wrong size.");
+  vector<double> qadj(qadj_ext.size());
+  for (size_t i = 0; i < qadj.size(); ++i)
+    qadj[i] = qadj_ext[i] / (4.0 * PI);
+  vector<double>& Padj = resolve_adjoint_flux();
+  Padj.assign(static_cast<size_t>(n_adj) * R * NL, 0.0);
+  struct RecSeg {
+    int64_t r;
+    int32_t m;
+    bool tally;
+  };
+  vector<RecSeg> rec;
+  vector<double> rec_e, rec_f;   // per recorded segment, per lane: exp(-s l), (1 - exp(-s l)) / s
   auto advance = [&](int64_t r, int32_t m, double l, bool tally) {
     const double* sg = &sig[static_cast<size_t>(m) * NL];
     const double* qq = &q[static_cast<size_t>(r) * NL];
     double* ph = &Phi[static_cast<size_t>(r) * NL];
+    if (n_adj > 0) {
+      rec.push_back({r, m, tally});
+      rec_e.resize(rec_e.size() + NL);
+      rec_f.resize(rec_f.size() + NL);
+    }
+    double* re = n_adj > 0 ? &rec_e[rec_e.size() - NL] : nullptr;
+    double* rf = n_adj > 0 ? &rec_f[rec_f.size() - NL] : nullptr;
     for (int i = 0; i < NL; ++i) {
-      if (!(sg[i] > 0.0))
+      if (!(sg[i] > 0.0)) {
+        if (re) {
+          re[i] = 1.0;
+          rf[i] = 0.0;
+        }
         continue;
+      }
       double sl = sg[i] * l;
       double e = std::exp(-sl), qs = qq[i] / sg[i];
       double tr0 = psi[i] - qs;
+      if (re) {
+        re[i] = e;
+        rf[i] = (-std::expm1(-sl)) / sg[i];
+      }
       if (tally) {
         double t = tr0 * (-std::expm1(-sl)) / sg[i];
         ph[i] += t;
@@ -1996,6 +2086,30 @@ void resolve_sweep(const FrozenField& field, int slot, int64_t n_rays, double de
       std::copy(t, t + L, &psi[offset[g]]);
     }
   };
+  // the reverse traversal: psi_adj along the recorded segments backwards,
+  // crossing matrices of the reversed material change (the transposes)
+  vector<double> pa(NL), ta(NL);
+  auto change_adj = [&](int32_t from, int32_t to) {
+    for (int g = 0; g < G; ++g) {
+      const int L = offset[g + 1] - offset[g];
+      if (L == 0)
+        continue;
+      auto it = cross.find(ResolveLibrary::cross_key(from, to, g));
+      if (it == cross.end())
+        throw std::runtime_error("resolve_sweep: a crossing matrix is missing.");
+      const double* C = it->second->data();
+      const double* p = &pa[offset[g]];
+      double* t = &ta[offset[g]];
+      for (int a = 0; a < L; ++a) {
+        double s = 0.0;
+        for (int b = 0; b < L; ++b)
+          s += C[a * L + b] * p[b];
+        t[a] = s;
+      }
+      std::copy(t, t + L, &pa[offset[g]]);
+    }
+  };
+  const double end_window = dead + active;
   for (int64_t n = 0; n < n_rays; ++n) {
     uint64_t s = future_seed(static_cast<uint64_t>(n) * 7919ULL + 3, seed);
     Position x;
@@ -2003,9 +2117,12 @@ void resolve_sweep(const FrozenField& field, int slot, int64_t n_rays, double de
       x[j] = lo[j] + (hi[j] - lo[j]) * prn(&s);
     tracer.begin(x, isotropic(&s));
     std::fill(psi.begin(), psi.end(), 0.0);
+    rec.clear();
+    rec_e.clear();
+    rec_f.clear();
     int32_t cur = -1;
     double done = 0.0;
-    const double total = dead + active;
+    const double total = n_adj > 0 ? 2.0 * dead + active : dead + active;
     while (done < total) {
       tracer.extend(64, seg);
       if (seg.size() == 0)
@@ -2022,24 +2139,66 @@ void resolve_sweep(const FrozenField& field, int slot, int64_t n_rays, double de
           change(cur, m);
         cur = m;
         udir = seg.direction[j];
-        if (done + l <= dead) {
-          advance(r, m, l, false);
-        } else if (done >= dead) {
-          advance(r, m, l, true);
-        } else {
-          advance(r, m, dead - done, false);
-          advance(r, m, done + l - dead, true);
-        }
+        // pieces of the segment before, inside and after the tally window
+        double a0 = done, a1 = done + l;
+        double c1 = std::min(a1, dead), c2 = std::min(a1, end_window);
+        if (c1 > a0)
+          advance(r, m, c1 - a0, false);
+        if (c2 > std::max(a0, dead))
+          advance(r, m, c2 - std::max(a0, dead), true);
+        if (a1 > std::max(a0, end_window))
+          advance(r, m, a1 - std::max(a0, end_window), false);
         done += l;
       }
       if (seg.ends_in_vacuum)
         break;
+    }
+    // tandem adjoint along the same segments, reversed
+    for (int a = 0; a < n_adj; ++a) {
+      std::fill(pa.begin(), pa.end(), 0.0);
+      const double* qa0 = &qadj[static_cast<size_t>(a) * R * NL];
+      double* Pa0 = &Padj[static_cast<size_t>(a) * R * NL];
+      int32_t cur_a = -1;
+      for (int64_t si = static_cast<int64_t>(rec.size()) - 1; si >= 0; --si) {
+        const RecSeg& rs = rec[si];
+        if (cur_a >= 0 && rs.m != cur_a)
+          change_adj(cur_a, rs.m);
+        cur_a = rs.m;
+        const double* re = &rec_e[static_cast<size_t>(si) * NL];
+        const double* rf = &rec_f[static_cast<size_t>(si) * NL];
+        const double* sg = &sig[static_cast<size_t>(rs.m) * NL];
+        const double* qq = qa0 + static_cast<size_t>(rs.r) * NL;
+        double* ph = Pa0 + static_cast<size_t>(rs.r) * NL;
+        for (int i = 0; i < NL; ++i) {
+          if (!(sg[i] > 0.0))
+            continue;
+          double qs = qq[i] / sg[i];
+          double tr0 = pa[i] - qs;
+          if (rs.tally)
+            ph[i] += tr0 * rf[i];
+          pa[i] = qs + tr0 * re[i];
+        }
+      }
     }
   }
   const double vbox = (hi.x - lo.x) * (hi.y - lo.y) * (hi.z - lo.z);
   const double scale = 4.0 * PI * vbox / (static_cast<double>(n_rays) * active);
   for (auto& v : Phi)
     v *= scale;
+  for (auto& v : Padj)
+    v *= scale;
+  for (int a = 0; a < n_adj; ++a)
+    for (int64_t r = 0; r < R; ++r) {
+      int32_t m = field.region_material(r);
+      if (m < 0)
+        continue;
+      for (int i = 0; i < NL; ++i) {
+        double sgi = sig[static_cast<size_t>(m) * NL + i];
+        if (sgi > 0.0)
+          Padj[(static_cast<size_t>(a) * R + r) * NL + i] +=
+            4.0 * PI * field.volume(r) * qadj[(static_cast<size_t>(a) * R + r) * NL + i] / sgi;
+      }
+    }
   if (want_J)
     for (auto& v : Jc)
       v *= scale;
@@ -2902,6 +3061,7 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
     int32_t m;
     double sqrtkT, dm, st, ps, pf;
     double pk {0.0};   //!< cutoff kill (part of the loss, not of ps's draws)
+    double pq {0.0};   //!< QOI response xs / k (nu-fission, or capture of one nuclide)
   };
   vector<XS> xs_cache;
   auto xs_of = [&](int32_t m, double sqrtkT, double dm, double E) -> const XS& {
@@ -2910,9 +3070,11 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
         return c;
     XS c {m, sqrtkT, dm, 0.0, 0.0, 0.0};
     c.st = probe.total(m, E, sqrtkT, dm);
+    const double pq_cap = lr_qoi_capture_nuclide() >= 0 ? qoi_capture_macro(probe, m, dm) : 0.0;
     c.ps = reg_all.production(Tag::s, Route::sampler, probe);
     c.pf = reg_all.production(Tag::f, Route::sampler, probe) / o.k;
     c.pk = cutoff_kill_xs(probe, m, dm);
+    c.pq = lr_qoi_capture_nuclide() >= 0 ? pq_cap / o.k : c.pf;
     xs_cache.push_back(c);
     return xs_cache.back();
   };
@@ -2923,6 +3085,8 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
   const double C0_all = 4.0 * PI * vbox / (tot_len_active * static_cast<double>(o.n_rays) * o.K);
   double dead_sum = 0.0;
   vector<double> seg_mg;   // per scored segment: MG track integrals [seg][tag][group]
+  vector<double> seg_ql;   // per scored segment: QOI lane track integrals [seg][tag][lane]
+  vector<double> ql_psi, ql_tmp;
   // Latin hypercube over the rays (lr_lhs): energy strata (kk, n) of the
   // proposal's CDF, polar and azimuthal strata of the direction, each with an
   // independent random permutation of the rays, so that every ray's
@@ -3127,10 +3291,79 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
           }
         }
     }
+    // the frozen field's RESOLVE lanes on the same segments (patch 0099): the QOI's
+    // low part and, at each tally-only record, its lane flux at the record's energy
+    const auto& qln = qoi_lanes();
+    const bool ql_on = qln.on && Kq > 0 && mg_ray;
+    seg_ql.clear();
+    if (ql_on) {
+      const auto& qlib = resolve_library(qln.slot);
+      const int NL = qln.NL, G = static_cast<int>(qln.off.size()) - 1;
+      if (out.ql_I.empty())
+        out.ql_I.assign(static_cast<size_t>(2) * R * NL, 0.0);
+      seg_ql.assign(NS * 2 * NL, 0.0);
+      ql_psi.assign(2 * NL, 0.0);
+      ql_tmp.assign(NL, 0.0);
+      int32_t cur = -1;
+      for (size_t j = 0; j < NS; ++j) {
+        const Seg& q = segs[j];
+        if (q.m == MATERIAL_VOID || q.r < 0 || q.m >= qlib.n_mat)
+          continue;
+        if (cur >= 0 && q.m != cur) {
+          for (int g = 0; g < G; ++g) {
+            const int L = qln.off[g + 1] - qln.off[g];
+            if (L == 0)
+              continue;
+            auto it = qlib.cross.find(ResolveLibrary::cross_key(cur, q.m, g));
+            if (it == qlib.cross.end())
+              continue;
+            const double* Cm = it->second.data();
+            for (int y = 0; y < 2; ++y) {
+              double* pp = &ql_psi[y * NL + qln.off[g]];
+              for (int a_ = 0; a_ < L; ++a_) {
+                double t_ = 0.0;
+                for (int c_ = 0; c_ < L; ++c_)
+                  t_ += Cm[a_ * L + c_] * pp[c_];
+                ql_tmp[a_] = t_;
+              }
+              std::copy(ql_tmp.begin(), ql_tmp.begin() + L, pp);
+            }
+          }
+        }
+        cur = q.m;
+        const double lo_t = std::max(0.0, dead - seg_start[j]);
+        for (int g = 0; g < G; ++g) {
+          const ResolveBlock* b = qlib.get(q.m, g);
+          if (!b)
+            continue;
+          for (int k_ = 0; k_ < b->L; ++k_) {
+            const int l_ = qln.off[g] + k_;
+            const double sg = b->D[k_];
+            const double e_ = std::exp(-sg * q.l);
+            for (int y = 0; y < 2; ++y) {
+              const double qv = qln.q[(static_cast<size_t>(y) * R + q.r) * NL + l_];
+              double& p_ = ql_psi[y * NL + l_];
+              const double qs = sg > 0.0 ? qv / sg : 0.0;
+              auto I0 = [&](double t) {
+                return sg > 0.0 ? qs * t + (p_ - qs) * (-std::expm1(-sg * t)) / sg : p_ * t + 0.5 * qv * t * t;
+              };
+              if (lo_t < q.l) {
+                const double Iv = I0(q.l) - (lo_t > 0.0 ? I0(lo_t) : 0.0);
+                out.ql_I[(static_cast<size_t>(y) * R + q.r) * NL + l_] += Iv;
+                seg_ql[(j * 2 + y) * NL + l_] = Iv;
+              }
+              p_ = sg > 0.0 ? qs + (p_ - qs) * e_ : p_ + qv * q.l;
+            }
+          }
+        }
+      }
+    }
     if (Kq > 0 && mg_ray && !seg_mg.empty()) {
+      const auto t_q0 = std::chrono::steady_clock::now();
       const double C0q = C0 * static_cast<double>(o.K) / Kq;
       const int MGq = o.mg_G;
-      std::unordered_map<int64_t, std::array<double, 6>> accq;
+      std::unordered_map<int64_t, std::array<double, 8>> accq;
+      const auto& qlib_r = resolve_library(qln.slot);
       for (int kk = 0; kk < Kq; ++kk) {
         const double E = Eq[kk];
         int g, fi;
@@ -3156,14 +3389,31 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
           if (lo_t < q.l) {
             const double Ice = I0(q.l) - (lo_t > 0.0 ? I0(lo_t) : 0.0);
             auto& a4 = accq[q.r];
-            a4[0] += c.pf * o.k * Ice;
+            a4[0] += c.pq * o.k * Ice;
             a4[1] += seg_mg[(j * 2 + 0) * MGq + g];
             a4[2] += seg_mg[(j * 2 + 1) * MGq + g];
-            a4[3] = c.pf;
+            a4[3] = c.pq;
+            if (ql_on) {
+              // the lanes' flux per unit energy at E: sum_l U_l(E) int psi_l / E
+              const ResolveBlock* b = qlib_r.get(q.m, g);
+              if (b && !b->U.empty()) {
+                int ib = static_cast<int>(std::upper_bound(b->edges.begin(), b->edges.end(), E) - b->edges.begin()) - 1;
+                if (ib >= 0 && ib < b->n) {
+                  const double* Ur = &b->U[static_cast<size_t>(ib) * b->L];
+                  for (int y = 0; y < 2; ++y) {
+                    const double* sq = &seg_ql[(j * 2 + y) * qln.NL + qln.off[g]];
+                    double v_ = 0.0;
+                    for (int k_ = 0; k_ < b->L; ++k_)
+                      v_ += Ur[k_] * sq[k_];
+                    a4[6 + y] += v_ / E;
+                  }
+                }
+              }
+            }
             // local parts (flux q / Sigma over the scored length): CE, and
             // the MG lanes of E's group at the amplitudes
             const double ls = q.l - lo_t;
-            a4[4] += c.pf * o.k * qs * ls;
+            a4[4] += c.pq * o.k * qs * ls;
             if (q.m < o.mg_n_mat) {
               const double sgm = o.mg_st[q.m * MGq + g];
               if (sgm > 0.0)
@@ -3190,9 +3440,16 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
           out.tl_m0.push_back(kv.second[1]);
           out.tl_m1.push_back(kv.second[2]);
           out.tl_pf.push_back(kv.second[3]);
+          if (ql_on) {
+            out.tl_ml0.push_back(kv.second[6]);
+            out.tl_ml1.push_back(kv.second[7]);
+          }
         }
       }
       xs_cache.clear();
+      const double dt_q = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_q0).count();
+#pragma omp atomic
+      lr_qoi_seconds() += dt_q;
     }
     for (int kk = 0; kk < o.K; ++kk) {
       const double E = Ek[kk];

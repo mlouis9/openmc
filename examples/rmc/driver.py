@@ -25,11 +25,22 @@ code runs on the deterministic toy (ToyBackend, gate G6.1) and on OpenMC
 """
 from dataclasses import dataclass, field
 import math
+import os
 import time
 import zlib
 
 import crn
 import numpy as np
+
+
+_CLOG = {}
+
+
+def _cell_log_append(path, row):
+    """Accumulate the generation's cell sums and rewrite the log (patch 0106)."""
+    for k_, v_ in row.items():
+        _CLOG.setdefault(k_, []).append(np.asarray(v_, float))
+    np.savez(path, **{k_: np.stack(v_) for k_, v_ in _CLOG.items()})
 
 
 class EstimatorFailure(RuntimeError):
@@ -128,16 +139,19 @@ class BankFeedbackAmplitudes:
     samples, so the iteration is exact for any gamma; the rule has no memory
     in a (unlike the matched rule), so it adds no random walk."""
 
-    def __init__(self, k_field, gamma):
+    def __init__(self, k_field, gamma, gamma_f=None):
         self.k_field = float(k_field)
         self.gamma = float(gamma)
+        # per-tag shares (patch 0105): the fission tag's field mass is small, so the same share
+        # there moves a large field-shaped weight and destabilizes the bank
+        self.gammas = (self.gamma, self.gamma if gamma_f is None else float(gamma_f))
 
     def __call__(self, state, backend):
         bk = (1.0, self.k_field / state.k)
         if state.bank is None or len(state.bank.get('w', ())) == 0:
             return bk
-        return tuple(x + self.gamma * backend.tag_sum(state.bank, t) / backend.field_mass(t)
-                     for x, t in zip(bk, 'sf'))
+        return tuple(x + g_ * backend.tag_sum(state.bank, t) / backend.field_mass(t)
+                     for x, t, g_ in zip(bk, 'sf', self.gammas))
 
 
 class FollowAmplitudes:
@@ -198,6 +212,7 @@ class Config:
     # sums once instead of being carried by k for a neutron lifetime. Needs
     # backend.field_loss and backend.bank_balance.
     k_update: str = 'production'
+    k_fixed: float = 0.0            # k_update 'fixed' (patch 0104): the eigenvalue held at this value
     balance_window: int = 0
     # Generation at which the balance sums restart (negative: never). Set it
     # to a generation after the start-up transient, so that the cumulative
@@ -237,23 +252,79 @@ def generation(state, backend, cfg):
 
     # Residual of the field, then the bank's children
     cand = backend.empty()
+    if getattr(backend, 'lr', None) is not None and getattr(backend.lr, 'bank_prop', 0.0):
+        # the incoming bank, for an add-back proposal along the bank (patch 0098)
+        backend.lr.bank_cells_src = state.bank
     for t in 'sf':
         r = backend.residual(t, cfg.N[t], state.a, b, k, seed_of(cfg.seed, n, 'res_' + t))
         cand = backend.concat(cand, r)
     residual_f = backend.tag_sum(cand, 'f')
     if crn.keyed() and 'w' in cand:
         cand['key'] = crn.injection_keys(n, len(cand['w']))
+    # response atlas (patch 0101): the injected population and the bank of chosen generations
+    dmp_ = os.environ.get('RMC_INJ_DUMP')
+    if dmp_ and str(n) in os.environ.get('RMC_INJ_DUMP_GENS', '').split(','):
+        sv_ = {('inj_' + k_): np.asarray(v_) for k_, v_ in cand.items()
+               if k_ in ('r', 'u', 'E', 'w', 'tag', 'org', 'age')}
+        sv_.update({('bank_' + k_): np.asarray(v_) for k_, v_ in state.bank.items()
+                    if k_ in ('r', 'u', 'E', 'w', 'tag', 'org', 'age')})
+        np.savez(f'{dmp_}_{n:03d}.npz', k=float(k), **sv_)
+    # cell log (patch 0106): signed and absolute weight per coarse cell at each fixed point
+    clog = os.environ.get('RMC_CELL_LOG')
+    CL = None
+    if clog:
+        import cells
+        CL = dict(n=n, k=k, a=np.asarray(state.a, float), inj=cells.sums(cand), bank=cells.sums(state.bank))
+    # atlas booking (patch 0102, atlas_book.py): identities and importance sums; no particle changes
+    abk = getattr(backend, 'atlas_book', None)
+    bank_in = state.bank
+    if abk is not None:
+        cand, bank_in = abk.begin(n, cand, state.bank)
     imp = getattr(backend, 'imp_score', None)
     H = {}
     if imp is not None:
         H['inj'] = imp(cand)
         H['bank'] = imp(state.bank)
+    # second-moment accounting (sm_importance.py): the population's shape
+    # importance sum at fixed points of the generation; diagnostic only
+    smf = getattr(backend, 'sm_score', None)
+    SM = {}
+    if smf is not None:
+        SM['inj'] = smf(cand, split='org')
+        SM['bank'] = smf(state.bank, split='age')
+    # variational estimator (patch 0097): u-weighted population sums at the same points
+    vrf = getattr(backend, 'vr_score', None)
+    VR = {}
+    if vrf is not None:
+        VR['inj'] = vrf(cand, split='org')
+        VR['bank'] = vrf(state.bank)
     t1 = time.perf_counter()
-    children = backend.propagate(state.bank, cfg.N_delta, k, seed_of(cfg.seed, n, 'flight'))
+    backend._gen_n = n
+    bbk = getattr(backend, 'bank_book', None)
+    if bbk is not None:
+        bbk.before_flights(n)
+    children = backend.propagate(bank_in, cfg.N_delta, k, seed_of(cfg.seed, n, 'flight'))
+    if bbk is not None:
+        bbk.after_flights(n)
+    if CL is not None:
+        CL['children'] = cells.sums(children)
+    if abk is not None:
+        children = abk.flights(n, children)
     children_f = backend.tag_sum(children, 'f')
     if imp is not None:
         H['children'] = imp(children)
         H['exp'] = getattr(backend, '_imp_exp', None)
+    if vrf is not None:
+        VR['children'] = vrf(children, split='tag')
+        VR['pass'] = getattr(backend, '_vr_last', None)
+        if hasattr(backend, 'bank_balance'):
+            bb_ = backend.bank_balance()
+            VR['P_B'] = None if bb_ is None else float(bb_[0])
+    if smf is not None:
+        SM['children'] = smf(children, split='tag')
+        SM['flight_tally'] = backend.sm_tally() if hasattr(backend, 'sm_tally') else None
+        if hasattr(backend, 'sm_children_exp'):
+            SM['children_exp'] = backend.sm_children_exp()
     if 'key' in cand and 'key' not in children:
         children = dict(children)
         children['key'] = np.zeros(len(children['w']), np.uint64)
@@ -265,8 +336,16 @@ def generation(state, backend, cfg):
     cancel_info = None
     if hasattr(backend, 'cancel'):
         cand, cancel_info = backend.cancel(cand, b, seed_of(cfg.seed, n, 'cancel'))
+    if CL is not None:
+        CL['cancelled'] = cells.sums(cand)
+    if abk is not None:
+        abk.point(n, 'cancelled', cand)
     if imp is not None:
         H['cancelled'] = imp(cand)
+    if vrf is not None:
+        VR['cancelled'] = vrf(cand)
+    if smf is not None:
+        SM['cancelled'] = smf(cand)
     t3 = time.perf_counter()
 
     # Fission production, eigenvalue, normalization (never clipped). With a
@@ -295,11 +374,30 @@ def generation(state, backend, cfg):
         k_next = sum(x[0] for x in balance) / sum(x[1] for x in balance)
         if not k_next > 0.0:
             raise EstimatorFailure(f'generation {n}: balance eigenvalue {k_next}')
+    elif cfg.k_update == 'fixed':
+        k_next = cfg.k_fixed
     else:
         k_next = k * g
     s_s, s_f = 1.0 / g, k / (k_next * g)
     cand = backend.scale(cand, s_s, s_f)
     a_next = (b[0] * s_s, b[1] * s_f)
+    if CL is not None:
+        CL.update(scaled=cells.sums(cand), f=f, k_next=k_next, b=np.asarray(b, float), s_s=s_s, s_f=s_f,
+                  P_B=(bank_bal[0] if bank_bal is not None else np.nan))
+    if abk is not None:
+        abk.point(n, 'scaled', cand)
+    if vrf is not None:
+        VR['scaled'] = vrf(cand)
+        VR['s_s'], VR['s_f'] = s_s, s_f
+        VR['a'] = [float(state.a[0]), float(state.a[1])]
+        VR['b'] = [float(b[0]), float(b[1])]
+        VR['k'] = float(k)
+        VR['f'] = float(f)
+        if getattr(backend, 'vr_field_points', 4000) > 0:
+            VR['field'] = backend.vr_field(seed_of(cfg.seed, n, 'vr_field'), getattr(backend, 'vr_field_points', 4000))
+    if smf is not None:
+        SM['scaled'] = smf(cand)
+        SM['s_s'], SM['s_f'] = s_s, s_f
     if imp is not None:
         H['scaled'] = imp(cand)
         H['s_s'], H['s_f'] = s_s, s_f
@@ -325,6 +423,20 @@ def generation(state, backend, cfg):
     else:
         cand = backend.resample(cand, cfg.N_B, seed_of(cfg.seed, n, 'resample'))
     diag['size_resampled'] = backend.size(cand)
+    if abk is not None:
+        abk.point(n, 'combed', cand)
+        abk.end(n, cand)
+    if bbk is not None:
+        bbk.end_of_generation(n, cand)
+    if CL is not None:
+        CL['combed'] = cells.sums(cand)
+        _cell_log_append(clog, CL)
+    if vrf is not None:
+        VR['combed'] = vrf(cand)
+        diag['vr'] = VR
+    if smf is not None:
+        SM['combed'] = smf(cand)
+        diag['sm'] = SM
     if imp is not None:
         H['combed'] = imp(cand)
         diag['imp'] = H

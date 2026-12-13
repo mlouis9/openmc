@@ -14,6 +14,7 @@
 #include "openmc/random_lcg.h"
 #include "openmc/rmc/capi.h"
 #include "openmc/rmc/field.h"
+#include "openmc/rmc/forward.h"
 #include "openmc/rmc/prof.h"
 #include "openmc/rmc/tracer.h"
 #include "openmc/rmc/xs_probe.h"
@@ -431,7 +432,7 @@ void cone_first_flight(int64_t n, uint64_t seed, double zh, double tau_max, vect
   CharacteristicTracer tr(*loaded_field);
   SegmentList chunk;
   const int n_mat = model::materials.size();
-  vector<double> sg(n_mat), nf(n_mat), ab(n_mat), rxv(static_cast<size_t>(n_mat) * NX);
+  vector<double> sg(n_mat), nf(n_mat), ab(n_mat), cq(n_mat), rxv(static_cast<size_t>(n_mat) * NX);
   vector<int64_t> stamp(n_mat, -1);
   const double vol = PI * t.R * t.R * 2.0 * zh;
   for (int64_t j = 0; j < n; ++j) {
@@ -469,6 +470,7 @@ void cone_first_flight(int64_t n, uint64_t seed, double zh, double tau_max, vect
         if (stamp[m] != j) {
           sg[m] = probe.total(m, E, chunk.sqrtkT[k], chunk.density_mult[k]);
           nf[m] = probe.particle().macro_xs().nu_fission;
+          cq[m] = qoi_capture_macro(probe, m, chunk.density_mult[k]);
           ab[m] = probe.particle().macro_xs().absorption;
           if (NX > 0)
             response_values(probe, m, &rxv[static_cast<size_t>(m) * NX]);
@@ -478,7 +480,7 @@ void cone_first_flight(int64_t n, uint64_t seed, double zh, double tau_max, vect
         out[0] += nf[m] * fl;
         out[1] += ab[m] * fl;
         if (chunk.region[k] >= 0) {
-          out[2 + chunk.region[k]] += nf[m] * fl;
+          out[2 + chunk.region[k]] += (lr_qoi_capture_nuclide() >= 0 ? cq[m] : nf[m]) * fl;
           for (int x = 0; x < NX; ++x)
             out[2 + R + chunk.region[k] * NX + x] += rxv[static_cast<size_t>(m) * NX + x] * fl;
         }
@@ -587,7 +589,7 @@ void p1_first_flight(int64_t n, uint64_t seed, double tau_max, vector<double>& o
   CharacteristicTracer tr(field);
   SegmentList chunk;
   const int n_mat = model::materials.size();
-  vector<double> sg(n_mat), nf(n_mat), ls(n_mat);
+  vector<double> sg(n_mat), nf(n_mat), ls(n_mat), cq(n_mat);
   vector<int64_t> stamp(n_mat, -1);
   auto loss_xs = [&](int32_t m, double dm) {
     // as the field's own first-flight loss (correction.cpp)
@@ -633,6 +635,7 @@ void p1_first_flight(int64_t n, uint64_t seed, double tau_max, vector<double>& o
         if (stamp[m] != j) {
           sg[m] = probe.total(m, E, chunk.sqrtkT[k], chunk.density_mult[k]);
           nf[m] = probe.particle().macro_xs().nu_fission;
+          cq[m] = qoi_capture_macro(probe, m, chunk.density_mult[k]);
           ls[m] = loss_xs(m, chunk.density_mult[k]);
           stamp[m] = j;
         }
@@ -640,7 +643,7 @@ void p1_first_flight(int64_t n, uint64_t seed, double tau_max, vector<double>& o
         out[0] += nf[m] * fl;
         out[1] += ls[m] * fl;
         if (chunk.region[k] >= 0)
-          out[2 + chunk.region[k]] += nf[m] * fl;
+          out[2 + chunk.region[k]] += (lr_qoi_capture_nuclide() >= 0 ? cq[m] : nf[m]) * fl;
         tau += sg[m] * l;
         while (tau >= next && alive) {
           if (prn(&s) < 0.25) {

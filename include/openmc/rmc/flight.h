@@ -213,6 +213,21 @@ struct BellmanTables {
 //! because their first flight was booked by ev_first_flight before the comb.
 //! Ignored unless its size equals the bank's.
 vector<int8_t>& ff_skip();
+void set_expect_mode(int p1, int tally);
+//! Data of the traced trial importance: adjoint emission qdag [R, G], MG total
+//! cross sections st [n_model_materials, G], tail importance H [R, G], group
+//! edges [G + 1] (ascending), optical length tau_max of each trace
+void set_vr_trace(int64_t R, int G, const double* qdag, int n_mat, const double* st,
+  const double* H, const double* edges, double tau_max);
+//! u(x, Omega, E) = int_0^tau_max e^{-tau} qdag_g(x + s Omega) ds + e^{-tau_max} H
+double vr_trace_u(Position x, Direction u, double E);
+//! The lane adjoint along a line (patch 0099); vr_trace_u dispatches to it when set
+void set_lane_line(int slot, int64_t R, int NL, const int* off, int G, const double* phid,
+  int nF, const double* fine, const int* gof, int n_mat, int Lmax, const double* P, double scale,
+  double tau_rr, double rr_p);
+void lane_line_off();
+void set_lane_flat(const double* u, int64_t n);
+double lane_line_u(Position x, Direction u, double E);
 
 class FlightPropagator {
 public:
@@ -253,6 +268,18 @@ public:
   void expect(const SignedBank& in, double k, const double* h, int G,
     const double* edges, int J, double rr_tau, double rr_p, uint64_t seed,
     double* out);
+  void expect_multi(const SignedBank& in, double k, const double* h, int G, int C,
+    const double* edges, int J, double rr_tau, double rr_p, uint64_t seed, double* out,
+    const int32_t* qmap = nullptr, int Q = 0, double* out_tally = nullptr);
+
+  //! Traced trial importance (patch 0097): for each site of in, out_u its own
+  //! u(z) and out_e an unbiased estimate of the expected importance of its
+  //! children, sum over M collision points sampled along its CE flight and J
+  //! children each of u(child) times the child's weight factor, u traced by
+  //! vr_trace_u (MG characteristic of the adjoint emission set by
+  //! set_vr_trace)
+  void expect_trace(const SignedBank& in, double k, int M, int J, uint64_t seed,
+    double* out_u, double* out_e);
 
   //! Conditioned first flight: for each site of in, its weight times the
   //! expected-value regional nu-fission of its first flight along its own

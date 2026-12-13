@@ -282,6 +282,46 @@ class RayQoi:
     (lane records of the MG rays, scaled by the MG stride). B the bank's
     collision estimate of nu-fission."""
 
+    capture = False     # response = one nuclide's capture (rmc.long_ray_set_qoi_capture)
+
+    def allocate(self, K, t_gen, t_q, k_min=4, k_max=512, n_min=8):
+        """Variance-optimal number of tally-only energies per ray for the next
+        generation. With the pin response's per-generation variance written as
+        v_1 / K (rays' difference term, v_1 per energy) plus V_B (the rest:
+        bank and add-back), and the generation's cost as c_1 K + C_B, the
+        product (v_1/K + V_B)(c_1 K + C_B) is least at
+
+            K* = sqrt(v_1 C_B / (V_B c_1)),
+
+        where the difference term's variance share and its cost share are
+        equal. v_1 from K_n (D_n/f_n - mean)^2 over the active generations,
+        V_B from the variance of (B_n)/f_n, c_1 from the records' measured
+        time; V_B from batch means once 40 generations are in, since the bank's term is
+        autocorrelated. Returns (K_next, diagnostics)."""
+        if len(self.f) < n_min:
+            return K, None
+        F = np.array(self.f)
+        Dsrc = self.Dl if (getattr(self, 'ql_primary', False) and getattr(self, 'Dl', None)) else self.D
+        yD = np.array(Dsrc[-len(F):]).sum(1) / F
+        yB = np.array(self.B).sum(1) / F
+        Kn = np.array(self._K_hist[-len(F):], float)
+        v1 = float(np.mean(Kn * (yD - yD.mean()) ** 2) * len(F) / (len(F) - 1))
+        VB = float(yB.var(ddof=1))
+        if len(F) >= 40:
+            # the bank's term is autocorrelated (tau of 5-7 generations): its asymptotic
+            # variance per generation from 10 batch means replaces the white one
+            nb = 10
+            m_ = (len(yB) // nb) * nb
+            VB = max(VB, float(yB[len(yB) - m_:].reshape(nb, -1).mean(1).var(ddof=1) * (m_ // nb)))
+        c1 = max(t_q / max(K, 1), 1e-9)
+        CB = max(t_gen - t_q, 1e-6)
+        Ks = np.sqrt(v1 * CB / max(VB * c1, 1e-300))
+        Kn_ = int(np.clip(4 * round(np.sqrt(Ks * K) / 4), k_min, k_max))   # damped (geometric mean)
+        info = dict(K=K, K_star=float(Ks), K_next=Kn_, v1=v1, VB=VB, c1=c1, CB=CB,
+                    var_share_D=float(v1 / K / (v1 / K + VB)), cost_share_D=float(c1 * K / (c1 * K + CB)))
+        self.alloc_hist = getattr(self, 'alloc_hist', []) + [info]
+        return Kn_, info
+
     def __init__(self, rmc, lr, lifts, reset_gen, regions, alt_lifts=None, nr_shapes=(), band_rays=0):
         self.lr, self.reset, self.regions = lr, reset_gen, np.asarray(regions)
         self.gen = -1
@@ -339,7 +379,9 @@ class RayQoi:
                 pts = np.union1d(np.asarray(lr.ctx['grids'][g], float),
                                  fine[(fine >= edges[g]) & (fine <= edges[g + 1])])
                 pts = pts[(pts >= max(edges[g], 1e-5)) & (pts <= edges[g + 1])]
-                _, _, nf = rmc.xs(mid, pts)
+                # the QOI response: nu-fission, or one nuclide's capture (--qoi-capture),
+                # the same cross section the rays' records carry in pf
+                nf = rmc.xs_capture(mid, pts) if RayQoi.capture else rmc.xs(mid, pts)[2]
                 if not np.any(nf > 0):
                     continue
                 jb = np.clip(np.searchsorted(fine, 0.5 * (pts[:-1] + pts[1:]), side='right') - 1, 0, fine.size - 2)
@@ -445,6 +487,16 @@ class RayQoi:
             return D
         self._dband = np.zeros(4)
         D = diff(self.fine, self.hphi, self.rows)
+        Dl = None
+        if getattr(self, 'ql', None) is not None and tl is not None and 'ml0' in tl:
+            # the QOI's RESOLVE lanes on the same rays (patch 0099): d = CE less the lanes'
+            # flux at the record's energy, sum_l U_l(E) int psi_l / E per tag
+            okq = np.isfinite(tl['ml0']) & np.isfinite(tl['ml1'])
+            if qsel is not None:
+                okq &= qsel
+            regq = tl['region'][okq]
+            dq = tl['fce'][okq] - tl['ck'][okq] * tl['pf'][okq] * (a[0] * tl['ml0'][okq] + a[1] * tl['ml1'][okq])
+            Dl = np.bincount(regq, weights=dq, minlength=R) * stride * k_mg / k_n
         if qsel is not None and self.gen > self.reset:
             # local parts of the tally-only records (diagnostic of a known-mean
             # control): CE q/Sigma and the lifted MG q_g/Sigma_g over each
@@ -567,8 +619,11 @@ class RayQoi:
                 crx = (np.asarray(c_['Rx'], float) / c_['n']
                        if c_ is not None and c_.get('n', 0) > 0 and 'Rx' in c_ else None)
                 rs_.step(a, f, tl, qsel, stride, k_mg, k_n, ex_.get('rx'), crx)
+            self._K_hist = getattr(self, '_K_hist', []) + [getattr(self, 'K_cur', 1)]
             self.a.append(np.asarray(a, float))
             self.D.append(D[self.regions])
+            if Dl is not None:
+                self.Dl = getattr(self, 'Dl', []) + [Dl[self.regions]]
             self.Dband = getattr(self, 'Dband', []) + [dband]
             for i_, d_ in enumerate(Dnr):
                 self.Dnr[i_].append(d_[self.regions])
@@ -592,6 +647,13 @@ class RayQoi:
                 Phi_n = 4.0 * np.pi * self.lr.V[None, :, None] * ml[0] / Ln_[None, :, None]
                 L_own = (self.sig * (a[0] * Phi_n[0] + a[1] * Phi_n[1])).sum(1)[self.regions]
                 self.L_own = getattr(self, 'L_own', []) + [L_own]
+            qlast = getattr(self.lr, '_ql_last', None)
+            if qlast is not None and getattr(self, 'ql', None) is not None:
+                # this generation's own QOI-lane flux (its rays only): the lane low
+                # part with it, whose run mean is the accumulated low part's noise
+                Lq_ = np.where(qlast[1] > 0, qlast[1], np.inf)
+                Phq = 4.0 * np.pi * self.lr.V[None, :, None] * qlast[0] / Lq_[None, :, None]
+                self.Ll_own = getattr(self, 'Ll_own', []) + [(self.ql['S'] * (a[0] * Phq[0] + a[1] * Phq[1])).sum(1)[self.regions]]
             ex = getattr(self, 'extra', None)
             if ex:
                 if not hasattr(self, 'Bx'):
@@ -638,6 +700,24 @@ class RayQoi:
                     Lb_gen=(Lb / F[:, None]).tolist(), band_gate=float(np.sum(gate[pos] / gate_sd[pos] ** 2) / np.sum(1 / gate_sd[pos] ** 2)),
                     band_gate_sd=float(1 / np.sqrt(np.sum(1 / gate_sd[pos] ** 2))), band_sweeps=self.n_b, **extra)
 
+    def _lane_summary(self, A, F):
+        Dl = np.array(self.Dl)
+        for c_ in (getattr(self, 'cone', None), getattr(self, 'p1', None)):
+            if c_ is not None and c_['n'] > 0:
+                Dl = Dl + A[-len(Dl):, :1] * (c_['R'] / c_['n'])[self.regions][None, :]
+        Ll = np.array([self.low_lane(a) for a in A[-len(Dl):]])
+        out = dict(Dl_gen=(Dl / F[-len(Dl):, None]).tolist(), Ll_gen=(Ll / F[-len(Dl):, None]).tolist())
+        if getattr(self, 'Ll_own', None):
+            Lo = np.array(self.Ll_own)[-len(Dl):]
+            out['Ll_own_gen'] = (Lo / F[-len(Dl):, None]).tolist()
+        return out
+
+    def low_lane(self, a):
+        """L with the QOI's RESOLVE lanes: S [R, NL] (int Sigma U_l / E dE) times the rays'
+        accumulated lane flux (patch 0099)."""
+        Phi = self.lr.ql_flux()
+        return (self.ql['S'] * (a[0] * Phi[0] + a[1] * Phi[1])).sum(1)[self.regions]
+
     def low(self, a, sig=None):
         Phi = self.lr.mg_flux()          # [2, R, G] region-integrated, unit amplitude
         L = ((self.sig if sig is None else sig) * (a[0] * Phi[0] + a[1] * Phi[1])).sum(1)
@@ -672,6 +752,8 @@ class RayQoi:
                     low_share=float((Ln.sum(0) / (Ln + Dn + Bn).sum(0)).mean()),
                     diff_share=float((Dn.sum(0) / (Ln + Dn + Bn).sum(0)).mean()), n_active=len(F),
                     B_gen=(Bn / F[:, None]).tolist(), D_gen=(Dn / F[:, None]).tolist(),
+                    capture=RayQoi.capture,
+                    K_hist=list(getattr(self, '_K_hist', [])), alloc=getattr(self, 'alloc_hist', []),
                     Dband_gen=(np.array(getattr(self, 'Dband', [])) / F[:len(getattr(self, 'Dband', [])), None]).tolist(),
                     **(self._band_summary(A, Bn, F) if self.band_rays > 0 and self.Db else {}),
                     nr_shapes=self.nr_se,
@@ -679,6 +761,7 @@ class RayQoi:
                     Dnr_gen=[(np.array(v) / F[:len(v), None]).tolist() for v in self.Dnr],
                     Lnr_gen=[(np.array([self.low(a_, t_['sig']) for a_ in A]) / F[:, None]).tolist() for t_ in self.nr],
                     L_gen=(Ln / F[:, None]).tolist(), F_gen=F.tolist(),
+                    **(self._lane_summary(A, F) if getattr(self, 'Dl', None) else {}),
                     Dloc_gen=(np.array(getattr(self, 'Dloc', [])) / F[:len(getattr(self, 'Dloc', [])), None]).tolist(),
                     L_own_gen=(np.array(getattr(self, 'L_own', [])) / F[:len(getattr(self, 'L_own', [])), None]).tolist(),
                     Bx_gen={key: (np.array(v) / F[:, None]).tolist() for key, v in getattr(self, 'Bx', {}).items()},

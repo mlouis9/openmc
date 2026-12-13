@@ -187,6 +187,9 @@ void band_sweep(const FrozenField& field, int slot, int64_t n_rays, double dead,
   double active, uint64_t seed, vector<double>& Phi, vector<int>& offset, int n_sample = 0,
   int tags = 3);
 vector<double>& band_external_source();
+vector<double>& resolve_adjoint_source();
+vector<double>& resolve_adjoint_flux();
+int& resolve_adjoint_n();
 //! Hybrid near sweep in continuous energy: the depth-d control is swept with
 //! the CE total cross section and CE source at the lane energy (the band
 //! sweep then only serves the T1/T2 bookkeeping), instead of the band sweep
@@ -195,6 +198,21 @@ bool& hyb_ce_mode();
 //! Add-back sums every elastic image of the material at x (else one label)
 bool& hyb_all_images();
 int& lr_lhs();
+class XsProbe;
+//! Capture (absorption - fission) of nuclide lr_qoi_capture_nuclide() in material m [1/cm] at the probe's last total() state
+double qoi_capture_macro(XsProbe& probe, int32_t m, double dm);
+int& lr_qoi_capture_nuclide();
+//! RESOLVE lanes of the QOI's low part on the long rays (patch 0099): library slot,
+//! lane offsets and the frozen field's lane source per tag [2 x R x NL] per unit solid angle
+struct QoiLanes {
+  bool on {false};
+  int slot {2}, NL {0};
+  int64_t R {0};
+  vector<int> off;
+  vector<double> q;
+};
+QoiLanes& qoi_lanes();
+double& lr_qoi_seconds(); //!< thread-seconds spent in tally-only QOI records (summed over threads) //!< QOI response = capture of this nuclide (-1: nu-fission)
 bool& lr_qoi_fissile(); //!< tally-only records only in regions with nu-fission
 int& lr_qoi_K();   //!< tally-only energies per long ray (pins' difference term)
 vector<double>& lr_qoi_cdf();
@@ -348,6 +366,9 @@ struct LongRayPoints {
   //! multigroup lanes: [2 x R x G] int psi_g ds (unit amplitude per tag) and
   //! [R] realized scored track length
   vector<double> mg_I, mg_len;
+  //! RESOLVE lanes of the QOI (patch 0099): [2 x R x NL] int psi_l ds per tag and,
+  //! per tally-only record, the lanes' flux per unit energy at E (tags s, f)
+  vector<double> ql_I, tl_ml0, tl_ml1;
   vector<double> lane_E, lane_M;   //!< per lane: energy and total site mass M
   double stats[16] {};     //!< [tag][term]: sum w, sum |w| (tags s, f; terms 1, 2)
   double dead_mean {0.0};
@@ -356,7 +377,7 @@ struct LongRayPoints {
     r.clear(); u.clear(); E.clear(); w.clear(); w1.clear(); w2.clear();
     tag.clear(); term.clear(); ray.clear(); region.clear();
     nuc.clear(); kind.clear(); chunk.clear(); pb.clear(); rf.clear(); lane.clear(); ui.clear();
-    X = L = 0.0; Xt[0] = Xt[1] = Lt[0] = Lt[1] = 0.0; t1lin[0] = t1lin[1] = t1lin[2] = t1lin[3] = 0.0; mg_I.clear(); mg_len.clear(); lane_E.clear(); lane_M.clear(); tl_lane.clear(); tl_region.clear(); tl_value.clear(); tl_pE.clear(); tl_fce.clear(); tl_fb.clear(); tl_fr.clear(); tl_ck.clear(); sites_drawn = 0.0; tl_E.clear(); tl_m0.clear(); tl_m1.clear(); tl_pf.clear();
+    X = L = 0.0; Xt[0] = Xt[1] = Lt[0] = Lt[1] = 0.0; t1lin[0] = t1lin[1] = t1lin[2] = t1lin[3] = 0.0; mg_I.clear(); mg_len.clear(); lane_E.clear(); lane_M.clear(); tl_lane.clear(); tl_region.clear(); tl_value.clear(); tl_pE.clear(); tl_fce.clear(); tl_fb.clear(); tl_fr.clear(); tl_ck.clear(); sites_drawn = 0.0; tl_E.clear(); tl_m0.clear(); tl_m1.clear(); tl_pf.clear(); ql_I.clear(); tl_ml0.clear(); tl_ml1.clear();
     std::fill(std::begin(stats), std::end(stats), 0.0);
     dead_mean = 0.0;
   }

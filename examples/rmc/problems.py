@@ -115,6 +115,13 @@ def materials():
         pert.set_density('sum')
         fuel = pert
 
+    # RMC_TRACE="Pu239:1e-9,Xe135:1e-12" adds nuclides at trace atom fractions (relative to
+    # U + 2 O = 3) so that their reaction rates can be scored (response atlas, patch 0101)
+    tr = os.environ.get('RMC_TRACE')
+    if tr and not ns:
+        for t in tr.split(','):
+            nuc_, frac_ = t.split(':')
+            fuel.add_nuclide(nuc_, float(frac_))
     if moderator == 'fast':
         # fast-spectrum benchmark from the nuclides already in the library:
         # an oxygen coolant at the atom density of liquid sodium (0.0227

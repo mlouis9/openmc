@@ -41,6 +41,18 @@ int prepare()
 
 } // namespace
 
+extern "C" int openmc_rmc_field_tally_box(int on, const double* lo, const double* hi)
+{
+  openmc::rmc::set_field_tally_box(on ? lo : nullptr, on ? hi : nullptr);
+  return 0;
+}
+
+extern "C" int openmc_rmc_field_tally_capture(int on)
+{
+  openmc::rmc::set_field_tally_capture(on);
+  return 0;
+}
+
 extern "C" int openmc_rmc_field_tally(int64_t n_points, int n_E, int tail,
   double cutoff, uint64_t seed, double* fission, double* nu_fission,
   double* fission_sq, int use_mg, double* nu_fission_mg, double* diff_sq)
@@ -198,6 +210,23 @@ extern "C" int openmc_rmc_forward_set_energy_importance(double beta, int tags)
 {
   rmc::forward_energy_importance().beta = beta;
   rmc::forward_energy_importance().tags = tags;
+  return 0;
+}
+
+extern "C" int openmc_rmc_resolve_set_adjoint(int n_adj, int64_t n, const double* q)
+{
+  rmc::resolve_adjoint_n() = n_adj;
+  if (n_adj > 0)
+    rmc::resolve_adjoint_source().assign(q, q + n);
+  else
+    rmc::resolve_adjoint_source().clear();
+  return 0;
+}
+
+extern "C" int openmc_rmc_resolve_get_adjoint(double* out)
+{
+  const auto& v = rmc::resolve_adjoint_flux();
+  std::copy(v.begin(), v.end(), out);
   return 0;
 }
 
@@ -1621,6 +1650,37 @@ extern "C" int openmc_rmc_long_ray_get_tallies4(double* E, double* m0, double* m
   return 0;
 }
 
+extern "C" int openmc_rmc_long_ray_set_qoi_lanes(int slot, int64_t R, int NL, const int* off, int G,
+  const double* q)
+{
+  auto& v = openmc::rmc::qoi_lanes();
+  if (R <= 0) {
+    v.on = false;
+    return 0;
+  }
+  v.slot = slot;
+  v.R = R;
+  v.NL = NL;
+  v.off.assign(off, off + G + 1);
+  v.q.assign(q, q + 2 * R * NL);
+  v.on = true;
+  return 0;
+}
+
+extern "C" int openmc_rmc_long_ray_get_qoi_lanes(double* I, double* ml0, double* ml1, int64_t* dims)
+{
+  auto& p = long_ray_store();
+  dims[0] = static_cast<int64_t>(p.ql_I.size());
+  dims[1] = static_cast<int64_t>(p.tl_ml0.size());
+  if (I)
+    std::copy(p.ql_I.begin(), p.ql_I.end(), I);
+  if (ml0) {
+    std::copy(p.tl_ml0.begin(), p.tl_ml0.end(), ml0);
+    std::copy(p.tl_ml1.begin(), p.tl_ml1.end(), ml1);
+  }
+  return 0;
+}
+
 extern "C" int openmc_rmc_prof_get(double* out)
 {
   for (int i = 0; i < 16; ++i) {
@@ -1672,6 +1732,27 @@ extern "C" int openmc_rmc_long_ray_set_qoi_cdf(const double* cdf, int n)
 extern "C" int openmc_rmc_long_ray_set_qoi_fissile(int on)
 {
   openmc::rmc::lr_qoi_fissile() = on != 0;
+  return 0;
+}
+
+extern "C" double openmc_rmc_long_ray_qoi_seconds(int reset)
+{
+  const double v = openmc::rmc::lr_qoi_seconds();
+  if (reset)
+    openmc::rmc::lr_qoi_seconds() = 0.0;
+  return v;
+}
+
+extern "C" int openmc_rmc_long_ray_set_qoi_capture(const char* nuclide)
+{
+  if (!nuclide || !*nuclide) {
+    openmc::rmc::lr_qoi_capture_nuclide() = -1;
+    return 0;
+  }
+  auto it = openmc::data::nuclide_map.find(nuclide);
+  if (it == openmc::data::nuclide_map.end())
+    return -1;
+  openmc::rmc::lr_qoi_capture_nuclide() = it->second;
   return 0;
 }
 
@@ -1956,5 +2037,82 @@ extern "C" int openmc_rmc_ev_first_flight(int32_t in, double rr_tau, double rr_p
     return -1;
   rmc::FlightPropagator prop;
   prop.ev_first_flight(*bi, rr_tau, rr_p, seed, out);
+  return 0;
+}
+
+extern "C" int openmc_rmc_vr_trace_set(int64_t R, int G, const double* qdag, int n_mat,
+  const double* st, const double* H, const double* edges, double tau_max)
+{
+  openmc::rmc::set_vr_trace(R, G, qdag, n_mat, st, H, edges, tau_max);
+  return 0;
+}
+
+extern "C" int openmc_rmc_lane_line_set(int slot, int64_t R, int NL, const int* off, int G,
+  const double* phid, int nF, const double* fine, const int* gof, int n_mat, int Lmax, const double* P,
+  double scale, double tau_rr, double rr_p)
+{
+  if (R <= 0) {
+    openmc::rmc::lane_line_off();
+    return 0;
+  }
+  openmc::rmc::set_lane_line(slot, R, NL, off, G, phid, nF, fine, gof, n_mat, Lmax, P, scale, tau_rr, rr_p);
+  return 0;
+}
+
+extern "C" int openmc_rmc_lane_flat_set(const double* u, int64_t n)
+{
+  openmc::rmc::set_lane_flat(u, n);
+  return 0;
+}
+
+extern "C" int openmc_rmc_vr_trace_u(int64_t n, const double* r, const double* u,
+  const double* E, double* out)
+{
+  for (int64_t i = 0; i < n; ++i)
+    out[i] = openmc::rmc::vr_trace_u({r[3 * i], r[3 * i + 1], r[3 * i + 2]},
+      {u[3 * i], u[3 * i + 1], u[3 * i + 2]}, E[i]);
+  return 0;
+}
+
+extern "C" int openmc_rmc_flight_expect_trace(int32_t in, double k, int M, int J,
+  uint64_t seed, double* out_u, double* out_e)
+{
+  auto* bi = rmc::bank_of(in);
+  if (!bi)
+    return OPENMC_E_INVALID_ID;
+  if (int err = prepare())
+    return err;
+  try {
+    rmc::FlightPropagator prop;
+    prop.expect_trace(*bi, k, M, J, seed, out_u, out_e);
+  } catch (const std::exception& e) {
+    set_errmsg(e.what());
+    return OPENMC_E_UNASSIGNED;
+  }
+  return 0;
+}
+
+extern "C" int openmc_rmc_set_expect_mode(int p1, int tally)
+{
+  openmc::rmc::set_expect_mode(p1, tally);
+  return 0;
+}
+
+extern "C" int openmc_rmc_flight_expect_multi(int32_t in, double k, const double* h, int G, int C,
+  const double* edges, int J, double rr_tau, double rr_p, uint64_t seed, double* out,
+  const int32_t* qmap, int Q, double* out_tally)
+{
+  auto* bi = rmc::bank_of(in);
+  if (!bi)
+    return OPENMC_E_INVALID_ID;
+  if (int err = prepare())
+    return err;
+  try {
+    rmc::FlightPropagator prop;
+    prop.expect_multi(*bi, k, h, G, C, edges, J, rr_tau, rr_p, seed, out, qmap, Q, out_tally);
+  } catch (const std::exception& e) {
+    set_errmsg(e.what());
+    return OPENMC_E_UNASSIGNED;
+  }
   return 0;
 }

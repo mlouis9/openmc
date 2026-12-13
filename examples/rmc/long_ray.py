@@ -330,6 +330,11 @@ class LongRayResidual:
         self.mg_split = split
         self._phi_n = -10**9
 
+    def ql_flux(self):
+        """Region-integrated QOI lane flux per tag at unit amplitude [2, R, NL] (patch 0099)."""
+        L = np.where(self.ql_len > 0, self.ql_len, np.inf)
+        return 4.0 * np.pi * self.V[None, :, None] * self.ql_I / L[None, :, None]
+
     def mg_flux(self):
         """Region-integrated multigroup flux per tag at unit amplitude [2, R, G]
         (ratio estimate: 4 pi V_R int psi ds / realized track length)."""
@@ -838,6 +843,34 @@ class LongRayResidual:
         np.add.at(st['n'], cells, 1.0)
         np.add.at(st['s2'], cells, vals ** 2)
 
+    def _adj_cells(self, ua, pedges):
+        """Cell importance [R, nbin] on (region, pedges bin): the lethargy mean of |u| over
+        the fine bins of ua = (u [R, nF], fine edges), floored at 1e-3 of each region's
+        maximum (any positive table is exact)."""
+        u, fe = np.abs(ua[0]), np.asarray(ua[1], float)
+        lfe = np.log(np.maximum(fe, 1e-5))
+        lpe = np.log(np.maximum(pedges, 1e-5))
+        out = np.zeros((u.shape[0], len(pedges) - 1))
+        for j in range(len(pedges) - 1):
+            lo_, hi_ = lpe[j], lpe[j + 1]
+            ov = np.clip(np.minimum(lfe[1:], hi_) - np.maximum(lfe[:-1], lo_), 0.0, None)
+            if ov.sum() > 0:
+                out[:, j] = (u * ov[None, :]).sum(1) / ov.sum()
+        mx = np.maximum(out.max(1, keepdims=True), 1e-300)
+        return np.maximum(out, 1e-3 * mx)
+
+    def _bank_cells(self, bank, pedges, cidx, shape):
+        """Absolute weight of a population per (region, bin) cell, shaped like the proposal."""
+        r = np.asarray(bank['r'], float)
+        if len(r) == 0:
+            return np.zeros(shape)
+        reg = self.rmc.field_locate(r)
+        E = np.asarray(bank['E'], float)
+        ok = (reg >= 0) & (E > pedges[0]) & (E < pedges[-1])
+        c = cidx(reg[ok], E[ok])
+        n_ = int(np.prod(shape))
+        return np.bincount(c, weights=np.abs(np.asarray(bank['w'], float)[ok]), minlength=n_)[:n_].reshape(shape)
+
     def _cell_index(self, reg, E):
         """Flat index of (region, sub-bin) cells for particles at (reg, E)."""
         j = np.clip(np.searchsorted(self.sub, E, side='right') - 1, 0, len(self.sub) - 2)
@@ -1027,6 +1060,19 @@ class LongRayResidual:
             self.mg_I += m['I']
             self.mg_len += m['len']
             self._mg_last = (np.array(m['I'], float), np.array(m['len'], float))
+            if getattr(self, 'ql_on', False):
+                # the QOI's RESOLVE lanes on the same rays (patch 0099)
+                I_, m0_, m1_ = rmc.long_ray_get_qoi_lanes()
+                if I_.size:
+                    if getattr(self, 'ql_I', None) is None:
+                        self.ql_I = np.zeros((2, len(self.V), I_.size // (2 * len(self.V))))
+                        self.ql_len = np.zeros(len(self.V))
+                    self.ql_I += I_.reshape(self.ql_I.shape)
+                    self.ql_len += np.asarray(m['len'], float).reshape(-1)
+                    # this generation's own lane integrals (the run-level noise
+                    # of the accumulated lane flux, for the variance theory)
+                    self._ql_last = (I_.reshape(self.ql_I.shape).copy(), np.asarray(m['len'], float).reshape(-1).copy())
+                self._ql_rec = (m0_, m1_)
             self.XLt['X'] += m['X']
             self.XLt['L'] += m['L']
             self.XLt['n'] += 1
@@ -1048,6 +1094,15 @@ class LongRayResidual:
         # at these amplitudes (for running constants)
         self.XL = (st['X'], st['L'], tuple(a))
         self._last_tallies = pts.get('tallies')
+        if getattr(self, 'ql_on', False) and self._last_tallies is not None and getattr(self, '_ql_rec', None) is not None:
+            tl_ = self._last_tallies
+            idx_ = np.flatnonzero(np.asarray(tl_.get('lane', [])) == -2)
+            m0_, m1_ = self._ql_rec
+            if len(idx_) == len(m0_):
+                tl_['ml0'] = np.full(len(tl_['lane']), np.nan)
+                tl_['ml1'] = np.full(len(tl_['lane']), np.nan)
+                tl_['ml0'][idx_] = m0_
+                tl_['ml1'][idx_] = m1_
         if self.lane_control:
             t1 = time.time()
             tl = pts['tallies']
@@ -1193,7 +1248,19 @@ class LongRayResidual:
                 pedges, cidx = self.lfine, self._fine_index
             imp = None
             si = getattr(self, 'state_imp', None)
-            if si is not None:
+            ua = getattr(self, 'adj_imp', None)
+            if ua is not None:
+                # the low-order adjoint as the add-back's importance (patch 0098): the cell mean
+                # of |u| over the fine lift bins, u the stored RESOLVE emission importance of the
+                # response; the proposal follows |r| |u|; exact for any table
+                key_ = ('adj', len(pedges), Fs.shape)
+                if getattr(self, '_imp_key', None) != key_:
+                    self._imp_cells = self._adj_cells(ua, np.asarray(pedges))
+                    self._imp_key = key_
+                imp = self._imp_cells
+                self._fs_noimp = Fs
+                Fs = Fs * imp
+            elif si is not None:
                 # pin-shape importance of the cells (shape_importance.py):
                 # the proposal follows |r| times the importance, the optimal
                 # proposal of the injection's floor; exact for any table
@@ -1208,6 +1275,18 @@ class LongRayResidual:
             if hy.get('adapt'):
                 # after lifting, so the lagged statistics live on the same cells
                 Fs = self._adaptive('hyb', Fs, imp=imp, beta=float(getattr(self, 'adapt_beta', 0.5)))
+            bk = getattr(self, 'bank_cells_src', None)
+            bb_ = float(getattr(self, 'bank_prop', 0.0) or 0.0)
+            if bb_ > 0.0 and bk is not None:
+                # residual states along the bank (patch 0098): mixture with the incoming
+                # bank's absolute weight per (region, bin) cell, times |u| when the adjoint
+                # importance is on; the bank is fixed before the draws, so exact
+                Bc = self._bank_cells(bk, np.asarray(pedges), cidx, Fs.shape)
+                if imp is not None:
+                    Bc = Bc * imp
+                if Bc.sum() > 0:
+                    Fs = (1.0 - bb_) * Fs / Fs.sum() + bb_ * Bc / Bc.sum()
+                    info['bank_prop'] = bb_
             mix_ = float(getattr(self, 'state_imp_mix', 1.0))
             if imp is not None and mix_ < 1.0:
                 # defensive mixture with the proposal without the importance:

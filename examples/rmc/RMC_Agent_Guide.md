@@ -58,7 +58,7 @@ Read this guide in order the first time. Sections 1–3 tell you what the method
     Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
     Claude-Session: https://claude.ai/code/session_01FzAPB65PndTQidFao44iBR
 
-(Use the attribution of the session you are in.) Each round produces one patch file, numbered consecutively. The next number is **0109** on both branches, because rmc-second-moment already uses 0097–0108 and the numbers 0104–0106 collide between the branches. Write cf-NNNN or sm-NNNN (see `RMC_Living_Synthesis.md` §0.1). In this workspace the branch stops at 0096 (`8fe559c00`) followed by the commits of cf-0104–0106, all pushed.
+(Use the attribution of the session you are in.) Each round produces one patch file, numbered consecutively. The next number is **0109** on both branches. The two branches separated after 0094 (`0c4625dbc`), so the numbers 0095–0096 and 0104–0106 collide; write cf-NNNN or sm-NNNN (see `RMC_Living_Synthesis.md` §0.1). Both lines are now merged on rmc-continuous-forward (merge commit after cf-0106), the sm line is also kept unchanged on branch rmc-second-moment, and its guide is `RMC_Agent_Guide_rmc-second-moment.md` beside this one.
 
 Appendix A lists every patch since the last large report.
 
