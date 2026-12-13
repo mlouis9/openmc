@@ -44,7 +44,7 @@ Read this guide in order the first time. Sections 1–3 tell you what the method
 | item | value |
 |---|---|
 | repository | `/home/claude/ommc` (OpenMC fork), remote `origin = https://github.com/mlouis9/openmc.git` |
-| branch | `rmc-continuous-forward`, **pushed to `origin` on 8 December 2026** through patch 0094 and the report sources (`dede23012`); before that origin was at `93a01ab62` (patch ≈0044) |
+| branch | `rmc-continuous-forward`, **pushed to `origin` on 13 December 2026** through patch 0106 (`956e3259e` and this note); earlier pushes: 8 December through 0094 (`dede23012`); before that origin was at `93a01ab62` (patch ≈0044) |
 | first unpushed commit | `928783275` "band field, long-ray residual, exact cancellation kernels, and the T2 studies" (patch 0045) |
 | patches | `/home/claude/plan/patches/0046-*.patch … 0094-*.patch`, one per commit, made with `git format-patch -1 --start-number N -o /home/claude/plan/patches`; the user also has them as a zip (`RMC_patches_reports_0094.zip`) because the project's knowledge store is near its size limit |
 | build | out of tree in `build/`; `openmc/lib/libopenmc.so` is the copy the Python bindings load |
@@ -56,7 +56,7 @@ Read this guide in order the first time. Sections 1–3 tell you what the method
     Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
     Claude-Session: https://claude.ai/code/session_01FzAPB65PndTQidFao44iBR
 
-(Use the attribution of the session you are in.) Each round produces one patch file, numbered consecutively. The next number is **0107**. In this workspace the branch stops at 0096 (`8fe559c00`) followed by the commits of 0104–0106; nothing after 0094 is pushed.
+(Use the attribution of the session you are in.) Each round produces one patch file, numbered consecutively. The next number is **0107**. In this workspace the branch stops at 0096 (`8fe559c00`) followed by the commits of 0104–0106, all pushed.
 
 Appendix A lists every patch since the last large report.
 
@@ -461,7 +461,7 @@ Rejected or neutral, with the reason:
 5. **Realism**: S(α,β) and inelastic kernels for the add-back and the two-collision kernel.
 6. **Cancellation kernel**: path tracing 21 %, pair evaluation 67 % of its time (0093 profile); micro-optimization worth ≤10 % of a generation. The densities must stay exact.
 7. **After conditioned injection (0104–0105).** Integrating the fresh states' first flight over direction or a narrow energy window is closed as a lever at a fixed bank size (between-position variance dominates, and each integration node costs a residual evaluation). The remaining options: a directional factor and finer radii in the importance table (Difference Term report estimated 1.35–1.8× lower injection second moment in water, in sample), sharing one position's line evaluations across its directions (makes integration nodes cheap), and a lower per-ray variance of $D$ on graphite, where $D$ is half the variance and the ray allocation is already near its optimum.
-8. **Pushing.** Everything through 0094 is on `origin/rmc-continuous-forward`; 0095–0096 and 0104–0106 are local. Push later rounds only when the user asks (the session needs the repository attached with push access).
+8. **Pushing.** Everything through 0106 is on `origin/rmc-continuous-forward` (pushed 13 December 2026); 0097–0103 live on `rmc-second-moment`. Push later rounds only when the user asks (the session needs the repository attached with push access).
 
 ---
 
