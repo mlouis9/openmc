@@ -1010,6 +1010,9 @@ class LongRayResidual:
                         self.ql_len = np.zeros(len(self.V))
                     self.ql_I += I_.reshape(self.ql_I.shape)
                     self.ql_len += np.asarray(m['len'], float).reshape(-1)
+                    # this generation's own lane integrals (the run-level noise
+                    # of the accumulated lane flux, for the variance theory)
+                    self._ql_last = (I_.reshape(self.ql_I.shape).copy(), np.asarray(m['len'], float).reshape(-1).copy())
                 self._ql_rec = (m0_, m1_)
             self.XLt['X'] += m['X']
             self.XLt['L'] += m['L']

@@ -618,6 +618,13 @@ class RayQoi:
                 Phi_n = 4.0 * np.pi * self.lr.V[None, :, None] * ml[0] / Ln_[None, :, None]
                 L_own = (self.sig * (a[0] * Phi_n[0] + a[1] * Phi_n[1])).sum(1)[self.regions]
                 self.L_own = getattr(self, 'L_own', []) + [L_own]
+            qlast = getattr(self.lr, '_ql_last', None)
+            if qlast is not None and getattr(self, 'ql', None) is not None:
+                # this generation's own QOI-lane flux (its rays only): the lane low
+                # part with it, whose run mean is the accumulated low part's noise
+                Lq_ = np.where(qlast[1] > 0, qlast[1], np.inf)
+                Phq = 4.0 * np.pi * self.lr.V[None, :, None] * qlast[0] / Lq_[None, :, None]
+                self.Ll_own = getattr(self, 'Ll_own', []) + [(self.ql['S'] * (a[0] * Phq[0] + a[1] * Phq[1])).sum(1)[self.regions]]
             ex = getattr(self, 'extra', None)
             if ex:
                 if not hasattr(self, 'Bx'):
@@ -668,7 +675,11 @@ class RayQoi:
             if c_ is not None and c_['n'] > 0:
                 Dl = Dl + A[-len(Dl):, :1] * (c_['R'] / c_['n'])[self.regions][None, :]
         Ll = np.array([self.low_lane(a) for a in A[-len(Dl):]])
-        return dict(Dl_gen=(Dl / F[-len(Dl):, None]).tolist(), Ll_gen=(Ll / F[-len(Dl):, None]).tolist())
+        out = dict(Dl_gen=(Dl / F[-len(Dl):, None]).tolist(), Ll_gen=(Ll / F[-len(Dl):, None]).tolist())
+        if getattr(self, 'Ll_own', None):
+            Lo = np.array(self.Ll_own)[-len(Dl):]
+            out['Ll_own_gen'] = (Lo / F[-len(Dl):, None]).tolist()
+        return out
 
     def low_lane(self, a):
         """L with the QOI's RESOLVE lanes: S [R, NL] (int Sigma U_l / E dE) times the rays'

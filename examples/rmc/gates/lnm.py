@@ -304,7 +304,7 @@ if __name__ == '__main__':
         blocks(a.args[0], a.args[1], a.args[2], [int(x) for x in a.args[3].split(',')], a.args[4])
 
 
-def simulate(bf, clog, run, refs, nsim=2000, seed=7, k30=None, verbose=True, k_mode='balance', reset=39, k_fix=None):
+def simulate(bf, clog, run, refs, nsim=2000, seed=7, k30=None, verbose=True, k_mode='balance', reset=39, k_fix=None, replay=None, replay_keep=None, K_override=None, lane=False, n_inactive=30):
     """Replicas of the linearized iteration with the balance eigenvalue (time-varying gain,
     reset at generation 39) and the run's measured per-step noises, from generation 30: the
     variance of the 120-generation mean, its common profile, and the run means' correlations
@@ -326,6 +326,8 @@ def simulate(bf, clog, run, refs, nsim=2000, seed=7, k30=None, verbose=True, k_m
     k_ = L['k'][act]
     ell = np.array([float(np.mean(Lg / a_[:, 0])), 0.0])
     K, c, p, lb = B['Ka'], B['smean'][:, 0], B['smean'][:, 1], B['smean'][:, 2]
+    if K_override is not None:
+        K = K_override
     a_bar, k_bar = a_.mean(0), k_.mean()
     # the injection's law: a_f - b_f = b_f (a_s - 1) exactly, so the amplitudes enter through
     # a_s alone; the eigenvalue enters through the fission emission and b_f
@@ -344,7 +346,14 @@ def simulate(bf, clog, run, refs, nsim=2000, seed=7, k30=None, verbose=True, k_m
     e_L = (loss_row - a_ @ Lc) - bank @ lb
     e_B = Bg[nn - 30] - bank @ c
     e_D = Dg[nn - 30] - Dg.mean()
-    E = np.column_stack([e_inj + e_fl, e_cb, e_P, e_L, e_B, e_D])
+    cols = [e_inj + e_fl, e_cb, e_P, e_L, e_B, e_D]
+    if lane:
+        # the lane low part per unit a_s from this generation's own rays: the run's low
+        # part uses the flux accumulated over all generations, so its noise is the run
+        # mean of these (with the inactive generations' independent share)
+        lam = np.array(rq['Ll_own_gen']).reshape(120, -1).sum(1) * F / a_[:, 0]
+        cols.append(lam - lam.mean())
+    E = np.column_stack(cols)
     mu_E = E.mean(0)
     E = E - mu_E
     # the deterministic means: keep the run's own mean offsets of the scores so the
@@ -363,10 +372,22 @@ def simulate(bf, clog, run, refs, nsim=2000, seed=7, k30=None, verbose=True, k_m
     Y = np.zeros((nsim, 120))
     NETW = np.zeros((nsim, 120))
     KK = np.zeros((nsim, 120))
+    FF = np.zeros((nsim, 120))
+    LAMS = np.zeros(nsim)
+    AS = np.zeros((nsim, 120))
     D_bar = float((Dg / F).mean() * F.mean())
     for t in range(120):
         n = 30 + t
         z = rng.standard_normal((nsim, len(s_))) @ (np.diag(s_) @ Vt) / np.sqrt(len(act) - 1)
+        if replay is not None:
+            z = E[replay[:, t]]
+            if replay_keep is not None:
+                if isinstance(replay_keep, str):
+                    keep = (e_fl if replay_keep == 'fl' else e_inj) - (e_fl if replay_keep == 'fl' else e_inj).mean(0)
+                    shuf = (e_inj if replay_keep == 'fl' else e_fl) - (e_inj if replay_keep == 'fl' else e_fl).mean(0)
+                    z[:, :C] = keep[t][None, :] + shuf[replay[:, t]]
+                else:
+                    z[:, replay_keep] = E[t, replay_keep]
         b = np.column_stack([np.ones(nsim), k_field / k])
         inj = i_bar + (a - a_bar) @ Qa.T + np.outer(k - k_bar, Qk) + off['inj']
         ch = m @ K.T
@@ -382,6 +403,10 @@ def simulate(bf, clog, run, refs, nsim=2000, seed=7, k30=None, verbose=True, k_m
         Y[:, t] = y
         NETW[:, t] = m.sum(1)
         KK[:, t] = k
+        FF[:, t] = f
+        if lane:
+            LAMS += z[:, 2 * C + 4]
+        AS[:, t] = a[:, 0]
         cand = inj + ch + z[:, :C]
         s_s = 1.0 / f
         s_f = k / (k_next * f)
@@ -389,10 +414,18 @@ def simulate(bf, clog, run, refs, nsim=2000, seed=7, k30=None, verbose=True, k_m
         m = cand + off['cb'] + z[:, C:2 * C]
         a = np.column_stack([b[:, 0] * s_s, b[:, 1] * s_f])
         k = k_next
+    if lane:
+        LAM = LAMS + 0.0
+        jl = 2 * C + 4
+        # inactive generations: independent draws of the lane noise alone
+        LAM += rng.standard_normal(nsim) * E[:, jl].std(ddof=1) * np.sqrt(n_inactive)
+        dlam = LAM / (120 + n_inactive)
+        Y = Y + AS * dlam[:, None] / FF
+        LANE_OFF = (AS * dlam[:, None] / FF).mean(1)
     ym = Y.mean(1)
     var_gen = ym.var() / R ** 2 * 120
     prof = (Y.reshape(nsim, 12, 10).mean(2).mean(0) - ym.mean()) / R
-    res = dict(var_gen=var_gen, R_sim=ym.mean(), prof=prof, corr_k=np.corrcoef(ym, KK.mean(1))[0, 1],
+    res = dict(lane_off=(LANE_OFF if lane else None), netw=NETW, Y=Y, ff=FF, as_=AS, kk=KK, var_gen=var_gen, R_sim=ym.mean(), prof=prof, corr_k=np.corrcoef(ym, KK.mean(1))[0, 1],
                corr_w=np.corrcoef(ym, NETW.mean(1))[0, 1], netw_sd=NETW.std(1).mean())
     # replicas
     T, Kr, Wr, Pr = [], [], [], []
@@ -418,3 +451,22 @@ def simulate(bf, clog, run, refs, nsim=2000, seed=7, k30=None, verbose=True, k_m
         print('profile x1e3 model   ', ' '.join(f'{x * 1e3:+.2f}' for x in prof))
         print('profile x1e3 replicas', ' '.join(f'{x * 1e3:+.2f}' for x in res['ref']['prof']))
     return res
+
+
+def k_hybrid(bf, clog, r=12, start=30):
+    """The transfer corrected in the bank's own slow subspace: the analog cell transfer Ka
+    outside the leading r POD directions of the logged bank, and the least-squares transfer
+    of the logged (bank, children) pairs inside them."""
+    B = dict(np.load(bf))
+    L = np.load(clog)
+    act = np.flatnonzero(L['n'] >= start)
+    Ka = B['Ka']
+    X = L['bank'][act, 0]
+    Y = L['children'][act, 0]
+    U, s, Vt = np.linalg.svd(X - X.mean(0), full_matrices=False)
+    P = Vt[:r].T                                   # cells x r, orthonormal
+    xb, yb = X @ P, Y @ P
+    xb1 = np.column_stack([xb, np.ones(len(act))])
+    M, *_ = np.linalg.lstsq(xb1, yb - (X - xb @ P.T) @ Ka.T @ P, rcond=None)
+    M = M[:r].T                                    # r x r
+    return Ka + P @ (M - P.T @ Ka @ P) @ P.T
