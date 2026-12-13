@@ -49,7 +49,7 @@ Read this guide in order the first time. Sections 1–3 tell you what the method
 | patches | `/home/claude/plan/patches/0046-*.patch … 0094-*.patch`, one per commit, made with `git format-patch -1 --start-number N -o /home/claude/plan/patches`; the user also has them as a zip (`RMC_patches_reports_0094.zip`) because the project's knowledge store is near its size limit |
 | build | out of tree in `build/`; `openmc/lib/libopenmc.so` is the copy the Python bindings load |
 
-**Fresh clone:** `origin/rmc-continuous-forward` holds every commit through 0094, so no patches need applying. The patch files remain as a record. **Never push without being asked.**
+**Fresh clone:** `origin/rmc-continuous-forward` holds every commit through 0106 (0097–0103 are on `rmc-second-moment`), so no patches need applying. The patch files remain as a record. **Never push without being asked.**
 
 **Commit convention.** Commits end with:
 
