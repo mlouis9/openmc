@@ -120,6 +120,45 @@ VARIANTS = {
 
 
 class Stage8Backend(driver.OpenMCBackend):
+    def _ff_diag(self, bank, fr_, sd_ff):
+        """Diagnostic of the booked first flight: when a generation's booked
+        absolute total exceeds 2.5 times the running median, the fresh entries
+        are bisected by chunks to locate the entries that carry the score, and
+        those entries are written with their states and booked contributions."""
+        rmc = self.rmc
+        tot = float(np.abs(self._ff_pending).sum())
+        hist = self.__dict__.setdefault('_ffd_hist', [])
+        hist.append(tot)
+        gi = len(hist)
+        if gi < 10 or tot < 2.5 * np.median(hist[:-1]):
+            return
+        idx = np.nonzero(fr_)[0]
+        sub = {key: np.ascontiguousarray(bank[key][idx]) for key in ('r', 'u', 'E', 'w', 'tag')}
+        j = int(np.argmax(np.abs(self._ff_pending)))
+
+        def score(sel):
+            bb = rmc.Bank(**{key: np.ascontiguousarray(v[sel]) for key, v in sub.items()})
+            o = rmc.ev_first_flight(bb, 4.0, 0.25, seed=sd_ff)
+            bb.free()
+            return o
+        # chunk contributions to the worst region, then entries in the worst chunks
+        csz = 200
+        ch = [np.arange(s, min(s + csz, len(idx))) for s in range(0, len(idx), csz)]
+        cj = np.array([score(c)[j] for c in ch])
+        top = np.argsort(-np.abs(cj))[:4]
+        ent, val = [], []
+        for c in top:
+            for e in ch[c]:
+                v = score(np.array([e]))[j]
+                if v != 0.0:
+                    ent.append(int(e)); val.append(float(v))
+        ent, val = np.array(ent, int), np.array(val)
+        o = np.argsort(-np.abs(val))[:50]
+        out = os.environ['RMC_FF_DIAG'] + f'_g{gi:03d}.npz'
+        np.savez(out, gen=gi, region=j, total=self._ff_pending[j], chunk=cj, ent=ent[o], val=val[o],
+                 r=sub['r'][ent[o]], u=sub['u'][ent[o]], E=sub['E'][ent[o]], w=sub['w'][ent[o]],
+                 wabs=np.abs(sub['w']), Eall=sub['E'], rall=sub['r'])
+
     def resample(self, bank, n, seed):
         """With an analog completion region and comp_entries > 0, the
         entries below E_c and above it are compressed separately (n and
@@ -133,8 +172,11 @@ class Stage8Backend(driver.OpenMCBackend):
             t_ff = time.perf_counter()
             if fr_.any():
                 bf_ = self.rmc.Bank(**{key: np.ascontiguousarray(bank[key][fr_]) for key in ('r', 'u', 'E', 'w', 'tag')})
-                self._ff_pending = self.rmc.ev_first_flight(bf_, 4.0, 0.25, seed=int(seed) % (2 ** 62) + 17)
+                sd_ff = int(seed) % (2 ** 62) + 17
+                self._ff_pending = self.rmc.ev_first_flight(bf_, 4.0, 0.25, seed=sd_ff)
                 bf_.free()
+                if os.environ.get('RMC_FF_DIAG'):
+                    self._ff_diag(bank, fr_, sd_ff)
             else:
                 self._ff_pending = np.zeros(self.rmc.field_n_regions())
             self._ff_time = time.perf_counter() - t_ff
