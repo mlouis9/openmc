@@ -2,6 +2,8 @@
 
 State at patch 0106 (13 December 2026). Updated after patches 0091–0093 (correlated statepoints, the twin, RQMC and line allocation), 0095–0096 (depletion step, design synthesis) and 0104–0105 (conditioned injection); the 0104–0105 material is in §1, §2, §8, §10, §11 and the appendices. **Patches 0097–0103 were made on branch `rmc-second-moment` in another workspace and are not in this branch or this guide**; see the reports Response Atlas Phase A, Synthesis and Research Directions, Normalization Loop and Atlas Missing Term the user holds. This guide replaces `RMC_Continuation_Guide.md` as the entry point. The older guide is kept for its round-by-round notes on patches 0083–0089 and for the history before patch 0044.
 
+**Start with `RMC_Living_Synthesis.md`** (project `claude/RMC_Living_Synthesis.md`). It is the maintained overview of what is established, the variance theory, what has been tried, and the recommended program, with every claim tagged and sourced. This guide covers how to build and run.
+
 Read this guide in order the first time. Sections 1–3 tell you what the method is and where it stands. Sections 4–8 tell you how to rebuild and run everything. Section 9 is the exactness checklist, which you must not skip. Sections 10–12 cover what is open and how to work with the user, and §13 is the workflow for differences between compositions (correlated statepoints, the twin). The scientific synthesis of patches 0051–0089 is `claude/RMC_Synthesis_Detailed_Report.tex` (54 pp, the most complete) and its shorter version `claude/RMC_Synthesis_Report.tex` in the claude.ai project ("Improving Convergence of MC"). Patches 0091–0093 are in `RMC_Correlated_Statepoints_Report.tex`, `RMC_Correlated_Statepoints_II_Report.tex` and `RMC_RQMC_Lines_Report.tex`.
 
 ---
@@ -56,7 +58,7 @@ Read this guide in order the first time. Sections 1–3 tell you what the method
     Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
     Claude-Session: https://claude.ai/code/session_01FzAPB65PndTQidFao44iBR
 
-(Use the attribution of the session you are in.) Each round produces one patch file, numbered consecutively. The next number is **0107**. In this workspace the branch stops at 0096 (`8fe559c00`) followed by the commits of 0104–0106, all pushed.
+(Use the attribution of the session you are in.) Each round produces one patch file, numbered consecutively. The next number is **0109** on both branches, because rmc-second-moment already uses 0097–0108 and the numbers 0104–0106 collide between the branches. Write cf-NNNN or sm-NNNN (see `RMC_Living_Synthesis.md` §0.1). In this workspace the branch stops at 0096 (`8fe559c00`) followed by the commits of cf-0104–0106, all pushed.
 
 Appendix A lists every patch since the last large report.
 

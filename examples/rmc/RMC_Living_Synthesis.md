@@ -1,0 +1,486 @@
+# RMC Living Synthesis
+
+This document is the maintained overview of the residual Monte Carlo (RMC) project. It records what is established, how each claim is known, what is still open and what to do next. It does not replace the agent guide, which covers how to build and run the code, or the reports, which hold the evidence. Started 13 December 2026, from the project reports through the variance calculus, both branches' code and the two long project chats.
+
+---
+
+## 0. How to use and maintain this document
+
+**Status tags.** Every claim has an identifier (C1, C2, …) and one tag.
+
+- **[M] measured.** Comes with its source, the run configuration and the precision (replicas, or a single run).
+- **[D] derived.** An exact identity or a proof, given here or cited.
+- **[I] interpretation.** A reading that is consistent with the measurements but has not been tested on its own.
+- **[P] prediction.** Untested. Says what would confirm it or refute it.
+
+**Rules for anyone editing.**
+
+1. Append rather than rewrite. When a claim changes, strike the old text with `~~…~~` and add the new claim with a date and a source.
+2. Every number needs a source: a report and its table, or a run directory and the script that analyzed it.
+3. For capture-type responses, quote variances from replicas only. Single-run batch means underestimate them by about 2× (C21).
+4. Qualify patch numbers by branch (Section 0.1).
+5. Add a line to the changelog (Section 12) for every edit.
+
+### 0.1 Branches and patch numbering (a collision to know about)
+
+| item | rmc-continuous-forward ("cf") | rmc-second-moment ("sm") |
+|---|---|---|
+| where it lives | origin (mlouis9/openmc), pushed through `cde35ac7e` on 13 Dec | the user's machine only (`Claude outputs/patches_0103-0108/`); not on origin |
+| common history | patches ≤ 0096 | branched after 0096 |
+| own patches | cf-0104 conditioned first flight and direction clusters; cf-0105 first-flight bisection diagnostic; cf-0106 guide | sm-0097 variational double residual; sm-0098 lane adjoint; sm-0099 capture allocation (run F1); sm-0100 first capture replicas; sm-0101 response atlas; sm-0102 missing term; sm-0103 normalization loop; sm-0104 replica baseline and `--k-update fixed`; sm-0105 per-tag bank feedback (`--amp-gamma-f`); sm-0106/0107 linear-noise variance model and lane logging; sm-0108 control-bound option |
+| guide | `examples/rmc/RMC_Agent_Guide.md` (project `claude/RMC_Agent_Guide.md`) | `RMC_Agent_Guide_rmc-second-moment.md` (75 KB, section 10l) on the user's machine |
+
+Numbers 0104–0106 mean different things on the two branches. Always write cf-NNNN or sm-NNNN. The next free number on both branches is 0109.
+
+### 0.2 Source abbreviations
+
+| tag | source |
+|---|---|
+| VC | RMC_Variance_Calculus_Report (13 Dec, theory for sm at 0107) |
+| VT | RMC_Variance_Theory_Report (sm-0106/0107) |
+| RB | RMC_Replica_Baseline_Report (sm-0104) |
+| NL | RMC_Normalization_Loop_Report (sm-0103) |
+| MT | RMC_Atlas_Missing_Term_Report (sm-0102) |
+| AT | RMC_Response_Atlas_Phase_A_Report (sm-0101) |
+| SR | RMC_Synthesis_and_Research_Directions (10–12 Dec, 76 pp) |
+| SD | RMC_Synthesis_Detailed_Report (patches 0051–0090) |
+| DS | RMC_Design_Synthesis_Report (cf-0096) |
+| CI | RMC_Conditioned_Injection_Report (cf-0104/0105) |
+| GF | Generating_Functions_Poles_Residues_RMC (7 Dec, slab proxies only) |
+| DC | RMC_Depletion_Campaign_Report (0095) |
+| FC, CC, BP | Floor_Completion, Convergence_Completion, Birth_Pairing reports (0078–0080) |
+| MC | RMC_Martingale_Control_Report (0068) |
+| ET, DT, IA | Efficiency_Theory (0071), Difference_Term (0082), Importance_Addback (0081) |
+| chat-BT | chat "OpenMC residual backtracing implementation" (1–23 Nov), line numbers in the exported markdown |
+| chat-AC | chat "Monte Carlo analytic continuation for fixed source" (4–13 Dec), line numbers in the exported markdown |
+| Guide | RMC_Agent_Guide.md at cf-0106 |
+
+---
+
+## 1. Quick answers (13 December 2026)
+
+**Q1. Has a fission iteration been tried, and did it make no difference?**
+It was tried three times in November, and once more in partial form (the analog completion region). It never came out at "no difference": every time it was worse. In November the cause was the normalization loop's gain and the loss of cancellation. The completion region failed because of fission flows that could not be paired. None of these tests measured capture, and none used the present estimator. The combination that matters now has never been run: fission or multi-collision steps together with an open-loop, deflated normalization. See C30–C34 and C37.
+
+**Q2. Has the fixed-source (Phase E) formulation been tried?**
+No. Phase E1 (the shape-only deflated formulation) was planned in SR §11 and recommended by NL and RB, but it was never built. The nearest runs were:
+
+- damping 0, which is open-loop in the amplitude but undeflated, so the noise moved into another term (C36);
+- bank feedback (`bankfb`) at partial share, which was unstable or neutral (C37);
+- the k-free coefficient form, run on 1D slab proxies only (C34).
+
+**Q3. Has a fixed k been tried?**
+Yes. `--k-update fixed` at the analog value was run as 1 replica and then as 6 replicas. The variance ratio to the baseline was 1.08, which is no change (C35). The amplitude feedback stayed on in those runs. A fixed k plus damping 0 is a fixed-source problem at criticality, and it is ill-posed without deflation (C38).
+
+**Q4. What does the variance theory say, in a few sentences?**
+
+- A run's variance splits exactly over its random draws, each weighted by the production importance: the change in the final answer per unit of weight added at a state, including every normalization, cancellation and accumulator (C10–C12).
+- Two kinds of term result:
+  - a floor, set by the importance-weighted absolute residual $\varepsilon_j=\kappa_j|\delta_j|$, not by the net correction $\delta_j$ (C14–C16);
+  - whatever the formulation adds on top through feedback and run-level accumulators (C17–C19).
+- For U-238 capture both are large:
+  - $\varepsilon_j$ is of the order of the response itself, because reciprocity puts the residual's sign changes exactly where capture's importance is sharp;
+  - the production formulation adds roughly another 10× in variance (C18, C20–C27).
+- For the pin shape, the floor is small and the formulation adds about 10%.
+
+**Q5. Is a general speedup on reaction rates possible?**
+
+- **Not ruled out, but not guaranteed by a smaller correction.** The argument "the correction is small, so it must be cheap" fails exactly when $\varepsilon_j$ is of the order of the response, and for capture it is (C16).
+- **What the measurements allow:**
+  - removing the formulation's added variance is predicted to bring graphite 3.0 cm capture from 0.055 to about 0.3–0.5 of analog (C40, a prediction);
+  - getting above parity then needs a lower cost per state and a field that carries the resonance structure of capture's importance (C41–C43);
+  - regional and trace responses have linear ceilings of 1–6 (C42), and differences already gain 19–44 (C6).
+
+**Q6. Recommendation.**
+Stop adding estimator devices to the one-collision, closed-loop iteration. Restructure the formulation so that it is linear and open-loop:
+
+- no estimated quantity ($f_n$, $k_n$, $a_n$) feeds back into what is transported;
+- no run-level accumulator enters per-generation scores;
+- the fundamental is deflated deterministically.
+
+Every response should then sit at its linear budget, where general improvements (field, proposal, cost) act on all responses at once. Do it in this order:
+
+1. freeze the lane flux;
+2. model the open-loop variant;
+3. build it;
+4. add censored-chain steps if slowing-down persistence remains dominant.
+
+Each step has a replica gate (Section 8).
+
+---
+
+## 2. The goal and the bar
+
+- **C1 [stated by the user]. Goal.** A general-purpose depletion Monte Carlo solver for reactor design that beats analog in most cases.
+  - It covers every pin-wise rate of the depletion set (U-235 and Pu fission, U-238 and Pu-240 capture, Xe-135 and Sm-149), at statepoints and across steps.
+  - It must work in LWR lattices, assemblies and cores.
+  - It must be exactly unbiased, with no binned netting, and simple and scalable to a full core.
+- **C2 [D]. Comparator.** Analog OpenMC power iteration with the same tally costs, FOM $=1/(\sigma^2T)$ per core.
+  - Capture-type FOMs must come from replicas.
+  - Two corrections to the comparison are owed. Analog's nuclide tallies cost 2.2–3.4× its transport (DC). An analog with uniform-fission-site or weight-window variance reduction is the honest comparator (SR §9.6, Phase D4).
+- **C3 [M]. Physics scope today.** No inelastic scattering, no S(α,β), stationary targets for elastic scattering, and a cutoff at the 1e-5 eV data floor (Guide §3). No light-water claim can be made until S(α,β) and inelastic kernels exist for the add-back images and the reweighting densities (SR §10.3).
+
+---
+
+## 3. Where the method stands
+
+### 3.1 The method in one paragraph (production at cf-0106)
+
+A frozen, consistent RESOLVE field $Q^F$ (multigroup per region, with resonance-resolved lifts) is corrected by a signed bank. Each generation is one collision.
+
+- **Residual.** The residual $r=B(aQ^F)-bQ^F$ is sampled by long rays (terms $T_1$, $T_2$ outside the carve-out, plus the pins' difference term $D_j$) and by a traced hybrid add-back at common outgoing states, with an importance-weighted proposal.
+- **Bank.** The bank flies one collision per generation and is reweighted exactly on alternate generations (mixture over parent records). Its tallies are expected values, and a systematic comb brings it back to $N_B$.
+- **Normalization.** The normalization sets $a_{n+1}=b/f_n$, where $f_n=a\cdot X+P_B$ and $X$, $L$ are fixed field constants. The eigenvalue is a cumulative balance.
+- **Responses.** Each response is $\sum_n(L_j+D_j+B_j)/\sum_n f_n$, where $L_j$ is the low part (the field at amplitude $a_n$, with the QOI-lane flux accumulated over the run).
+
+### 3.2 Scoreboard: FOM against analog
+
+Rows are responses and columns are lattices. A dash means not measured.
+
+| response | graphite 1.26 cm | graphite 3.0 cm | water 1.26 cm | fast lattice | source |
+|---|---|---|---|---|---|
+| intra-pin fission shape (60 regions) | ≈5 | 1.3 (cf-0104 base, 250 rays) to 2.2 (sm production) | 0.43–0.47; ≈×1.2 with line allocation | 4.4–5.4 | Guide; CI; RB; SD |
+| eigenvalue | about 0.3–0.6 on every lattice | | | | Guide §1 |
+| U-238 capture, whole fuel per production | — | **0.055** (0.021–0.105), 14 replicas | — | — | RB |
+| U-238 absorption at burned statepoints | 0.003–0.06 on every lattice of the depletion campaign | | | | DC |
+| regional rates at statepoints | — | 0.7–2.4 (the campaign's graphite lattice) | 0.06–0.17 | 1.4–6 | DC |
+| depletion-step differences (twin) | — | pin shape 19–44, regional 11–46, Δk 4–14 | (same campaign) | (same campaign) | DC |
+
+- **C4 [M].** The pin shape beats analog in graphite and in the fast lattice. In water it is below analog.
+- **C5 [M].** U-238 capture is 1–2.5 orders of magnitude below parity everywhere it has been measured.
+- **C6 [M].** Differences between nearby compositions gain 19–44.
+  - They do not carry over to end-of-life inventories. In the slab proxy those gained about 1, because the node's absolute error drives a coherent drift of the composition (GF §15).
+- **C7 [M].**
+  - **Variance and cost against analog at 120 generations.** RMC's variance is 0.08× analog's for the g30 pin shape and 0.055× for the water pin shape, but 1.4× for g30 capture. One RMC generation costs 10–40 analog batches.
+  - **Pin shapes win on variance and lose on cost.** Capture loses on both (chat-AC l.10346).
+
+### 3.3 History in one page
+
+| period | patches | what was established |
+|---|---|---|
+| 1–23 Nov | ≤0045 (stage-2) | Multigroup (MG) field with binned netting: netting is a bias (Δk = +1050 ± 360 pcm over 9 replicas, chat-BT l.5721). The normalization loop exists: scattering mass follows $a_s-b_s$ with slope 42.7. History-based flights were tried and failed (Section 6). Collision mode and history mode give equal variance per CPU when there is no cancellation (C39). |
+| to 0059 | 0045–0059 | Band field, long rays, exact two-collision mixture cancellation, expected-value bank tally (×30 on pins, SD), consistent RESOLVE field, exactness of alternate-generation reweighting (0059). |
+| to 0070 | 0060–0070 | Traced hybrid add-back (bank weight 8.3 → 3.7); amplitude rule γ = 0 (pin noise 0.578% → 0.397%); tally-only energies; cone and lattice control variate. Martingale control of analog: −70% variance on k at 1.7× cost, with no gain for pins (MC). |
+| to 0084 | 0071–0084 | Efficiency identity (one state carries 51–74 analog histories of pin information at 28–36× the cost, ET). Data-floor exactness (worth 2430 pcm). Analog completion region (exact, fails on g30). Importance-weighted add-back (FOM ×2 on graphite, ×6 in water). 1000 rays for $D$. Fixed constants (k FOM ×1.8–10). Defensive proposals. |
+| to 0090 | 0085–0090 | Current-carrying field (water); eigenvalue audit; guide. |
+| to 0095 | 0091–0095 | Correlated statepoints and the twin (19–44 on differences). RQMC gives no rate change. Line allocation. Depletion campaign (capture 0.003–0.06). |
+| 10–13 Dec | cf-0096, sm-0097–0108, cf-0104–0106 | Design and research syntheses. Variational double residual ("mixed"). Response atlas, missing term, normalization loop, replica baseline, fixed k, bank feedback, linear-noise model, variance calculus. Conditioned injection (fails, C29). |
+
+---
+
+## 4. The variance theory, consolidated
+
+### 4.1 A run as a function of its draws
+
+- **C10 [D] (VC §2, App. A; Hoeffding 1948, Sobol 1993).** A run's estimate $\Phi(U)$ is a deterministic function of independent classes of random draws $U_s$: ray geometry, lane energies, add-back states, lines, flights, collisions, comb offsets, and the precompute.
+  - It has a unique orthogonal decomposition $\Phi=\sum_A\Phi_A$, with $\mathrm{Var}\,\Phi=\sum_{A\neq\emptyset}\sigma_A^2$.
+  - The shares of a class satisfy $S_s\le V^m_s\le T_s$: first order, martingale (charged to the last class drawn) and total.
+  - The martingale shares add up exactly.
+- **C11 [D] (VC Props 3–6).** The deterministic parts of a generation are either conditioning maps or routing maps.
+  - **Conditioning maps** replace a quantity by its conditional expectation over part of the draws: the expected-value tally, mixture reweighting, stratified control means. They remove exactly the class's total share $T_s$ and can only lower the variance. They pay off iff $T_s/\mathrm{Var}\,\Phi>\Delta t/(t+\Delta t)$.
+  - **Routing maps** decide how strongly each draw reaches the tally without integrating anything: the normalization by $f_n$, the amplitude update $a_{n+1}=b/f_n$, the balance eigenvalue, damping, alternation. They can move variance up or down, with no general bound.
+  - Allocation optimum: every class's share of the variance equals its share of the time.
+  - Freezing moves a class's total share into a common error of size about $T_s/n$.
+- **C12 [D] (VC §3.2). Production importance.**
+$$G_n(z)=\lim_{\epsilon\to0}\frac{E[\Phi\mid\text{draws so far},+\epsilon\delta_z]-E[\Phi\mid\text{draws so far}]}{\epsilon}.$$
+  The bank's martingale share per generation is $\sum_b w_b^2$ times the chain rule of the one-step conditional variances $\Gamma_{P_i}$ (carré du champ) applied to $G_{n+1}$.
+
+### 4.2 Why every earlier budget failed
+
+- **C13 [M] (VC §1.2; AT; MT; NL; RB; VT).** Six predictions of the g30 capture variance missed the 16-replica value of $1.06\times10^{-4}$:
+  - independent states: 21.7;
+  - martingale budget with the analog importance: 1.11;
+  - batch means: 2.2–5.7;
+  - linear-noise model: 7.9, and 9.65 once completed (all ×1e-5).
+
+  Each repair added one routing mechanism the model lacked: cancellation, normalization feedback, the neutral net-weight mode, the run-level accumulator.
+
+  The analog importance $g$ of the bank does not predict what the production later scores from it: the correlation is −0.04, and correcting block means with it raised their variance 27× for capture and 15× for the pin shape (MT). So $G\neq g$ in the production iteration.
+
+### 4.3 The floor: what an unbiased sampler of the residual must pay
+
+**C14 [D]. Floor proposition.** Let $\delta R_j=\int r(z)\,G_j(z)\,dz$. Draw $N$ states from $q$, give each the weight $r/q$, and evaluate the importance $G_j$ exactly. Then
+$$N\,\mathrm{Var}\ \ge\ \Big(\int|rG_j|\Big)^2-\Big(\int rG_j\Big)^2=(\kappa_j^2-1)\,\delta R_j^2,\qquad \kappa_j=\frac{\int|rG_j|}{|\int rG_j|}.$$
+Equality holds iff $q\propto|rG_j|$.
+
+*Proof.* $\int r^2G^2/q\ge(\int|rG|)^2$ by Cauchy–Schwarz, with $\int q=1$. ∎
+
+This bound applies only to estimators that sample states. Integrating positions deterministically, or coupling to a second Monte Carlo process, gets around it (VC §5.3).
+
+**C15 [M]. Slab-proxy ledger** (SR Table 5, with the full ratio importance; $\varepsilon_j=\kappa_j|\delta_j|$ is the importance-weighted absolute residual relative to the response). Responses are rows, lattices are columns.
+
+| quantity | graphite pin shape | graphite U-238 capture | water pin shape | water U-238 capture |
+|---|---|---|---|---|
+| net correction $\delta_j$ | −6.1e-3 | −7.7e-2 | −4.2e-3 | 9.4e-3 |
+| $\kappa_j$ per state | 3.17 | 15.0 | 3.45 | 52.5 |
+| $\kappa$ at destination | 2.00 | 9.78 | 2.82 | 35.2 |
+| $\varepsilon_j$ | 0.019 | 1.16 | 0.015 | 0.49 |
+| analog relative variance per history $v_{A,j}$ | 0.28 | 2.48 | 0.27 | 3.45 |
+
+The proxy holds 12 resonance sign changes, where continuous energy holds thousands, so the true $\kappa_j$ for capture is larger (SR p. 59).
+
+- **C16 [D+M]. "A small correction must be cheap" is false when $\varepsilon_j\sim1$.**
+  - The floor variance per state is $\varepsilon_j^2-\delta_j^2$ in relative units.
+  - For capture $\varepsilon_j$ is of the order of the response (1.16 in graphite, 0.49 in water), against 0.015–0.019 for the pin shape. The net correction is small but the quantity that must be sampled is not.
+  - The mechanism is reciprocity [I] (VC §5.3). The residual at a resonance energy near the fuel rim is large because the unshielded CE flux arrives along an incoming chord with weight $e^{-\tau}$. Capture's first-flight importance is $\int\Sigma_ce^{-\tau}$ along the outgoing chord. Both are functions of the same optical depths, so $|r|$ and $|G|$ peak together and their product changes sign between the shielded and unshielded sides of a resonance.
+  - At destination, $\kappa_j$ for capture is 5× (graphite) to 12× (water) that of the pin shape, which costs a factor of 32–180 in variance at equal relative correction.
+
+### 4.4 The linear budget, and the price of routing
+
+**C17 [D]. Linear-budget proposition.** Suppose the iteration satisfies four conditions:
+
+1. it is a linear random map of a signed point population $M_{n+1}=\Phi_n(M_n)+R_n$, with independent injection draws $R_n$;
+2. every deterministic step inside $\Phi_n$ is conditionally mean-preserving and linear in the weights, $E[\Phi_n(M)\mid M]=\mathcal BM$ (EV tallies, mixture reweighting, the systematic comb);
+3. scores are linear in the population;
+4. no quantity estimated from the draws ($f_n$, $k_n$, $a_n$, running accumulators) enters $\Phi_n$ or $R_n$, and the fundamental is removed by a deterministic linear deflation $\Pi$.
+
+Then $E[\sum_{m\ge n}Y_m\mid\mathcal F_n]=\langle u,M_n\rangle+\text{const}$ with $u=\sum_k((I-\Pi)\mathcal B)^{\dagger k}h$. In words, the production importance equals the deflated analog all-generation importance, $G=u=g$.
+
+*Proof sketch.* Iterate the tower property with the linear conditional mean. The Doob increments are $\langle u,M_{n+1}-E[M_{n+1}\mid\mathcal F_n]\rangle$. ∎
+
+So, for such a formulation, the atlas's martingale budget (injection sampling, the bank's one-flight conditional variance, the comb, $D$, all booked with the deflated analog importance) is its variance. That holds up to the atlas's own approximations and the deflation sink's sampling noise.
+
+**C18 [M+I]. Routing price.** The atlas measured that linear budget on the g30 production draws (AT Table 1, per generation, ×1e-5). Responses are rows.
+
+| response | linear budget (atlas) | production (measured) | price of routing and accumulators |
+|---|---|---|---|
+| pin shape | 4.15 (FOM 2.46) | 4.58 (FOM 2.23; run sm3's budget and batch means) | ≈1.1 |
+| U-238 capture | 1.11 (FOM 0.51) | 10.6 (16 replicas; FOM 0.055 from 14 replicas) | ≈9.5 |
+
+[I] The production formulation costs about 10× in variance on capture and about 10% on the pin shape. The pin-shape match was not by itself a confirmation that $G=g$ (MT). The interpretation rests on C17 and is tested by building the open-loop formulation (Section 8, S3).
+
+The capture linear budget breaks down as injection 0.26, bank flights 0.17, comb 0.41 and D 0.28, all small and comparable.
+
+- **C19 [M] (VT; VC Table 3). Lane offset.** The capture estimator contains a run-level accumulator. $L_n=S\cdot(a_{s,n}\bar\Phi_s+a_{f,n}\bar\Phi_f)$ uses the QOI-lane flux accumulated over all 150 generations, so its statistical error is one offset per run that no within-run statistic can see.
+  - Over 16 replicas its run-mean sd is 1.86×10⁻⁴ of the response, against 3.22 for the total, which is about a third of the variance.
+  - It covaries +0.62 with the bank part, because the same rays inject the far-field residual.
+
+---
+
+## 5. The capture problem, mechanistically
+
+### 5.1 The measured split (graphite 3.0 cm, run-F1 configuration)
+
+- **C20 [M].** The per-generation relative variance is 1.06×10⁻⁴ over 16 replicas (5.8–25), and 1.0×10⁻⁴ over 14 (5.3–26) (VT, RB). The run-mean sd is 3.22×10⁻⁴ of the response.
+- **C21 [M] (RB).** Single-run batch means see 0.2–0.5 of that variance. Every replica follows a common slow profile of ±0.2% of the response over 120 active generations, together with a start-up transient:
+  - balance k from −5.5 to +3.7 ×10⁻⁴;
+  - bank net signed weight −0.60 → −0.76 → −0.62.
+- **C22 [M] (RB).** Across replicas the run mean correlates 0.67 with the mean net weight, and within runs the block means correlate 0.69 with it. Removing that dependence would cut the variance by about 40%.
+- **C23 [M] (NL; RB; chat-AC l.10422).** The bank's own flight noise is small:
+  - booked analog flights 3.3×10⁻⁵, reweighting 3.7×10⁻⁶, comb 7×10⁻⁶ (with the analog importance, so suggestive only);
+  - `--ev-rb 4` changed the batch-means variance by 1.2 ± 0.3;
+  - D's run-mean sd is 0.62 against the lane's 1.86.
+
+### 5.2 The mechanism, step by step
+
+1. **C24 [M] (NL; chat-AC l.10615).** The production estimate $f_n$ has a relative sd of 0.16–0.20% per generation, with a lag-1 correlation of −0.44. All of it comes from the bank's collision-estimated production $P_B$.
+2. **C25 [M] (NL).**
+   - **Production noise becomes injected source.** The residual is formed at $a_n=b/f_{n-1}$ against $b$, so each generation injects $(a_n-b)\,BQ^F$. That is about 78–87 units of emission per unit amplitude, or ±0.13 of net weight per generation against a bank net weight of −0.7 (chat-AC l.10616).
+   - **The injection importance tracks the amplitude.** The importance of that injection is −26 per unit amplitude for capture and +4 for U-235 fission. Its correlation with the amplitude is −1.00.
+   - **The bank undoes it slowly.** The following generations cancel it through lag covariances of −5.7×10⁻³. The low part responds at once ($L_n\propto a_n$), while the bank's compensation is scored over the injected content's slowing-down lifetime.
+3. **C26 [D+M]. The slow mode is the slowing-down Neumann series exposed as an outer iteration.**
+   - Carbon's mean lethargy gain is $\xi=0.158$, so content goes from 100 keV to 100 eV in $\ln(1000)/\xi\approx44$ collisions. With one collision per generation that is a mode with $\lambda\approx1-1/44\approx0.977$ [D].
+   - Measured [M] (VT; chat-AC l.10415):
+     - the regressed per-mode transfers are 0.98–0.99, against 0.81–0.94 from the cell-averaged transfer;
+     - 59% of the bank's fluctuation is one mode, the net weight of scattering-tag neutrons at 100 eV–10 keV in the graphite, and the next three modes carry another 32%;
+     - the net weight's lag-1 correlation is 0.55–0.82.
+4. **C27 [I]. Capture sees the mode and the pin shape does not.**
+   - Capture's ratio-form importance (future capture minus $R$ × future production) is of order $R$ for epithermal neutrons, which are partway through resonance escape. Production arrives tens of generations later, so numerator and denominator lose their lineage correlation, and the loop closes through $f$.
+   - The intra-pin shape sums to zero. Epithermal moderator content reaches the pin as thermal current, whose intra-pin distribution is set by the pin's own shielding.
+   - Supporting evidence [M] (AT §4): capture's injection term comes 70% from 4–100 eV moderator states, while the pin shape's comes 88% from thermal states just outside the fuel.
+5. **C28 [M]. The routing maps only move the variance.**
+   - Fixed k: ratio 1.08 (C35).
+   - Damping 0: the variance moves into $L-Rf$ (C36).
+   - `bankfb`: neutral or unstable (C37).
+   - These outcomes agree with C11.
+
+### 5.3 Scrutiny of the summary as it was stated on 13 Dec
+
+- **"Slowing-down modes that take a long time to converge."** This is mostly persistence: it inflates the variance (τ) and hides it from batch means. A start-up transient common to all replicas (C21) adds a convergence effect, and the means still agree with analog (−0.15σ pooled, RB).
+- **"Fission rates largely do not."**
+  - The intra-pin shape does not.
+  - Fission spectral indices do see the mode, about 6× more weakly per unit amplitude: +4 against −26 (NL).
+  - What escapes is a sum-to-zero response, not fission as such.
+- **"Analog avoids it by iterating fission generations."** True in two respects. Analog integrates the slowing-down chain within one step, and it normalizes by counting, rescaling a positive population with no injection. Capture and production of one lineage fall in the same batch.
+- **"The only fundamental difference."** It is not the only one, and two more must be added:
+  - **the lane accumulator** (a third of the capture variance), which is unrelated to the iteration order;
+  - **the floor $\varepsilon_j$** (C16), which is a property of the field's pointwise error against the response's importance.
+
+---
+
+## 6. What has been tried: verification table
+
+| # | experiment | when, patch | configuration | response | outcome | what it did not test |
+|---|---|---|---|---|---|---|
+| C30 | history-based flights (fission-generation bank) | 15 Nov, stage-2 0032 (chat-BT l.5721–5760) | MG field with binned netting | k | Fixed b: diverges in 2–3 generations (feedback gain ≈40). b = a: stable only at N = 64 000, τ ≈ 3 fission generations, k FOM 9× worse than collision mode | capture, the present estimator, open-loop normalization |
+| C31 | history mode, rerun | 16 Nov (chat-BT l.6195) | improved estimators | k | Stable at N = 2000, $W_{abs}\approx1.1$. $k_n$ rings ±15% with a period of about 6 generations, and the replica spread is 2× collision mode's. Damping $f^{0.3}$ cuts the spread 0.10 → 0.033, but the ringing remains | the same |
+| C32 | Round 14f | 19 Nov (chat-BT l.11695–11880) | netted and raw injection, balance | k | Stabilized history mode: 580–620 pcm per generation at 5.5 s, efficiency 0.3–0.9 of analog against collision mode's 11. Raw injection: 2700–4300 pcm per generation. Cause: $(a-b)Q^F$ flown to absorption responds as about $87(a-b)$, a loop gain of about −50 | the same |
+| C33 | analog completion region (history mode below $E_c$) | cf-0078–0080 (FC, CC, BP) | consistent field, exact | pin shape, k | Exact. Water at $E_c$ = 0.625 eV: pin noise −15%. g30: bank weight 3.8 → 34 (opposite fission flows, FC); FOM 0.03 against 0.16 at reduced settings, even with birth pairing (BP) | quiet-region censoring (it censored the *thermal* region, where cancellation pays) |
+| C34 | k-free deflated coefficient form | 5–7 Dec (GF) | 1D slab proxies, 30-group analog against 4-group S16 | k, pin share, Δk | At a statepoint 0.51 (k) and 0.66 (pin share) of analog. Across steps 2000× (one pin) and 1270× (six pins) less variance on Δk. The core-scale linear node failed at dominance ratio 0.98–0.99 (SR §8.4) | production code, collision generations, capture |
+| C35 | fixed eigenvalue `--k-update fixed` (k = 1.12648) | 12–13 Dec, sm-0104/0106 (RB, VT) | run F1, amplitude feedback on | capture | 1 replica: batch means 1.3×10⁻⁴, net weight still wanders −0.39 to −0.91. 6 replicas: 9.8×10⁻⁵ against 1.06×10⁻⁴ (ratio 1.08). The completed model predicts 1.02 | open-loop amplitude |
+| C36 | damping 0 (no amplitude normalization) | 11 Dec, sm-0103 (NL) | run F1, k from the balance, no deflation | capture | Injection fluctuation 2×10⁻³ → 3×10⁻⁷. Batch means 2.6 ± 0.9 against 2.2 ± 0.7 ×10⁻⁵ (single runs). The noise moves into $L-Rf$, whose τ goes from 0.4 to 5.9 (an unanchored fundamental) | deflation, replicas |
+| C37 | bank-feedback amplitudes `bankfb` | 12 Dec, sm-0105 (chat-AC l.9547–9620) | G = 1 on both tags; G = 0.3 on the scattering tag | capture | G = 1 unstable (bank weight 4 → 15 by generation 32). G = 0.3: net weight −0.47, batch means 5.1 against 5.7 ×10⁻⁵ (single run) | an adjoint-weighted deflation, replicas |
+| — | amplitude rules: matched (random walk, τ 4–14) to blend γ = 0 | cf-0063 (SD) | g126 | pins | Pin noise 0.578% → 0.397% | capture |
+| C29 | conditioned bank tally, expected-value first flight, direction and energy clusters | sm-0104, cf-0104 (RB, CI) | run F1; production | capture; pin shape | No FOM gain. Clusters lose 4–76% | — |
+| — | Phase E1 shape-only deflated formulation | never built | — | — | — | everything |
+| — | m-collision or censored generations | proposed 13 Dec (chat-AC l.10462–10637), never built | — | — | — | everything |
+| C38 | fixed k + damping 0 (pure fixed source at criticality) | not run | — | — | [D] At the exact k, $B(k)$ has spectral radius 1, so the undeflated fixed-source iteration has an undamped neutral mode. It is ill-posed without deflation, which is what Phase E adds | — |
+
+- **C39 [D]. Depth-first versus breadth-first is the same random variable for the flights alone.** For a linear branching process without population control, $\sum_k\mathrm{score}(B^kr)$ computed generation by generation or history by history is the same function of the same per-particle random numbers, so its law is identical. Variance per CPU is therefore equal; the November accounting (chat-BT l.11846) gives Λ² against Λ against Λ.
+- **What breaks the equivalence.** Every operation that acts per generation on the whole population: the comb, cancellation (which pairs same-generation records), normalization and amplitude feedback, and the injected residual, which must match the step's operator.
+- **Verdict on "fission iteration is just a reordering of work":** exact for the flights, false for everything that made the earlier attempts fail. The variant that removes the failure mode, open-loop deflated normalization, has not been tested.
+
+---
+
+## 7. Is a general speedup possible?
+
+- **C40 [P]. Capture on graphite 3.0 cm.** An open-loop, deflated formulation with a frozen lane flux should bring g30 capture to about its linear budget.
+  - The atlas puts that budget at FOM 0.51 (C18); allowing for sink noise and the atlas's approximations, 0.3–0.5.
+  - This would be about ×5–9 over the present 0.055.
+  - Refuted if 8 replicas of the built formulation give less than 0.2.
+- **C41 [I]. Getting above parity on capture then needs at least one of three things:**
+  - a lower cost per state (Phase D1 targets 3×);
+  - a lower $\varepsilon_j$, through a field that carries the resonance structure of capture's importance where the dual-weighted indicator $\zeta=\int|r||g|$ is large (70% of capture's injection term sits in 4–100 eV moderator states, AT §4);
+  - a comparison in which analog is weak (local per-pin rates in a large system).
+- **C42 [M of a model] (AT Table 2). Linear FOM ceilings for the depletion set, bank side without D.** Fresh fuel, trace nuclides at 1e-10 atom fraction, analog variances with about 50% error. Responses are rows.
+
+| response | linear ceiling |
+|---|---|
+| U-235 fission, total | 0.38 |
+| U-238 capture, rim | 1.0 |
+| Pu-239 fission, rim | 5.7 |
+| Pu-241 fission, rim | 4.2 |
+| Xe-135 capture, total | 2.3 |
+| Sm-149 capture, total | 4.3 |
+
+  - Integral responses that analog already measures well sit below parity, while regional and trace responses sit at 1–6.
+  - Under C17–C18 these ceilings are no longer "4–5× too high" (AT's own caveat). They are what an open-loop formulation should reach.
+- **C43 [I]. Honest answer.**
+  - **Pincell.** No general speedup across all depletion rates is in sight even with a perfect formulation, because the integral rates (U-235 fission, U-238 capture, whole fuel) sit at 0.4–0.5 of analog at present cost and $\varepsilon$.
+  - **Regional, trace and differential responses.** A speedup is supported.
+  - **Assembly or core.**
+    - The design quantities are per-pin rates, and analog's large-system weakness appears: inter-cycle correlation at dominance ratios near 1.
+    - Whether RMC gains there is the open experiment (Phase F1). It carries a risk, because the GF core node failed at a dominance ratio of 0.98–0.99.
+  - **The a priori intuition.** Nothing measured rules it out, but the floor C16 shows it is not guaranteed by a smaller net correction.
+
+---
+
+## 8. Recommendation and program
+
+**Principle.** Stop adding estimator devices to the one-collision, closed-loop iteration. Restructure it so that C17's four conditions hold: no feedback of estimated quantities into transport, no run-level accumulator inside per-generation scores, and deterministic deflation. Then every response sits at its linear budget, the atlas becomes predictive by construction, and the remaining spread between responses ($\varepsilon_j$ and cost) is attacked by general levers that act on all of them.
+
+| step | what | prediction | cost | gate |
+|---|---|---|---|---|
+| S1 | Freeze the QOI-lane flux per field, built once like `const_fixed`, with n× one run's lane rays | capture replica variance ×0.33–0.60, FOM ×1.7–3.0 (VC Table 4); common error 1.86×10⁻⁴/√n. Also water pins, whose run-level noise is 3–4× the per-generation estimate (Guide §9.18) | 1–2 days + 8 replicas | replicas within the predicted range |
+| S2 | Model first: add an open-loop deflated variant to the sm linear-noise model (`lnm.simulate`). Use damping 0, a fixed k or fission tags, and a rank-one sink weighted by the low-order adjoint, with the sink's sampling noise included | capture and pin-shape variance of the open-loop form; whether the sink's noise is below the present amplitude injection (±0.13 net weight per generation) | hours | the model reproduces C35/C36 before predicting |
+| S3 | Build the open-loop, k-free, deflated formulation in production: the GF coefficient form on the collision bank (chat-AC l.3719: each particle counts its fissions since injection, and the rank-one sink acts on the fission-source tallies). The low part uses fixed amplitudes and the frozen lane flux. Exactness: an analog k, pin χ²/dof ≈ 1.4–1.5, binned gates | C40: g30 capture 0.3–0.5 of analog, pin shape unchanged | 1–2 weeks | **g30 capture replica FOM ≥ 0.3, pin shape not degraded** |
+| S4 | If design-B impulse responses (VC §7.2) still show the slowing-down mode dominant: censored-chain generations (Section 9.2), tested first as m = 4 and 16 collisions per generation in the epithermal moderator | slow-mode eigenvalues $\lambda\to\lambda^m$; capture variance down by its persistent share | 1 week | replicas |
+| S5 | Pick-freeze infrastructure: streams keyed by (seed, class, generation, item). Design A for run-level total shares, design B for impulse responses | the measured split of Table 1 classes; sandwich check $S\le V^m\le T$ | 2 days + about 48 core-hours | martingale shares sum to the replica variance |
+| S6 | General levers for every response: a multi-response importance proposal (Section 9.5), field structure where the depletion set's ζ is large (U-238 resonance lanes; fine lethargy in the moderator), cost per state (Phase D1) | raises every linear ceiling | weeks | the atlas re-run on the open-loop form |
+| S7 | Water: run the atlas on water. The cf workspace's water production uses the original library and its pin shapes agree with analog (χ²/dof 1.67 in cf-0104's base run), unlike the sm workspace's rebuilt library (k = 0.927, MT §4). Then S(α,β) and inelastic kernels (Phase D2) | water linear budgets | — | — |
+| S8 | Assembly (3×3–5×5, vacuum boundaries, per-pin depletion rates; Phase F1) | where the case for design quantities is decided | about 2 months | — |
+
+**Stopping rule** (SR §11.2, kept, with one gate added). If g30 capture is still below 0.3 of analog after S1–S4, and water regional U-238 capture is still below 0.3 after S6–S7, re-scope the claims to:
+
+- differences and sensitivities (19–44);
+- fission shapes in intermediate and fast spectra (3–5, about 10 with kernel work);
+- the variance theory itself.
+
+---
+
+## 9. Paradigm shifts (catalog)
+
+Each entry gives the idea, why the theory supports it, the exactness argument, the expected effect and risk, and its status.
+
+### 9.1 Open-loop, k-free, deflated correction iteration (fixed source done right)
+
+- **Idea.** Transport never sees $k$, $f_n$ or $a_n$. Each particle carries a fission-count tag $m$. The fundamental is removed by a rank-one sink each generation. $k$ and every response come from scalar series of tallies afterwards (GF §6).
+- **Why.** It satisfies C17, so $G=g$ and the formulation's routing price disappears (C18). It also makes correlated depletion steps linear in the operator, which is where GF's Δk gains of 1270–2000 came from.
+- **Exactness.** It is exact for any deterministic projector, because the scalar series recovers $k$ (GF: "exact for any $\psi_0$"). The projector's quality affects only convergence.
+- **Risks.**
+  - **Sink noise.** The sink's coefficient is estimated from the bank, and if the sink is sampled as $Q$-shaped particles its noise travels along the slow mode. Prefer booking the sink against the field part with frozen constants, and have S2 check this.
+  - **Tag bookkeeping** with mixture reweighting: only particles with the same tag may be paired.
+  - **Dominance ratio near 1** in cores (SR §8.4).
+- **Status.** Slab proxies only.
+
+### 9.2 Censored-chain (variable-step) generations
+
+- **Idea.** Split phase space into an active set $A$, where the residual is large and cancellation pays (fuel at all energies, thermal near-fuel moderator, resonance windows), and a quiet set $Q$ (epithermal and fast moderator, far field).
+  - A particle that lands in $Q$ is continued analog, with EV path tallies, until it collides in $A$.
+  - Only $A$-collisions count as generation steps.
+  - Cancellation, the comb and normalization act on $A$-records only.
+- **Exactness [D].** This is the Schur complement of the linear system $\delta Q=r+B\delta Q$:
+$$\delta Q_A=\big(r_A+B_{AQ}(I-B_{QQ})^{-1}r_Q\big)+\big(B_{AA}+B_{AQ}(I-B_{QQ})^{-1}B_{QA}\big)\delta Q_A .$$
+  Sampling $(I-B_{QQ})^{-1}$ by analog continuation is exact.
+- **Why.** It removes the slowing-down modes from the iteration (C26) without giving up cancellation where it matters. It is the opposite choice from the completion region (C33), which censored the thermal region, exactly where cancellation pays.
+- **Risk.** Candidates that arrive through a $Q$-excursion have no closed-form transition density, so mixture reweighting must leave them out. That is exact if candidates are grouped by arrival route, but it forgoes their cancellation.
+- **Status.** New. Tested first as m-collision steps.
+
+### 9.3 Conditioned or controlled production estimate, if a closed loop is kept
+
+- **Idea.** The noise of $f_n$ comes from the bank's collision-estimated production (C24).
+  - Replace it by the expected-value path tally of $\nu\Sigma_f$ (conditioning on flight distance, Proposition 3).
+  - Or add a Henderson–Glynn martingale control with a low-order production importance $u_P$: $f_n+\sum w[u_P(z')-(Bu_P)(z)]$, which has conditional mean zero.
+- **Why.** It lowers the noise at the source of the routing loop.
+- **Status.** Untested. The NL next step "split $f$ into its parts" was never run. Cheap.
+
+### 9.4 Freeze every accumulator
+
+- **Rule [D].** Any per-field quantity that is estimated inside every run and enters every generation is a run-level offset. Freeze it (Proposition 5), as the constants were in 0083 (k FOM ×1.8–10).
+- **Status.** The lane flux is the known case (S1). Audit the others.
+
+### 9.5 Multi-response proposals
+
+- **Idea.** Make the importance table a vector over the depletion set, and draw add-back states and tally energies from $p\propto|r|\sqrt{\sum_j\alpha_jm_j/R_j^2}$ (SR §11.1). The defensive form caps any one response's loss.
+- **Why.** The present table is the pin-shape importance. Capture's importance lives in epithermal moderator and rim states (AT §4), so the proposal itself is spiky across responses.
+- **Status.** Partly tested: a response-aware tally-energy proposal gave ×2.3 on water U-238 absorption, but Xe-135 dominated a plain mean in the fast lattice (DC).
+
+### 9.6 Fine-lethargy low order in the quiet moderator
+
+- **Idea.** In graphite away from the fuel the slowing-down kernel is exact and cheap (stationary carbon, uniform on $[\alpha E,E]$, $\alpha=0.716$). A few hundred lethargy bins there make $r\approx0$ where the slow content lives.
+- **Why.** It complements 9.2.
+- **Status.** Not built.
+
+### 9.7 The depletion trajectory as the unit of work
+
+- **Idea.** One absolute statepoint, then twin steps with periodic re-anchoring.
+- **Evidence.** Gains of 19–44 on steps. The node error still drives coherent drift, so end-of-life inventories stay near 1 (GF §15), and absolute statepoints still need S1–S6.
+
+### 9.8 CE–CE coupling for a single statepoint (speculative)
+
+- **Idea.** Couple the CE process to a cheaper CE process with shared draws and likelihood ratios, using the twin's mechanism, instead of to a deterministic field. Candidates are the previous depletion step, or the same composition with smoothed resonances.
+- **Risk.** Likelihood ratios across resolved resonances are unbounded unless the smoothing respects the band structure.
+- **Status.** Idea only.
+
+---
+
+## 10. Open questions
+
+1. Does the atlas's linear budget equal the variance of a built open-loop formulation (C17–C18)? Tested by S2 and S3.
+2. How large is the deflation sink's noise against the present amplitude injection?
+3. After S3, how much of capture's variance is persistence of the slowing-down mode? Measured by impulse response (S5 design B).
+4. What are the water linear budgets for capture and the pin shape (S7)?
+5. Does the method survive a dominance ratio near 1 at assembly or core scale (S8)?
+6. Can the cost per state drop by 3× without losing exactness (Phase D1)?
+7. What is the true $\kappa$ for capture in continuous energy, beyond the 12-resonance proxy?
+
+---
+
+## 11. Source index (where to look)
+
+- **Reports.** The `claude/` namespace of the project ("Improving Convergence of MC"). The sm reports NL, RB, VT and VC exist as PDFs on the user's machine. The `.tex` sources of VC and RB are in the project; NL, VT and the sm patches are on the user's machine.
+- **Code.**
+  - cf branch: `examples/rmc/` in `/home/claude/ommc`; options in `production/stage8_options.txt`.
+  - sm branch: `lnm.py`, `gates/replica_compare.py`, `atlas*.py`, on the user's machine.
+- **Runs (cf workspace).** `/home/claude/vwork/ci` (conditioned injection, cf-0104/0105), `/home/claude/vwork/{water,g30}` (production and references).
+- **Chats.** chat-BT: early history, history-based flights, netting. chat-AC: generating functions, the variational residual, Phase A–E work, and the last turns on the slow mode (l.10321–10697).
+
+---
+
+## 12. Changelog
+
+- 2026-12-13: Created. Consolidated VC, VT, RB, NL, MT, AT, SR, SD, DS, CI, GF, DC and both chats. Added:
+  - the verification table (Section 6);
+  - the linear-budget proposition and the routing-price reading of the atlas (C17–C18);
+  - the floor reading of "small correction" (C14–C16);
+  - the program S1–S8 and the paradigm catalog.
