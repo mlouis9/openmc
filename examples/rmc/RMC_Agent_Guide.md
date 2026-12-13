@@ -1,6 +1,6 @@
 # Residual Monte Carlo in the OpenMC fork: guide for a continuing agent
 
-State at patch 0094 (8 December 2026). Updated after patches 0091–0093 (correlated statepoints, the twin, RQMC and line allocation); the new material is in §1, §2, §8, §9 (items 12–16), §10, §11, §13 and the appendices. This guide replaces `RMC_Continuation_Guide.md` as the entry point. The older guide is kept for its round-by-round notes on patches 0083–0089 and for the history before patch 0044.
+State at patch 0106 (13 December 2026). Updated after patches 0091–0093 (correlated statepoints, the twin, RQMC and line allocation), 0095–0096 (depletion step, design synthesis) and 0104–0105 (conditioned injection); the 0104–0105 material is in §1, §2, §8, §10, §11 and the appendices. **Patches 0097–0103 were made on branch `rmc-second-moment` in another workspace and are not in this branch or this guide**; see the reports Response Atlas Phase A, Synthesis and Research Directions, Normalization Loop and Atlas Missing Term the user holds. This guide replaces `RMC_Continuation_Guide.md` as the entry point. The older guide is kept for its round-by-round notes on patches 0083–0089 and for the history before patch 0044.
 
 Read this guide in order the first time. Sections 1–3 tell you what the method is and where it stands. Sections 4–8 tell you how to rebuild and run everything. Section 9 is the exactness checklist, which you must not skip. Sections 10–12 cover what is open and how to work with the user, and §13 is the workflow for differences between compositions (correlated statepoints, the twin). The scientific synthesis of patches 0051–0089 is `claude/RMC_Synthesis_Detailed_Report.tex` (54 pp, the most complete) and its shorter version `claude/RMC_Synthesis_Report.tex` in the claude.ai project ("Improving Convergence of MC"). Patches 0091–0093 are in `RMC_Correlated_Statepoints_Report.tex`, `RMC_Correlated_Statepoints_II_Report.tex` and `RMC_RQMC_Lines_Report.tex`.
 
@@ -30,7 +30,7 @@ Read this guide in order the first time. Sections 1–3 tell you what the method
 
 - **No rate improvement.** The method gives constant-factor variance reduction at Monte Carlo's $1/\sqrt N$ rate, not faster convergence. Randomized QMC states were tested in 0093 and do not change the rate (slopes −1.07 independent, −0.96 scrambled).
 - **Differences between compositions** (sensitivities, depletion steps) are where the largest gains are: one population carrying two weights (the twin, 0092) gives a pin-shape difference 38× lower in variance than two independent runs at 2.4–2.5 runs' cost (14–17× analog), and a Δk gain of 2–11 (§13).
-- **Where the noise comes from (thermal lattices).** It is the first flight of the freshly injected add-back states, importance-weighted by their response to the pins. The bank's persistent weight matters little.
+- **Where the noise comes from (thermal lattices).** It originates in the freshly injected add-back states, importance-weighted by their response to the pins, and is carried forward by their descendants. Only part of it is *scored* on the first flight (0104 lineage split, per-generation pin-shape variance): water $D$ 28 %, first flight 28 %, ages ≥ 1 34 %; graphite 3.0 cm $D$ 48 %, first flight 30 %, ages ≥ 1 27 % (covariances make up the rest). Only the first-flight share is reachable by conditioning the injection.
 - **What sets the injection.** It is the field's defect $K\tilde\psi[Q]-Q$ at those states, plus the noise of the backward lines that estimate it.
 
 **Exactness status.**
@@ -56,7 +56,7 @@ Read this guide in order the first time. Sections 1–3 tell you what the method
     Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
     Claude-Session: https://claude.ai/code/session_01FzAPB65PndTQidFao44iBR
 
-(Use the attribution of the session you are in.) Each round produces one patch file, numbered consecutively. The next number is **0095**.
+(Use the attribution of the session you are in.) Each round produces one patch file, numbered consecutively. The next number is **0107**. In this workspace the branch stops at 0096 (`8fe559c00`) followed by the commits of 0104–0106; nothing after 0094 is pushed.
 
 Appendix A lists every patch since the last large report.
 
@@ -336,6 +336,9 @@ Key options (full list in `production/stage8_options.txt`):
 | `--hybrid-rqmc gen|seq` | scrambled Sobol' add-back states and line rotations (exact, no gain; not with the twin's snapshots, whose deep copy skips the Sobol engine) |
 | `--amplitudes bankfb --amp-gamma G` | fixed rule plus G × the bank's signed tag sums (exact, no measured effect) |
 | `--mu-is J` | cosine importance of the add-back lines (no gain in water) |
+| `--ff-cond 1` | books each fresh (age 0) entry's first flight by its expected regional νΣf before the comb (`rmc.ev_first_flight`) and flies the combed copies untallied (`rmc.set_ff_skip`); exact, −19 % (water) / −9 % (g30) first-flight variance, FOM unchanged (0104) |
+| `--hybrid-dirs K` | K directions per sampled add-back position and energy (randomly rotated spherical set); exact, loses FOM (0104) |
+| `--hybrid-fan J δ` | J energies per position within ±δ in lethargy, exact summed-density weights; loses FOM and is heavy-tailed on g30 (0104–0105) |
 | `--flight-systematic` | systematic parent selection |
 | `--inactive`, `--balance-reset`, `--active` | eigenvalues on thermal lattices need ≥ 30 inactive generations (start-up transient, audit addendum); the water pin studies used 16 |
 
@@ -345,7 +348,8 @@ Environment-variable diagnostics:
 |---|---|
 | `RMC_PROF` | profile printed at exit |
 | `RMC_ROWS_JSONL`, `RMC_QOI_SNAP` | partial output |
-| `RMC_B_SPLIT` | lineage split of the bank's pin variance |
+| `RMC_B_SPLIT` | lineage split of the bank's pin variance; with `--ff-cond` the booked first flight replaces the age-0 class (`ff` array in the npz). The split has no row for generation 0: align active generation n with row `n + n_inactive − 1` (`examples/rmc/cond_injection/ana.py`) |
+| `RMC_FF_DIAG=PREFIX` | with `--ff-cond`: when a generation's booked absolute score exceeds 2.5× the running median, bisect its fresh entries and write the entries carrying the worst region's score (`PREFIX_gNNN.npz`) (0105) |
 | `RMC_HYB_DUMP`, `RMC_HYB_DUMP2` | dump add-back states |
 | `RMC_INJ_DIAG` | injection components |
 | `RMC_X2_DUMP`, `RMC_X2_DUMP_GEN` | dump two-collision candidates of the N-th reweighting call |
@@ -441,6 +445,9 @@ Rejected or neutral, with the reason:
 | shared proposals + lineage keys (two runs) | adopted for two-run differences | pins 2.5–2.6 at no cost |
 | twin with separate residual particles | superseded | gain 1.8–1.9 |
 | linear twin | inconclusive | Δk errors 18/14 vs 9/28 pcm |
+| expected-value first flight (`--ff-cond`, 0104) | neutral | first-flight variance −19 % water / −9 % g30 on paired histories, cost equal to the gain; pin FOM 0.455 vs 0.459, 1.282 vs 1.280 |
+| direction / energy clusters of add-back states (`--hybrid-dirs`, `--hybrid-fan`, 0104) | rejected | at fixed state count a cluster of K multiplies the between-position variance by K; FOM −4…−9 % water, −30…−76 % g30; energy cluster repeats rare thermal-in-fuel tail states K-fold (0105) |
+| more rays on g30 / water (allocation check, 0106) | neutral | rays take 30 % / 14 % of the generation against 48 % / 28 % of the variance; optimum ≈ 1.5× rays, predicted gain 3–4 % |
 
 ---
 
@@ -453,7 +460,8 @@ Rejected or neutral, with the reason:
 4. **Fast-lattice offset −52 ± 16 pcm** on field `cc` only: zero-emission gate.
 5. **Realism**: S(α,β) and inelastic kernels for the add-back and the two-collision kernel.
 6. **Cancellation kernel**: path tracing 21 %, pair evaluation 67 % of its time (0093 profile); micro-optimization worth ≤10 % of a generation. The densities must stay exact.
-7. **Pushing.** Everything through 0094 is on `origin/rmc-continuous-forward`; 0095 is local. Push later rounds only when the user asks (the session needs the repository attached with push access).
+7. **After conditioned injection (0104–0105).** Integrating the fresh states' first flight over direction or a narrow energy window is closed as a lever at a fixed bank size (between-position variance dominates, and each integration node costs a residual evaluation). The remaining options: a directional factor and finer radii in the importance table (Difference Term report estimated 1.35–1.8× lower injection second moment in water, in sample), sharing one position's line evaluations across its directions (makes integration nodes cheap), and a lower per-ray variance of $D$ on graphite, where $D$ is half the variance and the ray allocation is already near its optimum.
+8. **Pushing.** Everything through 0094 is on `origin/rmc-continuous-forward`; 0095–0096 and 0104–0106 are local. Push later rounds only when the user asks (the session needs the repository attached with push access).
 
 ---
 
@@ -540,6 +548,12 @@ Rejected or neutral, with the reason:
 | 0092 | shared lagged proposals, lineage keys (flights, comb, groups), the twin (`twin.py`, C++ `TwinSpec`), paired residual sites, twin outcome loss terms, `crn_pair.py twin` |
 | 0093 | RQMC states (`--hybrid-rqmc`), per-state line counts/rotations/variances (`set_line_options`), line allocation (`--hybrid-lines`, water production default), `bankfb` amplitudes, linear twin, `gates/rqmc_lab.py` |
 | 0094 | this guide updated |
+| 0095 | pincell depletion step (responses, multi-nuclide twin with the step's kernel tables, precomputed low-order flux) |
+| 0096 | design synthesis report |
+| 0097–0103 | on branch `rmc-second-moment`, another workspace (response atlas, normalization loop); not in this branch |
+| 0104 | expected-value first flight (`--ff-cond`, C++ `ev_first_flight`, `ff_skip`), direction clusters (`--hybrid-dirs`), conditioned-injection report and scripts (`examples/rmc/cond_injection/`) |
+| 0105 | booked first-flight bisection diagnostic (`RMC_FF_DIAG`), energy-cluster tail located |
+| 0106 | this guide updated |
 
 ## Appendix B. Reports since the last large report (project `claude/` namespace)
 
@@ -559,5 +573,7 @@ These were written in chronological order, one per round.
 | Synthesis_Detailed | the 54-page synthesis of patches 0051–0090 with every algorithm |
 | Correlated_Statepoints, Correlated_Statepoints_II | run-level CRN, shared proposals and keys, the twin |
 | RQMC_Lines | RQMC, line allocation, amplitude feedback, linear twin, cancellation profile |
+| Depletion_Campaign, Design_Synthesis | depletion step; the advisor-meeting synthesis of all designs |
+| Conditioned_Injection | expected-value first flight, direction and energy clusters, lineage split by flight, the energy-cluster tail |
 
 The detailed synthesis report is the one to read first, then the three reports of 0091–0093.
