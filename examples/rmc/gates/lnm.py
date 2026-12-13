@@ -304,7 +304,7 @@ if __name__ == '__main__':
         blocks(a.args[0], a.args[1], a.args[2], [int(x) for x in a.args[3].split(',')], a.args[4])
 
 
-def simulate(bf, clog, run, refs, nsim=2000, seed=7, k30=None, verbose=True, k_mode='balance', reset=39, k_fix=None, replay=None, replay_keep=None, K_override=None, lane=False, n_inactive=30):
+def simulate(bf, clog, run, refs, nsim=2000, seed=7, k30=None, verbose=True, k_mode='balance', reset=39, k_fix=None, replay=None, replay_keep=None, K_override=None, lane=False, n_inactive=30, proj=None):
     """Replicas of the linearized iteration with the balance eigenvalue (time-varying gain,
     reset at generation 39) and the run's measured per-step noises, from generation 30: the
     variance of the 120-generation mean, its common profile, and the run means' correlations
@@ -374,6 +374,7 @@ def simulate(bf, clog, run, refs, nsim=2000, seed=7, k30=None, verbose=True, k_m
     KK = np.zeros((nsim, 120))
     FF = np.zeros((nsim, 120))
     LAMS = np.zeros(nsim)
+    ZP = None if proj is None else np.zeros((nsim, 120, proj.shape[1] + 4))
     AS = np.zeros((nsim, 120))
     D_bar = float((Dg / F).mean() * F.mean())
     for t in range(120):
@@ -407,6 +408,11 @@ def simulate(bf, clog, run, refs, nsim=2000, seed=7, k30=None, verbose=True, k_m
         if lane:
             LAMS += z[:, 2 * C + 4]
         AS[:, t] = a[:, 0]
+        if proj is not None:
+            # this step's innovations of the bank in the projection's directions, and the
+            # production noise (for the control bound)
+            ZP[:, t, :-4] = (z[:, :C] + z[:, C:2 * C]) @ proj
+            ZP[:, t, -4:] = z[:, 2 * C:2 * C + 4]
         cand = inj + ch + z[:, :C]
         s_s = 1.0 / f
         s_f = k / (k_next * f)
@@ -425,7 +431,7 @@ def simulate(bf, clog, run, refs, nsim=2000, seed=7, k30=None, verbose=True, k_m
     ym = Y.mean(1)
     var_gen = ym.var() / R ** 2 * 120
     prof = (Y.reshape(nsim, 12, 10).mean(2).mean(0) - ym.mean()) / R
-    res = dict(lane_off=(LANE_OFF if lane else None), netw=NETW, Y=Y, ff=FF, as_=AS, kk=KK, var_gen=var_gen, R_sim=ym.mean(), prof=prof, corr_k=np.corrcoef(ym, KK.mean(1))[0, 1],
+    res = dict(zp=ZP, lane_off=(LANE_OFF if lane else None), netw=NETW, Y=Y, ff=FF, as_=AS, kk=KK, var_gen=var_gen, R_sim=ym.mean(), prof=prof, corr_k=np.corrcoef(ym, KK.mean(1))[0, 1],
                corr_w=np.corrcoef(ym, NETW.mean(1))[0, 1], netw_sd=NETW.std(1).mean())
     # replicas
     T, Kr, Wr, Pr = [], [], [], []
