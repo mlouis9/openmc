@@ -22,6 +22,7 @@ time, so that figures of merit compare like with like.
 import argparse
 import json
 import os
+import sys
 import math
 import time
 from pathlib import Path
@@ -2418,6 +2419,84 @@ def reference(model, mesh, files, workdir, particles, batches, inactive, replica
                 batches=batches, inactive=inactive)
 
 
+def ql_frozen(backend, path, gens, k, n_check=8):
+    """The QOI-lane flux of the frozen field estimated once (program S1).
+
+    The rays' lane integrals at unit amplitude [2, R, NL] and their realized
+    track lengths are properties of the frozen field alone, like the
+    constants of const_fixed. Accumulated over the whole run they make a
+    run-level offset of the lane low part (about a third of the U-238 capture
+    variance, patches 0106-0107). Here they are estimated once from gens
+    long-ray generations whose seeds no run uses, written to path, and every
+    run on the field takes its lane low part from the file, so the run's
+    estimate stays exact and the lane flux's error becomes common to the runs
+    that share the file. Building leaves the long-ray state advanced, so the
+    process exits after writing; the run is then started again."""
+    import pathlib
+    p = pathlib.Path(path)
+    lr = backend.lr
+    assert getattr(lr, 'ql_on', False), '--ql-frozen needs --qoi-lanes'
+    if not p.exists():
+        t0 = time.perf_counter()
+        S = np.asarray(backend.ray_qoi.ql['S'], float)          # [R, NL]
+        rays_gen = int(lr.n_rays)
+
+        def lane_L(I_, L_):
+            L_ = np.where(L_ > 0, L_, np.inf)
+            return float((4.0 * np.pi * lr.V[None, :] * (S[None] * I_).sum(-1) / L_[None, :])[:, backend.ray_qoi.regions].sum())
+
+        # check: a few full residual generations (the production path) against
+        # the lane-only rays below; same estimator of the same field property
+        part = pathlib.Path(str(p) + '.part.npz')
+        z = np.load(part) if part.exists() else None
+        chk = list(z['check_full']) if z is not None else []
+        for i in range(len(chk), n_check):
+            lr._ql_last = None
+            lr.generation((1.0, 1.0), (1.0, 1.0), k, 810_000_000 + 7919 * i)
+            assert lr._ql_last is not None, 'ql-frozen: the generation returned no lane integrals'
+            chk.append(lane_L(*lr._ql_last))
+            if z is None:
+                np.savez(part, check_full=np.array(chk))
+        # the lane flux proper: long rays with one energy and no residual sites
+        # (the lanes are swept along every ray at unit amplitude whatever its
+        # energies; seeds no run uses), in blocks of one run generation's rays
+        I_sum, L_sum, SI_gen, L_gen = None, None, [], []
+        if z is not None and 'I' in z.files:
+            # restart: the blocks done before (their seeds are the block index)
+            I_sum, L_sum, SI_gen, L_gen = z['I'], z['len'], list(z['SI_gen']), list(z['len_gen'])
+            print(f'  ql-frozen: resuming after {len(SI_gen)} blocks', flush=True)
+        for i in range(len(SI_gen), gens):
+            rmc_ = backend.rmc
+            rmc_.long_ray_residual(rays_gen, 1, 0, lr.e_edges, lr.e_cdf, phi_cv=None, a=(1.0, 1.0), k=1.0,
+                                   tau_dead=lr.tau_dead, active=lr.active, seed=800_000_000 + 7919 * i)
+            m_ = rmc_.long_ray_get_mg()
+            I_, _, _ = rmc_.long_ray_get_qoi_lanes()
+            I_ = np.asarray(I_, float).reshape(2, len(lr.V), -1)
+            L_ = np.asarray(m_['len'], float).reshape(-1)
+            I_sum = I_.copy() if I_sum is None else I_sum + I_
+            L_sum = L_.copy() if L_sum is None else L_sum + L_
+            SI_gen.append((S[None] * I_).sum(-1))                 # [2, R]: per-block lane response
+            L_gen.append(L_)
+            if (i + 1) % 20 == 0:
+                np.savez(part, I=I_sum, len=L_sum, SI_gen=np.array(SI_gen), len_gen=np.array(L_gen),
+                         check_full=np.array(chk))
+            if (i + 1) % 100 == 0:
+                print(f'  ql-frozen: {i + 1}/{gens} blocks of {rays_gen} rays, {time.perf_counter() - t0:.0f} s', flush=True)
+
+        direct = [lane_L(I_sum, L_sum)]
+        print(f'  ql-frozen: check, lane low part per unit amplitude: full generations {np.mean(chk):.6g} '
+              f'+- {np.std(chk, ddof=1) / np.sqrt(len(chk)):.2g} ({len(chk)}), lane-only rays {direct[0]:.6g}', flush=True)
+        np.savez_compressed(p, I=I_sum, len=L_sum, gens=gens, rays_gen=rays_gen, k=k, time=time.perf_counter() - t0,
+                            SI_gen=np.array(SI_gen), len_gen=np.array(L_gen), V=np.asarray(lr.V, float),
+                            regions=np.asarray(backend.ray_qoi.regions), check_full=np.array(chk))
+        part.unlink(missing_ok=True)
+        print(f'  ql-frozen: wrote {p} ({time.perf_counter() - t0:.0f} s); start the run again', flush=True)
+        sys.exit(0)
+    d = np.load(p)
+    lr.ql_frozen = (np.asarray(d['I'], float), np.asarray(d['len'], float))
+    print(f'  ql-frozen: lane flux from {int(d["gens"])} generations ({p})', flush=True)
+
+
 def qoi_lanes_setup(rmc, backend, resolve_dir, lanes_npz, primary=False):
     """The ray QOI's low part on the RESOLVE lanes (patch 0099): load the lanes with
     their basis U into slot 2, project the frozen field's emission onto them per tag,
@@ -2565,6 +2644,11 @@ def main():
     ap.add_argument('--qoi-lanes', nargs=2, default=None, metavar=('RESOLVE_DIR', 'LANES_NPZ'),
                     help='the ray QOI\'s low part on the RESOLVE lanes carried by the long rays (patch 0099), '
                          'alongside the multigroup one')
+    ap.add_argument('--ql-frozen', default=None, metavar='NPZ',
+                    help='take the QOI-lane low part from a lane flux estimated once per field (program S1); '
+                         'written from --ql-frozen-gens long-ray generations if missing, after which the process exits')
+    ap.add_argument('--ql-frozen-gens', type=int, default=1200,
+                    help='--ql-frozen: long-ray generations of the frozen lane flux when the file is written')
     ap.add_argument('--qoi-lanes-primary', action='store_true',
                     help='--qoi-alloc on the lanes\' difference term')
     ap.add_argument('--lr-qoi-k', type=int, default=0,
@@ -3464,6 +3548,8 @@ def main():
                 backend.qoi_alloc = args.qoi_alloc
                 if args.qoi_lanes:
                     qoi_lanes_setup(rmc, backend, args.qoi_lanes[0], args.qoi_lanes[1], args.qoi_lanes_primary)
+                    if args.ql_frozen:
+                        ql_frozen(backend, args.ql_frozen, args.ql_frozen_gens, backend.k_mg_field)
             if args.qoi_active and args.tally_points > 0:
                 import balance_ctl as bctl
                 backend.qoi = bctl.QoiAccumulator(args.balance_reset, fuel_regions(files)[0])

@@ -707,6 +707,17 @@ class RayQoi:
                 Dl = Dl + A[-len(Dl):, :1] * (c_['R'] / c_['n'])[self.regions][None, :]
         Ll = np.array([self.low_lane(a) for a in A[-len(Dl):]])
         out = dict(Dl_gen=(Dl / F[-len(Dl):, None]).tolist(), Ll_gen=(Ll / F[-len(Dl):, None]).tolist())
+        if getattr(self.lr, 'ql_frozen', None) is not None:
+            # program S1: the same run's lane low part with its own accumulated
+            # lane flux, for the paired comparison (the lane part is a tally
+            # only, so the two estimators share every particle)
+            fz, self.lr.ql_frozen = self.lr.ql_frozen, None
+            try:
+                La = np.array([self.low_lane(a) for a in A[-len(Dl):]])
+            finally:
+                self.lr.ql_frozen = fz
+            out['Ll_acc_gen'] = (La / F[-len(Dl):, None]).tolist()
+            out['ql_frozen'] = True
         if getattr(self, 'Ll_own', None):
             Lo = np.array(self.Ll_own)[-len(Dl):]
             out['Ll_own_gen'] = (Lo / F[-len(Dl):, None]).tolist()

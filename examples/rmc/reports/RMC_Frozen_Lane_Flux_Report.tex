@@ -1,0 +1,105 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.2cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{graphicx}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: frozen lane flux}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.96\textwidth}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newcommand{\nrm}[1]{\lVert #1\rVert}
+\newtheorem{proposition}{Proposition}
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Frozen QOI-Lane Flux}\\[4pt]
+{\Large Program step S1 on the graphite lattice, with the second-moment branch merged}\\[8pt]
+{\normalsize Matthew Louis \textbullet{} OpenMC fork, \texttt{examples/rmc}, patch cf-0109 \textbullet{} 13 December 2026}
+\end{center}
+
+\begin{abstract}
+The U-238 capture response of the production iteration takes its low part $L_l=S\Phi_l$ from the RESOLVE lanes swept along the long rays, where $\Phi_l$ is the lane flux of the frozen field accumulated over the whole run. The linear-noise model of patches sm-0106 and sm-0107 attributed about a third of the capture variance to that accumulation, so step S1 of the program estimates $\Phi_l$ once per field from lane-only rays whose seeds no run uses and lets every run read it from a file. Eight replicas of the F1 configuration (lanes primary, allocation 8--256, fixed constants) were run with the frozen flux, and because the lane part is a tally only, each replica also reports the estimator with its own accumulated flux on the same particles. The frozen estimator's replica variance is $0.16$ of the accumulated one (bootstrap 95\% interval $0.05$--$0.41$), and its replica FOM against analog is $0.41$ ($0.10$--$0.94$) against $0.065$, so the accumulated lane flux carries about 85\% of the run variance on this lattice rather than a third. The frozen flux agrees with the production rays' own lane flux to $3\times10^{-4}$ and the frozen response agrees with analog within $1.3\sigma$ once the file's common error is included. The gain is real only when the lane flux is free, because the lane sweep costs about 14~s per 250 rays, half of a production generation, and a lane-only block is by itself ten times less efficient than analog for this response. Building a file for one run lowers the FOM to $0.045$, and the cost-optimal split of lane rays and generations within one run gives $0.065$, no better than the present coupling. The practical consequence is that the capture ceiling of the iteration with a free lane flux is about $0.4$ of analog, above the S3 gate of $0.3$, and the lever that reaches it is a cheaper unbiased estimator of $\Phi_l$, such as randomized quasi-Monte Carlo tracks for the lane-only sweep, rather than restructuring the iteration first.
+\end{abstract}
+
+\section{Branch merge}
+The second-moment line was rebuilt from its exported patches as branch \texttt{rmc-second-moment} on \texttt{0c4625dbc}, because sm-0095's guide hunk starts from that commit's guide blob, so the two lines separated after patch 0094 and the numbers 0095, 0096 and 0104--0106 collide between them. Patches sm-0104 to sm-0108 were applied without their guide hunks, whose base commit was never exported, and the branch's final guide was committed whole. The branch was merged into \texttt{rmc-continuous-forward} with every conflict in \texttt{balance\_ctl.py}, \texttt{stage8.py}, \texttt{flight.h}, \texttt{flight.cpp}, \texttt{cone.cpp} and \texttt{correction\_capi.cpp} resolved by keeping both sides, so that the cone tally now carries the capture QOI rate and the response rates together. The second-moment guide sits beside the continuous-forward guide as \texttt{RMC\_Agent\_Guide\_rmc-second-moment.md}. Two-generation graphite runs of the merged build pass with and without \texttt{-{}-qoi-capture U238}.
+
+\section{Estimator}
+For tag $t\in\{s,f\}$ the rays sweep the lanes $l$ of the frozen field's emission at unit amplitude, and the region-integrated lane flux is the ratio estimate
+\begin{equation}
+\Phi_{t,R,l}=4\pi V_R\,\frac{\sum_{\text{rays}} I_{t,R,l}}{\sum_{\text{rays}}\ell_R},
+\end{equation}
+with $I$ the lane integrals and $\ell_R$ the realized track length in region $R$. The lane low part of generation $n$ is $L_{l,n}=\sum_{R\in Q}\sum_l S_{R,l}\,(a_{s,n}\Phi_{s,R,l}+a_{f,n}\Phi_{f,R,l})$ with $S_{R,l}=\int\Sigma_Q(E)U_l(E)E^{-1}\,dE$, and the response is $\sum_n(L_{l,n}+D_{l,n}+B_n)/\sum_n f_n$. The difference term $D_l$ is the rays' continuous-energy records less the lane reconstruction at the same records, so $E[L_l+D_l]$ equals the response whenever $\Phi$ is an unbiased estimate of the field's lane flux. The accumulated estimator uses the run's own rays, whose error is shared by every generation of the run and is therefore invisible to batch means. The frozen estimator uses $\Phi$ from 600 blocks of 250 lane-only rays (one energy, no residual sites, seeds $8\times10^8+7919i$), built once in 8683~s by \texttt{-{}-ql-frozen PATH -{}-ql-frozen-gens 600} with checkpoints every 20 blocks, after which every run with the same option reads the file. The file's error is common to the runs that share it, as for the fixed constants of \texttt{const\_fixed}.
+
+Two checks support exactness. Eight full production generations swept on the same field give $L_l=0.35656\pm0.00069$ per unit amplitude against $0.35558$ from the lane-only rays, and across the eight replicas the ratio of each active generation's own lane low part to the frozen one is $0.99969\pm0.00027$ for the first four replicas pooled, so the lane-only rays estimate the same quantity as the production rays.
+
+\section{Replicas}
+The eight replicas use seeds 96000--103000, 30 inactive and 120 active generations, and cost $24.9$~s per generation, of which about 13~s is the lane sweep (11~s without lanes). The analog reference is the second-moment workspace's value $R=0.351184\pm0.000069$ with relative variance $6.13\times10^{-7}$ per 160~s run, and Table~\ref{t:rep} compares the two estimators on the same particles.
+
+\begin{table}[h]
+\centering\small
+\caption{U-238 capture over eight paired replicas. Variance is relative and per active generation, with 95\% chi-square intervals. FOM is against analog. The deviation includes the frozen file's common error of $1.2\times10^{-4}$ for the frozen column.}
+\label{t:rep}
+\begin{tabularx}{0.86\textwidth}{lCC}
+\toprule
+quantity & frozen lane flux & accumulated lane flux \\
+\midrule
+replica mean & $0.351367\pm0.000035$ & $0.351203\pm0.000089$ \\
+deviation from analog & $+1.3\sigma$ & $+0.2\sigma$ \\
+variance per generation & $9.6\times10^{-6}$ $[4.2,\,39.8]$ & $6.1\times10^{-5}$ $[2.7,\,25.3]$ \\
+FOM against analog & $0.41$ $[0.10,\,0.94]$ & $0.065$ $[0.016,\,0.15]$ \\
+variance ratio (bootstrap) & \multicolumn{2}{c}{$0.16$ $[0.05,\,0.41]$} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The run-level lane offset $(R_{\mathrm{acc}}-R_{\mathrm{frozen}})/R$ has standard deviation $6.6\times10^{-4}$ over the replicas and correlation $-0.03$ with $R_{\mathrm{frozen}}$, so the accumulated estimator's run variance $5.1\times10^{-7}$ splits into $4.4\times10^{-7}$ from the lane flux and $8.0\times10^{-8}$ from the bank, difference and normalization terms. The prediction of the variance calculus, a ratio of $0.33$--$0.60$, assumed the lane third of patch sm-0107 and is exceeded here. The non-lane part measured here, $9.6\times10^{-6}$ per generation with upper bound $4.0\times10^{-5}$, is also below the roughly $6.6\times10^{-5}$ that the second-moment baseline of fourteen mixed replicas implies, which points to a configuration difference between the two workspaces (the merged base arguments include the continuous-forward options) that remains to be resolved before the bank slow mode is taken as the dominant capture term on this lattice.
+
+\section{Cost}
+A block of 250 lane-only rays costs 14.4~s and carries a relative variance of $6.5\times10^{-5}$ in $L_l$, so the lane rays alone reach a FOM of $0.10$ of analog for this response. Each active generation of a run contributes $\sigma_g^2=9.6\times10^{-6}$ from the other terms at $c_g=24.9$~s, together with $150/120$ blocks of lane information that its own rays sweep anyway. With $x$ extra lane-only blocks per active generation the relative variance per generation is $\sigma_g^2+\sigma_l^2/(1.25+x)$ at cost $c_g+x\,c_b$, and Table~\ref{t:cost} shows the resulting FOM.
+
+\begin{table}[h]
+\centering\small
+\caption{FOM against analog of the capture response for allocations of the same lane estimator.}
+\label{t:cost}
+\begin{tabularx}{0.86\textwidth}{lC}
+\toprule
+allocation & FOM \\
+\midrule
+present coupling ($x=0$) & $0.064$ \\
+cost-optimal extra lane blocks ($x=0.56$) & $0.065$ \\
+one run with its own 600-block file & $0.045$ \\
+lane flux free (file reused by many runs) & $0.41$ \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The frozen file therefore pays only when it is reused by many runs on the same field, which holds for replica studies and parameter scans and does not hold in a depletion sequence, where the field changes at every step. Reallocating the same rays within a run gains nothing because the lane estimator is already the least efficient component.
+
+\section{Implications}
+The capture problem on this lattice is now located in a deterministic quantity, the lane flux of a known emission on a frozen field, which the production code estimates by plain Monte Carlo over ray positions and directions at about ten times analog's cost per unit variance. An estimator that is unbiased for $\Phi_l$ and converges faster than $N^{-1/2}$ removes most of the capture variance without changing the iteration, and the integrand, a sweep of a fixed source through a fixed geometry, is the setting in which randomized quasi-Monte Carlo tracks or cyclic track lattices with a random shift do well. The project already has randomized QMC add-back states (patch 0093), so the next step is a randomized lattice of lane-only tracks per generation, with its variance per block measured against the 250 random rays here. A reduction of the lane variance by thirty at the same cost would bring the capture FOM to about $0.35$, at the S3 gate, while the open-loop restructuring of S2--S3 remains the route for the non-lane part.
+
+For the method generally, the run-level error of any accumulated control (multigroup or lane) should be budgeted explicitly, because batch means cannot see it and it can dominate a response whose other terms are small. The frozen-file option remains useful as a measurement device, since a single set of replicas then yields the paired split of the run variance into control and iteration parts.
+
+\section{Reproduction}
+\begin{itemize}
+\item Lane file: \texttt{python vr\_resolve.py -{}-work \$ROOT/e2e/g30 -{}-mg-lifts \$ROOT/g30/relift/lifts\_sweep10.h5 -{}-resolve \$ROOT/g30/r2 -{}-out \$ROOT/g30/vr2/u\_resolve.npz} (6~min, writes \texttt{u\_resolve\_lanes.npz}); capture constants \texttt{const\_fixed\_u238.json} are written on the first run (1337~s).
+\item Frozen flux and replicas: \texttt{bash \$ROOT/g30/s1/all.sh} (restart-safe; \texttt{qlbuild} then \texttt{s1r1}--\texttt{s1r8}).
+\item Analysis: \texttt{python gates/ql\_frozen\_compare.py \$ROOT/g30/tq/s1r\{1..8\}.json --frozen \$ROOT/g30/ql\_g30.npz}.
+\end{itemize}
+\end{document}

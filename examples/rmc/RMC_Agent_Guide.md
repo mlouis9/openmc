@@ -58,7 +58,7 @@ Read this guide in order the first time. Sections 1–3 tell you what the method
     Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
     Claude-Session: https://claude.ai/code/session_01FzAPB65PndTQidFao44iBR
 
-(Use the attribution of the session you are in.) Each round produces one patch file, numbered consecutively. The next number is **0109** on both branches. The two branches separated after 0094 (`0c4625dbc`), so the numbers 0095–0096 and 0104–0106 collide; write cf-NNNN or sm-NNNN (see `RMC_Living_Synthesis.md` §0.1). Both lines are now merged on rmc-continuous-forward (merge commit after cf-0106), the sm line is also kept unchanged on branch rmc-second-moment, and its guide is `RMC_Agent_Guide_rmc-second-moment.md` beside this one.
+(Use the attribution of the session you are in.) Each round produces one patch file, numbered consecutively. The next number is **0110** (cf-0109 is the frozen lane flux, program S1). The two branches separated after 0094 (`0c4625dbc`), so the numbers 0095–0096 and 0104–0106 collide; write cf-NNNN or sm-NNNN (see `RMC_Living_Synthesis.md` §0.1). Both lines are now merged on rmc-continuous-forward (merge commit after cf-0106), the sm line is also kept unchanged on branch rmc-second-moment, and its guide is `RMC_Agent_Guide_rmc-second-moment.md` beside this one.
 
 Appendix A lists every patch since the last large report.
 
@@ -579,3 +579,7 @@ These were written in chronological order, one per round.
 | Conditioned_Injection | expected-value first flight, direction and energy clusters, lineage split by flight, the energy-cluster tail |
 
 The detailed synthesis report is the one to read first, then the three reports of 0091–0093.
+
+## cf-0109. Frozen QOI-lane flux (program S1)
+
+`--ql-frozen NPZ [--ql-frozen-gens 600]` (needs `--qoi-lanes`): if NPZ is missing the run builds it from lane-only long rays (250 per block, seeds 8e8+7919 i, checkpoint NPZ.part.npz every 20 blocks, eight full-generation checks) and exits; otherwise the lane low part uses it and the summary also reports `Ll_acc_gen` (the run's own accumulated lane flux on the same particles). Queue `$ROOT/g30/s1/all.sh`, analysis `gates/ql_frozen_compare.py RUNS --frozen NPZ`. Result (8 replicas): frozen/accumulated variance 0.16 [0.05, 0.41], FOM 0.41 vs 0.065; the lane sweep is 14.4 s per 250 rays and lane rays alone are FOM 0.10 of analog, so the file pays only when reused. Next: randomized-QMC lane-only tracks. Data: `$ROOT/g30/ql_g30.npz`, `const_fixed_u238.json`, `vr2/u_resolve_lanes.npz` (u_resolve.npz deleted for disk space; rebuild with vr_resolve.py).

@@ -331,9 +331,12 @@ class LongRayResidual:
         self._phi_n = -10**9
 
     def ql_flux(self):
-        """Region-integrated QOI lane flux per tag at unit amplitude [2, R, NL] (patch 0099)."""
-        L = np.where(self.ql_len > 0, self.ql_len, np.inf)
-        return 4.0 * np.pi * self.V[None, :, None] * self.ql_I / L[None, :, None]
+        """Region-integrated QOI lane flux per tag at unit amplitude [2, R, NL] (patch 0099);
+        from the frozen lane flux of --ql-frozen when it is loaded (program S1)."""
+        fz = getattr(self, 'ql_frozen', None)
+        I_, len_ = fz if fz is not None else (self.ql_I, self.ql_len)
+        L = np.where(len_ > 0, len_, np.inf)
+        return 4.0 * np.pi * self.V[None, :, None] * I_ / L[None, :, None]
 
     def mg_flux(self):
         """Region-integrated multigroup flux per tag at unit amplitude [2, R, G]

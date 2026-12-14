@@ -380,6 +380,8 @@ The capture linear budget breaks down as injection 0.26, bank flights 0.17, comb
 | S7 | Water: run the atlas on water. The cf workspace's water production uses the original library and its pin shapes agree with analog (χ²/dof 1.67 in cf-0104's base run), unlike the sm workspace's rebuilt library (k = 0.927, MT §4). Then S(α,β) and inelastic kernels (Phase D2) | water linear budgets | — | — |
 | S8 | Assembly (3×3–5×5, vacuum boundaries, per-pin depletion rates; Phase F1) | where the case for design quantities is decided | about 2 months | — |
 
+**S1 result (13 Dec, cf-0109, `reports/RMC_Frozen_Lane_Flux_Report.tex`).** Eight paired g30 capture replicas (F1 configuration, merged build): the frozen lane flux gives replica variance $0.16$ $[0.05, 0.41]$ of the accumulated one, FOM $0.41$ $[0.10, 0.94]$ against $0.065$ $[0.016, 0.15]$. The accumulated lane flux is about 85% of the run variance here, not a third. Exactness: own/frozen lane ratio $0.99969\pm0.00027$; frozen mean $+1.3\sigma$ from analog with the file's common error $1.2\times10^{-4}$. Cost: lane sweep 14.4 s per 250 rays (half a generation), lane rays alone FOM 0.10 of analog; one run with its own file 0.045; optimal in-run reallocation 0.065. The gain exists only when the lane flux is free (reused file). **Revised next step:** an unbiased, faster-converging lane-flux estimator (randomized QMC or shifted cyclic track lattice for the lane-only sweep); a ×30 lane variance cut at equal cost gives capture FOM ≈ 0.35. Open: the non-lane part here ($9.6\times10^{-6}$/gen, upper bound $4.0\times10^{-5}$) is below what the sm baseline implies (≈ $6.6\times10^{-5}$); configuration difference between workspaces unresolved.
+
 **Stopping rule** (SR §11.2, kept, with one gate added). If g30 capture is still below 0.3 of analog after S1–S4, and water regional U-238 capture is still below 0.3 after S6–S7, re-scope the claims to:
 
 - differences and sensitivities (19–44);
@@ -485,3 +487,4 @@ $$\delta Q_A=\big(r_A+B_{AQ}(I-B_{QQ})^{-1}r_Q\big)+\big(B_{AA}+B_{AQ}(I-B_{QQ})
   - the floor reading of "small correction" (C14–C16);
   - the program S1–S8 and the paradigm catalog.
 - 2026-12-13: Branch table corrected (sm branched after 0094 and has its own 0095/0096); sm-0095–0108 applied as branch rmc-second-moment and merged into rmc-continuous-forward. Merged build passes 2-generation g30 smoke runs, with and without `--qoi-capture U238`.
+- 2026-12-13: S1 done (cf-0109): frozen lane flux, eight paired replicas; result and revised next step added to Section 8.
