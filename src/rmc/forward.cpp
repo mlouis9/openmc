@@ -3115,7 +3115,57 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
     for (int j = 0; j < 3; ++j)
       x[j] = lo[j] + (hi[j] - lo[j]) * prn(&s);
     Direction u = isotropic(&s);
-    if (lhs && (lr_lhs() & 2)) {
+    if (lr_lhs() & 4) {
+      // randomized Halton (bases 2, 3, 5, 7, 11) over (x, y, z, mu, phi) with
+      // one Cranley-Patterson shift per call: every ray is marginally uniform
+      // in the box and isotropic, so the estimators stay exact, while the
+      // n_rays starts and directions fill the five-dimensional cube evenly
+      static const int base[5] = {2, 3, 5, 7, 11};
+      double q[5];
+      uint64_t sh = future_seed(0x4a17011ULL, o.seed);
+      for (int d = 0; d < 5; ++d) {
+        double f = 1.0, v = 0.0;
+        for (int64_t i = n + 1; i > 0; i /= base[d]) {
+          f /= base[d];
+          v += f * static_cast<double>(i % base[d]);
+        }
+        v += prn(&sh);
+        q[d] = v - std::floor(v);
+      }
+      for (int j = 0; j < 3; ++j)
+        x[j] = lo[j] + (hi[j] - lo[j]) * q[j];
+      double mu = -1.0 + 2.0 * q[3];
+      double ph = 2.0 * PI * q[4];
+      double st = std::sqrt(std::max(0.0, 1.0 - mu * mu));
+      u = {st * std::cos(ph), st * std::sin(ph), mu};
+    }
+    if (lr_lhs() & 8) {
+      // spherical Fibonacci directions under one uniformly random rotation per
+      // call: each direction is marginally isotropic (exact estimators), and
+      // the n_rays directions cover the sphere with near-uniform spacing
+      static thread_local uint64_t rot_seed = 0;
+      static thread_local double Rm[3][3];
+      if (n == 0 || rot_seed != o.seed) {
+        rot_seed = o.seed;
+        uint64_t sr = future_seed(0x0f1b0ULL, o.seed);
+        // uniform quaternion (Shoemake)
+        double u1 = prn(&sr), u2 = prn(&sr), u3 = prn(&sr);
+        double a = std::sqrt(1.0 - u1), b = std::sqrt(u1);
+        double qw = a * std::sin(2.0 * PI * u2), qx = a * std::cos(2.0 * PI * u2);
+        double qy = b * std::sin(2.0 * PI * u3), qz = b * std::cos(2.0 * PI * u3);
+        Rm[0][0] = 1 - 2 * (qy * qy + qz * qz); Rm[0][1] = 2 * (qx * qy - qz * qw); Rm[0][2] = 2 * (qx * qz + qy * qw);
+        Rm[1][0] = 2 * (qx * qy + qz * qw); Rm[1][1] = 1 - 2 * (qx * qx + qz * qz); Rm[1][2] = 2 * (qy * qz - qx * qw);
+        Rm[2][0] = 2 * (qx * qz - qy * qw); Rm[2][1] = 2 * (qy * qz + qx * qw); Rm[2][2] = 1 - 2 * (qx * qx + qy * qy);
+      }
+      const double golden = 0.5 * (1.0 + std::sqrt(5.0));
+      double mu = 1.0 - (2.0 * n + 1.0) / static_cast<double>(o.n_rays);
+      double ph = 2.0 * PI * std::fmod(static_cast<double>(n) / golden, 1.0);
+      double st = std::sqrt(std::max(0.0, 1.0 - mu * mu));
+      double v[3] = {st * std::cos(ph), st * std::sin(ph), mu};
+      u = {Rm[0][0] * v[0] + Rm[0][1] * v[1] + Rm[0][2] * v[2], Rm[1][0] * v[0] + Rm[1][1] * v[1] + Rm[1][2] * v[2],
+           Rm[2][0] * v[0] + Rm[2][1] * v[1] + Rm[2][2] * v[2]};
+    }
+    if (lhs && (lr_lhs() & 2) && !(lr_lhs() & 12)) {
       double mu = -1.0 + 2.0 * (perm_mu[n] + prn(&s)) / o.n_rays;
       double ph = 2.0 * PI * (perm_ph[n] + prn(&s)) / o.n_rays;
       double st = std::sqrt(std::max(0.0, 1.0 - mu * mu));

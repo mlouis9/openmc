@@ -2419,7 +2419,7 @@ def reference(model, mesh, files, workdir, particles, batches, inactive, replica
                 batches=batches, inactive=inactive)
 
 
-def ql_frozen(backend, path, gens, k, n_check=8):
+def ql_frozen(backend, path, gens, k, n_check=8, rays=None):
     """The QOI-lane flux of the frozen field estimated once (program S1).
 
     The rays' lane integrals at unit amplitude [2, R, NL] and their realized
@@ -2439,7 +2439,7 @@ def ql_frozen(backend, path, gens, k, n_check=8):
     if not p.exists():
         t0 = time.perf_counter()
         S = np.asarray(backend.ray_qoi.ql['S'], float)          # [R, NL]
-        rays_gen = int(lr.n_rays)
+        rays_gen = int(rays or lr.n_rays)
 
         def lane_L(I_, L_):
             L_ = np.where(L_ > 0, L_, np.inf)
@@ -2649,6 +2649,10 @@ def main():
                          'written from --ql-frozen-gens long-ray generations if missing, after which the process exits')
     ap.add_argument('--ql-frozen-gens', type=int, default=1200,
                     help='--ql-frozen: long-ray generations of the frozen lane flux when the file is written')
+    ap.add_argument('--ql-frozen-rays', type=int, default=None,
+                    help='--ql-frozen: lane-only rays per block (default: the production --lr-rays)')
+    ap.add_argument('--ql-frozen-checks', type=int, default=8,
+                    help='--ql-frozen: full production generations swept as a check before the lane-only blocks (at least 1)')
     ap.add_argument('--qoi-lanes-primary', action='store_true',
                     help='--qoi-alloc on the lanes\' difference term')
     ap.add_argument('--lr-qoi-k', type=int, default=0,
@@ -2872,7 +2876,7 @@ def main():
                     help='with --ray-qoi: share of the long rays\' energies drawn from the lagged rms of the '
                          'pin difference term per fine bin (exact, the rays divide by the realized density)')
     ap.add_argument('--lr-lhs', type=int, default=0,
-                    help='Latin hypercube over the long rays (bit 1 energies, bit 2 directions); each '
+                    help='Latin hypercube over the long rays (bit 1 energies, bit 2 directions; bit 4 randomized Halton starts and directions); each '
                          'ray stays marginally iid, so the residual and the pin difference term are exact')
     ap.add_argument('--fast-pin', type=float, nargs=10, default=None,
                     metavar=('X0', 'X1', 'Y0', 'Y1', 'Z0', 'Z1', 'CX', 'CY', 'R', 'NXY'),
@@ -3548,8 +3552,12 @@ def main():
                 backend.qoi_alloc = args.qoi_alloc
                 if args.qoi_lanes:
                     qoi_lanes_setup(rmc, backend, args.qoi_lanes[0], args.qoi_lanes[1], args.qoi_lanes_primary)
+                    backend.lr.ql_S = np.asarray(backend.ray_qoi.ql['S'], float)
+                    backend.lr.ql_reg = np.asarray(backend.ray_qoi.regions).reshape(-1)
+                    backend.lr.ql_log_I, backend.lr.ql_log_len = [], []
                     if args.ql_frozen:
-                        ql_frozen(backend, args.ql_frozen, args.ql_frozen_gens, backend.k_mg_field)
+                        ql_frozen(backend, args.ql_frozen, args.ql_frozen_gens, backend.k_mg_field, args.ql_frozen_checks,
+                                  args.ql_frozen_rays)
             if args.qoi_active and args.tally_points > 0:
                 import balance_ctl as bctl
                 backend.qoi = bctl.QoiAccumulator(args.balance_reset, fuel_regions(files)[0])

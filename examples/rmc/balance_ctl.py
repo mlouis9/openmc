@@ -718,6 +718,14 @@ class RayQoi:
                 self.lr.ql_frozen = fz
             out['Ll_acc_gen'] = (La / F[-len(Dl):, None]).tolist()
             out['ql_frozen'] = True
+        if getattr(self.lr, 'ql_log_I', None):
+            # raw lane ingredients of every generation, inactive included
+            # (rmc.predictive.operation-log lane contract): S-contracted lane
+            # integrals [g, tag, QOI region] and track lengths [g, QOI region];
+            # the production flux is 4 pi V sum(I) / sum(len)
+            out['lane_I_gen'] = np.array(self.lr.ql_log_I).tolist()
+            out['lane_length_gen'] = np.array(self.lr.ql_log_len).tolist()
+            out['lane_V'] = np.asarray(self.lr.V, float)[self.lr.ql_reg].tolist()
         if getattr(self, 'Ll_own', None):
             Lo = np.array(self.Ll_own)[-len(Dl):]
             out['Ll_own_gen'] = (Lo / F[-len(Dl):, None]).tolist()

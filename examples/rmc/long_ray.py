@@ -1075,6 +1075,14 @@ class LongRayResidual:
                     # this generation's own lane integrals (the run-level noise
                     # of the accumulated lane flux, for the variance theory)
                     self._ql_last = (I_.reshape(self.ql_I.shape).copy(), np.asarray(m['len'], float).reshape(-1).copy())
+                    if getattr(self, 'ql_S', None) is not None:
+                        # raw per-generation lane ingredients in the production
+                        # contraction (lanes weighted by S, QOI regions), for the
+                        # predictive-theory operation log: the run's lane flux is
+                        # the ratio of their sums
+                        rg = self.ql_reg
+                        self.ql_log_I.append((self.ql_S[None] * self._ql_last[0]).sum(-1)[:, rg])
+                        self.ql_log_len.append(self._ql_last[1][rg])
                 self._ql_rec = (m0_, m1_)
             self.XLt['X'] += m['X']
             self.XLt['L'] += m['L']
