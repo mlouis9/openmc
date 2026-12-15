@@ -1,6 +1,8 @@
 #!/bin/bash
 # 2 inactive + 4 active generations of the campaign configuration, with timing and peak memory.
 source "$(cd "$(dirname "$0")" && pwd)/local_env.sh"
+[ -f "$CAMPAIGN/.paths_prefix" ] || { echo "run setup_local.sh first (it rewrites the input paths and creates $ROOT/g30/tq)"; exit 1; }
+mkdir -p $ROOT/g30/tq
 cd $WT/examples/rmc
 TIMECMD=""; [ -x /usr/bin/time ] && TIMECMD="/usr/bin/time -v"
 $TIMECMD bash production/run_g30.sh smoke_local --inactive 2 --balance-reset 1 --active 4 \

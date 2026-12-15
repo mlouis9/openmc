@@ -6,6 +6,8 @@
 # Replica i runs with seed base SEEDBASE+1000*i; FIRST..LAST is inclusive. NPAR replicas run at once.
 # Restart-safe: finished replicas (NAME.json present) are skipped, interrupted ones start again.
 source "$(cd "$(dirname "$0")" && pwd)/local_env.sh"
+[ -f "$CAMPAIGN/.paths_prefix" ] || { echo "run setup_local.sh first"; exit 1; }
+mkdir -p $ROOT/g30/tq
 cfg=$1; first=$2; last=$3; npar=${4:-2}
 case $cfg in
   iid) extra=""; base=200000 ;;
