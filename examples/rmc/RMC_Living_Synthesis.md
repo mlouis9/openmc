@@ -86,6 +86,8 @@ Numbers 0104–0106 mean different things on the two branches. Always write cf-N
 
   An energy-coarse low fidelity couples no better than no coupling, because paths part at every resonance collision (the path form of the floor $\kappa_j$, C14–C16). A low fidelity that is exact in energy and approximate only in the smooth variables couples well, with difference variance linear in its error when collision choices are discrete and lower with weight-based choices. **Design principle for the reformulation: keep the resonance energy structure exact in both levels and put the approximation in space and angle.** Cost then has to come from a deterministic spatial treatment along the shared energy path (a path-level conditional expectation, close in spirit to the RESOLVE lanes), not from cheaper energy physics.
 
+- **Spatial coupling fails when the low fidelity is a different random process (15 Dec, `mlmc_toy/slab.c`) [M, toy].** Periodic 1D fuel/moderator slab, same CE resonances in both levels; high fidelity = slab transport, low fidelity = two-region rational collision probabilities driven by the same uniforms (flight uniform → region, nuclide and energy uniforms shared), implicit capture. Region choices disagree on 24–43% of steps and the coupled difference has 1.7–1.9× the variance of the high fidelity alone. Together with the energy study: **coupling is low-variance only when the low fidelity is a perturbation of the high-fidelity operator evaluated along the same path (weights), as in the twin**, not when it is a separately sampled cheaper process. This leaves the twin/depletion hierarchy (one absolute statepoint, coupled step differences) as the multilevel structure that works, and the absolute statepoint to the iteration itself (macrostep, open-loop formulation).
+
 ## 1. Quick answers (13 December 2026)
 
 **Q1. Has a fission iteration been tried, and did it make no difference?**
@@ -528,3 +530,4 @@ $$\delta Q_A=\big(r_A+B_{AQ}(I-B_{QQ})^{-1}r_Q\big)+\big(B_{AA}+B_{AQ}(I-B_{QQ})
 - 2026-12-15: macrostep scan (m = 4, 16, 32, 16 + designed rays; single paired runs) and the first 15 local iid replicas.
 - 2026-12-15: coarse martingale controls tested offline (no gain); the stopping rule replaced by a formulation-change plan led by multilevel coupling.
 - 2026-12-15: multilevel coupling pre-study (toy): energy-exact, space-approximate low fidelity couples; energy-coarse does not.
+- 2026-12-15: spatial coupling toy (CP low fidelity): fails; coupling needs shared paths with weight perturbations.
