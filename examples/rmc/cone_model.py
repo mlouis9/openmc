@@ -14,6 +14,7 @@ The control's correction is C = lam [K psi_m - A(E')], with A the fuel average
 of K psi_m over positions and directions at E', so that C has no fuel-average
 part, and C = 0 outside the fuel and outside [E_lo, E_hi].
 """
+import os
 import h5py
 import numpy as np
 import openmc.data
@@ -23,7 +24,7 @@ NUC = {'U238': 0.02246308438167699, 'U235': 0.0007281410195595094, 'O16': 0.0463
 
 
 class ConeModel:
-    def __init__(self, field_dir, xs_xml='/home/claude/xs_noinel/cross_sections.xml', nE=(800, 120, 120),
+    def __init__(self, field_dir, xs_xml=os.environ.get('OPENMC_CROSS_SECTIONS', '/home/claude/xs_noinel/cross_sections.xml'), nE=(800, 120, 120),
                  nphi=12, E_lo=1.0, E_hi=1.0e5, lam=1.0, n_avg=16, seed=7):
         lib = openmc.data.DataLibrary.from_xml(xs_xml)
         self.xs = {}

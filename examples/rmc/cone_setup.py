@@ -5,6 +5,7 @@ scattering emission and the moderator's volume-averaged lifted scalar flux
 (both per steradian), the map of field regions to fuel regions, and each fuel
 region's radial weights on the table's rho nodes (area-uniform bins).
 """
+import os
 import math
 import time
 
@@ -113,7 +114,7 @@ def build_lattice_model(rmc, field_dir, Mg=64, tau_cut=4.0, P=None, verbose=True
     fm = int(rmc.trace([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], max_segments=1)['material'][0])
     mm = int(rmc.trace([0.6, 0.6, 0.0], [1.0, 0.0, 0.0], max_segments=1)['material'][0])
     mats = list(openmc.lib.materials.values())
-    lib = openmc.data.DataLibrary.from_xml('/home/claude/xs_noinel/cross_sections.xml')
+    lib = openmc.data.DataLibrary.from_xml(os.environ.get('OPENMC_CROSS_SECTIONS', '/home/claude/xs_noinel/cross_sections.xml'))
     data, grids = {}, []
     comp = {}
     for mi in (fm, mm):
