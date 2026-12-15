@@ -57,6 +57,14 @@ Numbers 0104–0106 mean different things on the two branches. Always write cf-N
 
 ---
 
+## 0.5 Status at 15 December 2026 (read first)
+
+- **Branch state.** `rmc-continuous-forward` on origin holds cf-0095/0096, the merged sm-0095–0108, cf-0109 (frozen lane flux) and cf-0110 (designed long rays, raw lane logging, corrected capture budget), head `5a7689e34`.
+- **Capture budget (g30 U-238 capture, F1 configuration, 14 iid replicas).** Variance/gen $9.5\times10^{-5}$, FOM 0.041 at 24.9 s/gen. Lane term ≈ 1/3 (in-run delta method from logged `lane_I_gen`/`lane_length_gen`), non-lane ≈ 60% with a heavy tail (single replicas $3\times10^{-3}$ low). Free lane flux ⇒ FOM ≈ 0.07. Designed rays (`--lr-lhs 12`) cut lane-only block variance ×0.11 at equal cost and the in-run lane error 5.0→1.8×10⁻⁴, with capture FOM 0.045 over 6 replicas (not resolvable from iid).
+- **Superseded numbers.** cf-0109's "lane ≈ 85%, non-lane 14%, free-lane FOM 0.41" came from 8 quiet replicas and is withdrawn. The local predictive-theory package (`RMC_PROJECT_SYNTHESIS.md`, `s1_lane_projection.json`, `lane_gate.py` defaults `lane_variance_fraction=0.85`, `current_capture_fom=0.065`) quotes those numbers and should use lane fraction ≈ 0.32–0.35 and current FOM ≈ 0.041.
+- **Lane gate in the theory's format.** `cf-0110 outputs/g30_lane_block_gate.npz` (schema `rmc.predictive.lane-block-gate.v1`, 60 blocks per method, per-block ratio with length 1, unpaired runs) and `g30_lane_gate_result.json`: lane variance gains iid 1, LHS directions 6.1, Halton 4.8, Fibonacci 4.5, Fibonacci+Halton 7.5 (9.0 against all 600 iid blocks).
+- **Priority.** The non-lane slow mode (normalization loop, tag-s 100 eV–100 keV) is the capture ceiling; the predictive-theory package's macrostep and normalization path (its steps 2–4: joint operation logs, calibrate and freeze, corrected non-lane baseline, then macrosteps 4 and 16) is the next program, with the designed rays as the default lane estimator.
+
 ## 1. Quick answers (13 December 2026)
 
 **Q1. Has a fission iteration been tried, and did it make no difference?**
@@ -491,3 +499,4 @@ $$\delta Q_A=\big(r_A+B_{AQ}(I-B_{QQ})^{-1}r_Q\big)+\big(B_{AA}+B_{AQ}(I-B_{QQ})
 - 2026-12-13: Branch table corrected (sm branched after 0094 and has its own 0095/0096); sm-0095–0108 applied as branch rmc-second-moment and merged into rmc-continuous-forward. Merged build passes 2-generation g30 smoke runs, with and without `--qoi-capture U238`.
 - 2026-12-13: S1 done (cf-0109): frozen lane flux, eight paired replicas; result and revised next step added to Section 8.
 - 2026-12-14: cf-0110: S1 conclusion corrected (lane ≈ 1/3, non-lane ≈ 60%, heavy tail); designed long rays; raw lane logging; priority back to the slow mode.
+- 2026-12-15: §0.5 status added (pushed branch state, corrected capture budget, superseded cf-0109 numbers quoted by the local theory package, lane gate in the theory format, priority).
