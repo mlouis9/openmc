@@ -16,6 +16,7 @@ Variances are of the linearized ratio z_n = (y_n - R f_n) / mean f, asymptotic p
 generation (batch means and Sokal), relative to R. The telescoping identity
 A + E - M = (M_{n+1} - M_n) - (M(C) - E) - dM(cancel) - dM(scale) - dM(comb) is checked
 generation by generation."""
+import os
 import argparse
 import glob
 import json
@@ -23,7 +24,7 @@ import sys
 
 import numpy as np
 
-sys.path.insert(0, '/home/claude/ommc/examples/rmc/gates')
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from noise import tau_int  # noqa: E402
 
 

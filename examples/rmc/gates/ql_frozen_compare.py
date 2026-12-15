@@ -11,6 +11,7 @@ run's own accumulated lane flux. Reported: the replica variances per generation
 the accumulated estimator (R_acc - R_frozen), the frozen file's own relative
 error (common to every run that shares it, from batches of its generations),
 and the FOM against the analog constants (guide 10e)."""
+import os
 import argparse
 import json
 import sys
@@ -18,7 +19,7 @@ import sys
 import numpy as np
 from scipy import stats
 
-sys.path.insert(0, '/home/claude/ommc/examples/rmc/gates')
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from vr_analyze import load  # noqa: E402
 
 ap = argparse.ArgumentParser()

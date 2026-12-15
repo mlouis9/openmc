@@ -4,6 +4,7 @@ their asymptotic variances per generation and terms, the allocation and the FOM
 against the analog replicas.
 
     python gates/ql_plain.py RUN.json [--snap] [--analog DIR]"""
+import os
 import argparse
 import glob
 import json
@@ -11,7 +12,7 @@ import sys
 
 import numpy as np
 
-sys.path.insert(0, '/home/claude/ommc/examples/rmc/gates')
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from vr_analyze import asym, load  # noqa: E402
 
 

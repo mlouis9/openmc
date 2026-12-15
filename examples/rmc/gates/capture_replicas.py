@@ -10,13 +10,14 @@ chi-square interval, FOM against the analog constants, t_gen, and the variance
 ratio b/a with an F interval. For a run with lane_I_gen/lane_length_gen the
 script also checks that the logged ingredients reproduce the lane low part
 (the operation-log identity of the predictive theory)."""
+import os
 import argparse
 import sys
 
 import numpy as np
 from scipy import stats
 
-sys.path.insert(0, '/home/claude/ommc/examples/rmc/gates')
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from vr_analyze import load  # noqa: E402
 
 ap = argparse.ArgumentParser()

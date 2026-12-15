@@ -1,0 +1,21 @@
+#!/bin/bash
+# usage: bash run_campaign.sh CONFIG FIRST LAST NPAR
+#   CONFIG iid  : production rays (calibration set)
+#   CONFIG d12  : designed rays, --lr-lhs 12 (intervention set)
+# Replica i runs with seed base SEEDBASE+1000*i; FIRST..LAST is inclusive. NPAR replicas run at once.
+# Restart-safe: finished replicas (NAME.json present) are skipped, interrupted ones start again.
+source $(dirname $(readlink -f $0))/local_env.sh
+cfg=$1; first=$2; last=$3; npar=${4:-2}
+case $cfg in
+  iid) extra=""; base=200000 ;;
+  d12) extra="--lr-lhs 12"; base=400000 ;;
+  *) echo "unknown CONFIG $cfg"; exit 1 ;;
+esac
+export cfg extra base
+cd $WT/examples/rmc
+seq $first $last | xargs -P $npar -I{} bash -c '
+  n=${cfg}c{}; s=$((base + 1000 * {}))
+  bash production/job.sh $n $ROOT/g30/tq 1000000 \
+    bash production/run_g30.sh $n --seed-base $s --qoi-capture U238 --qoi-alloc 8 256 \
+      --const-fixed $ROOT/g30/const_fixed_u238.json --qoi-lanes $ROOT/g30/r2 $LN --qoi-lanes-primary $extra
+  if [ -f $ROOT/g30/tq/$n.json ]; then echo "$(date +%F\ %T) done $n"; else echo "$(date +%F\ %T) FAILED $n (see $ROOT/g30/tq/$n.log)"; fi'

@@ -22,12 +22,13 @@ wall times.
 All replicas on one field share the field build and the fixed constants, so a
 calibration on them is conditional on the field; --group-by replica treats the
 replicas as exchangeable given the field (metadata records the shared field)."""
+import os
 import argparse
 import sys
 
 import numpy as np
 
-sys.path.insert(0, '/home/claude/ommc/examples/rmc/gates')
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from vr_analyze import load  # noqa: E402
 
 ap = argparse.ArgumentParser()
