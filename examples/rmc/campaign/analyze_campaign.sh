@@ -14,7 +14,8 @@ echo "== 2. replica comparison (unpaired, chi-square/F intervals; heavy tail: re
 echo "== 3. in-run lane error and non-lane remainder per replica"
 for s in IID D12 M4 M16; do [ -n "${!s}" ] && { echo "-- $s"; $PYTHON gates/lane_inrun.py ${!s} 2>/dev/null | tail -1; }; done
 echo "== 4. operation logs and calibration (iid: calibration set; d12: separate file)"
-$PYTHON gates/to_operation_log.py $O/iid.npz $IID --theory $THEORY 2>/dev/null
+CELLS=""; ls $T/iidc*.cells.npz >/dev/null 2>&1 && CELLS=--cells
+$PYTHON gates/to_operation_log.py $O/iid.npz $IID --theory $THEORY $CELLS 2>/dev/null
 [ -n "$D12" ] && $PYTHON gates/to_operation_log.py $O/d12.npz $D12 --theory $THEORY 2>/dev/null
 sed 's/allow_nan=False/allow_nan=True/' $THEORY/calibrate_logs.py > $O/calibrate_logs_nan.py
 (PYTHONPATH=$THEORY:$PYTHONPATH $PYTHON $O/calibrate_logs_nan.py $O/iid.npz --holdout-fraction 0.25 --bootstrap-samples 200 \

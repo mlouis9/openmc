@@ -20,6 +20,7 @@ export cfg extra base
 cd $WT/examples/rmc
 seq $first $last | xargs -P $npar -I{} bash -c '
   n=${cfg}c{}; s=$((base + 1000 * {}))
+  export RMC_CELL_LOG=$ROOT/g30/tq/$n.cells.npz   # bank signed/absolute weight per tag x energy x radial cell, every generation
   bash production/job.sh $n $ROOT/g30/tq 1000000 \
     bash production/run_g30.sh $n --seed-base $s --qoi-capture U238 --qoi-alloc 8 256 \
       --const-fixed $ROOT/g30/const_fixed_u238.json --qoi-lanes $ROOT/g30/r2 $LN --qoi-lanes-primary $extra
