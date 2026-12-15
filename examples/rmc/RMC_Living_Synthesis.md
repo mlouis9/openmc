@@ -73,6 +73,19 @@ Numbers 0104–0106 mean different things on the two branches. Always write cf-N
 
 - **Coarse controls do not reach the capture variance (15 Dec, `gates/control_cv.py`) [M, 16 local iid replicas, 2-fold CV over 200 splits].** With the bank's signed weight in 24 coarse cells (tag × 6 energy bands × fuel/moderator), a frozen coarse martingale control on the residual injection, on the flights (linear one-collision proxy) or on both gives test-replica variance ratios with medians 0.89–1.33 for horizons 20–80 generations, and even in-sample at most ×0.89; the same-generation innovations explain 1% (injection) and 9% (flights) of var(y). The capture noise is not visible linearly in coarse cell weights, consistent with MT ($G\neq g$, correlation −0.04): the coarse-acceleration lever (step 3 of 15 Dec) is withdrawn, and the macrostep (which removes the injection at its source) plus the formulation changes of §8 are what remain.
 
+- **Coupling pre-study for the multilevel paradigm (15 Dec, `mlmc_toy/cpl.c`, `cpl2.c`) [M, toy].** Infinite C + U-238 mixture (7 single-level Breit–Wigner resonances, 200 b/U background), source 1 keV, capture before 1 eV ($p\approx0.59$); variance per history of the coupled difference (common random numbers) over the CE estimator:
+
+| low fidelity | analog decisions | implicit capture (weights) |
+|---|---|---|
+| MG, 20 groups (flux-weighted) | 1.47 | 0.95 |
+| MG, 100 groups | 1.00 | 0.56 |
+| MG, 1000 groups | 0.22 | 0.058 |
+| CE, background +1% | 0.028 | 0.020 |
+| CE, background +5% | 0.13 | 0.10 |
+| CE, background +50% | 0.78 | 0.64 |
+
+  An energy-coarse low fidelity couples no better than no coupling, because paths part at every resonance collision (the path form of the floor $\kappa_j$, C14–C16). A low fidelity that is exact in energy and approximate only in the smooth variables couples well, with difference variance linear in its error when collision choices are discrete and lower with weight-based choices. **Design principle for the reformulation: keep the resonance energy structure exact in both levels and put the approximation in space and angle.** Cost then has to come from a deterministic spatial treatment along the shared energy path (a path-level conditional expectation, close in spirit to the RESOLVE lanes), not from cheaper energy physics.
+
 ## 1. Quick answers (13 December 2026)
 
 **Q1. Has a fission iteration been tried, and did it make no difference?**
@@ -514,3 +527,4 @@ $$\delta Q_A=\big(r_A+B_{AQ}(I-B_{QQ})^{-1}r_Q\big)+\big(B_{AA}+B_{AQ}(I-B_{QQ})
 - 2026-12-15: slow-mode cell-log diagnostics (iid vs macrostep 16, single paired runs); `gates/slow_mode.py`.
 - 2026-12-15: macrostep scan (m = 4, 16, 32, 16 + designed rays; single paired runs) and the first 15 local iid replicas.
 - 2026-12-15: coarse martingale controls tested offline (no gain); the stopping rule replaced by a formulation-change plan led by multilevel coupling.
+- 2026-12-15: multilevel coupling pre-study (toy): energy-exact, space-approximate low fidelity couples; energy-coarse does not.
