@@ -88,6 +88,8 @@ Numbers 0104–0106 mean different things on the two branches. Always write cf-N
 
 - **Spatial coupling fails when the low fidelity is a different random process (15 Dec, `mlmc_toy/slab.c`) [M, toy].** Periodic 1D fuel/moderator slab, same CE resonances in both levels; high fidelity = slab transport, low fidelity = two-region rational collision probabilities driven by the same uniforms (flight uniform → region, nuclide and energy uniforms shared), implicit capture. Region choices disagree on 24–43% of steps and the coupled difference has 1.7–1.9× the variance of the high fidelity alone. Together with the energy study: **coupling is low-variance only when the low fidelity is a perturbation of the high-fidelity operator evaluated along the same path (weights), as in the twin**, not when it is a separately sampled cheaper process. This leaves the twin/depletion hierarchy (one absolute statepoint, coupled step differences) as the multilevel structure that works, and the absolute statepoint to the iteration itself (macrostep, open-loop formulation).
 
+- **Macrostep plus bank feedback (15 Dec) [M, single paired run].** m = 16 with `--amplitudes bankfb --amp-gamma 0.3 --amp-gamma-f 0` (scattering-tag net weight moved into the field amplitude every generation): var(y) 1.89×10⁻⁵, τ_y 7.5, var·τ 1.4×10⁻⁴, and the capture score re-couples to the slow mode (corr +0.50), against m = 16 alone 1.17×10⁻⁵, 2.2, 2.6×10⁻⁵. Feeding the bank's estimated net weight back reintroduces the loop the macrostep removes (C37, C11); the share-1.0 run was stopped.
+
 ## 1. Quick answers (13 December 2026)
 
 **Q1. Has a fission iteration been tried, and did it make no difference?**
@@ -531,3 +533,4 @@ $$\delta Q_A=\big(r_A+B_{AQ}(I-B_{QQ})^{-1}r_Q\big)+\big(B_{AA}+B_{AQ}(I-B_{QQ})
 - 2026-12-15: coarse martingale controls tested offline (no gain); the stopping rule replaced by a formulation-change plan led by multilevel coupling.
 - 2026-12-15: multilevel coupling pre-study (toy): energy-exact, space-approximate low fidelity couples; energy-coarse does not.
 - 2026-12-15: spatial coupling toy (CP low fidelity): fails; coupling needs shared paths with weight perturbations.
+- 2026-12-15: macrostep + bank feedback (worse, single run).
