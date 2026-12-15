@@ -3,13 +3,16 @@
 source $(dirname $(readlink -f $0))/local_env.sh
 T=$ROOT/g30/tq; O=$ROOT/g30/oplog; mkdir -p $O; cd $WT/examples/rmc
 IID=$(ls $T/iidc*.json 2>/dev/null | grep -v '\.qoi\.json'); D12=$(ls $T/d12c*.json 2>/dev/null | grep -v '\.qoi\.json')
-echo "iid replicas: $(echo $IID | wc -w), d12 replicas: $(echo $D12 | wc -w)"
+M4=$(ls $T/m4c*.json 2>/dev/null | grep -v '\.qoi\.json'); M16=$(ls $T/m16c*.json 2>/dev/null | grep -v '\.qoi\.json')
+echo "iid replicas: $(echo $IID | wc -w), d12: $(echo $D12 | wc -w), m4: $(echo $M4 | wc -w), m16: $(echo $M16 | wc -w)"
 echo "== 1. legacy audit (theory acceptance step 1)"
 for f in $IID $D12; do python $THEORY/legacy_audit.py $f > ${f%.json}.audit.txt 2>&1 || echo "audit failed: $f"; done
 echo "== 2. replica comparison (unpaired, chi-square/F intervals; heavy tail: read the R list too)"
 [ -n "$D12" ] && python gates/capture_replicas.py --a iid $IID --b d12 $D12 2>/dev/null
+[ -n "$M4" ] && python gates/capture_replicas.py --a iid $IID --b m4 $M4 2>/dev/null
+[ -n "$M16" ] && python gates/capture_replicas.py --a iid $IID --b m16 $M16 2>/dev/null
 echo "== 3. in-run lane error and non-lane remainder per replica"
-python gates/lane_inrun.py $IID $D12 2>/dev/null
+for s in IID D12 M4 M16; do [ -n "${!s}" ] && { echo "-- $s"; python gates/lane_inrun.py ${!s} 2>/dev/null | tail -1; }; done
 echo "== 4. operation logs and calibration (iid: calibration set; d12: separate file)"
 python gates/to_operation_log.py $O/iid.npz $IID --theory $THEORY 2>/dev/null
 [ -n "$D12" ] && python gates/to_operation_log.py $O/d12.npz $D12 --theory $THEORY 2>/dev/null

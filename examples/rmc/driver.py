@@ -199,6 +199,15 @@ class Config:
     # estimate k_n f / P_n (P_n the production of the incoming state) is
     # recorded as k_next either way.
     damping: float = 1.0
+    # History macrostep m (cf-0111): the population is normalized, the
+    # eigenvalue is updated and the amplitudes follow only at generations n
+    # with (n + 1) % m == 0. Inside a block the step is the unnormalized
+    # transport (g = 1, k held), so the field amplitude stays at b and the
+    # residual carries no (a - b) B Q^F term; the block's production noise
+    # enters the normalization once, at its boundary. Every choice is made
+    # before the generation's samples (exact for any m); m = 1 is the plain
+    # iteration.
+    macrostep: int = 1
     # Estimate the field's fission production directly (backend
     # field_production) instead of through the sampled fission residual's mass
     field_production: bool = False
@@ -364,7 +373,8 @@ def generation(state, backend, cfg):
         f = k * (field_f + backend.tag_sum(cand, 'f'))
     if not f > 0.0:
         raise EstimatorFailure(f'generation {n}: fission production f = {f}')
-    g = f ** cfg.damping
+    boundary = cfg.macrostep <= 1 or (n + 1) % cfg.macrostep == 0
+    g = f ** cfg.damping if boundary else 1.0
     balance, loss = state.balance, None
     if cfg.k_update == 'balance':
         loss = backend.field_loss(state.a, seed_of(cfg.seed, n, 'field_loss')) + bank_bal[1]
@@ -376,8 +386,14 @@ def generation(state, backend, cfg):
             raise EstimatorFailure(f'generation {n}: balance eigenvalue {k_next}')
     elif cfg.k_update == 'fixed':
         k_next = cfg.k_fixed
+    elif cfg.macrostep > 1:
+        # the population has grown by f since the last boundary (where it was
+        # normalized to unit scale), i.e. by f**(1/m) per generation
+        k_next = k * f ** (1.0 / cfg.macrostep) if boundary else k
     else:
         k_next = k * g
+    if not boundary:
+        k_next = k            # held inside a macrostep block (the balance sums still accumulate)
     s_s, s_f = 1.0 / g, k / (k_next * g)
     cand = backend.scale(cand, s_s, s_f)
     a_next = (b[0] * s_s, b[1] * s_f)

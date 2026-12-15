@@ -3044,6 +3044,9 @@ def main():
     ap.add_argument('--collision-production', action='store_true',
                     help="the bank's fission production from the flights' collision "
                          'estimator')
+    ap.add_argument('--macrostep', type=int, default=1,
+                    help='history macrostep m (driver.Config.macrostep): normalize, update k and the amplitudes '
+                         'only every m generations')
     ap.add_argument('--damping', type=float, default=1.0,
                     help='normalization damping (driver.Config.damping)')
     ap.add_argument('--seed-base', type=int, default=2000,
@@ -3502,7 +3505,7 @@ def main():
                 time_mg = float(mf['time'])
             cfg = driver.Config(N={'s': args.N, 'f': args.N_f or args.N}, N_delta=args.N_delta,
                                 N_B=args.N_B, seed=args.seed_base + rep,
-                                damping=args.damping, k_update=args.k_update, k_fixed=args.k_fixed,
+                                damping=args.damping, macrostep=args.macrostep, k_update=args.k_update, k_fixed=args.k_fixed,
                                 balance_window=args.balance_window,
                                 balance_reset=args.balance_reset,
                                 collision_production=args.collision_production,

@@ -107,14 +107,18 @@ rm -f ~/projects/openmc/rmc/rmc_local_campaign/vwork/g30/tq/smoke_local.*
 |---|---|---|---|---|
 | A | `iid` (production rays) | 40 | 200000 + 1000 i, i = 1…40 | calibration (30 train / 10 holdout by `calibrate_logs.py`), variance budget, tail |
 | B | `d12` (`--lr-lhs 12`, designed rays) | 20 | 400000 + 1000 i, i = 1…20 | intervention: lane-design effect on the full capture variance |
+| C | `m4` (`--macrostep 4`) | 20 | 600000 + 1000 i | intervention: history macrostep 4 (normalization, k and amplitudes every 4 generations) |
+| D | `m16` (`--macrostep 16`) | 20 | 800000 + 1000 i | intervention: history macrostep 16 |
 
 Rules fixed in advance:
 
 - **Inclusion.** Every replica that finishes counts. None is dropped for its value, and an outlier is reported, not removed.
-- **Analysis.** Run only `analyze_campaign.sh` (section 6), once set A is complete and again once set B is complete.
+- **Order.** If time is short, run A first (calibration), then D and C (the macrostep question), then B.
+- **Analysis.** Run only `analyze_campaign.sh` (section 6), after each set is complete.
 - **Success criteria.**
   - Calibration: the holdout/predicted variance-ratio 90% interval covers 1.
-  - Intervention: set B's variance-ratio interval against set A excludes 1. A Levene p-value is quoted alongside it, because the tail is heavy.
+  - Intervention: a set's variance-ratio interval against set A excludes 1. A Levene p-value is quoted alongside it, because the tail is heavy.
+  - Macrosteps: also require the mean within 2σ of the analog value, since a macrostep changes when the normalization acts.
 - **Seeds** never overlap the cloud runs (93000, 96000–103000, 104000–110000).
 
 ### 5.2 Launch
@@ -127,6 +131,8 @@ cd ~/projects/openmc/rmc/openmc-cf/examples/rmc/campaign
 NPAR=3                                   # from step 2
 bash run_campaign.sh iid 1 40 $NPAR 2>&1 | tee -a ~/projects/openmc/rmc/rmc_local_campaign/campaign_A.log
 bash run_campaign.sh d12 1 20 $NPAR 2>&1 | tee -a ~/projects/openmc/rmc/rmc_local_campaign/campaign_B.log
+bash run_campaign.sh m4  1 20 $NPAR 2>&1 | tee -a ~/projects/openmc/rmc/rmc_local_campaign/campaign_C.log
+bash run_campaign.sh m16 1 20 $NPAR 2>&1 | tee -a ~/projects/openmc/rmc/rmc_local_campaign/campaign_D.log
 # detach: Ctrl-b d      reattach: tmux attach -t rmc
 ```
 
@@ -162,7 +168,7 @@ bash analyze_campaign.sh 2>&1 | tee ~/projects/openmc/rmc/rmc_local_campaign/ana
 It runs four steps:
 
 1. **Legacy audit.** `legacy_audit.py` on every replica, the theory's acceptance step 1, written to `*.audit.txt` beside each run.
-2. **Replica comparison.** `gates/capture_replicas.py` compares set A and set B. It prints the mean, the variance per generation with 95% chi-square intervals, the FOM at measured cost, the F interval of the ratio, and each replica's R.
+2. **Replica comparison.** `gates/capture_replicas.py` compares each of sets B, C and D with set A. It prints the mean, the variance per generation with 95% chi-square intervals, the FOM at measured cost, the F interval of the ratio, and each replica's R.
 3. **Budget split.** `gates/lane_inrun.py` gives, per replica, R, the in-run lane error (delta method on the logged lane integrals and lengths), and the non-lane remainder. It then summarizes the total, non-lane and lane variance per generation.
 4. **Calibration.** `gates/to_operation_log.py` writes `oplog/iid.npz` and `oplog/d12.npz` in the `rmc.predictive.operation-log.v1` format. The theory's `calibrate_logs.py` then fits set A with a 25% holdout and 200 whole-group bootstraps. Its output is `oplog/iid_calibration_audit.json` and the frozen closure `oplog/iid_frozen_closure.npz`. The script runs a copy of `calibrate_logs.py` that allows NaN in its output, because the original raises an error when a bootstrap quantile is NaN.
 

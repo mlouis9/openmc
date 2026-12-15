@@ -2,6 +2,7 @@
 # usage: bash run_campaign.sh CONFIG FIRST LAST NPAR
 #   CONFIG iid  : production rays (calibration set)
 #   CONFIG d12  : designed rays, --lr-lhs 12 (intervention set)
+#   CONFIG m4, m16 : history macrosteps --macrostep 4 / 16 (normalization, k and amplitudes every m generations)
 # Replica i runs with seed base SEEDBASE+1000*i; FIRST..LAST is inclusive. NPAR replicas run at once.
 # Restart-safe: finished replicas (NAME.json present) are skipped, interrupted ones start again.
 source $(dirname $(readlink -f $0))/local_env.sh
@@ -9,6 +10,8 @@ cfg=$1; first=$2; last=$3; npar=${4:-2}
 case $cfg in
   iid) extra=""; base=200000 ;;
   d12) extra="--lr-lhs 12"; base=400000 ;;
+  m4)  extra="--macrostep 4"; base=600000 ;;
+  m16) extra="--macrostep 16"; base=800000 ;;
   *) echo "unknown CONFIG $cfg"; exit 1 ;;
 esac
 export cfg extra base
