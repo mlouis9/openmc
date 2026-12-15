@@ -1,6 +1,6 @@
 # RMC replica campaign on INL HPC (Sawtooth or Bitterroot)
 
-This guide runs the capture-variance replica sets on one or more whole nodes. Each replica is one single-threaded process. A node runs as many replicas at once as its memory allows. You send back a small set of `.npz` files (well under 100 MB in total) and a text report.
+This guide runs the capture-variance replica sets on one or more whole nodes. Each replica is one single-threaded process. A node runs as many replicas at once as its memory allows. You send back a small set of `.npz` files (about 150 MB in total) and a text report.
 
 The scripts are in the worktree at `examples/rmc/campaign/hpc/`:
 
@@ -27,6 +27,7 @@ Sawtooth nodes have 48 cores and 192 GB, and the scheduler is PBS Pro. Bitterroo
 |---|---|---|---|---|---|---|
 | H1 | `iid`, `m4`, `m8`, `m16`, `m32` | 101–172 (72 each) | 36 | 10 | about 2 h | whether the history macrostep lowers capture's replica variance, and which m |
 | H2 | `d12`, `m16d12` | 101–172 (72 each) | 36 | 4 | about 2 h | designed rays alone and on top of the macrostep |
+| H4 | `nz3k`, `n10k` | 101–172 (72 each) | 36 | 4 | about 1.5 h | whether a cheaper residual step (it is 83% of a generation's time) keeps its variance once the injection control is applied |
 | H3 | `iidN4`, `m16N4` | 101–132 (32 each) | from the smoke run (about 12–16) | 4–6 | 6–10 h | population scaling: whether variance × population is constant (the Monte Carlo rate) or the iteration's feedback noise shrinks with population |
 
 - **Configurations** (`run_campaign.sh`):
@@ -34,6 +35,7 @@ Sawtooth nodes have 48 cores and 192 GB, and the scheduler is PBS Pro. Bitterroo
   - `mM` is the history macrostep `--macrostep M`.
   - `d12` is `--lr-lhs 12`.
   - `N4` multiplies the bank and add-back draws by 4 (`--N-B 400000 --N-delta 400000`).
+  - `nz3k` halves the add-back states (`--hybrid 16 1 3000 16`), and `n10k` halves the residual samples per tag (`--N 10000 --N-f 10000`).
 - **Seeds.** Replica $i$ of a configuration uses seed base $b_{cfg}+1000\,i$. Indices from 101 up never coincide with your local sets (1–40) or with each other, so the HPC replicas can be pooled with the local ones of the same configuration.
 - **Size.** H1 is about 20 node-hours, and the whole program is under 100 node-hours.
 
@@ -186,6 +188,9 @@ for c in iid m4 m8 m16 m32; do bash $SUB $c 101 172 $NP 04:00:00; done
 # H2: designed rays alone and with the macrostep (4 jobs)
 for c in d12 m16d12; do bash $SUB $c 101 172 $NP 04:00:00; done
 
+# H4: cheaper residual step (4 jobs)
+for c in nz3k n10k; do bash $SUB $c 101 172 $NP 04:00:00; done
+
 # H3: population scaling (each N4 replica takes about 4x as long)
 for c in iidN4 m16N4; do bash $SUB $c 101 132 $NP4 16:00:00; done
 ```
@@ -197,7 +202,7 @@ for c in iidN4 m16N4; do bash $SUB $c 101 132 $NP4 16:00:00; done
 ```bash
 qstat -u $USER                                   # Bitterroot: squeue -u $USER
 source ../local_env.sh
-for c in iid m4 m8 m16 m32 d12 m16d12 iidN4 m16N4; do
+for c in iid m4 m8 m16 m32 d12 m16d12 nz3k n10k iidN4 m16N4; do
   printf "%-7s %3d done\n" $c $(ls $ROOT/g30/tq/${c}c1[0-9][0-9].json 2>/dev/null | wc -l); done
 grep -h FAILED logs/*.out                         # a failed replica's own log is $ROOT/g30/tq/<name>.log
 grep "gen " $ROOT/g30/tq/m16c101.log | tail -2    # seconds per generation under full-node load
@@ -215,7 +220,7 @@ On a login node, or in a short interactive job if the login node limits memory:
 source $HPC_ENV
 source $RMCDIR/openmc-cf/examples/rmc/campaign/local_env.sh
 python $WT/examples/rmc/campaign/hpc/summarize.py $ROOT/g30/tq $RMCDIR/hpc_out \
-       iid m4 m8 m16 m32 d12 m16d12 iidN4 m16N4 | tee $RMCDIR/hpc_out/report.txt
+       iid m4 m8 m16 m32 d12 m16d12 nz3k n10k iidN4 m16N4 | tee $RMCDIR/hpc_out/report.txt
 du -sh $RMCDIR/hpc_out
 ```
 
@@ -235,7 +240,7 @@ For each configuration against `iid` it gives:
 - the per-generation capture pieces per pin (B, L, D, F);
 - k, f, the amplitudes, net weight, W_abs and time per generation;
 - the lane logs;
-- the cell log's bank weights.
+- the cell log's per-cell signed sums (bank, injection, children, scaled, combed) and its scalars, which the injection control is computed from.
 
 This is everything I need for the replica analysis, the slow-mode analysis and the open-loop model, without the 12 MB raw files.
 

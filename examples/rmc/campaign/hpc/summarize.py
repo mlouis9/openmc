@@ -8,7 +8,8 @@ OUT_DIR/hpc_<CONFIG>.npz with, per finished replica (float32 where large):
   R = sum_n F_n (L_n + D_n + B_n) / sum_n F_n, raw = normalized x F), F_gen, B_gen, Ll_gen,
   Dl_gen (120 x 60), k, k_next, f, a_s, a_f, net weight sum_s + sum_f, W_abs, time per
   generation (all 150 generations), lane_I_gen and lane_length_gen (when logged), and the
-  bank's signed and absolute weight per cell from the cell log (when present).
+  bank's signed and absolute weight per cell with the injection, children, scaled and combed
+  signed sums and the cell log's scalars (when present).
 It then prints, per configuration, the replica mean of R, the relative variance per active
 generation with a 95% chi-square interval, the mean time per generation, the FOM against the
 analog reference, and the variance and FOM ratios against the iid configuration with
@@ -56,7 +57,10 @@ def one(path):
     if os.path.exists(cpath):
         c = np.load(cpath)
         out['cells_bank'] = c['bank'][:, :2].astype(np.float32)   # gens x (signed, abs) x cells
-        out['cells_n'] = c['n']
+        for k in ('inj', 'children', 'scaled', 'combed'):          # signed sums per cell (control and model)
+            out['cells_' + k] = c[k][:, 0].astype(np.float32)
+        for k in ('n', 'k', 'a', 'f', 'k_next', 'b', 's_s', 's_f', 'P_B'):
+            out['cells_' + k] = c[k]
     return out
 
 

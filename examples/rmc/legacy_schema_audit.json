@@ -1,0 +1,38 @@
+{
+  "schema": "rmc.predictive.legacy-audit.v1",
+  "reports": [
+    {
+      "source": "/tmp/camptest/rmc_local_campaign/vwork/g30/tq/d12c6.json",
+      "replicas": 1,
+      "per_replica": [
+        {
+          "generations": 120,
+          "correct_mean": 0.35101468601838987,
+          "double_divided_mean": 0.3510107994882101,
+          "double_division_shift": -3.886530179741943e-06,
+          "normalization_mean": 1.0000159503396764,
+          "normalization_sd": 0.0016962809287271916,
+          "raw_component_means": {
+            "lane": 0.3555316842317976,
+            "difference": -0.0019268931946302141,
+            "bank": -0.0025852155006498207
+          },
+          "normalized_component_means": {
+            "lane": 0.35552664424905056,
+            "difference": -0.0019267603702151335,
+            "bank": -0.0025851978604455564
+          },
+          "lane_own_present": true,
+          "raw_lane_integrals_present": true,
+          "raw_lane_lengths_present": true
+        }
+      ],
+      "correct_grand_mean": 0.35101468601838987,
+      "double_divided_grand_mean": 0.3510107994882101,
+      "correct_replica_variance": null,
+      "double_divided_replica_variance": null,
+      "raw_lane_contract_complete": true,
+      "variance_ratio_double_over_correct": null
+    }
+  ]
+}
