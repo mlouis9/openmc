@@ -1,0 +1,100 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.2cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,amsthm,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{graphicx}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: lane designs and capture replicas}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.96\textwidth}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newcommand{\nrm}[1]{\lVert #1\rVert}
+\newtheorem{proposition}{Proposition}
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Designed Long Rays and the Capture Variance}\\[4pt]
+{\Large Lane-flux designs, twenty capture replicas and a correction to cf-0109}\\[8pt]
+{\normalsize Matthew Louis \textbullet{} OpenMC fork, \texttt{examples/rmc}, patch cf-0110 \textbullet{} 14 December 2026}
+\end{center}
+
+\begin{abstract}
+Patch cf-0109 concluded from eight paired replicas that the accumulated QOI-lane flux carried about 85\% of the U-238 capture variance on the graphite lattice and that a free lane flux would lift the capture FOM to $0.41$ of analog. This report tests the cheaper lever that conclusion pointed to and, with twelve further replicas, corrects it. Long rays whose starts and directions follow a randomized Halton set and a randomly rotated Fibonacci set (\texttt{-{}-lr-lhs 12}) keep every ray marginally uniform and isotropic, so the estimators stay exact, and they reduce the variance of the lane low part per block of 250 lane-only rays to $0.11$ of the iid value at equal cost. The reduction is a constant factor that persists at 1000 rays per block rather than a faster rate. In production the in-run lane error falls from $5.0\times10^{-4}$ to $1.8\times10^{-4}$ relative, measured from the raw lane integrals and lengths that the runs now log in the contract of the predictive-theory package. The capture FOM does not follow, because the non-lane part of the run variance, which the cf-0109 replicas had sampled at $9.6\times10^{-6}$ per generation, is $8.7\times10^{-5}$ in six fresh iid controls and $5.5\times10^{-5}$ over all fourteen iid replicas, with single replicas far in the tail. Over fourteen iid replicas the lane term is about a third of the variance and the non-lane part about 60\%, close to the share of patch sm-0107, so a free lane flux would raise the capture FOM only to about $0.07$. The designed rays remain a free reduction of the lane term and are recommended as the production default for lane responses, while the capture bottleneck is the bank slow mode of the normalization loop, which makes the collision-macrostep and normalization studies of the predictive-theory package the next step, and replica studies of capture on this lattice need tail-robust statistics and more than eight replicas per configuration.
+\end{abstract}
+
+\section{Correction to cf-0109}
+The eight replicas of cf-0109 happened to fall in a quiet part of a heavy-tailed distribution. Their non-lane variance of $9.6\times10^{-6}$ per generation was taken as the iteration's, the lane offset was then about 85\% of the run variance, and the frozen-flux FOM of $0.41$ followed. Six further iid replicas on fresh seeds give a non-lane variance of $8.7\times10^{-5}$ per generation, and the fourteen together give $5.5\times10^{-5}$ $[2.9,\,14.4]\times10^{-5}$. The per-block variance of the iid lane-only rays is also $3.8\times10^{-5}$ when measured directly over 600 blocks, against the $6.5\times10^{-5}$ that cf-0109 inferred from eight replica offsets, so lane-only rays reach a FOM of $0.18$ of analog rather than $0.10$. The predictive-theory package's warning that marginal shares do not decide the intervention gain is borne out in the other direction here, because the share itself was mis-sampled. The exactness checks of cf-0109 stand.
+
+\section{Ray designs}
+Each design replaces the start and direction of the $n$-th of $N$ rays in a call while keeping its marginal law. The Halton design (bit 4) takes the point $n+1$ of the Halton sequence in bases 2, 3, 5, 7 and 11 with one Cranley--Patterson shift per call and maps it to the box and the sphere. The Fibonacci design (bit 8) sets $\mu_n=1-(2n+1)/N$ and $\varphi_n=2\pi\{n/\phi\}$ and applies one uniformly random rotation per call, drawn as a Shoemake quaternion, so every direction is isotropic. The existing Latin-hypercube option (bit 2) stratifies $\mu$ and $\varphi$ with independent permutations. Lane-only blocks of the frozen-flux builder with \texttt{-{}-ql-frozen-rays} give Table~\ref{t:design}.
+
+\begin{table}[h]
+\centering\small
+\caption{Relative variance of the lane low part per block of lane-only rays (U-238 capture, graphite lattice), with 95\% chi-square intervals and the ratio to iid at the same block size. Block costs are equal within 10\%.}
+\label{t:design}
+\begin{tabularx}{0.92\textwidth}{lCCC}
+\toprule
+design & blocks & relative variance per block & ratio \\
+\midrule
+iid, 250 rays & 600 & $3.82\times10^{-5}$ $[3.42,\,4.29]$ & 1 \\
+Latin-hypercube directions, 250 & 60 & $5.23\times10^{-6}$ $[3.76,\,7.77]$ & 0.14 \\
+Halton starts and directions, 250 & 60 & $6.56\times10^{-6}$ $[4.71,\,9.76]$ & 0.17 \\
+Fibonacci directions, 250 & 60 & $7.09\times10^{-6}$ $[5.10,\,10.6]$ & 0.19 \\
+Fibonacci and Halton, 250 & 60 & $4.25\times10^{-6}$ $[3.06,\,6.33]$ & 0.11 \\
+Latin-hypercube directions, 1000 & 30 & $1.96\times10^{-6}$ $[1.24,\,3.53]$ & 0.37 of 250 \\
+Fibonacci directions, 1000 & 30 & $1.53\times10^{-6}$ $[0.97,\,2.77]$ & 0.22 of 250 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Most of the gain comes from the directions, and the block-size scaling of the designs stays near $N^{-1}$ within its wide intervals, so the designs act as stratification with a constant factor rather than as quasi-Monte Carlo with a faster rate. The long rays integrate through many cells of a reflected lattice, which makes the integrand in the start coordinates rough and leaves the direction as the coordinate in which spacing matters.
+
+\section{Capture replicas}
+Twenty replicas of the F1 configuration (lanes primary, allocation 8--256, fixed U-238 constants, 30 inactive and 120 active generations) are compared in Table~\ref{t:rep}. The non-lane value of each replica removes its run-level lane offset with the frozen 600-block flux of cf-0109. The lane error is the delta-method standard deviation of the accumulated ratio estimate from the logged per-generation ingredients, $\delta\widehat L=\sum_R c_R\sum_n(\delta I_{nR}-\rho_R\,\delta\ell_{nR})$ with $c_R=4\pi V_R/\sum_n\ell_{nR}$, which is the influence function of the predictive-theory report. Generation cost is the same in all sets (mean absolute weight $3.83$ and the same bank sizes), and since the host's wall time per generation drifted between 23 and 49~s, FOMs are quoted at the common cost of $24.9$~s.
+
+\begin{table}[h]
+\centering\small
+\caption{U-238 capture replicas. Variances are relative and per active generation with 95\% chi-square intervals, which understate the uncertainty for a heavy-tailed distribution.}
+\label{t:rep}
+\begin{tabularx}{\textwidth}{lCCCC}
+\toprule
+quantity & iid, cf-0109 & iid, controls & iid, pooled & designed rays \\
+\midrule
+replicas & 8 & 6 & 14 & 6 \\
+mean & $0.351203$ & $0.350958$ & $0.351098$ & $0.351122$ \\
+total variance & $6.1\times10^{-5}$ & $1.2\times10^{-4}$ & $9.5\times10^{-5}$ $[5.0,\,24.7]$ & $8.7\times10^{-5}$ $[3.4,\,52.5]$ \\
+non-lane variance & $9.6\times10^{-6}$ & $8.7\times10^{-5}$ & $5.5\times10^{-5}$ $[2.9,\,14.4]$ & $7.7\times10^{-5}$ $[3.0,\,46.5]$ \\
+in-run lane error & -- & $5.0\times10^{-4}$ & $5.0\times10^{-4}$ & $1.8\times10^{-4}$ \\
+lane variance & -- & $3.0\times10^{-5}$ & $3.0\times10^{-5}$ & $4.1\times10^{-6}$ \\
+FOM at 24.9 s & $0.064$ & $0.032$ & $0.041$ $[0.016,\,0.078]$ & $0.045$ $[0.008,\,0.12]$ \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The twenty replicas average $0.351105\pm0.000067$ against the analog $0.351184\pm0.000069$, a deviation of $-0.8\sigma$. The non-lane variances of the designed and iid sets do not differ (Levene $p=0.85$), so the data give no sign that the designed rays disturb the residual sampling, and they also cannot resolve the expected gain. With the pooled iid non-lane variance and the designed lane variance the prediction is $5.9\times10^{-5}$ per generation and a FOM of about $0.067$, a factor $1.6$ over iid, which six replicas against a heavy tail cannot confirm. Two replicas, at $0.350409$ (iid) and $0.350596$ (designed), lie more than $3\times10^{-3}$ relative below the rest, and they carry much of each set's variance.
+
+\section{Implications}
+The capture variance of the production iteration on this lattice divides into a lane third, which the designed rays reduce almost to nothing at no cost, and a non-lane part of about 60\% whose run-to-run distribution has a heavy tail. The non-lane part is the slow tag-s mode that the normalization loop drives between 100~eV and 100~keV, and it now sets the capture ceiling of the method at roughly $0.07$ of analog however the lane flux is estimated. This agrees with the predictive-theory package, which places collision macrosteps and a corrected normalization model ahead of further lane work, and it reverses the reprioritization I proposed after cf-0109.
+
+For the method generally, a variance budget built from a handful of replicas is unreliable when one component has a heavy tail, so budgets should come from in-run influence-function estimates for the components that admit them (the lane ratio here), from the joint operation logs that the predictive model calibrates on, and from replica sets large enough to see the tail, with tail-robust comparisons. The designed rays should be the default for any lane or multigroup control estimated from long rays, since they cost nothing and remove a run-level term exactly.
+
+\section{Reproduction}
+\begin{itemize}
+\item Designs: \texttt{-{}-lr-lhs 2}, \texttt{4}, \texttt{8}, \texttt{12}; lane-only gate \texttt{\$ROOT/g30/s1/rqmc.sh}, \texttt{rqmc2.sh}, analysis \texttt{gates/ql\_block\_var.py}.
+\item Replicas: \texttt{\$ROOT/g30/s1/queue\_d12.sh} (designed) and \texttt{queue\_iid2.sh} (controls), with raw \texttt{lane\_I\_gen}, \texttt{lane\_length\_gen} and \texttt{lane\_V} in each run's \texttt{ray\_qoi}; comparison \texttt{gates/capture\_replicas.py}.
+\end{itemize}
+\end{document}
