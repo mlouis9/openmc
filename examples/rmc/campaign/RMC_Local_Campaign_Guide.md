@@ -2,13 +2,19 @@
 
 This guide runs the replica campaign that the predictive-theory package needs (its steps 2–4): enough independent production replicas of the graphite 3.0 cm lattice, with raw lane ingredients and reduced transport states logged every generation, to calibrate and freeze the operation-log model and to audit it on held-out replicas. It also measures the capture variance budget with enough replicas to see its heavy tail.
 
-Everything below is copy-pasteable. Paths assume the layout already on your machine (`~/projects/openmc/rmc`). If yours differs, change the first three lines of `campaign/local_env.sh`.
+Everything below is copy-pasteable. The scripts find every path from their own location, so they work the same on the host, in a devcontainer or in a docker container, wherever the `rmc` folder is mounted. In the commands, `RMC` is that mount point. Set it once per shell:
+
+```bash
+export RMC=/workspaces/rmc          # inside the container; on the host: export RMC=~/projects/openmc/rmc
+```
+
+Expected layout under `$RMC`: `openmc-cf/` (the worktree), `rmc_local_campaign/` (the inputs) and `output/research/rmc_predictive/` (the theory package). If anything sits elsewhere, export `WT`, `CAMPAIGN` or `THEORY` before running a script. Build and run in the same environment (the container), because the library and the Python packages must match.
 
 ---
 
 ## 0. What is already on your machine
 
-The run inputs and the cross-section library were copied into `~/projects/openmc/rmc/rmc_local_campaign/` (99 files, 1.8 GB), mirroring the cloud workspace:
+The run inputs and the cross-section library were copied into `$RMC/rmc_local_campaign/` (99 files, 1.8 GB), mirroring the cloud workspace:
 
 | path | what it is |
 |---|---|
@@ -31,7 +37,7 @@ All replicas share this one field and these constants, so the calibration is con
 Use a separate worktree, so your existing clone and its build are untouched.
 
 ```bash
-cd ~/projects/openmc/rmc/openmc
+cd $RMC/openmc
 git fetch origin rmc-continuous-forward
 git worktree add -b cf-campaign ../openmc-cf origin/rmc-continuous-forward
 cd ../openmc-cf
@@ -44,7 +50,7 @@ ls -la openmc/lib/libopenmc.so   # the build copies the library here (POST_BUILD
 
 Use the same compiler and HDF5 as your existing build. If CMake cannot find HDF5, add `-DHDF5_ROOT=<prefix>` exactly as for your current build directory (`grep HDF5 ../openmc/build/CMakeCache.txt` shows it). OpenMP is off on purpose: each replica runs on one thread, and replicas run in parallel.
 
-**Python environment.** Use the environment you already run the RMC scripts in (it needs numpy, scipy, h5py and the OpenMC Python dependencies). Do **not** `pip install -e` the worktree; the scripts put it first on `PYTHONPATH` instead. Step 3 prints which package and library are loaded. If it shows your other clone, create a clean environment:
+**Python environment.** Use the container's Python, the one you already run the RMC scripts with (it needs numpy, scipy, h5py and the OpenMC Python dependencies). Do **not** `pip install -e` the worktree; the scripts put it first on `PYTHONPATH` instead. Step 3 prints which package and library are loaded. If it shows your other clone, create a clean environment:
 
 ```bash
 python -m venv ~/venvs/rmc-cf && source ~/venvs/rmc-cf/bin/activate
@@ -70,9 +76,12 @@ nproc; lscpu | grep -E "Core|Thread|Model name"; free -g
 ## 3. One-time setup
 
 ```bash
-cd ~/projects/openmc/rmc/openmc-cf/examples/rmc/campaign
+cd $RMC/openmc-cf/examples/rmc/campaign
+bash check_paths.sh      # every path the campaign uses, Python packages, which openmc/libopenmc load
 bash setup_local.sh
 ```
+
+`check_paths.sh` must end with `ALL PATHS OK`. It also says whether the worktree has `--macrostep` (needed for sets C and D; `git -C $RMC/openmc-cf pull` once it is on the remote, then rebuild).
 
 On its first run it checks the files against `MD5SUMS.txt` and rewrites the cloud paths (`/home/claude/...`) inside the model XML and JSON files to your paths. It then creates `vwork/g30/tq` (runs) and `vwork/g30/oplog` (logs) and prints the OpenMC package and library that Python loads. Both must be under `openmc-cf`.
 
@@ -94,7 +103,7 @@ This runs 2 inactive and 4 active generations of the campaign configuration. Che
 The first generation includes the setup, about 3–5 minutes on the cloud. Delete the smoke files afterwards:
 
 ```bash
-rm -f ~/projects/openmc/rmc/rmc_local_campaign/vwork/g30/tq/smoke_local.*
+rm -f $RMC/rmc_local_campaign/vwork/g30/tq/smoke_local.*
 ```
 
 ---
@@ -127,12 +136,12 @@ Run inside `tmux` so the campaign survives a closed terminal:
 
 ```bash
 tmux new -s rmc
-cd ~/projects/openmc/rmc/openmc-cf/examples/rmc/campaign
+cd $RMC/openmc-cf/examples/rmc/campaign
 NPAR=3                                   # from step 2
-bash run_campaign.sh iid 1 40 $NPAR 2>&1 | tee -a ~/projects/openmc/rmc/rmc_local_campaign/campaign_A.log
-bash run_campaign.sh d12 1 20 $NPAR 2>&1 | tee -a ~/projects/openmc/rmc/rmc_local_campaign/campaign_B.log
-bash run_campaign.sh m4  1 20 $NPAR 2>&1 | tee -a ~/projects/openmc/rmc/rmc_local_campaign/campaign_C.log
-bash run_campaign.sh m16 1 20 $NPAR 2>&1 | tee -a ~/projects/openmc/rmc/rmc_local_campaign/campaign_D.log
+bash run_campaign.sh iid 1 40 $NPAR 2>&1 | tee -a $RMC/rmc_local_campaign/campaign_A.log
+bash run_campaign.sh d12 1 20 $NPAR 2>&1 | tee -a $RMC/rmc_local_campaign/campaign_B.log
+bash run_campaign.sh m4  1 20 $NPAR 2>&1 | tee -a $RMC/rmc_local_campaign/campaign_C.log
+bash run_campaign.sh m16 1 20 $NPAR 2>&1 | tee -a $RMC/rmc_local_campaign/campaign_D.log
 # detach: Ctrl-b d      reattach: tmux attach -t rmc
 ```
 
@@ -141,7 +150,7 @@ Replica `i` of set A is named `iidc<i>` and writes `iidc<i>.json`, `.qoi.json`, 
 ### 5.3 Monitor
 
 ```bash
-cd ~/projects/openmc/rmc/rmc_local_campaign/vwork/g30/tq
+cd $RMC/rmc_local_campaign/vwork/g30/tq
 ls iidc*.json d12c*.json 2>/dev/null | grep -vc qoi        # finished replicas
 for f in $(ls -t *.log | head -$NPAR); do echo "$f $(grep -c 'gen ' $f)/150"; done   # running ones
 grep -l Traceback *.log                                     # failures
@@ -161,8 +170,8 @@ Run the same command again. `production/job.sh` skips replicas whose `.json` exi
 ## 6. Analysis
 
 ```bash
-cd ~/projects/openmc/rmc/openmc-cf/examples/rmc/campaign
-bash analyze_campaign.sh 2>&1 | tee ~/projects/openmc/rmc/rmc_local_campaign/analysis_$(date +%F).txt
+cd $RMC/openmc-cf/examples/rmc/campaign
+bash analyze_campaign.sh 2>&1 | tee $RMC/rmc_local_campaign/analysis_$(date +%F).txt
 ```
 
 It runs four steps:
@@ -181,7 +190,7 @@ The operation-log states are the eight reduced coordinates in the run rows: a_s,
 Copy these into `Claude outputs/` (or attach them) for the next agent:
 
 ```bash
-cd ~/projects/openmc/rmc/rmc_local_campaign
+cd $RMC/rmc_local_campaign
 tar czf campaign_results_$(date +%F).tgz analysis_*.txt campaign_*.log \
   vwork/g30/oplog/*.npz vwork/g30/oplog/*.json vwork/g30/tq/*.qoi.json vwork/g30/tq/*.audit.txt
 ```
@@ -195,8 +204,10 @@ The full `*.json` run files (about 6 MB each) are needed only to re-derive quant
 | symptom | cause and fix |
 |---|---|
 | `OSError: ... libopenmc.so` or the wrong `openmc.__file__` in step 3 | another OpenMC install wins on `sys.path`; use the clean venv of section 1 |
-| `Existing MGXS library file ... will be used` pointing to `/home/claude` | a file escaped the path rewrite; `grep -rl /home/claude ~/projects/openmc/rmc/rmc_local_campaign` and rerun `setup_local.sh` |
+| `Existing MGXS library file ... will be used` pointing to `/home/claude` | a file escaped the path rewrite; `grep -rl /home/claude $RMC/rmc_local_campaign` and rerun `setup_local.sh` |
 | HDF5 "file locking" errors | `export HDF5_USE_FILE_LOCKING=FALSE` (env.sh already sets it) |
+| `python: command not found` | export `PYTHON=python3` (the scripts and `run_g30.sh` use `$PYTHON`) |
+| `/usr/bin/time` missing in the container | the smoke run still works; read the peak memory from `top` or `ps -o rss= -C python` while it runs |
 | replicas slower than expected | check `OMP_NUM_THREADS=1` (env.sh sets it), that `NPAR` ≤ physical cores, and thermal throttling (`watch -n5 'grep MHz /proc/cpuinfo | head'`) |
 | memory pressure or OOM kills | lower `NPAR`; env.sh's malloc settings keep RSS flat |
 | `calibrate_logs` NaN in bootstrap quantiles | too few holdout replicas; wait for ≥ 20 in set A |

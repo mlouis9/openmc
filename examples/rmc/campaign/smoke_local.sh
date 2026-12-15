@@ -1,13 +1,14 @@
 #!/bin/bash
 # 2 inactive + 4 active generations of the campaign configuration, with timing and peak memory.
-source $(dirname $(readlink -f $0))/local_env.sh
+source "$(cd "$(dirname "$0")" && pwd)/local_env.sh"
 cd $WT/examples/rmc
-/usr/bin/time -v bash production/run_g30.sh smoke_local --inactive 2 --balance-reset 1 --active 4 \
+TIMECMD=""; [ -x /usr/bin/time ] && TIMECMD="/usr/bin/time -v"
+$TIMECMD bash production/run_g30.sh smoke_local --inactive 2 --balance-reset 1 --active 4 \
   --qoi-capture U238 --qoi-alloc 8 256 --const-fixed $ROOT/g30/const_fixed_u238.json \
   --qoi-lanes $ROOT/g30/r2 $LN --qoi-lanes-primary 2> $ROOT/g30/tq/smoke_local.time
-echo "exit $?"; grep -E "Maximum resident|Elapsed" $ROOT/g30/tq/smoke_local.time
+echo "exit $?"; grep -E "Maximum resident|Elapsed" $ROOT/g30/tq/smoke_local.time || echo "(no /usr/bin/time: watch RSS with top or ps -o rss -C python during the run)"
 grep "gen " $ROOT/g30/tq/smoke_local.log | tail -3
-python - <<PY
+$PYTHON - <<PY
 import sys; sys.path.insert(0, 'gates')
 from vr_analyze import load
 import numpy as np

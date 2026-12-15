@@ -10,7 +10,7 @@ FP="--fast-pin -1.5 1.5 -1.5 1.5 -1.0 1.0 0.0 0.0 0.4096 28"
 OUT=$LAT/tq; mkdir -p $OUT
 name=$1; shift
 cd $REPO/examples/rmc
-python stage8.py $X $EXACT --replicas 1 --seed-base 93000 $C $MGS $B0 --hybrid 16 1 6000 16 $E1 $P $Q $CC $FP $AM $BEST \
+${PYTHON:-python} stage8.py $X $EXACT --replicas 1 --seed-base 93000 $C $MGS $B0 --hybrid 16 1 6000 16 $E1 $P $Q $CC $FP $AM $BEST \
   --N-B 100000 --N-delta 100000 --lr-rays 250 --inactive 30 --balance-reset 29 --active 120 \
   --state-importance $LAT/shi_g30c.npz --lr-qoi-fissile --const-fixed $LAT/const_fixed.json \
   --x2-alternate "$@" --out $OUT/$name.json > $OUT/$name.log 2>&1
