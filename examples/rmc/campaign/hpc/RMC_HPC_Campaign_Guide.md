@@ -1,0 +1,262 @@
+# RMC replica campaign on INL HPC (Sawtooth or Bitterroot)
+
+This guide runs the capture-variance replica sets on one or more whole nodes. Each replica is one single-threaded process. A node runs as many replicas at once as its memory allows. You send back a small set of `.npz` files (well under 100 MB in total) and a text report.
+
+The scripts are in the worktree at `examples/rmc/campaign/hpc/`:
+
+| file | purpose |
+|---|---|
+| `hpc_env.example.sh` | template for the file that loads your Python environment on a compute node |
+| `smoke_hpc.sh` | 6-generation smoke run with peak memory, on a compute node |
+| `submit_pbs.sh` | Sawtooth (PBS Pro): one job per node and per chunk of replicas |
+| `submit_slurm.sh` | Bitterroot (Slurm): the same with `sbatch` |
+| `summarize.py` | packs the finished replicas per configuration into `hpc_<CONFIG>.npz` and prints the replica report |
+
+They reuse `../local_env.sh`, `../setup_local.sh`, `../check_paths.sh` and `../run_campaign.sh` from the local campaign. Paths come from where the scripts sit, so the only layout rule is that the worktree and the inputs are siblings:
+
+    $RMCDIR/openmc-cf/                 worktree of branch rmc-continuous-forward
+    $RMCDIR/rmc_local_campaign/        inputs (vwork, xs_noinel), copied from your machine
+
+Sawtooth nodes have 48 cores and 192 GB, and the scheduler is PBS Pro. Bitterroot uses Slurm. Check its node size with `sinfo -o "%P %c %m" | sort -u` (cores, MB). The commands below are for Sawtooth. Where Bitterroot differs, it is noted.
+
+---
+
+## 0. What to run and what to send back
+
+| phase | configurations | replicas | per node | jobs | wall per job | what it decides |
+|---|---|---|---|---|---|---|
+| H1 | `iid`, `m4`, `m8`, `m16`, `m32` | 101–172 (72 each) | 36 | 10 | about 2 h | whether the history macrostep lowers capture's replica variance, and which m |
+| H2 | `d12`, `m16d12` | 101–172 (72 each) | 36 | 4 | about 2 h | designed rays alone and on top of the macrostep |
+| H3 | `iidN4`, `m16N4` | 101–132 (32 each) | from the smoke run (about 12–16) | 4–6 | 6–10 h | population scaling: whether variance × population is constant (the Monte Carlo rate) or the iteration's feedback noise shrinks with population |
+
+- **Configurations** (`run_campaign.sh`):
+  - `iid` is the production configuration.
+  - `mM` is the history macrostep `--macrostep M`.
+  - `d12` is `--lr-lhs 12`.
+  - `N4` multiplies the bank and add-back draws by 4 (`--N-B 400000 --N-delta 400000`).
+- **Seeds.** Replica $i$ of a configuration uses seed base $b_{cfg}+1000\,i$. Indices from 101 up never coincide with your local sets (1–40) or with each other, so the HPC replicas can be pooled with the local ones of the same configuration.
+- **Size.** H1 is about 20 node-hours, and the whole program is under 100 node-hours.
+
+**Send back** the folder `$RMCDIR/hpc_out` (section 7). Copy it next to the campaign folder on your machine (`~/projects/openmc/rmc/hpc_out`) and tell me. If H1 finishes first, send it then.
+
+---
+
+## 1. Work area
+
+Use a project or scratch file system with room for about 10 GB:
+- inputs: 1.8 GB;
+- replicas: about 12 MB each, roughly 6 GB for everything.
+
+```bash
+export RMCDIR=/path/to/your/scratch/rmc        # pick yours; must be visible from compute nodes
+mkdir -p $RMCDIR && cd $RMCDIR
+echo "export RMCDIR=$RMCDIR" >> ~/.bashrc
+```
+
+---
+
+## 2. Copy the inputs from your machine
+
+Run this **on your machine's host shell**, not in the container: the host path is `~/projects/openmc/rmc`. Leave out the local run outputs.
+
+```bash
+rsync -avP --exclude 'vwork/g30/tq/' --exclude 'vwork/g30/oplog/' \
+  ~/projects/openmc/rmc/rmc_local_campaign  <user>@<sawtooth-login-host>:<RMCDIR>/
+```
+
+- If you reach Sawtooth through a gateway, add `-e "ssh -J <user>@<gateway-host>"`.
+- If rsync through the gateway is awkward, make a tarball instead and copy it the way you normally move files to INL HPC:
+  ```bash
+  tar --exclude 'vwork/g30/tq' --exclude 'vwork/g30/oplog' -czf rmc_inputs.tgz -C ~/projects/openmc/rmc rmc_local_campaign
+  ```
+  Then unpack it on Sawtooth with `tar -xzf rmc_inputs.tgz -C $RMCDIR`.
+
+The copied files carry your container's paths (`/workspaces/rmc/...`). Step 5 rewrites them to `$RMCDIR`, using the prefix recorded in `.paths_prefix`, so copy that file too (rsync and tar both include it).
+
+---
+
+## 3. Python environment (once, on a login node)
+
+A conda environment supplies Python, the HDF5 library, CMake and a C++17 compiler, so nothing depends on module versions.
+
+If you already have conda or miniforge, skip the install. Look first with `module avail 2>&1 | grep -i -E "conda|forge|mamba"`. If there is a module, load it instead of installing.
+
+```bash
+cd ~ && curl -L -O https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-Linux-x86_64.sh
+bash Miniforge3-Linux-x86_64.sh -b -p ~/miniforge3
+source ~/miniforge3/etc/profile.d/conda.sh
+
+conda create -y -n rmc -c conda-forge python=3.11 numpy scipy h5py lxml pandas matplotlib \
+      uncertainties hdf5 cmake make gxx_linux-64 gcc_linux-64
+conda activate rmc
+pip install endf
+```
+
+Write the environment file that every job sources:
+
+```bash
+cp $RMCDIR/openmc-cf/examples/rmc/campaign/hpc/hpc_env.example.sh ~/rmc_hpc_env.sh   # after step 4 clones the worktree
+# edit the first line if conda lives elsewhere or comes from a module
+echo "export HPC_ENV=~/rmc_hpc_env.sh" >> ~/.bashrc
+echo "export HPC_PROJECT=<your project code>" >> ~/.bashrc    # PBS -P (Sawtooth) / --wckey (Bitterroot)
+source ~/.bashrc
+```
+
+---
+
+## 4. Build the code (once, on a login node or in a short interactive job)
+
+```bash
+source ~/miniforge3/etc/profile.d/conda.sh && conda activate rmc
+cd $RMCDIR
+git clone -b rmc-continuous-forward https://github.com/mlouis9/openmc.git openmc-cf
+cd openmc-cf
+git log --oneline -1               # must be the HPC campaign commit or later (it adds campaign/hpc/)
+
+cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+      -DOPENMC_USE_OPENMP=off -DOPENMC_USE_MPI=off \
+      -DHDF5_ROOT=$CONDA_PREFIX -DCMAKE_PREFIX_PATH=$CONDA_PREFIX
+cmake --build build -j8
+ls -la openmc/lib/libopenmc.so     # the build copies the library here
+```
+
+OpenMP is off on purpose: replicas run one per core. Do **not** `pip install` the worktree, because the scripts put it first on `PYTHONPATH`. If CMake picks the system compiler instead of conda's, add `-DCMAKE_CXX_COMPILER=$CXX -DCMAKE_C_COMPILER=$CC` (conda sets both on activation).
+
+---
+
+## 5. Path setup and checks (once)
+
+```bash
+source $HPC_ENV
+cd $RMCDIR/openmc-cf/examples/rmc/campaign
+bash setup_local.sh        # rewrites /workspaces/rmc/... to $RMCDIR/...; prints the openmc package and library
+bash check_paths.sh        # must end with ALL PATHS OK and report --macrostep present
+```
+
+The two lines `setup_local.sh` prints must both point under `$RMCDIR/openmc-cf`. The checksum step is skipped for a copy that was already set up on your machine.
+
+---
+
+## 6. Smoke runs on a compute node (about 15 minutes)
+
+Get an interactive node.
+- Sawtooth:
+  ```bash
+  qsub -I -P $HPC_PROJECT -l select=1:ncpus=48 -l walltime=01:00:00
+  ```
+- Bitterroot:
+  ```bash
+  srun --nodes=1 --exclusive --wckey=$HPC_PROJECT --time=01:00:00 --pty bash
+  ```
+
+Then:
+
+```bash
+source $HPC_ENV
+cd $RMCDIR/openmc-cf/examples/rmc/campaign/hpc
+bash smoke_hpc.sh                                   # production population
+bash smoke_hpc.sh --N-B 400000 --N-delta 400000     # the N4 population (H3)
+```
+
+Each prints `exit 0`, `Maximum resident set size (kbytes)`, the elapsed time and the last generation lines. Both also exercise `--macrostep`.
+
+If `/usr/bin/time` is missing, run `ps -o rss= -C python` in a second shell during the run and take the largest value.
+
+Choose replicas per node:
+
+$$N_{par}=\min\left(\text{cores}-2,\ \left\lfloor\frac{0.85\,\text{node memory}}{\text{max RSS}}\right\rfloor\right)$$
+
+On Sawtooth with a peak of about 4 GB this gives 40. The commands below use 36 for headroom. Put the N4 value in `NP4`.
+
+---
+
+## 7. Submit
+
+All commands run on a login node from the `hpc` folder, with `HPC_ENV` and `HPC_PROJECT` exported. The arguments are `CONFIG FIRST LAST NPAR [WALLTIME] [PER_JOB]`. A job runs `PER_JOB` replicas (default `NPAR`), `NPAR` at a time.
+
+```bash
+cd $RMCDIR/openmc-cf/examples/rmc/campaign/hpc
+SUB=submit_pbs.sh            # Bitterroot: SUB=submit_slurm.sh
+NP=36                        # from section 6
+NP4=12                       # from the N4 smoke run
+
+# H1: macrostep scan (10 jobs)
+for c in iid m4 m8 m16 m32; do bash $SUB $c 101 172 $NP 04:00:00; done
+
+# H2: designed rays alone and with the macrostep (4 jobs)
+for c in d12 m16d12; do bash $SUB $c 101 172 $NP 04:00:00; done
+
+# H3: population scaling (each N4 replica takes about 4x as long)
+for c in iidN4 m16N4; do bash $SUB $c 101 132 $NP4 16:00:00; done
+```
+
+**Bitterroot.** A node fits more replicas at once (about 56 at 4 GB on a 256 GB node). Use `NP=56`, and keep the replica ranges as above. The last job of a range then simply runs fewer replicas.
+
+**Monitor.**
+
+```bash
+qstat -u $USER                                   # Bitterroot: squeue -u $USER
+source ../local_env.sh
+for c in iid m4 m8 m16 m32 d12 m16d12 iidN4 m16N4; do
+  printf "%-7s %3d done\n" $c $(ls $ROOT/g30/tq/${c}c1[0-9][0-9].json 2>/dev/null | wc -l); done
+grep -h FAILED logs/*.out                         # a failed replica's own log is $ROOT/g30/tq/<name>.log
+grep "gen " $ROOT/g30/tq/m16c101.log | tail -2    # seconds per generation under full-node load
+```
+
+**Restarts.** If a job hits its walltime or a node fails, submit the same command again. Finished replicas are skipped and interrupted ones start over. A partial replica never enters the summary, because only finished `.json` files are read.
+
+---
+
+## 8. Summarize and hand off
+
+On a login node, or in a short interactive job if the login node limits memory:
+
+```bash
+source $HPC_ENV
+source $RMCDIR/openmc-cf/examples/rmc/campaign/local_env.sh
+python $WT/examples/rmc/campaign/hpc/summarize.py $ROOT/g30/tq $RMCDIR/hpc_out \
+       iid m4 m8 m16 m32 d12 m16d12 iidN4 m16N4 | tee $RMCDIR/hpc_out/report.txt
+du -sh $RMCDIR/hpc_out
+```
+
+**The report.** For each configuration it gives:
+- the replica mean of capture R;
+- the relative variance per active generation, with a 95% interval;
+- seconds per generation under load;
+- the FOM against the analog reference.
+
+For each configuration against `iid` it gives:
+- the variance ratio with a bootstrap 90% interval;
+- the FOM ratio;
+- the mean shift in σ. Exactness requires shifts within about ±2σ.
+
+**What `hpc_<CONFIG>.npz` holds per replica:**
+- R;
+- the per-generation capture pieces per pin (B, L, D, F);
+- k, f, the amplitudes, net weight, W_abs and time per generation;
+- the lane logs;
+- the cell log's bank weights.
+
+This is everything I need for the replica analysis, the slow-mode analysis and the open-loop model, without the 12 MB raw files.
+
+**Copy back to your machine** (host shell):
+
+```bash
+rsync -avP <user>@<sawtooth-login-host>:<RMCDIR>/hpc_out ~/projects/openmc/rmc/
+```
+
+Then tell me it is there. Keep the raw `vwork/g30/tq` on HPC until I confirm the analysis. I may ask for a few raw replica files by name.
+
+---
+
+## 9. Troubleshooting
+
+| symptom | cause and fix |
+|---|---|
+| `run setup_local.sh first` | section 5 was not run in this copy (it writes `rmc_local_campaign/.paths_prefix`) |
+| `setup_local.sh` reports `cloud paths left` | some input still names `/home/claude`. Send me the listed file names. |
+| `ImportError` or `libhdf5` not found on a compute node | the job did not load the conda environment. Check `HPC_ENV` and that it sets `LD_LIBRARY_PATH=$CONDA_PREFIX/lib`. |
+| `openmc package:` shows another clone | `PYTHONPATH` or a `pip install -e` of another OpenMC precedes the worktree. Run `pip uninstall openmc` in the `rmc` env. |
+| replicas killed with no Python error, `dmesg`/job log mentions OOM | too many per node: lower `NPAR` by 20% and resubmit the same range |
+| seconds per generation more than about 1.5× the smoke value | memory-bandwidth contention: lower `NPAR` (throughput usually peaks a little below the core count) |
+| `unknown CONFIG` | the worktree predates the HPC commit: `git pull` (no rebuild needed for the Python scripts) |
