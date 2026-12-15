@@ -6,14 +6,16 @@
 #   <RMCDIR>/output/research/rmc_predictive                  (predictive-theory package)
 # Any of WT, RMCDIR, THEORY, CAMPAIGN can be exported beforehand to override.
 _here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-export WT=${WT:-$(cd "$_here/../../.." && pwd)}
-export RMCDIR=${RMCDIR:-$(dirname "$WT")}
-export CAMPAIGN=${CAMPAIGN:-$RMCDIR/rmc_local_campaign}
-export THEORY=${THEORY:-$RMCDIR/output/research/rmc_predictive}
+# an override is used only if it exists (a stale export from another environment is ignored)
+_pick() { if [ -n "$1" ] && [ -e "$1" ]; then echo "$1"; else echo "$2"; fi; }
+export WT=$(_pick "$WT" "$(cd "$_here/../../.." && pwd)")
+export RMCDIR=$(_pick "$RMCDIR" "$(dirname "$WT")")
+export CAMPAIGN=$(_pick "$CAMPAIGN" "$RMCDIR/rmc_local_campaign")
+export THEORY=$(_pick "$THEORY" "$RMCDIR/output/research/rmc_predictive")
 export ROOT=$CAMPAIGN/vwork
 export XS=$CAMPAIGN/xs_noinel/cross_sections.xml
 export REPO=$WT
 export INSTALL=$WT/build                     # only PATH/LD_LIBRARY_PATH use it
 export PYTHONPATH=$WT:$WT/examples/rmc       # the worktree's openmc package first
 export LN=$ROOT/g30/vr2/u_resolve_lanes.npz
-export PYTHON=${PYTHON:-$(command -v python || command -v python3)}
+export PYTHON=$(_pick "$(command -v "${PYTHON:-python}" 2>/dev/null)" "$(command -v python3 || command -v python)")
