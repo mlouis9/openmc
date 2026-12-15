@@ -71,6 +71,8 @@ Numbers 0104–0106 mean different things on the two branches. Always write cf-N
 
 - **Macrostep scan and first local replicas (15 Dec) [M].** Local campaign set A, first 15 iid replicas: capture variance/gen $9.65\times10^{-5}$ $[5.2, 24]\times10^{-5}$, lane $3.0\times10^{-5}$ (31%), non-lane $3.8\times10^{-5}$, mean $-0.38\sigma$ from analog, which reproduces the cloud's 14 iid replicas ($9.5\times10^{-5}$). Single paired-seed runs here, per-generation capture variance var(y) and correlation time τ_y: m = 4: 1.29×10⁻⁵, 4.2; m = 16: 1.17×10⁻⁵, 2.2 (and 1.13×10⁻⁵, 4.0 in the earlier pilot); m = 32: 1.33×10⁻⁵, 6.8; m = 16 with designed rays: 1.74×10⁻⁵, 5.8. Against 22 iid runs (median var(y) 1.64×10⁻⁵, τ_y 8.0, var·τ 1.3×10⁻⁴) the five macrostep runs sit in the lower tail of var(y) (one-sided Mann–Whitney p = 0.05) with τ_y median 4.2, i.e. within-run var·τ about ×2.4 lower. m = 32 is not better than 16, consistent with the m → ∞ limit (damping 0, C36) being unstable. Replica sets C/D decide.
 
+- **Coarse controls do not reach the capture variance (15 Dec, `gates/control_cv.py`) [M, 16 local iid replicas, 2-fold CV over 200 splits].** With the bank's signed weight in 24 coarse cells (tag × 6 energy bands × fuel/moderator), a frozen coarse martingale control on the residual injection, on the flights (linear one-collision proxy) or on both gives test-replica variance ratios with medians 0.89–1.33 for horizons 20–80 generations, and even in-sample at most ×0.89; the same-generation innovations explain 1% (injection) and 9% (flights) of var(y). The capture noise is not visible linearly in coarse cell weights, consistent with MT ($G\neq g$, correlation −0.04): the coarse-acceleration lever (step 3 of 15 Dec) is withdrawn, and the macrostep (which removes the injection at its source) plus the formulation changes of §8 are what remain.
+
 ## 1. Quick answers (13 December 2026)
 
 **Q1. Has a fission iteration been tried, and did it make no difference?**
@@ -398,11 +400,12 @@ The capture linear budget breaks down as injection 0.26, bank flights 0.17, comb
 
 **Correction and lane designs (14 Dec, cf-0110, `reports/RMC_Lane_Design_Report.tex`).** The cf-0109 replicas were a quiet draw. Over 14 iid replicas the capture variance per generation is $9.5\times10^{-5}$ (FOM 0.041 at 24.9 s), of which the lane term is about a third ($3.0\times10^{-5}$, in-run delta method from logged lane ingredients) and the non-lane part about 60% ($5.5\times10^{-5}$, heavy-tailed: single replicas at $-3\times10^{-3}$). A free lane flux therefore lifts capture only to ≈0.07, not 0.41. Designed long rays (`--lr-lhs 12`, Fibonacci directions + Halton starts, exact) cut lane-only block variance to 0.11 at equal cost (constant factor, no rate gain) and the in-run lane error from $5.0$ to $1.8\times10^{-4}$; six designed replicas give FOM 0.045, not distinguishable from iid. **Priority reverts to the bank slow mode / normalization loop (collision macrosteps), as in the predictive-theory package.** Replica budgets for capture need >8 replicas and tail-robust statistics.
 
-**Stopping rule** (SR §11.2, kept, with one gate added). If g30 capture is still below 0.3 of analog after S1–S4, and water regional U-238 capture is still below 0.3 after S6–S7, re-scope the claims to:
+**If capture stays below 0.3 after S1–S4: change the formulation, not the claims** (15 Dec, replaces the stopping rule of SR §11.2). The fidelity gap between the field and CE transport means the correction should be cheap; a correction that stays spiky says the correction is organized badly. Candidates, in order of expected generality:
 
-- differences and sensitivities (19–44);
-- fission shapes in intermediate and fast spectra (3–5, about 10 with kernel work);
-- the variance theory itself.
+1. **Multilevel coupling instead of residual sampling (Giles MLMC; the twin mechanism).** Write the response as $R=R_{\text{lo}}+E[R_{\text{hi}}-R_{\text{lo}}]$ and estimate the difference from pairs of histories, CE and a cheaper low-fidelity process (MG, or CE with smoothed resonances), driven by the same random numbers. The difference's variance is set by how far coupled paths diverge, not by the sign structure of the residual against the response importance, so the floor $\kappa_j$ of C14–C16 does not apply. Exact by telescoping; the twin already gives 19–44 on composition differences with this mechanism.
+2. **Open-loop, k-free, deflated iteration** (§9.1): no estimated quantity feeds transport, so $G=g$ and every response sits at its linear budget (C17).
+3. **Censored-chain generations** (§9.2): quiet moderator continued analog, iteration only where cancellation pays.
+4. **Multi-response residual proposals** (§9.5) to lower $\varepsilon_j$ across the depletion set.
 
 ---
 
@@ -510,3 +513,4 @@ $$\delta Q_A=\big(r_A+B_{AQ}(I-B_{QQ})^{-1}r_Q\big)+\big(B_{AA}+B_{AQ}(I-B_{QQ})
 - 2026-12-15: cf-0111 history macrostep option and m = 16 pilot; local calibration campaign guide and scripts (`examples/rmc/campaign/`), inputs copied to the user's machine (`rmc_local_campaign/`).
 - 2026-12-15: slow-mode cell-log diagnostics (iid vs macrostep 16, single paired runs); `gates/slow_mode.py`.
 - 2026-12-15: macrostep scan (m = 4, 16, 32, 16 + designed rays; single paired runs) and the first 15 local iid replicas.
+- 2026-12-15: coarse martingale controls tested offline (no gain); the stopping rule replaced by a formulation-change plan led by multilevel coupling.
