@@ -90,6 +90,8 @@ Numbers 0104–0106 mean different things on the two branches. Always write cf-N
 
 - **Macrostep plus bank feedback (15 Dec) [M, single paired run].** m = 16 with `--amplitudes bankfb --amp-gamma 0.3 --amp-gamma-f 0` (scattering-tag net weight moved into the field amplitude every generation): var(y) 1.89×10⁻⁵, τ_y 7.5, var·τ 1.4×10⁻⁴, and the capture score re-couples to the slow mode (corr +0.50), against m = 16 alone 1.17×10⁻⁵, 2.2, 2.6×10⁻⁵. Feeding the bank's estimated net weight back reintroduces the loop the macrostep removes (C37, C11); the share-1.0 run was stopped.
 
+- **Macrostep scan is not resolved by single runs (15 Dec) [M].** Adding m = 8 to the paired-seed scan gives var·τ 2.3×10⁻⁴ (m = 4: 5.5×10⁻⁵, m = 16: 2.6×10⁻⁵, m = 32: 9.0×10⁻⁵, iid: 3.1×10⁻⁴), which is not monotone in m. Against 27 local iid replicas (median var(y) 1.58×10⁻⁵, τ_y 7.9, var·τ 1.2×10⁻⁴, interquartile 4.1×10⁻⁵ to 2.5×10⁻⁴, minimum 1.6×10⁻⁵), the m = 16 value sits at the 11th percentile and m = 4 at the 33rd. The within-run τ estimate is too noisy to rank configurations, so the decision on the macrostep rests on the across-replica variance of R (27 iid replicas: relative variance 1.35×10⁻⁶, R = 0.351186 ± 4.1×10⁻⁴ per replica), which sets D (m = 16) and C (m = 4) of the local campaign will supply. Six extra cloud m = 16 replicas (cm16r1–6, seeds 851000–856000) are queued.
+
 ## 1. Quick answers (13 December 2026)
 
 **Q1. Has a fission iteration been tried, and did it make no difference?**
@@ -534,3 +536,4 @@ $$\delta Q_A=\big(r_A+B_{AQ}(I-B_{QQ})^{-1}r_Q\big)+\big(B_{AA}+B_{AQ}(I-B_{QQ})
 - 2026-12-15: multilevel coupling pre-study (toy): energy-exact, space-approximate low fidelity couples; energy-coarse does not.
 - 2026-12-15: spatial coupling toy (CP low fidelity): fails; coupling needs shared paths with weight perturbations.
 - 2026-12-15: macrostep + bank feedback (worse, single run).
+- 2026-12-15: m = 8 pilot; per-run statistics shown too noisy to rank macrostep variants; decision deferred to replica variance.
