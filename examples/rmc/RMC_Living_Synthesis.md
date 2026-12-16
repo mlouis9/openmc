@@ -128,6 +128,26 @@ Numbers 0104–0106 mean different things on the two branches. Always write cf-N
   - **Reading.** One collision cancels about 70% of the residual's absolute weight, much more than mixture reweighting removes (19–42%). So a control equal to the collided emission, or injection of the collided residual, would lower the injected absolute weight about threefold. That is worth about ×8 on the bank term, but only if B r can be evaluated with noise well below its size at a cost near one production state. At the tested budgets the nested estimator's noise is comparable to |B r|.
   - **Next lab.** A cheap, low-noise evaluation of B r: the lattice model's on-the-fly collided emission as a control inside the nested estimate, and stratified collision distances.
 
+- **Collided-residual result read correctly (16 Dec).** The 0.29 ratio of the collided-residual lab is the full-eligibility ceiling of the exact cancellation that mixture reweighting already performs (19–42% removed today, about 70% in the limit), not a new mechanism. Every node of a nested evaluation costs a residual evaluation, the limit that closed conditioned injection (C29), so the collided-control evaluator is not built. The cheaper route to that headroom is the Unit Cost report's lever (larger reweighting groups, a cheaper pair kernel).
+- **Reduced-basis (POD) representation lab (16 Dec, `gates/pod_defect_g30.py`, `gates/pod_defect_analyze.py`) [M, lab].**
+  - **Snapshots.** 200 snapshots of the production residual at add-back states (g30, production configuration). Each snapshot covers 2 positions in the state's region × 12 local-frame directions × 12 energies across its field group (common design per group), with two independent 64-line evaluations.
+  - **Fit.** POD basis per material class and group from the other half of the snapshots (2-fold). Coefficients are fitted on half of each test snapshot's points; the error is measured on the other half against the independent evaluation.
+  - **Results, as fractions of the current residual's absolute value (floor) on the test points:**
+
+| quantity | flat weight | capture-importance weight |
+|---|---|---|
+| one coefficient per region and group | 1.14 | 1.23 |
+| one coefficient per energy point (unlimited energy resolution, isotropic, flat) | 0.88 | 0.77 |
+| POD, 2 modes per group | 0.51 | 0.53 |
+| POD, 4 modes per group | 0.43 | 0.42 |
+| POD, 8 modes per group | 0.44 | 0.43 |
+| line noise of one evaluation (included in every row) | 0.31 | 0.30 |
+
+  - **Reading.** Removing the line noise in quadrature leaves about 0.3 of the residual's signal with 4 shared modes per group, about a threefold cut in absolute weight. More modes overfit at 9–30 training snapshots per class and group.
+  - **Where the weight sits.** It is moderator states 4 eV–5.5 keV (flat share 0.67, capture 0.37; 4 modes leave 0.38–0.43 with noise 0.25–0.30) and the cold thermal moderator below 0.058 eV (capture share 0.46; 4 modes leave 0.26 with noise 0.14). Fuel states are 6–9% of the add-back's weight at these states.
+  - **Caveats.** The coefficients are the best fit per snapshot; a consistent-field (Galerkin) solve may do worse. Only add-back states are covered (about 80% of the injection). The mode count is limited by the snapshot count.
+  - **Next.** More snapshots, then the basis inside the consistent field (`resolve_cc` with the modes as extra lanes) and production replicas.
+
 ## 1. Quick answers (13 December 2026)
 
 **Q1. Has a fission iteration been tried, and did it make no difference?**
@@ -578,3 +598,4 @@ $$\delta Q_A=\big(r_A+B_{AQ}(I-B_{QQ})^{-1}r_Q\big)+\big(B_{AA}+B_{AQ}(I-B_{QQ})
 - 2026-12-16: round 2 (480-generation runs): 1/N holds, blocks uncorrelated; exact control x0.57/0.63; d12 + control FOM x2.8 over iid, 0.17 of analog.
 - 2026-12-16: step 0 (record plus cell maps): stored-field cap, fast-range sign mixing, fission-tag injection, common-mode capture noise and the multi-pin prediction.
 - 2026-12-16: collided-residual ceiling at production add-back states (|B r|/|r| <= 0.29, capture-weighted 0.29).
+- 2026-12-16: POD representation lab: 4 shared modes per group leave ~0.3 of the residual's signal (flat and capture-weighted).
