@@ -1,6 +1,9 @@
 """Injection impulse control (gates/impulse_control.py) on HPC hand-off packs (hpc_<CONFIG>.npz).
 
-    python gates/hpc_control.py DIR CONFIG ...
+    python gates/hpc_control.py DIR CONFIG ... [--law CONFIG]
+
+With --law, the model, injection law and impulse response come from all replicas of that other
+configuration (an independent table, so the control is exact) instead of the 2-fold cross-fit.
 
 Per configuration: 2-fold cross-fit (model and injection law from the other half of that
 configuration's replicas), Z = sum_n g[n] . e_inj,n, reported as the controlled relative variance
@@ -35,27 +38,38 @@ def runs_of(path):
     return out, d['R'], d['t_gen'][:, 30:].mean()
 
 
-def control(runs, R, seed=0):
+def control(runs, R, seed=0, law=None):
     n = len(runs)
+    T = len(runs[0]['B'])
+    if law is not None:
+        M = om.fit(law)
+        g = ic.impulse(M, T=T)
+        return np.array([(g * ic.innovations(r, M)['inj']).sum() for r in runs])
     idx = np.random.default_rng(seed).permutation(n)
     folds = [np.sort(idx[: n // 2]), np.sort(idx[n // 2:])]
     Z = np.zeros(n)
     for i, te in enumerate(folds):
         M = om.fit([runs[j] for j in folds[1 - i]])
-        g = ic.impulse(M)
+        g = ic.impulse(M, T=T)
         for j in te:
             Z[j] = (g * ic.innovations(runs[j], M)['inj']).sum()
     return Z
 
 
 def main():
-    d, cfgs = sys.argv[1], sys.argv[2:]
+    argv = sys.argv[1:]
+    law = None
+    if '--law' in argv:
+        i = argv.index('--law')
+        law = runs_of(os.path.join(argv[0], f'hpc_{argv[i + 1]}.npz'))[0]
+        argv = argv[:i] + argv[i + 2:]
+    d, cfgs = argv[0], argv[1:]
     res = {}
     for c in cfgs:
         runs, R, t = runs_of(os.path.join(d, f'hpc_{c}.npz'))
-        Z = control(runs, R)
+        Z = control(runs, R, law=law)
         Rc = R - Z
-        N = 120
+        N = len(runs[0]['B'])
         v0 = R.var(ddof=1) / R.mean() ** 2 * N
         v1 = Rc.var(ddof=1) / Rc.mean() ** 2 * N
         res[c] = dict(R=R, Rc=Rc, v0=v0, v1=v1, t=t)

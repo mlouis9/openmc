@@ -5,6 +5,7 @@
 #   CONFIG m4, m8, m16, m32 : history macrosteps --macrostep m (normalization, k and amplitudes every m generations)
 #   CONFIG m16d12 : macrostep 16 with designed rays 12
 #   CONFIG nz3k, n10k : cheaper residual (add-back states 3000, or residual samples 10 000 per tag)
+#   CONFIG iidL, d12L : production length, 480 active generations (iid / designed rays 12)
 #   CONFIG iidN4, m16N4 : four times the population (bank and add-back draws 400 000); about 4x time, more memory
 # Replica i runs with seed base SEEDBASE+1000*i; FIRST..LAST is inclusive. NPAR replicas run at once.
 # Restart-safe: finished replicas (NAME.json present) are skipped, interrupted ones start again.
@@ -22,6 +23,8 @@ case $cfg in
   m16d12) extra="--macrostep 16 --lr-lhs 12"; base=4000000 ;;
   nz3k) extra="--hybrid 16 1 3000 16"; base=7000000 ;;
   n10k) extra="--N 10000 --N-f 10000"; base=8000000 ;;
+  iidL) extra="--active 480"; base=9000000 ;;
+  d12L) extra="--lr-lhs 12 --active 480"; base=10000000 ;;
   iidN4) extra="--N-B 400000 --N-delta 400000"; base=5000000 ;;
   m16N4) extra="--macrostep 16 --N-B 400000 --N-delta 400000"; base=6000000 ;;
   *) echo "unknown CONFIG $cfg"; exit 1 ;;

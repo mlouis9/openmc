@@ -272,3 +272,89 @@ Then tell me it is there. Keep the raw `vwork/g30/tq` on HPC until I confirm the
 | replicas killed with no Python error, `dmesg`/job log mentions OOM | too many per node: lower `NPAR` by 20% and resubmit the same range |
 | seconds per generation more than about 1.5× the smoke value | memory-bandwidth contention: lower `NPAR` (throughput usually peaks a little below the core count) |
 | `unknown CONFIG` | the worktree predates the HPC commit: `git pull` (no rebuild needed for the Python scripts) |
+
+---
+
+## 10. Round 2: production-length runs (H5)
+
+Round 1 (72 replicas each of nine configurations, 120 active generations) gave three results:
+- the macrostep is withdrawn;
+- the injection control keeps about 0.63 of capture's variance in every configuration;
+- the control stays exact and as effective when its table comes from a *different* configuration's replicas: d12 controlled with the iid table keeps 0.617.
+
+Round 2 checks this at production length. The slow scattering mode remembers about 600 generations, longer than a 120-generation run, so the per-generation variance and the control's gain must be measured on runs longer than that memory.
+
+| configuration | arguments | replicas | jobs × replicas | wall per job |
+|---|---|---|---|---|
+| `iidL` | production, 480 active generations | 101–136 (36) | 2 × 18 | about 3 h |
+| `d12L` | `--lr-lhs 12`, 480 active generations | 101–136 (36) | 2 × 18 | about 3 h |
+
+Each replica runs 510 generations, about 2.5–3.5 h at 17–25 s per generation. Eighteen replicas use about 72 GB, so a job fits any node, including the 122 GB `short` nodes.
+
+### Steps
+
+**1. Update the worktree** (login node, Slurm variables cleared):
+
+```bash
+unset $(env | grep -o '^SLURM_[A-Z_]*')
+source $HPC_ENV
+cd $RMCDIR/openmc-cf && git pull && git log --oneline -1      # the round-2 commit or later
+cd examples/rmc/campaign/hpc
+```
+
+No rebuild is needed: only Python and shell scripts changed.
+
+**2. Submit:**
+
+```bash
+SUB=submit_slurm.sh
+for c in iidL d12L; do bash $SUB $c 101 136 18 06:00:00; done
+squeue -u $USER
+```
+
+**3. Monitor** (section 7's commands, with the new names):
+
+```bash
+source $RMCDIR/openmc-cf/examples/rmc/campaign/local_env.sh
+wc -l $ROOT/g30/tq/iidLc10[1-3].rows.jsonl $ROOT/g30/tq/d12Lc10[1-3].rows.jsonl   # 510 lines when finished
+grep -h FAILED logs/rmc_iidL_*.out logs/rmc_d12L_*.out
+for c in iidL d12L; do printf "%-5s %3d done\n" $c $(ls $ROOT/g30/tq/${c}c1[0-9][0-9].json 2>/dev/null | wc -l); done
+```
+
+If a job hits its walltime, resubmit the same range: finished replicas are skipped and unfinished ones restart.
+
+**4. Summarize into a new folder,** once both show 36 done:
+
+```bash
+python $WT/examples/rmc/campaign/hpc/summarize.py $ROOT/g30/tq $RMCDIR/hpc_out2 iidL d12L \
+       | tee $RMCDIR/hpc_out2/report.txt
+du -sh $RMCDIR/hpc_out2          # about 2 x 90 MB (the cell logs are four times longer)
+```
+
+The report's FOM-against-iid line is missing here, because `iid` is not in this call. I compare against round 1 myself.
+
+**5. Copy back** (host shell on your machine):
+
+```bash
+rsync -avP <bitterroot-host>:/scratch/louimatt3/rmc/hpc_out2 ~/projects/openmc/rmc/
+```
+
+Then tell me. I run `gates/hpc_control.py` on the packs with the table from round 1 (`--law iid`), which is the exact form of the control.
+
+### Optional: population scaling (H3)
+
+This needs the 4× smoke run's peak memory first:
+
+```bash
+sbatch --nodes=1 --exclusive --mem=0 --wckey=$HPC_PROJECT --time=00:40:00 --output=logs/smokeN4_%j.out \
+       --wrap="source $HPC_ENV; export OMP_NUM_THREADS=1; bash smoke_hpc.sh --N-B 400000 --N-delta 400000"
+grep -E "exit|Maximum resident|Elapsed" logs/smokeN4_*.out
+```
+
+Set $NP4=\lfloor 0.85\times 122\,\mathrm{GB}/\mathrm{RSS}\rfloor$ (the smallest node), then:
+
+```bash
+for c in iidN4 m16N4; do bash $SUB $c 101 132 $NP4 12:00:00; done
+```
+
+Since the macrostep is withdrawn, `iidN4` alone is enough if allocation is tight.
