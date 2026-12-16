@@ -101,6 +101,12 @@ Numbers 0104–0106 mean different things on the two branches. Always write cf-N
   - **Exactness** needs an injection law independent of the run (a precomputed frozen injection table, like the frozen lane flux), since a law fitted on the same replica set adds a shared error.
   - **Cost.** The residual step is 83% of a generation's time (20.5 of 24.7 s), so the next test is whether a cheaper residual keeps its variance once the control is applied (HPC phase H4: `nz3k`, `n10k`).
 
+- **HPC replica campaign (16 Dec) [M, 72 replicas per configuration, Bitterroot].** Replica relative variance of capture R per active generation (`campaign/hpc/summarize.py`, report in the hand-off): iid 1.03×10⁻⁴ (16.7 s/gen under full-node load), m4 0.92×, m8 1.18×, m16 1.10×, m32 0.92× (all 90% intervals contain 1), d12 0.75× [0.49, 1.18], m16d12 0.48× [0.30, 0.77], nz3k (half the add-back states) 1.60× at 0.87× the time (FOM 0.72), n10k 0.98× at unchanged time (`--N` is not the cost of the residual step).
+  - **Macrostep: no variance gain, and a likely small bias.** The macrostep variants' mean R exceeds the non-macrostep configurations' by 7.4×10⁻⁵ (2.1×10⁻⁴ relative, Welch t 2.85, p 0.004). m8 alone is +3.7×10⁻⁴ relative (p 0.02). The single-run gains of 15 Dec were noise, as the per-run check predicted. The macrostep is withdrawn, and its exactness claim (toy fixed point) does not carry over to the finite-population iteration.
+  - **Designed rays.** d12 is consistent with cf-0110's lane gain. m16d12's lower variance than d12 (0.64×, F-test p 0.06) is not resolved, and with the macrostep's bias it is not pursued.
+  - **Injection control on every configuration** (`gates/hpc_control.py`, 2-fold cross-fit within each configuration, β = 1): ratios 0.54–0.70 (iid 0.63, d12 0.67, m16d12 0.54), mean shifts within ±0.5 sd. That is FOM ×1.6 on iid and ×2.0 for d12 with the control, against uncontrolled iid, the 27-replica local estimate (0.49) shrinking toward ≈0.63 with 72 replicas per set.
+  - **Next.** An independent frozen injection table (expected per-cell injection as a linear law in a_s and k, precomputed from many residual draws at fixed amplitudes) makes the control exact in production. The candidate production configuration is d12 + control (FOM ≈2 over iid). nz3k shows the add-back count cannot be cut, and the control does not rescue it (controlled 1.5× controlled iid).
+
 ## 1. Quick answers (13 December 2026)
 
 **Q1. Has a fission iteration been tried, and did it make no difference?**
@@ -547,3 +553,4 @@ $$\delta Q_A=\big(r_A+B_{AQ}(I-B_{QQ})^{-1}r_Q\big)+\big(B_{AA}+B_{AQ}(I-B_{QQ})
 - 2026-12-15: macrostep + bank feedback (worse, single run).
 - 2026-12-15: m = 8 pilot; per-run statistics shown too noisy to rank macrostep variants; decision deferred to replica variance.
 - 2026-12-15: S2 (empirical linear-noise model): open loop no gain; injection impulse control halves capture variance on 27 replicas; HPC campaign scripts.
+- 2026-12-16: HPC campaign (9 configs x 72): macrostep withdrawn (no gain, likely 2e-4 bias); injection control x0.63 on all; d12 + control FOM ~2.
