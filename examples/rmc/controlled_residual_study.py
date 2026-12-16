@@ -73,6 +73,8 @@ reference) and .json (summary tables); figures with --figures.
 import argparse
 import json
 import math
+import os
+import socket
 import time
 from pathlib import Path
 
@@ -165,6 +167,18 @@ AMPLITUDES = (0.0, 0.5, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 2.0, 3.0)
 # Field with exact volumes
 # ---------------------------------------------------------------------------
 
+def _atomic(path, write):
+    """write(tmp) then rename tmp onto path (atomic on one file system)."""
+    path = Path(path)
+    tmp = path.with_name(f'.{path.name}.{os.getpid()}.{socket.gethostname()}.tmp')
+    try:
+        write(tmp)
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+
 def exact_volume_files(work):
     """The pincell's field solved with prescribed exact volumes, and a
     volume file holding the same volumes. Reuses the MGXS library and the
@@ -175,7 +189,9 @@ def exact_volume_files(work):
     d.mkdir(parents=True, exist_ok=True)
     sr = d / 'sr_volumes.h5'
     cid, inst, b, V = vol.pincell_volumes(w.mesh)
-    vol.write_source_region_volumes(sr, cid, inst, b, V)
+    # deterministic files shared by concurrent replicas: write to a private name and rename
+    # atomically, so no process ever sees (or two processes ever co-write) a partial file
+    _atomic(sr, lambda p_: vol.write_source_region_volumes(p_, cid, inst, b, V))
     field = d / 'rr' / 'rmc_field.h5'
     if not field.exists():
         rr = {'volume_estimator': 'prescribed', 'source_region_volumes': str(sr)}
@@ -186,7 +202,7 @@ def exact_volume_files(work):
     VR = np.array([exact[key] for key in F.keys()])
     volumes = d / 'rmc_volumes_exact.h5'
     zeros = np.zeros(len(VR), dtype=np.int64)
-    fld.write_volumes(volumes, VR, VR, zeros, zeros, fld.field_scale(F, VR), 0, (0, 0))
+    _atomic(volumes, lambda p_: fld.write_volumes(p_, VR, VR, zeros, zeros, fld.field_scale(F, VR), 0, (0, 0)))
     return w, dict(field=field, lifts=P['lifts'], volumes=volumes, mgxs=P['mgxs'],
                    work=d), float(F.k_mg)
 
