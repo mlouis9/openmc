@@ -107,6 +107,11 @@ Numbers 0104–0106 mean different things on the two branches. Always write cf-N
   - **Injection control on every configuration** (`gates/hpc_control.py`, 2-fold cross-fit within each configuration, β = 1): ratios 0.54–0.70 (iid 0.63, d12 0.67, m16d12 0.54), mean shifts within ±0.5 sd. That is FOM ×1.6 on iid and ×2.0 for d12 with the control, against uncontrolled iid, the 27-replica local estimate (0.49) shrinking toward ≈0.63 with 72 replicas per set.
   - **Next.** An independent frozen injection table (expected per-cell injection as a linear law in a_s and k, precomputed from many residual draws at fixed amplitudes) makes the control exact in production. The candidate production configuration is d12 + control (FOM ≈2 over iid). nz3k shows the add-back count cannot be cut, and the control does not rescue it (controlled 1.5× controlled iid).
 
+- **Round 2: production length (16 Dec) [M, 36 replicas × 480 active generations each, Bitterroot].**
+  - **Per-generation variance holds at length.** iidL 1.16×10⁻⁴ and d12L 6.09×10⁻⁵ per active generation, against 1.03×10⁻⁴ and 7.64×10⁻⁵ at 120 generations, so the replica variance falls as 1/N. Consecutive 120-generation blocks within a run are uncorrelated (|corr| ≤ 0.2). The empirical model's 0.998 scattering-weight eigenvalue (≈600-generation memory) therefore overstates the persistence: its fitted slow modes carry little variance at block scale, and the 23% start-state share of 15 Dec should be read as model-internal. d12 at length keeps 0.53 of iid's variance.
+  - **Exact injection control.** The model, law and impulse response were fitted on round 1's 72 iid replicas only and applied with β = 1 to the independent round-2 sets. iidL keeps 0.570 (mean shift 0.00 sd), d12L keeps 0.632 (−0.21 sd), and cross-fitting within the sets gives 0.63 and 0.67.
+  - **Net.** d12L with the exact control: 3.85×10⁻⁵ per generation at 15.4 s, FOM ×2.8 over production iid and 0.17 of the analog reference for g30 U-238 capture (iid: 0.06). The control and designed rays close about a third of the gap to analog on a log scale; capture remains below analog efficiency.
+
 ## 1. Quick answers (13 December 2026)
 
 **Q1. Has a fission iteration been tried, and did it make no difference?**
@@ -554,3 +559,4 @@ $$\delta Q_A=\big(r_A+B_{AQ}(I-B_{QQ})^{-1}r_Q\big)+\big(B_{AA}+B_{AQ}(I-B_{QQ})
 - 2026-12-15: m = 8 pilot; per-run statistics shown too noisy to rank macrostep variants; decision deferred to replica variance.
 - 2026-12-15: S2 (empirical linear-noise model): open loop no gain; injection impulse control halves capture variance on 27 replicas; HPC campaign scripts.
 - 2026-12-16: HPC campaign (9 configs x 72): macrostep withdrawn (no gain, likely 2e-4 bias); injection control x0.63 on all; d12 + control FOM ~2.
+- 2026-12-16: round 2 (480-generation runs): 1/N holds, blocks uncorrelated; exact control x0.57/0.63; d12 + control FOM x2.8 over iid, 0.17 of analog.
