@@ -118,11 +118,18 @@ git log --oneline -1               # must be the HPC campaign commit or later (i
 cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo \
       -DOPENMC_USE_OPENMP=off -DOPENMC_USE_MPI=off \
       -DHDF5_ROOT=$CONDA_PREFIX -DCMAKE_PREFIX_PATH=$CONDA_PREFIX
-cmake --build build -j8
+cmake --build build -j2            # a login node's memory limit kills -j8; on a compute node use -j24
 ls -la openmc/lib/libopenmc.so     # the build copies the library here
 ```
 
-OpenMP is off on purpose: replicas run one per core. Do **not** `pip install` the worktree, because the scripts put it first on `PYTHONPATH`. If CMake picks the system compiler instead of conda's, add `-DCMAKE_CXX_COMPILER=$CXX -DCMAKE_C_COMPILER=$CC` (conda sets both on activation).
+Register the worktree as an editable package. `openmc/__init__.py` reads its version from the package metadata, so a fresh environment needs this. It copies nothing and builds nothing:
+
+```bash
+python -m pip install --no-deps --ignore-requires-python -e .     # add SETUPTOOLS_SCM_PRETEND_VERSION=0.15.0 in front if setuptools-scm fails
+python -c "import openmc, openmc.lib; print(openmc.__file__, openmc.lib._dll._name)"   # both under openmc-cf
+```
+
+OpenMP is off on purpose: replicas run one per core. If CMake picks the system compiler instead of conda's, add `-DCMAKE_CXX_COMPILER=$CXX -DCMAKE_C_COMPILER=$CC` (conda sets both on activation).
 
 ---
 
