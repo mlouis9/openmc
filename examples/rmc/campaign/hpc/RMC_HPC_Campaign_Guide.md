@@ -358,3 +358,57 @@ for c in iidN4 m16N4; do bash $SUB $c 101 132 $NP4 12:00:00; done
 ```
 
 Since the macrostep is withdrawn, `iidN4` alone is enough if allocation is tight.
+
+---
+
+## 11. Round 3 (overnight): reduced-basis snapshots and analog supercells
+
+Two independent measurements, submitted together, with a summary job that runs after both.
+
+| part | what | resources | output |
+|---|---|---|---|
+| reduced-basis snapshots | 24 production g30 runs, each sampling 200 add-back states on a common energy × direction × position design (4800 snapshots), two 64-line evaluations each | 1 node, about 1 h | `hpc_out3/pod/pod_*.npz`, `hd_*_001.npz` |
+| analog supercells | 48 analog replicas of the n × n graphite supercell for n = 1, 2, 3, 5 (20 000 particles per pin per batch, 120 batches, 30 inactive) with per-pin fuel capture, U-238 (n,γ) and fission | 1 node per n, up to about 2 h for n = 5 | `hpc_out3/analog/an_n*_s*.json` |
+| summary | POD analysis (capture-weighted with the round-1 iid pack) and per-pin analog statistics | 4 cores, minutes | `hpc_out3/report_pod.txt`, `report_analog.txt` |
+
+### Steps
+
+```bash
+unset $(env | grep -o '^SLURM_[A-Z_]*')
+source $HPC_ENV
+cd $RMCDIR/openmc-cf && git pull && git log --oneline -1
+cd examples/rmc/campaign/hpc
+bash overnight_slurm.sh            # defaults: 24 POD runs, 48 replicas, n = 1 2 3 5
+squeue -u $USER
+```
+
+**Smoke check first (optional, about 5 minutes on a compute node).**
+
+```bash
+sbatch --nodes=1 --exclusive --mem=0 --wckey=$HPC_PROJECT --time=00:20:00 --output=logs/r3smoke_%j.out \
+  --wrap="source $HPC_ENV; export OMP_NUM_THREADS=1; bash $PWD/analog_supercells.sh 2 900 901 2; bash $PWD/pod_snapshots.sh 2 10 16"
+```
+
+Then delete the smoke outputs before the real submission:
+
+```bash
+rm -rf $RMCDIR/hpc_out3
+```
+
+**Monitor.**
+
+```bash
+ls $RMCDIR/hpc_out3/pod/pod_*.npz | wc -l                 # 24 when done
+for n in 1 2 3 5; do echo "n=$n $(ls $RMCDIR/hpc_out3/analog/an_n${n}_s*.json 2>/dev/null | wc -l)"; done
+grep -h FAILED logs/pod_*.out logs/analog_*.out
+```
+
+**Restarts.** Every script skips finished outputs, so resubmitting `overnight_slurm.sh` after a timeout only redoes what is missing.
+
+**In the morning,** check `cat $RMCDIR/hpc_out3/report_analog.txt` and copy back from the host shell:
+
+```bash
+rsync -avP <bitterroot-host>:/scratch/louimatt3/rmc/hpc_out3 ~/projects/openmc/rmc/
+```
+
+The folder is about 80 MB.

@@ -13,7 +13,7 @@ state's proposal factor (from RMC_HYB_DUMP) these are the input of gates/pod_def
     PYTHON="python3 gates/pod_defect_g30.py" POD_OUT=out.npz RMC_HYB_DUMP=/tmp/hd \\
         bash production/run_g30.sh pod --inactive 1 --balance-reset 0 --active 1
 
-Environment: POD_N0 (240), POD_NE (12), POD_ND (12), POD_NX (2), POD_M (64 lines), POD_SEED.
+Environment: POD_DESIGN_SEED (1, keep it common to every run that is pooled), POD_N0 (240), POD_NE (12), POD_ND (12), POD_NX (2), POD_M (64 lines), POD_SEED.
 """
 import os
 import runpy
@@ -71,7 +71,7 @@ def _wrap(x, u, E, phi_cv, M=16, J=64, a=(1.0, 1.0), b_s=1.0, rr_tau=2.0, rr_p=0
     rng = np.random.default_rng(opt['seed'])
     GE = np.asarray(rmc.field_groups(), float)
     G = len(GE) - 1
-    off = rng.random(G)
+    off = np.random.default_rng(int(os.environ.get('POD_DESIGN_SEED', '1'))).random(G)   # common design
     NE, ND, NX = opt['ne'], opt['nd'], opt['nx']
     reg = rmc.field_locate(x)
     sel = np.sort(rng.choice(len(E), min(opt['n0'], len(E)), replace=False))

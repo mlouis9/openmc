@@ -14,7 +14,9 @@ so line noise is neither fitted nor hidden). Baselines on the same points:
 Weights: 'flat' (every point equal) and 'capture' (the coarse capture injection importance |g| of the
 empirical linear model at each point's cell, when an iid HPC pack is given).
 
-    python gates/pod_defect_analyze.py SNAP.npz HYB_DUMP_001.npz [HPC_IID_PACK.npz]
+    python gates/pod_defect_analyze.py SNAP.npz=HYB_DUMP_001.npz [...] [--iid HPC_IID_PACK.npz]
+
+Several snapshot files (independent runs with the same POD_DESIGN_SEED) are pooled.
 """
 import os
 import sys
@@ -25,8 +27,21 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import cells  # noqa: E402
 
-d = np.load(sys.argv[1])
-f = 1.0 / np.load(sys.argv[2])['dens'][d['sel']] if len(sys.argv) > 2 and sys.argv[2] != '-' else np.ones(len(d['sel']))
+args = sys.argv[1:]
+iid = None
+if '--iid' in args:
+    i_ = args.index('--iid')
+    iid = args[i_ + 1]
+    args = args[:i_] + args[i_ + 2:]
+parts = []
+for a_ in args:
+    sp_, dp_ = a_.split('=') if '=' in a_ else (a_, '-')
+    z = dict(np.load(sp_))
+    z['f'] = 1.0 / np.load(dp_)['dens'][z['sel']] if dp_ != '-' else np.ones(len(z['sel']))
+    parts.append(z)
+d = {k: np.concatenate([z[k] for z in parts]) for k in ('R1', 'R2', 'Xd', 'Ed', 'x', 'grp', 'f')}
+d['shape'] = parts[0]['shape']
+f = d['f']
 R1, R2, Xd, Ed = d['R1'], d['R2'], d['Xd'], d['Ed']
 n, P = R1.shape
 rad = np.hypot(d['x'][:, 0], d['x'][:, 1])
@@ -34,15 +49,15 @@ mat = (rad >= 0.4096).astype(int)
 NX, ND, NE = d['shape']
 eidx = np.tile(np.arange(NE), NX * ND)
 weights = {'flat': np.ones((n, P))}
-if len(sys.argv) > 3:
+if iid:
     import hpc_control as hc
     import impulse_control as ic
     import openloop_model as om
-    M = om.fit(hc.runs_of(sys.argv[3])[0])
+    M = om.fit(hc.runs_of(iid)[0])
     g = np.abs(ic.impulse(M, T=120).mean(0))
     cid = cells.index(Xd.reshape(-1, 3), Ed.ravel(), np.zeros(n * P, int)).reshape(n, P)
     weights['capture'] = g[cid] / g[cid].mean()
-MODES = [1, 2, 4, 8, 16, 32]
+MODES = [1, 2, 4, 8, 16, 32, 64]
 rng = np.random.default_rng(3)
 half = np.zeros(P, bool)
 half[rng.choice(P, P // 2, replace=False)] = True       # fit points; the rest are test points
