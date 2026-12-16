@@ -82,9 +82,10 @@ def main():
     cfgs = sys.argv[3:] or found
     summ = {}
     for cfg in cfgs:
-        paths = sorted(glob.glob(os.path.join(tq, f'{cfg}c[0-9]*.json')),
-                       key=lambda p: int(re.search(r'c(\d+)\.json$', p).group(1)))
-        paths = [p for p in paths if re.fullmatch(rf'{re.escape(cfg)}c\d+\.json', os.path.basename(p))]
+        # only CONFIGc<i>.json (not .qoi.json or other configurations sharing the prefix)
+        paths = [p for p in glob.glob(os.path.join(tq, f'{cfg}c[0-9]*.json'))
+                 if re.fullmatch(rf'{re.escape(cfg)}c\d+\.json', os.path.basename(p))]
+        paths.sort(key=lambda p: int(re.search(r'c(\d+)\.json$', p).group(1)))
         recs, names = [], []
         for p in paths:
             try:
