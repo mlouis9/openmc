@@ -112,6 +112,13 @@ Numbers 0104–0106 mean different things on the two branches. Always write cf-N
   - **Exact injection control.** The model, law and impulse response were fitted on round 1's 72 iid replicas only and applied with β = 1 to the independent round-2 sets. iidL keeps 0.570 (mean shift 0.00 sd), d12L keeps 0.632 (−0.21 sd), and cross-fitting within the sets gives 0.63 and 0.67.
   - **Net.** d12L with the exact control: 3.85×10⁻⁵ per generation at 15.4 s, FOM ×2.8 over production iid and 0.17 of the analog reference for g30 U-238 capture (iid: 0.06). The control and designed rays close about a third of the gap to analog on a log scale; capture remains below analog efficiency.
 
+- **Step 0 of the 16 Dec strategy (field lever and multi-pin question) [M, round-2 packs, 36 × 480 generations].**
+  - **Stored-field ceiling already measured.** The Field Defect report found the stored field's defect is about 90% of the injection floor (CE-versus-low-order physics about 0.04 of 0.36). Point energy adds nothing beyond sub-bins, P₂ or linear-space terms remove about half, and per-group models make it worse. The Lattice Control report showed that what remains is the pointwise defect. A finer stored field is therefore capped near a variance factor of 3. The open field lever is a continuously evaluated control (collided emission of a continuous low-order solution), which is where slowing-down kinematics enters.
+  - **Where the sign mixing sits.** Bank absolute weight 4.0. About 2.3 is scattering-tag weight above 10 keV, mostly moderator, with absolute/|net| of 40–60 above 1 MeV. The 4–100 eV band carries about 0.46, with strong mixing only at the fuel rim (57).
+  - **What drives capture through the injection.** Covariance shares of the exact control Z by cell: the injection drives about a third of capture's replica variance. About 0.21 of it is fission-tag injection in the fuel above 10 keV; scattering-tag resonance cells give 0.01–0.02 each.
+  - **Capture noise is common-mode.** The median per-region capture variance is 3.5× the whole-fuel value (5.1× with d12), against about 56 for independent regions; mean inter-region correlation is +0.21. Per-region FOM ≈ 16× whole-fuel FOM, consistent with the regional 0.7–2.4 of the depletion campaign.
+  - **Prediction [P].** If this common mode spans several pins, per-pin RMC variance stays near the whole-fuel value while analog's grows with the pin count, so per-pin parity is reached at about 20 pins today and about 6 with d12 and the injection control. A graphite reflective supercell tests this in the strongly coupled regime; the weakly coupled regime (system much larger than the noise's correlation length) needs a larger system.
+
 ## 1. Quick answers (13 December 2026)
 
 **Q1. Has a fission iteration been tried, and did it make no difference?**
@@ -560,3 +567,4 @@ $$\delta Q_A=\big(r_A+B_{AQ}(I-B_{QQ})^{-1}r_Q\big)+\big(B_{AA}+B_{AQ}(I-B_{QQ})
 - 2026-12-15: S2 (empirical linear-noise model): open loop no gain; injection impulse control halves capture variance on 27 replicas; HPC campaign scripts.
 - 2026-12-16: HPC campaign (9 configs x 72): macrostep withdrawn (no gain, likely 2e-4 bias); injection control x0.63 on all; d12 + control FOM ~2.
 - 2026-12-16: round 2 (480-generation runs): 1/N holds, blocks uncorrelated; exact control x0.57/0.63; d12 + control FOM x2.8 over iid, 0.17 of analog.
+- 2026-12-16: step 0 (record plus cell maps): stored-field cap, fast-range sign mixing, fission-tag injection, common-mode capture noise and the multi-pin prediction.
