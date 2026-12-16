@@ -119,6 +119,15 @@ Numbers 0104–0106 mean different things on the two branches. Always write cf-N
   - **Capture noise is common-mode.** The median per-region capture variance is 3.5× the whole-fuel value (5.1× with d12), against about 56 for independent regions; mean inter-region correlation is +0.21. Per-region FOM ≈ 16× whole-fuel FOM, consistent with the regional 0.7–2.4 of the depletion campaign.
   - **Prediction [P].** If this common mode spans several pins, per-pin RMC variance stays near the whole-fuel value while analog's grows with the pin count, so per-pin parity is reached at about 20 pins today and about 6 with d12 and the injection control. A graphite reflective supercell tests this in the strongly coupled regime; the weakly coupled regime (system much larger than the noise's correlation length) needs a larger system.
 
+- **Collided-residual ceiling (16 Dec, `gates/collided_g30.py`, `gates/collided_g30_analyze.py`) [M, lab at production add-back states].**
+  - **Method.** At 400 of the production add-back's 5920 states (g30, cone and lattice control on), the injected scattering residual r was compared with its value after one CE flight and exact elastic collision, (B r)(z). B r is estimated with nested production add-backs at the incident points: 32 stratified incident directions, every elastic image, 64 lines.
+  - **Overall.** |r| = 0.333 per unit scattering source, the known floor. |B r| = 0.095, ratio 0.285; this is an upper bound, because the nested estimate's own noise (0.073) inflates it.
+  - **Weighted by capture's coarse injection importance:** ratio 0.292.
+  - **By band.** 100 eV–10 keV: 0.15–0.19. Above 1 MeV: 0.03–0.21. Thermal moderator: 0.32. 4–100 eV moderator: 0.74, the one band one collision does not smooth.
+  - **Cheap nested budget** (8 directions, 16 lines, about 26× a production state's line work): ratio 0.36, noise 0.13 of 0.37.
+  - **Reading.** One collision cancels about 70% of the residual's absolute weight, much more than mixture reweighting removes (19–42%). So a control equal to the collided emission, or injection of the collided residual, would lower the injected absolute weight about threefold. That is worth about ×8 on the bank term, but only if B r can be evaluated with noise well below its size at a cost near one production state. At the tested budgets the nested estimator's noise is comparable to |B r|.
+  - **Next lab.** A cheap, low-noise evaluation of B r: the lattice model's on-the-fly collided emission as a control inside the nested estimate, and stratified collision distances.
+
 ## 1. Quick answers (13 December 2026)
 
 **Q1. Has a fission iteration been tried, and did it make no difference?**
@@ -568,3 +577,4 @@ $$\delta Q_A=\big(r_A+B_{AQ}(I-B_{QQ})^{-1}r_Q\big)+\big(B_{AA}+B_{AQ}(I-B_{QQ})
 - 2026-12-16: HPC campaign (9 configs x 72): macrostep withdrawn (no gain, likely 2e-4 bias); injection control x0.63 on all; d12 + control FOM ~2.
 - 2026-12-16: round 2 (480-generation runs): 1/N holds, blocks uncorrelated; exact control x0.57/0.63; d12 + control FOM x2.8 over iid, 0.17 of analog.
 - 2026-12-16: step 0 (record plus cell maps): stored-field cap, fast-range sign mixing, fission-tag injection, common-mode capture noise and the multi-pin prediction.
+- 2026-12-16: collided-residual ceiling at production add-back states (|B r|/|r| <= 0.29, capture-weighted 0.29).
