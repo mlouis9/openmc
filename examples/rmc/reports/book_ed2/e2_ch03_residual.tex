@@ -1,0 +1,117 @@
+\chapter{The field and its residual, in eigenvalue form}\label{ch:e2-residual}
+
+Residual Monte Carlo divides the work. A deterministic low-order calculation produces an approximate emission density, the \emph{field}. Monte Carlo samples only what the field gets wrong. This chapter defines that error, the residual, for the eigenvalue problem as it is actually posed, and derives the exact equation that the sampled correction must solve. It then shows that the production code's generation loop, with its amplitudes $a$ and $b$, is an exact rearrangement of power iteration. Finally it derives the identity that splits every response into a field part and a correction.
+
+\section{The field and the residual}\label{sec:e2-field}
+
+\paragraph{What the field is.} The field $\QF$ is an approximation to the emission density of \cref{eq:e2-eig}, built once per problem by a deterministic method, together with an eigenvalue estimate $\lambda_F=1/k_F$. In production it is a consistent multigroup solution on flat-source regions, carrying within each energy group a fine-energy shape (a \enquote{lift}) per region, and optionally the first and second angular moments of the emission. What matters here is only that $\QF$ is a known density that can be evaluated and integrated.
+
+\paragraph{Why divide the work this way.} A deterministic solver integrates smooth, low-dimensional structure cheaply and with no statistical noise, but it cannot represent the continuous-energy, continuous-space physics exactly. Monte Carlo represents that physics exactly, but pays for every bit of structure with samples. If the field is good, the part left to Monte Carlo is small, and small things are cheap to sample. \Cref{ch:e2-variance} makes \enquote{small} precise: what must be small is not the residual's net value but its absolute value.
+
+\paragraph{The residual.} Apply one collision of the true physics to the field and compare with the field itself:
+\begin{equation}
+r_\lambda=L_\lambda\QF-\QF=\Bs\QF+\lambda\Bf\QF-\QF. \label{eq:e2-r}
+\end{equation}
+If the field were exact (and $\lambda=1/k$), this would vanish by \cref{eq:e2-eig}. Otherwise $r_\lambda(\dd z)$ is the emission the field is missing at $z$ (where positive) or claims in excess (where negative), after one collision of continuous-energy transport. It is a \emph{signed} density. It is defined at every emission state, including the scattering emissions in the moderator and the fission births in the fuel. In the laboratory it is computed exactly; in production it is estimated at sampled states by backward lines (\cref{ch:e2-variance}).
+
+\paragraph{The within-generation residual.} For the fission-generation iteration of \cref{eq:e2-fixed}, the analogous object, given a generation's fission source $q$, is $r_q=q+\Bs\QF-\QF$. If $q$ is the field's own fission source, $q=\lambda\Bf\QF$, then $r_q=r_\lambda$. The first edition worked with $r_q$ throughout. That is legitimate for one generation with a frozen source. It hides two things the eigenvalue form makes visible: the eigenvalue itself must be corrected, and one direction of the correction (the fundamental mode) cannot be sampled at all.
+
+\section{The exact correction}\label{sec:e2-correct}
+
+Look for the true solution as a multiple of the field plus a correction,
+\begin{equation}
+Q=c\,\QF+D,
+\end{equation}
+and ask what $D$ must satisfy. Substitute into $L_\lambda Q=Q$, with $\lambda$ the true eigenvalue:
+\begin{equation}
+c\,L_\lambda\QF+L_\lambda D=c\,\QF+D\quad\Longrightarrow\quad (I-L_\lambda)\,D=c\,r_\lambda. \label{eq:e2-corr}
+\end{equation}
+This is a fixed-source transport problem whose source is the residual. That is the whole idea of RMC: the correction is transported by the same physics as the neutrons, so it can be sampled by the same random walk, starting from residual \enquote{particles} instead of fission births.
+
+\paragraph{A solvability condition.} Unlike $I-\Bs$, the operator $I-L_\lambda$ is not invertible: at the true eigenvalue it annihilates the fundamental mode, $(I-L_\lambda)Q=0$. The Fredholm alternative says that \cref{eq:e2-corr} has a solution if and only if its source is orthogonal to the adjoint null vector:
+\begin{equation}
+\ip{r_\lambda}{Q^\dagger}=0. \label{eq:e2-solv}
+\end{equation}
+The reason is one line. Pairing \cref{eq:e2-corr} with $Q^\dagger$ gives $\ip{(I-L_\lambda)D}{Q^\dagger}=\ip{D}{(I-L_\lambda^\dagger)Q^\dagger}=0$, so the right side must vanish too \tagD.
+
+\paragraph{The condition fixes the eigenvalue.} The field's own eigenvalue generally violates \cref{eq:e2-solv}. Write the residual at a trial $\lambda$ as $r_\lambda=r_{\lambda_F}+(\lambda-\lambda_F)\Bf\QF$ and impose orthogonality:
+\begin{equation}
+\lambda-\lambda_F=-\frac{\ip{r_{\lambda_F}}{Q^\dagger}}{\ip{\Bf\QF}{Q^\dagger}}. \label{eq:e2-dlambda}
+\end{equation}
+This is exact, not a first-order perturbation formula, because $Q^\dagger$ is the exact adjoint \tagD. It says that the component of the field's residual along the adjoint mode is an eigenvalue error, and must be removed by changing $k$, not by sampling. Once it is removed, the solution $D$ is unique up to adding multiples of $Q$, which can be absorbed into $c$, and it is given by the Neumann series $D=c\sum_{n\ge0}L_\lambda^n r_\lambda$. The series converges because $r_\lambda$ has no component along the one mode that $L_\lambda$ does not damp, so the rest decays at least as fast as the second eigenvalue of $L_\lambda$.
+
+In practice $Q^\dagger$ is not known, and production estimates $k$ by a balance of production against loss (\cref{sec:e2-gen}). The structure is the same. The mode component of the residual is handled by normalization (the eigenvalue and the amplitudes) and everything else by sampling.
+
+\section{The production generation loop}\label{sec:e2-gen}
+
+The production code iterates $Q_{n+1}=L_{\lambda_n}Q_n$ one collision at a time (\cref{eq:e2-onecoll}). It never stores $Q_n$. It stores a decomposition.
+
+\paragraph{The decomposition.} Split the field into its scattering-born and fission-born parts, $\QF=\QF^{s}+\QF^{f}$, and give each its own amplitude, $a=(a_s,a_f)$. Write $a\cdot\QF=a_s\QF^s+a_f\QF^f$. The population of generation $n$ (its expected emission density) is represented as
+\begin{equation}
+P_n=a_n\cdot\QF+D_n,
+\end{equation}
+where $a_n\cdot\QF$ is the field part, known deterministically, and $D_n$ is carried by a bank of signed particles.
+
+\paragraph{The update is exact.} One collision of true physics maps $P_n$ to $P_{n+1}=L_{\lambda_n}P_n$. Choose any new amplitudes $b_n$ and set $a_{n+1}=b_n$. Then
+\begin{equation*}
+b_n\cdot\QF+D_{n+1}=L_{\lambda_n}(a_n\cdot\QF)+L_{\lambda_n}D_n,
+\end{equation*}
+and therefore
+\begin{equation}
+\boxed{\;D_{n+1}=L_{\lambda_n}D_n+r_n,\qquad r_n=L_{\lambda_n}(a_n\cdot\QF)-b_n\cdot\QF.\;} \label{eq:e2-loop}
+\end{equation}
+Nothing has been approximated \tagD. The bank evolves by one collision of true physics, plus an injection of the residual $r_n$, which is exactly what the agent guide calls \enquote{the residual $B(aQ^F)-bQ^F$ of the field}. Each generation flies the bank one collision and injects a fresh residual sample.
+
+\begin{figure}[t]\centering
+\begin{tikzpicture}[>=Stealth, font=\small,
+  bx/.style={draw, rounded corners=3pt, align=center, minimum height=0.95cm, inner sep=4pt}]
+\node[bx, fill=blu!10, minimum width=3.4cm] (F) at (0,0) {field part, generation $n$\\$a_n\cdot\QF$ (deterministic)};
+\node[bx, fill=org!12, minimum width=3.4cm] (D) at (0,-3.0) {bank, generation $n$\\$D_n$ (signed particles)};
+\node[bx, fill=blu!10, minimum width=3.4cm] (F2) at (8.4,0) {field part, generation $n{+}1$\\$b_n\cdot\QF$};
+\node[bx, fill=org!12, minimum width=3.4cm] (D2) at (8.4,-3.0) {bank, generation $n{+}1$\\$D_{n+1}=L_{\lambda_n}D_n+r_n$};
+\node[bx, fill=black!6] (r) at (4.2,-1.5) {residual injection\\$r_n=L_{\lambda_n}(a_n\!\cdot\!\QF)-b_n\!\cdot\!\QF$};
+\draw[->] (F) -- node[above,font=\scriptsize]{amplitude rule: $a_{n+1}=b_n$} (F2);
+\draw[->] (D) -- node[below,font=\scriptsize]{one collision of true physics, $L_{\lambda_n}$} (D2);
+\draw[->] (F.south) |- (r.west);
+\draw[->] (r.east) -| (D2.north);
+\node[font=\scriptsize, align=center] at (4.2,-4.2) {$k_{n+1}$ from the balance of production and loss\\(field constants plus bank tallies)};
+\end{tikzpicture}
+\caption{One generation of the production loop. The population is a deterministic field part plus a signed bank. The field part is rescaled by the amplitude rule; whatever the rescaled field fails to reproduce after one collision is injected into the bank as residual particles. The decomposition is exact for any amplitude rule.}
+\label{fig:e2-loop}
+\end{figure}
+
+\paragraph{Why two amplitudes and a rule.} The bank is a linear filter of the injected residuals: unrolling \cref{eq:e2-loop}, $D_n=\sum_{m<n}L^{n-1-m}r_m$. If the residuals had a component along the fundamental mode, that component would never decay. $L$ reproduces it at every step, so the bank would accumulate it without bound, a drift in the population's normalization. The amplitude rule prevents this. By choosing $b_n$ (for instance to match the field's production and loss to the population's), it puts the mode's share of the population in the deterministic field part rather than the bank, which is the generational counterpart of \cref{eq:e2-dlambda} \tagI. Two tags give the rule room to set both the overall scale and the balance between scattering-born and fission-born emission.
+
+\paragraph{The slow mode.} What remains in the bank decays at the rate of $L$'s second eigenvalue. For the one-collision operator in graphite that eigenvalue is close to one, because a neutron needs about a hundred collisions to slow down: the bank remembers an injection for many generations. That memory, and how the normalization feeds noise into it, is the subject of Part~III.
+
+\paragraph{Responses in the loop.} A response is estimated each generation as a field part plus a bank part. For production's pin $\nu$-fission rates,
+\begin{itemize}
+\item $L$ is the low-order flux of the field;
+\item $D$ is the continuous-energy-minus-low-order difference sampled along rays;
+\item $B$ is the bank's expected-value tally.
+\end{itemize}
+The eigenvalue is the cumulative balance $k_{n+1}=\sum f/\sum L$ of production over loss, each with a field part from fixed constants and a bank part \tagM.
+
+\section{The control identity}\label{sec:e2-control}
+
+How does the correction enter a response? Pair $D$ with the score. For the within-generation problem, $D=(I-\Bs)^{-1}r_q$ and the response is
+\begin{equation}
+R_j=\ip{\QF}{G^\dagger h_j}+\ip{D}{G^\dagger h_j}=\ip{\QF}{G^\dagger h_j}+\ip{r_q}{(I-\Bs^\dagger)^{-1}G^\dagger h_j}=\ip{\QF}{G^\dagger h_j}+\ip{r_q}{g_j}. \label{eq:e2-control}
+\end{equation}
+The second equality moves the inverse operator from the density to the function: the forward and adjoint actions are dual, and so are their inverses. The third is \cref{eq:e2-first}. Write $\delta R_j=\ip{r_q}{g_j}$ for the correction's mean.
+
+\Cref{eq:e2-control} is the identity every RMC estimator rests on. Its first term is the response of the field, computed once and deterministically. Its second is the residual weighted by the importance. Monte Carlo is needed only for the second, and it estimates it by starting histories from the residual and scoring them normally: by \cref{eq:e2-first}, a history started at $z$ scores $g_j(z)$ on average.
+
+\paragraph{The eigenvalue form needs ratio responses.} With $L_\lambda$ in place of $\Bs$, the step $\ip{D}{G^\dagger h_j}=\ip{r}{(I-L_\lambda^\dagger)^{-1}G^\dagger h_j}$ requires $(I-L_\lambda^\dagger)^{-1}G^\dagger h_j$ to exist. By the Fredholm alternative again, it exists if and only if $\ip{Q}{G^\dagger h_j}=0$: the score must have zero total over the fundamental mode. A raw reaction rate does not, which is the algebraic form of the statement that its amplitude is arbitrary. A ratio's linearized score \cref{eq:e2-hratio} does. Its importance $g_{\rho_j}=(I-L_\lambda^\dagger)^{-1}G^\dagger h_{\rho_j}$ is the generalized importance of perturbation theory, defined up to multiples of $Q^\dagger$, which pair to zero with an orthogonal residual \tagD. The control identity for a ratio response is therefore
+\begin{equation}
+\rho_j\approx\rho_j[\QF]+\ip{r_\lambda}{g_{\rho_j}}, \label{eq:e2-control-ratio}
+\end{equation}
+to first order in the field's error, with $\rho_j[\QF]$ the ratio evaluated on the field.
+
+\begin{wherehold}[the residual and the control identity]
+\begin{itemize}
+\item \textbf{Exactness.} \Cref{eq:e2-corr,eq:e2-loop,eq:e2-control} are exact; \cref{eq:e2-control-ratio} is first order in the field's error, because a ratio is nonlinear. Production does not linearize: it estimates numerator and denominator and divides, which is consistent with an $O(1/N)$ bias.
+\item \textbf{The eigenvalue.} The residual's component along $Q^\dagger$ must be removed by the eigenvalue and the amplitudes, not by sampling. An amplitude rule that leaves some of it in the bank makes the bank's normalization drift.
+\item \textbf{Which residual.} Production injects $r_n$ of \cref{eq:e2-loop}, with the amplitudes and $k$ of the current generation. These are random, so $r_n$ fluctuates around its stationary value, and the identities hold for the expectations over that fluctuation. The variance it adds is part of Part~III.
+\end{itemize}
+\end{wherehold}

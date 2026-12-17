@@ -1,0 +1,16 @@
+\chapter*{Preface to the second edition}
+\addcontentsline{toc}{chapter}{Preface to the second edition}
+
+The first edition stated results faster than it built them. It wrote a fixed-source equation $Q=q+BQ$ without saying what $q$ was or that the problem is an eigenvalue problem. It quoted a second-moment equation in discrete form without deriving it or saying what changes in continuous phase space. It used symbols ($c_R$, $\rho_r$, $\Nem$, the overlap) before defining them. It did not state where its formulas stop holding. This edition rebuilds the theory in an order a reader can check line by line, and it merges the two volumes. This first installment covers the foundations (Parts I and II); the later parts are rewritten in the same manner in the installments that follow.
+
+\paragraph{How the foundations are organized.}
+\begin{itemize}
+\item \textbf{Chapter~\ref{ch:e2-problem}} states the problem as reactor physics poses it: a $k$-eigenvalue transport problem in a lattice, whose answers are reaction rates normalized to the fission rate. It writes the problem in emission-density form, with separate scattering and fission kernels, and introduces the laboratory's geometry and data.
+\item \textbf{Chapter~\ref{ch:e2-walk}} turns the equations into a random walk. Kernels become (sub-)probability measures; estimators become functions on the walk's transitions; and the first- and second-moment equations are derived from the walk one step at a time, in continuous phase space, together with the decomposition of variance into local contributions.
+\item \textbf{Chapter~\ref{ch:e2-residual}} introduces the field and its residual in eigenvalue form. It shows how the production code's one-collision generation, with amplitudes $a$ and $b$, is an exact decomposition of the population into a field part and a signed bank, and why the fundamental mode needs special handling.
+\item \textbf{Chapter~\ref{ch:e2-variance}} samples the residual and derives the variance law from the second-moment equation, with every factor defined and every assumption listed.
+\end{itemize}
+
+\paragraph{What to bring.} Linear algebra and calculus at the level of a first graduate course; probability at the level of conditional expectation; and the neutron transport equation as it is taught in a reactor physics course. Measure theory appears only where it buys something: the scattering kernel of a stationary nucleus is not a density in energy and angle, and saying so precisely removes a class of errors.
+
+\paragraph{Notation.} The next pages collect every symbol with its definition and the place it is introduced. When a symbol is first used in the text it is also defined there.

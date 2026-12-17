@@ -1,0 +1,175 @@
+\chapter{The problem: eigenvalue transport in a lattice}\label{ch:e2-problem}
+
+A lattice calculation exists to produce numbers that the rest of a reactor analysis consumes: the multiplication factor, the power in each pin, and the reaction rates that drive depletion (U-238 capture makes plutonium, fission makes fission products). All of them come from one equation, the steady-state neutron transport equation posed as an eigenvalue problem. This chapter states that problem in the form residual Monte Carlo works with, defines the objects the later chapters manipulate, and introduces the laboratory on which the theory is checked.
+
+\section{The transport equation as an eigenvalue problem}\label{sec:e2-tee}
+
+A neutron is described by its position $\x$, its energy $E$ (or lethargy $u=\ln(E_{\max}/E)$, which turns elastic slowing down into a shift of fixed range) and its direction $\Om$, a unit vector. Write $P=(\x,E,\Om)$ for a point of phase space $\mathcal P$. The angular flux $\psi(P)$ is the neutron density times speed, so that $\Sigma(\x,E)\psi$ is a reaction rate density. In a reactor at steady power, $\psi$ satisfies
+\begin{multline}
+\Om\cdot\nabla\psi+\Sigma_t\psi=\int\!\!\int\Sigma_s(\x;E'\!\to\!E,\Om'\!\to\!\Om)\,\psi(\x,E',\Om')\,\dd E'\,\dd\Om'\\
++\frac{\chi(E)}{4\pi\,k}\int\!\!\int\nu\Sigma_f(\x,E')\,\psi(\x,E',\Om')\,\dd E'\,\dd\Om'. \label{eq:e2-tee}
+\end{multline}
+The left side is loss by streaming and by collision. The right side is gain by scattering into $(E,\Om)$ and by fission, whose neutrons are born isotropically with spectrum $\chi$.
+
+Why is there a $k$? Without it, \cref{eq:e2-tee} is a homogeneous linear equation, and it has a nonzero solution only if production and loss balance exactly. A real lattice does not balance by itself, so the fission term is divided by a number $k$ chosen to make a balanced solution exist. The largest such $k$ belongs to a nonnegative $\psi$ (the Krein--Rutman theorem, the operator version of Perron--Frobenius). That $k$ is the multiplication factor, and that $\psi$ is the fundamental mode. Two consequences shape everything that follows.
+\begin{itemize}
+\item \textbf{The flux's amplitude is arbitrary.} If $\psi$ solves \cref{eq:e2-tee}, so does $c\psi$. Physical answers are therefore ratios: reaction rates per neutron produced, or per unit power.
+\item \textbf{The problem is nonlinear in practice.} The unknowns are $\psi$ and $k$ together, and every practical method, deterministic or Monte Carlo, iterates: guess a fission source, transport it, update the source and $k$, repeat.
+\end{itemize}
+
+The lattice is infinite and periodic, so the calculation is done in one cell with reflective boundaries: a neutron reaching the boundary continues as its mirror image. Nothing leaks, and every neutron eventually ends in capture or fission.
+
+\section{Integral form: emissions, flights and collisions}\label{sec:e2-integral}
+
+Monte Carlo does not see \cref{eq:e2-tee}. It sees neutrons being emitted, flying, and colliding. The integral form of the equation is the one that matches that picture.
+
+\paragraph{Step 1: name the right-hand side.} Call the whole right-hand side of \cref{eq:e2-tee} the emission density $Q(P)$: the rate at which neutrons start new straight flights at $P$, whether born in fission or leaving a scattering. Then \cref{eq:e2-tee} reads $\Om\cdot\nabla\psi+\Sigma_t\psi=Q$.
+
+\paragraph{Step 2: solve along a straight line.} Along the ray $\x-s\Om$, $s\ge0$, the streaming operator is a derivative, $\Om\cdot\nabla\psi=-\tfrac{\dd}{\dd s}\psi(\x-s\Om)$. The equation becomes a first-order linear ODE with integrating factor $e^{-\tau}$, where
+\begin{equation}
+\tau(\x-s\Om\to\x)=\int_0^s\Sigma_t(\x-t\Om,E)\,\dd t
+\end{equation}
+is the optical distance. Its solution, with the reflections continued as straight lines through mirror images, is
+\begin{equation}
+\psi(\x,E,\Om)=\int_0^\infty e^{-\tau(\x-s\Om\to\x)}\,Q(\x-s\Om,E,\Om)\,\dd s. \label{eq:e2-psi}
+\end{equation}
+The flux at $\x$ is everything emitted upstream along the line of sight, attenuated by the probability of reaching $\x$ uncollided.
+
+\paragraph{Step 3: collisions.} Multiply by $\Sigma_t(\x,E)$ to get the collision density $C=\Sigma_t\psi$, the rate at which flights end at $P$. Read \cref{eq:e2-psi} from the emitter's side. A neutron emitted at $z=(\x,E,\Om)$ makes its first collision between distances $s$ and $s+\dd s$ with probability
+\begin{equation}
+G(\dd y\mid z)=\Sigma_t(\x+s\Om,E)\,e^{-\tau(\x\to\x+s\Om)}\,\dd s,\qquad y=(\x+s\Om,E,\Om). \label{eq:e2-G}
+\end{equation}
+This is the \emph{flight kernel}. For each emission state $z$ it is a probability measure on collision states: energy and direction do not change in flight, and the distance has the exponential law of the optical depth. With reflective boundaries and no voids it has total mass one; with leakage it would have mass less than one, the missing mass being the probability of escape. Then $C=GQ$: collisions are emissions pushed through one flight.
+
+\paragraph{Two kinds of states.} We now distinguish an \emph{emission state} $z$, a neutron just born or just scattered and about to fly, from a \emph{collision state} $y$, a neutron that has just arrived at a collision whose outcome is not yet decided. Both are points of $\mathcal P$; the distinction is which stage of the history they mark. Keeping them separate is what makes the moment equations of \cref{ch:e2-walk} come out cleanly.
+
+\section{Collision kernels}\label{sec:e2-kernels}
+
+At a collision state $y=(\x,E',\Om')$, three things can happen: scattering, capture, or fission. Each is described by a kernel that maps the collision to the emissions it produces.
+
+\paragraph{Scattering.} With probability $\Sigma_s/\Sigma_t$ the neutron scatters, and leaves in a new state $z=(\x,E,\Om)$ drawn from the normalized scattering law $p_s(\dd E\,\dd\Om\mid E',\Om')$:
+\begin{equation}
+\Ks(\dd z\mid y)=\frac{\Sigma_s(\x,E')}{\Sigma_t(\x,E')}\,p_s(\dd E\,\dd\Om\mid E',\Om')\,\delta_{\x}. \label{eq:e2-Ks}
+\end{equation}
+Its total mass is $\Sigma_s/\Sigma_t\le1$. A kernel with mass at most one is a \emph{sub-probability kernel}, and the missing mass is the probability that the history stops here (capture, or fission, which in a generation-based calculation ends the neutron's history and starts new ones in the next generation).
+
+\paragraph{Elastic scattering on a stationary nucleus is not a density in $(E,\Om)$.} For a nucleus of mass $A$ (in neutron masses), isotropic in the centre-of-mass frame, conservation of energy and momentum give two facts.
+\begin{itemize}
+\item The outgoing energy is uniform on $[\alpha E',E']$, with $\alpha=((A-1)/(A+1))^2$. Equivalently, the lethargy gain $\Delta u$ has density $e^{-\Delta u}/(1-\alpha)$ on $[0,\ln(1/\alpha)]$.
+\item The lab scattering cosine is a \emph{function} of the energy ratio:
+\begin{equation}
+\mu_0=\Om\cdot\Om'=\tfrac12\Big[(A+1)\sqrt{E/E'}-(A-1)\sqrt{E'/E}\Big]. \label{eq:e2-mu0}
+\end{equation}
+\end{itemize}
+So for each outgoing energy the outgoing direction lies on a cone of fixed opening around $\Om'$, uniformly in azimuth:
+\begin{equation}
+p_s(\dd E\,\dd\Om\mid E',\Om')=\frac{\dd E}{(1-\alpha)E'}\;\frac{1}{2\pi}\,\delta\!\big(\Om\cdot\Om'-\mu_0(E/E')\big)\,\dd\Om. \label{eq:e2-ps}
+\end{equation}
+The law lives on a two-dimensional surface inside the three-dimensional set of outgoing $(E,\Om)$: one dimension for energy and one for azimuth. It has no density with respect to $\dd E\,\dd\Om$. \Cref{fig:e2-kin} shows the constraint.
+
+This has practical weight. It is why the scattering source must be written as a measure, $\Ks(\dd z\mid y)$, and why an integral against it, $\int f(z)\Ks(\dd z\mid y)$, is the meaningful operation. A pointwise value $\Ks(z\mid y)$ is not. It is also why two neutrons leaving one collision with different energies cannot be on the same path, which Part~IV returns to. In the laboratory, where energy, direction and position are discretized, every kernel is a matrix and every integral a sum. That is the only reason the first edition wrote sums.
+
+\begin{figure}[t]\centering
+\includegraphics[width=\textwidth]{\figdir/fig_kinematics}
+\caption{Elastic scattering on a stationary nucleus. (a) The lab cosine is fixed by how much energy the neutron loses (\cref{eq:e2-mu0}). Hydrogen can stop a neutron in one collision but never turns it backward. Heavy nuclei scatter almost isotropically and take almost no energy. (b) For carbon the cosine sweeps from $+1$ to $-1$ across the lethargy window, so its mean is only $2/(3A)=0.056$, while its magnitude averages one half. \tagD}
+\label{fig:e2-kin}
+\end{figure}
+
+\paragraph{Fission.} With probability $\Sigma_f/\Sigma_t$ the collision is a fission, which emits on average $\nu$ neutrons isotropically with spectrum $\chi$:
+\begin{equation}
+\Kf(\dd z\mid y)=\frac{\nu\Sigma_f(\x,E')}{\Sigma_t(\x,E')}\,\chi(E)\,\dd E\,\frac{\dd\Om}{4\pi}\,\delta_{\x}. \label{eq:e2-Kf}
+\end{equation}
+Its mass $\nu\Sigma_f/\Sigma_t$ can exceed one, since U-235 at thermal energies has $\nu\Sigma_f/\Sigma_t$ well above one in a fuel pellet. So $\Kf$ is not a probability kernel: it is an expected number of offspring. A Monte Carlo code samples an integer number of fission neutrons with this mean.
+
+\paragraph{Operators.} Composing a flight with a collision gives the one-step operators
+\begin{equation}
+\Bs(\dd z'\mid z)=\int G(\dd y\mid z)\,\Ks(\dd z'\mid y),\qquad \Bf(\dd z'\mid z)=\int G(\dd y\mid z)\,\Kf(\dd z'\mid y). \label{eq:e2-B}
+\end{equation}
+$\Bs$ takes an emission to the scattering emission it produces after one flight, and $\Bf$ to the fission emission. Every kernel $B$ acts two ways:
+\begin{itemize}
+\item \textbf{forward, on densities:} $(BQ)(\dd z')=\int Q(\dd z)\,B(\dd z'\mid z)$, which pushes a population one step;
+\item \textbf{adjoint, on functions:} $(B^\dagger f)(z)=\int B(\dd z'\mid z)\,f(z')$, which is the expected value of $f$ one step after starting from $z$.
+\end{itemize}
+With the pairing $\ip{Q}{f}=\int f\,\dd Q$ they satisfy $\ip{BQ}{f}=\ip{Q}{B^\dagger f}$, which is Fubini's theorem. The forward action moves particles; the adjoint action moves expectations backward.
+
+\section{The eigenvalue problem in emission-density form}\label{sec:e2-eig}
+
+Every emission is either a scattering emission or a fission emission. So the right-hand side of \cref{eq:e2-tee}, written with the kernels, is
+\begin{equation}
+Q=\Bs Q+\lambda\,\Bf Q,\qquad\lambda=1/k. \label{eq:e2-eig}
+\end{equation}
+This is the problem RMC solves. There are two natural ways to iterate it, and the difference between them matters for everything in Part~III.
+
+\paragraph{Fission-generation iteration.} Collect the fission emissions of one generation into a source $q$. Within the generation, that source starts histories that scatter until they are absorbed. Their emission density solves the \emph{fixed-source} problem
+\begin{equation}
+Q=q+\Bs Q\quad\Longrightarrow\quad Q=(I-\Bs)^{-1}q=\sum_{n\ge0}\Bs^nq, \label{eq:e2-fixed}
+\end{equation}
+and the series converges because every scattering loses mass: the spectral radius of $\Bs$ is below one. The next generation's source is $\Bf Q=Fq$ with $F=\Bf(I-\Bs)^{-1}$, and the eigenvalue problem becomes $Fq=kq$. This is classical Monte Carlo power iteration. The fixed source $q$ that the first edition wrote without comment is the fission source of one generation, frozen.
+
+\paragraph{One-collision iteration.} Alternatively, push the whole emission density one collision at a time:
+\begin{equation}
+Q_{n+1}=L_{\lambda_n}Q_n,\qquad L_\lambda=\Bs+\lambda\Bf. \label{eq:e2-onecoll}
+\end{equation}
+Here a \enquote{generation} is a single collision, and fission emissions are divided by the current estimate of $k$. The production code iterates this way (\cref{ch:e2-residual}).
+
+\paragraph{The two have the same solution.} If $L_\lambda Q=Q$, then $(I-\Bs)Q=\lambda\Bf Q$, so $Q=(I-\Bs)^{-1}q$ with $q=\lambda\Bf Q$, and $Fq=\Bf Q=kq$. The argument reverses \tagD. They converge at different rates, however. Power iteration on $F$ converges at the dominance ratio of $F$, small in a reflected pincell. Power iteration on $L_\lambda$ converges at the second eigenvalue of the one-collision operator, which in a graphite lattice is close to one, because slowing down takes about a hundred collisions. That slow mode is the subject of Part~III.
+
+\paragraph{The adjoint mode.} The adjoint equation $L_\lambda^\dagger Q^\dagger=Q^\dagger$ has a nonnegative solution $Q^\dagger(z)$. It measures the asymptotic contribution of a neutron emitted at $z$ to the self-sustaining population, the iterated fission probability \cite{Hurwitz1964}. Its role here is algebraic. Since $\ip{(I-L_\lambda)f}{Q^\dagger}=0$ for every $f$, the range of $I-L_\lambda$ consists of densities orthogonal to $Q^\dagger$. That orthogonality decides which residuals can be corrected (\cref{sec:e2-field}).
+
+\section{What is computed: responses}\label{sec:e2-resp}
+
+A reaction rate is $R_j=\int\Sigma_j\psi\,\dd P$. In terms of collisions,
+\begin{equation}
+R_j=\ip{C}{h_j}=\ip{GQ}{h_j}=\ip{Q}{G^\dagger h_j},\qquad h_j(y)=\frac{\Sigma_j(y)}{\Sigma_t(y)}, \label{eq:e2-R}
+\end{equation}
+so $h_j$ is the score a collision at $y$ contributes on average (the collision estimator; \cref{sec:e2-estimators} gives others). Because $Q$ has an arbitrary amplitude, the physically meaningful quantities are ratios such as
+\begin{equation}
+\rho_j=\frac{R_j}{R_P},\qquad R_P=\ip{C}{\nu\Sigma_f/\Sigma_t}, \label{eq:e2-ratio}
+\end{equation}
+the rate of reaction $j$ per neutron produced. The benchmark response of this project is U-238 capture in the fuel per neutron produced. It controls plutonium production in depletion, and it is the response the method has found hardest.
+
+\section{The laboratory}\label{sec:e2-lab}
+
+Every quantity in this book can be computed exactly on a model small enough to solve without Monte Carlo. The laboratory is a one-dimensional slab lattice: a fuel plate and a moderator plate between reflecting planes (\cref{fig:e2-geom}). Its nuclear data (\cref{fig:e2-xs}) keep what matters for the residual and drop the rest:
+\begin{itemize}
+\item fourteen U-238 resonances up to 300\,eV, Doppler broadened at 900\,K with interference scattering;
+\item U-235 and U-238 $1/v$ absorption and U-235 fission;
+\item stationary-target elastic scattering on every nuclide;
+\item a Watt fission spectrum.
+\end{itemize}
+Laboratory v1 discretizes space into flat-source cells and assumes isotropic emission, which is exact for collision probabilities with isotropic scattering, and lumps everything below 0.625\,eV into one thermal state. Laboratory v2 resolves the direction cosine in 12 bins with the exact kinematics of \cref{eq:e2-mu0} and runs down to a 1e-5\,eV cutoff, as the production benchmarks do (no thermal scattering law). Its g30 slab has the production pin's fuel mean chord (0.82\,cm) and moderator-to-fuel ratio. \Cref{tab:e2-lab} lists the configurations.
+
+\begin{figure}[t]\centering
+\includegraphics[width=\textwidth]{\figdir/fig_geometry}
+\caption{The laboratory lattices, to scale. Flat-source cells are separated by white lines; the fuel is graded toward its surface so that the rim (red, 55\,\textmu m in the 0.41\,cm plates) resolves resonance self-shielding.}
+\label{fig:e2-geom}
+\end{figure}
+
+\begin{figure}[t]\centering
+\includegraphics[width=\textwidth]{\figdir/fig_xs}
+\caption{Laboratory nuclear data. (a) Microscopic cross sections over the full energy range. (b) Three resonances on a linear energy scale, with the fuel's optical mean chord (dotted, right axis): at a resonance peak the fuel is hundreds of mean free paths thick, so neutrons at that energy see only its surface. The dips of the elastic cross section below each peak are the interference minima. \tagL}
+\label{fig:e2-xs}
+\end{figure}
+
+\begin{table}[h]\centering\small
+\caption{Laboratory configurations. Quantities are rows, lattices are columns.}\label{tab:e2-lab}
+\begin{tabular}{lcccc}
+\toprule
+quantity & water (v1) & graphite (v1) & fast (v1) & g30 slab (v2) \\
+\midrule
+fuel half-thickness (cm) & 0.41 & 0.41 & 0.35 & 0.205 \\
+moderator half-thickness (cm) & 0.65 & 1.9 & 0.25 & 3.28 \\
+moderator & H$_2$O & graphite & sodium & graphite \\
+U-235 enrichment & 3\% & 3\% & 20\% & 3\% \\
+cells (fuel + moderator) & 7 + 5 & 7 + 5 & 7 + 5 & 7 + 16 \\
+energy states & 2443 & 2443 & 2443 & 2663 \\
+direction bins & isotropic & isotropic & isotropic & 12 \\
+lowest energy & 0.625\,eV pool & 0.625\,eV pool & 0.625\,eV pool & 1e-5\,eV cutoff \\
+$k_\infty$ & 1.462 & 0.839 & 2.010 & 1.218 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{wherehold}[the laboratory]
+The slab has one spatial dimension. Its rim and its moderator interface are planes, not cylinders, so Dancoff effects and the volume fraction near the fuel surface differ from a pin's. It stops the U-238 resonances at 300\,eV, where production has thousands up to 20\,keV. It has no thermal scattering law, no inelastic scattering and no hydrogen in v2. It is a model of the residual's \emph{mechanisms}, on which every identity can be checked to rounding error. It is not a model of production's numbers, and the book says which statements rest on it.
+\end{wherehold}

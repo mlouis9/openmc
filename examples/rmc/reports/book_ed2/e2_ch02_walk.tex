@@ -1,0 +1,241 @@
+\chapter{Monte Carlo as a random walk}\label{ch:e2-walk}
+
+Monte Carlo solves \cref{eq:e2-fixed} by simulating neutrons whose histories are distributed according to the kernels of \cref{ch:e2-problem}. Two equations then govern everything about its accuracy: one for the mean of what a history scores (the importance), and one for its second moment. This chapter derives both from the random walk itself, one step at a time, in continuous phase space. It then shows how the second moment splits into contributions from each random choice, which is the decomposition that tells a method designer where variance comes from.
+
+Throughout this chapter the problem is the within-generation fixed-source problem $Q=q+\Bs Q$ of \cref{eq:e2-fixed}. The source $q$ is one generation's fission emission, normalized to one neutron: $\int\dd q=1$. \Cref{sec:e2-gens} says what the eigenvalue iteration adds.
+
+\section{The analog random walk}\label{sec:e2-rw}
+
+\begin{figure}[t]\centering
+\begin{tikzpicture}[>=Stealth, node distance=1.15cm and 1.25cm,
+  st/.style={draw, rounded corners=2pt, minimum width=1.05cm, minimum height=0.62cm, font=\small},
+  em/.style={st, fill=blu!12}, co/.style={st, fill=org!15}, en/.style={st, fill=black!8}]
+\node[em] (z0) {$Z_0$};
+\node[co, right=of z0] (y1) {$Y_1$};
+\node[em, right=of y1] (z1) {$Z_1$};
+\node[co, right=of z1] (y2) {$Y_2$};
+\node[em, right=of y2] (z2) {$Z_2$};
+\node[right=0.6cm of z2] (dots) {$\cdots$};
+\node[en, below=0.95cm of y1] (a1) {absorbed};
+\node[en, below=0.95cm of y2] (a2) {absorbed};
+\draw[->] (z0) -- node[above,font=\scriptsize]{flight $G$} (y1);
+\draw[->] (y1) -- node[above,font=\scriptsize]{scatter $\Ks$} (z1);
+\draw[->] (z1) -- node[above,font=\scriptsize]{flight $G$} (y2);
+\draw[->] (y2) -- node[above,font=\scriptsize]{scatter $\Ks$} (z2);
+\draw[->] (z2) -- (dots);
+\draw[->,dashed] (y1) -- node[right,font=\scriptsize]{$1-\Sigma_s/\Sigma_t$} (a1);
+\draw[->,dashed] (y2) -- node[right,font=\scriptsize]{$1-\Sigma_s/\Sigma_t$} (a2);
+\node[font=\scriptsize, above=0.08cm of y1] {score $h(Y_1)$};
+\node[font=\scriptsize, above=0.08cm of y2] {score $h(Y_2)$};
+\node[left=0.25cm of z0, font=\scriptsize, align=right] {$Z_0\sim q$\\(fission birth)};
+\end{tikzpicture}
+\caption{One analog history within a generation. Blue: emission states; orange: collision states. A flight drawn from $G$ takes an emission to a collision, where the score is recorded. With probability $\Sigma_s/\Sigma_t$ the neutron scatters to a new emission state drawn from the normalized scattering law; otherwise the history ends (capture, or fission, whose offspring belong to the next generation).}
+\label{fig:e2-walk}
+\end{figure}
+
+\Cref{fig:e2-walk} shows the walk. Draw a birth state $Z_0$ from $q$. Then repeat:
+\begin{enumerate}
+\item fly to the next collision, $Y_{n+1}\sim G(\cdot\mid Z_n)$;
+\item record the score $h(Y_{n+1})$;
+\item with probability $\Sigma_s/\Sigma_t$ at $Y_{n+1}$ scatter to $Z_{n+1}\sim p_s(\cdot\mid Y_{n+1})$; otherwise stop.
+\end{enumerate}
+Steps 1 and 3 are draws from $G$ and from $\Ks$ normalized to its mass. The stopping in step 3 is the missing mass of the sub-probability kernel $\Ks$. The sequence $Z_0,Y_1,Z_1,Y_2,\dots$ is a Markov chain on emission and collision states with an absorbing \enquote{dead} state.
+
+\paragraph{Why the walk reproduces the emission density.} The expected number of emissions in a set $A$, summed over the whole history, is $\sum_n P(Z_n\in A)$. The law of $Z_0$ is $q$; the law of $Z_1$ on the event that the neutron survives is $\Bs q$, by the definition \cref{eq:e2-B}; and inductively the law of $Z_n$ is $\Bs^nq$. Summing gives $\sum_n\Bs^nq=(I-\Bs)^{-1}q=Q$ \tagD. The walk's expected visit density \emph{is} the emission density. This is the bridge between the integral equation and the simulation, and it is why Monte Carlo needs no discretization.
+
+\section{Estimators}\label{sec:e2-estimators}
+
+A history's total score for response $j$ is a random variable $X_j$. Three standard choices of what to record all have the same mean $R_j$ and differ in variance.
+
+\begin{description}[leftmargin=0pt]
+\item[Collision estimator.] At each collision state $y$ record $h_j(y)=\Sigma_j(y)/\Sigma_t(y)$. Its expectation per collision is the reaction probability, and summing over collisions gives $\ip{C}{h_j}=R_j$ by \cref{eq:e2-R}.
+\item[Track-length estimator.] On each flight from $z$ to $y$ record $\int_0^{s}\Sigma_j(\x+t\Om,E)\,\dd t$, the optical length of the flight in the reaction $j$. Its mean is the same, by \cref{eq:e2-psi}. It scores on every flight through a region, not only where collisions happen to occur, so it has lower variance in optically thin regions.
+\item[Expected-value estimator.] At each emission $z$ record the \emph{expectation} of the next collision's score, $(G^\dagger h_j)(z)=\int G(\dd y\mid z)\,h_j(y)$, computed deterministically along the ray. Replacing a random quantity by its conditional expectation can only lower the variance (Rao--Blackwell). This estimator removes all the variance that comes from where the flight ends, at the cost of a ray integral per emission.
+\end{description}
+
+The production code uses all three. Its bank tallies regional rates with expected-value and track-length estimators (patch 0057); its pin rates are $L+D+B$, a deterministic field part, a difference sampled along rays, and the bank's expected-value tally \tagM. The laboratory uses the collision estimator because it makes every equation short. All three fit the moment equations below. Allow the score to depend on the whole transition $(z,y)$, writing $h_j(z,y)$; the track-length score is of this form, and the expected-value score is the special case with no dependence on $y$. In what follows $h_j(y)$ can be read as $h_j(z,y)$ throughout.
+
+\section{The first moment: importance}\label{sec:e2-first}
+
+Let $X_j(z)$ be the total score of a history that starts with an emission at $z$, and define its mean
+\begin{equation}
+g_j(z)=\E\big[X_j(z)\big].
+\end{equation}
+This is the \emph{importance} of an emission at $z$ for response $j$: how much, on average, a neutron starting there contributes. It is the quantity every Monte Carlo design is ultimately judged against.
+
+\paragraph{Step 1: split a history at its first collision.} The history from $z$ consists of a first flight to $Y$, a score $h_j(Y)$ there, and then either death or a new history starting from the emission $Z'$:
+\begin{equation}
+X_j(z)=h_j(Y)+\one_{\mathrm{sc}}\,X_j'(Z'). \label{eq:e2-split}
+\end{equation}
+Here $\one_{\mathrm{sc}}$ is one if the collision is a scattering and zero otherwise, and $X_j'(Z')$ is the total score of the rest of the history.
+
+\paragraph{Step 2: the rest of the history is a fresh history.} Given $Z'=z'$, the future does not depend on how the neutron reached $z'$: the walk is Markov. So $X_j'(Z')$, conditioned on $Z'=z'$, has the same law as $X_j(z')$, and in particular $\E[X_j'(Z')\mid Z'=z']=g_j(z')$. This is the strong Markov property, and it is the only probabilistic fact the derivation uses.
+
+\paragraph{Step 3: condition on the collision.} Fix the collision state $Y=y$. The score $h_j(y)$ is then a number. Scattering happens with probability $\Sigma_s/\Sigma_t$ and then $Z'$ follows $p_s(\cdot\mid y)$, so
+\begin{equation}
+\E\big[X_j(z)\mid Y=y\big]=h_j(y)+\frac{\Sigma_s}{\Sigma_t}(y)\int p_s(\dd z'\mid y)\,g_j(z')=h_j(y)+(\Ks^\dagger g_j)(y).
+\end{equation}
+The sub-probability kernel absorbs the scattering probability: $\Ks^\dagger g_j$ is the expected future score, with death counted as zero.
+
+\paragraph{Step 4: average over the flight.} The tower property of conditional expectation gives $g_j(z)=\E\big[\E[X_j(z)\mid Y]\big]$:
+\begin{equation}
+\boxed{\;g_j(z)=\int G(\dd y\mid z)\Big[h_j(y)+(\Ks^\dagger g_j)(y)\Big],\qquad g_j=G^\dagger h_j+\Bs^\dagger g_j.\;} \label{eq:e2-first}
+\end{equation}
+This is the adjoint transport equation. Its source $G^\dagger h_j$ is the expected score of the very next collision, and the operator $\Bs^\dagger=G^\dagger\Ks^\dagger$ carries importance backward one step: an emission is worth what its next collision scores plus what the emissions it produces are worth. Its solution is the Neumann series $g_j=\sum_{n\ge0}(\Bs^\dagger)^nG^\dagger h_j$, the sum over how many scatterings later the score happens.
+
+\paragraph{The response from the importance.} A history starts at $Z_0\sim q$, so $R_j=\E X_j(Z_0)=\ip{q}{g_j}$. The same number is $\ip{Q}{G^\dagger h_j}$ by \cref{eq:e2-R}; the two expressions are dual, one pushing the source forward, the other pulling the score back. Define also $\Nem=\norm{Q}_1/\norm{q}_1$: the expected number of emissions per source neutron, counting the birth and each scattering. It is the importance of the unit score at every emission, and the walk's mean length.
+
+\begin{wherehold}[the first-moment equation]
+It requires the history to end with probability one and $g_j$ to be finite, which holds when $\Bs$ has spectral radius below one. That is true within a generation, where fission ends a history. It is false for the one-collision operator $L_\lambda$ of the eigenvalue problem, whose spectral radius is one; \cref{ch:e2-residual} handles that case. The equation is for the \emph{analog} walk. Under a weighted game, such as implicit capture, the mean is unchanged only if the weights compensate the sampling exactly, as unbiased games are built to do.
+\end{wherehold}
+
+\section{The second moment}\label{sec:e2-second}
+
+The variance of the estimate of $R_j$ from $N$ histories is $\Var X_j(Z_0)/N$. To compute it we need $\E X_j^2$, and the same splitting gives an equation for it. Define
+\begin{equation}
+M_j(z)=\E\big[X_j(z)^2\big].
+\end{equation}
+
+\paragraph{Step 1: square the split.} From \cref{eq:e2-split}, using $\one_{\mathrm{sc}}^2=\one_{\mathrm{sc}}$,
+\begin{equation}
+X_j(z)^2=\underbrace{h_j(Y)^2}_{\text{this collision, squared}}+\underbrace{2\,h_j(Y)\,\one_{\mathrm{sc}}X_j'(Z')}_{\text{now}\times\text{later}}+\underbrace{\one_{\mathrm{sc}}X_j'(Z')^2}_{\text{later, squared}}. \label{eq:e2-sq}
+\end{equation}
+
+\paragraph{Step 2: condition on the collision and on the next emission.} Given $Y=y$, the score $h_j(y)$ is fixed. Given further $Z'=z'$, the strong Markov property gives $\E[X_j'(Z')\mid Z'=z']=g_j(z')$ and $\E[X_j'(Z')^2\mid Z'=z']=M_j(z')$. Averaging over $Z'$ with the sub-probability kernel,
+\begin{equation}
+\E\big[X_j(z)^2\mid Y=y\big]=h_j(y)^2+2\,h_j(y)\,(\Ks^\dagger g_j)(y)+(\Ks^\dagger M_j)(y).
+\end{equation}
+The cross term uses the \emph{mean} of the future, because the present score is a fixed number once $y$ is fixed and multiplies the future linearly.
+
+\paragraph{Step 3: average over the flight.}
+\begin{equation}
+\boxed{\;M_j(z)=\int G(\dd y\mid z)\Big[h_j(y)^2+2\,h_j(y)\,(\Ks^\dagger g_j)(y)+(\Ks^\dagger M_j)(y)\Big],\;} \label{eq:e2-second}
+\end{equation}
+or, in operator form,
+\begin{equation}
+M_j=G^\dagger\big(h_j^2+2h_j\Ks^\dagger g_j\big)+\Bs^\dagger M_j. \label{eq:e2-second-op}
+\end{equation}
+Written out with the measures,
+\begin{equation}
+M_j(z)=\int G(\dd y\mid z)\Big[h_j(y)^2+2h_j(y)\int\Ks(\dd z'\mid y)\,g_j(z')+\int\Ks(\dd z'\mid y)\,M_j(z')\Big].
+\end{equation}
+In the laboratory every integral is a finite sum over discretized states, which is the form the first edition printed.
+
+\paragraph{Comparison with the first moment.} Set \cref{eq:e2-first} and \cref{eq:e2-second} side by side. Both are adjoint transport equations with \emph{the same operator} $\Bs^\dagger$; they differ only in their source:
+\begin{center}
+\begin{tabular}{lll}
+\toprule
+ & source at a collision $y$ & propagated by \\
+\midrule
+first moment $g_j$ & $h_j$ & $\Bs^\dagger$ \\
+second moment $M_j$ & $h_j^2+2h_j\,\Ks^\dagger g_j$ & $\Bs^\dagger$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+The operator is shared because the future of a history, squared or not, is again a history from the next emission: its second moment obeys the same backward recursion as its mean. What differs is what each collision contributes. For the mean, a collision contributes its score. For the second moment, it contributes its score squared plus twice the score times the expected future. A collision that scores nothing ($h_j=0$) contributes nothing to either. A collision that scores and is followed by more expected score contributes a cross term, because the square of a sum couples its parts. In this sense $M_j$ is the importance of a second, derived response whose local score is $h_j^2+2h_j\Ks^\dagger g_j$ \tagD.
+
+\begin{wherehold}[the second-moment equation]
+\begin{itemize}
+\item \textbf{Analog walk only.} Under a weighted game the second-moment kernel carries the square of the weight factor, which the first-moment kernel does not. For implicit capture, for instance, it is $(\Sigma_s/\Sigma_t)^2\,p_s$ in place of $(\Sigma_s/\Sigma_t)\,p_s$. With weight-increasing games (splitting into heavier weights, signed weights) the second-moment operator can have spectral radius above one while the first does not, and then the variance is infinite although the mean is finite \cite{LuxKoblinger1991}.
+\item \textbf{Branching.} Fission is excluded because it ends the history within a generation. A walk that continued through fission would be a branching process, whose second moment has an additional pair term $\E[N(N-1)]$ for the number $N$ of offspring \cite{HortonKyprianou2023}.
+\item \textbf{Finiteness.} The equation is meaningful when $M_j$ is finite. For the analog walk it is, whenever $g_j$ is: the operator is the same and the source is bounded when $h_j$ is.
+\end{itemize}
+\end{wherehold}
+
+\begin{figure}[t]\centering
+\begin{tikzpicture}[>=Stealth, font=\small]
+\node[draw, rounded corners, fill=blu!12, minimum width=0.9cm] (z) at (0,0) {$z$};
+\node[draw, rounded corners, fill=org!15, minimum width=0.9cm] (y) at (2.3,0) {$y$};
+\node[draw, rounded corners, fill=blu!12, minimum width=0.9cm] (zp) at (4.6,0) {$z'$};
+\draw[->] (z) -- node[above,font=\scriptsize]{$G$} (y);
+\draw[->] (y) -- node[above,font=\scriptsize]{$\Ks$} (zp);
+\draw[->, decorate, decoration={snake, amplitude=1.2pt, segment length=6pt}] (zp) -- (7.4,0) node[right]{future: mean $g_j$, second moment $M_j$};
+\node[font=\scriptsize] at (2.3,-0.6) {score $h_j(y)$};
+\node[align=left, font=\small] at (3.6,-1.85) {$\E[X^2\mid y]=\underbrace{h_j(y)^2}_{\text{now}^2}+\underbrace{2h_j(y)\,\Ks^\dagger g_j(y)}_{2\,\text{now}\times\E[\text{later}]}+\underbrace{\Ks^\dagger M_j(y)}_{\E[\text{later}^2]}$};
+\end{tikzpicture}
+\caption{The second-moment equation read from one step of the walk. Conditioning on the collision makes the present score a constant, so the cross term needs only the mean of the future, while the last term needs its second moment.}
+\label{fig:e2-second}
+\end{figure}
+
+\paragraph{From the second moment to the variance of the estimate.} With $Z_0\sim q$ and $\int\dd q=1$, $\E X_j^2=\ip{q}{M_j}$ and $\E X_j=R_j$. So, for $N$ independent histories,
+\begin{equation}
+N\,\Var\big[\hat R_j\big]=\ip{q}{M_j}-R_j^2. \label{eq:e2-var-analog}
+\end{equation}
+The minus sign is the definition of variance, $\Var X=\E X^2-(\E X)^2$: the second moment includes the mean's square, which is not fluctuation. Every variance law in this book has this shape, a second moment minus a squared mean. For responses that most histories never score (a capture in a thin rim), $\ip{q}{M_j}\gg R_j^2$ and the subtraction hardly matters. For responses every history scores about equally, the two terms nearly cancel, which is why integral rates are easy.
+
+If the source has total strength $W=\int\dd q\neq1$, each history is drawn from $q/W$ and carries the weight $W$. Then $\E[(WX_j)^2]=W^2\ip{q/W}{M_j}=W\ip{q}{M_j}$ and
+\begin{equation}
+N\,\Var\big[\hat R_j\big]=W\ip{q}{M_j}-R_j^2. \label{eq:e2-var-weighted}
+\end{equation}
+This weighted form is the seed of the variance law: a residual source is a source of total absolute strength $\rr$ with signed weights.
+
+\section{Where variance is produced}\label{sec:e2-decomp}
+
+The second moment says how large the variance is, but not where it comes from. For design, the second question matters more. Define the conditional variance of a history begun at $z$, $V_j(z)=M_j(z)-g_j(z)^2$. A history makes two kinds of random choices at every step: where its flight ends, and what its collision does. Each choice changes the expected future score, and the variance it adds is the variance of that change.
+
+\paragraph{Step 1: the flight.} Before the flight, the expected score is $g_j(z)$. After it, given the collision state $y$, it is $m_j(y)=h_j(y)+(\Ks^\dagger g_j)(y)$. The variance the flight adds is the variance of $m_j(Y)$ over $Y\sim G(\cdot\mid z)$:
+\begin{equation}
+\Gamma^{\mathrm{flight}}_j(z)=(G^\dagger m_j^2)(z)-g_j(z)^2.
+\end{equation}
+\paragraph{Step 2: the collision.} At $y$ the score is fixed; what is random is whether the neutron survives and where it goes. The expected future after the choice is $\one_{\mathrm{sc}}\,g_j(Z')$, whose variance is
+\begin{equation}
+\Gamma^{\mathrm{coll}}_j(y)=(\Ks^\dagger g_j^2)(y)-(\Ks^\dagger g_j)(y)^2.
+\end{equation}
+\paragraph{Step 3: add them up.} Substituting $M_j=V_j+g_j^2$ into \cref{eq:e2-second} and using $m_j^2=h_j^2+2h_j\Ks^\dagger g_j+(\Ks^\dagger g_j)^2$ gives, after the $g_j^2$ terms cancel,
+\begin{equation}
+V_j=\underbrace{\Gamma^{\mathrm{flight}}_j+G^\dagger\Gamma^{\mathrm{coll}}_j}_{\Gamma_j}+\Bs^\dagger V_j. \label{eq:e2-V}
+\end{equation}
+So the conditional variance obeys the same adjoint equation once more, now with the \emph{local variance} $\Gamma_j$ as its source \tagD. Pairing with the source and using the duality between $\Bs^\dagger$ and $\Bs$,
+\begin{equation}
+\boxed{\;\Var X_j(Z_0)=\ip{q}{V_j}+\Var_q\big[g_j(Z_0)\big]=\ip{Q}{\Gamma_j}+\ip{q}{g_j^2}-R_j^2.\;} \label{eq:e2-varsum}
+\end{equation}
+The variance of a history is the expected number of visits to each emission state, $Q$, times the variance produced there, plus the variance of where the history began \tagD.
+
+This is the Doob martingale decomposition, written as an integral equation. Its content is a design rule: \emph{a random choice that leaves the expected future unchanged produces no variance}. If every outcome of a collision led to the same importance, $\Gamma^{\mathrm{coll}}$ would vanish however random the collision was. Variance reduction methods are ways of making the importance flat across the choices actually sampled:
+\begin{itemize}
+\item importance sampling biases the choices toward high importance and reweights;
+\item conditioning (the expected-value estimator) removes a choice altogether;
+\item a control variate subtracts a known part of the score, so that the remainder varies less.
+\end{itemize}
+Residual Monte Carlo is the last of these: the field's contribution is computed deterministically, and only the residual's is sampled.
+
+\Cref{fig:e2-var} evaluates the decomposition on the g30 slab for capture per neutron produced. On the laboratory the identity \cref{eq:e2-varsum} holds to rounding: $\ip{q}{V}$ and $\ip{Q}{\Gamma}$ agree to $10^{-13}$, and $\ip{q}{M}=0.287170$ splits into $\ip{Q}{\Gamma}=0.287146$ and $\ip{q}{g^2}=0.000024$, with $R=0$ for this mean-zero ratio score (\cref{sec:e2-gens}) \tagL. For the analog walk, 86\% of the variance is produced between 4\,eV and 5.53\,keV and 11\% below 0.625\,eV, spread over the whole cell with a factor of four between the fuel and the far moderator. That is where a history's future becomes uncertain: whether the neutron is captured in a resonance, and whether a thermal neutron causes fission.
+
+\begin{figure}[t]\centering
+\includegraphics[width=\textwidth]{\figdir/fig_variance_production}
+\caption{Where variance is produced, g30 slab, capture per neutron produced. Black: the analog walk's $Q\,\Gamma$ (\cref{eq:e2-varsum}). Orange and blue: the residual estimator's injection and transport terms for a production-like field (\cref{ch:e2-variance}). (a) Per unit lethargy, summed over space and direction. (b) Per unit length, summed over energy and direction. \tagL}
+\label{fig:e2-var}
+\end{figure}
+
+\section{Generations, normalization and ratio responses}\label{sec:e2-gens}
+
+Everything above assumed a known source $q$. In an eigenvalue calculation $q$ is itself estimated: generation $n$'s histories bank their fission neutrons, which become generation $n+1$'s source after renormalization by the estimated $k$. Three things change.
+
+\paragraph{The source is random.} The source of generation $n+1$ is a finite sample, not the density $q$. Its sampling noise propagates into the next generation's scores. The within-generation variance \cref{eq:e2-var-analog} is then a conditional variance given the source, and the total variance adds the variance of the source's contribution.
+
+\paragraph{Generations are correlated.} A fluctuation in one generation's source persists for a number of generations set by the dominance ratio. Averaging over $N_g$ active generations, the variance of the mean is the per-generation variance times $(1+2\sum_{t\ge1}c_t)/N_g$, where $c_t$ is the lag-$t$ autocorrelation. For a single persistent mode with eigenvalue ratio $d$ this factor is $(1+d)/(1-d)$. Monte Carlo codes that estimate variance from generation-to-generation spread underestimate it by this factor unless the correlation is accounted for \cite{BrissendenGarlick1986}.
+
+\paragraph{Responses are ratios.} The quantities reported are $\rho_j=R_j/R_P$ (\cref{eq:e2-ratio}), estimated as a ratio of two tallies. To first order in the fluctuations (the delta method),
+\begin{equation}
+\hat\rho_j-\rho_j\approx\frac{(\hat R_j-R_j)-\rho_j(\hat R_P-R_P)}{R_P},
+\end{equation}
+so the ratio behaves like a single response with score
+\begin{equation}
+h_{\rho_j}=\frac{h_j-\rho_j\,h_P}{R_P},\qquad \ip{C}{h_{\rho_j}}=0. \label{eq:e2-hratio}
+\end{equation}
+Its total over the fundamental mode is zero: a ratio does not change if the whole flux is scaled. This has a sharp consequence in the eigenvalue setting. The importance of a mean-zero score, computed with the one-collision operator $L_\lambda$, is finite, because the score has no component along the mode that $L_\lambda$ does not damp. That is the generalized importance of perturbation theory \cite{Gandini1967,Usachev1964}. It is the importance that governs a ratio's variance in RMC, and it can differ sharply from the plain importance $g_j$: for capture per neutron produced, a thermal neutron in the moderator has a large \emph{negative} importance, because it usually causes fission and so lowers the ratio (Part~II of the later installments).
+
+\begin{wherehold}[the analog variance formula in an eigenvalue calculation]
+\Cref{eq:e2-var-analog} is the within-generation variance given the source. The reported uncertainty of an eigenvalue calculation also contains:
+\begin{itemize}
+\item the source's sampling noise;
+\item the correlation between generations (a factor of $(1+d)/(1-d)$ for one mode);
+\item the delta-method linearization of ratios, valid when relative errors are small;
+\item an $O(1/N)$ bias of the normalized estimates, negligible at production population sizes.
+\end{itemize}
+The variance laws of \cref{ch:e2-variance} inherit all four caveats.
+\end{wherehold}
+
+\begin{readmore}{random walks and moment equations}
+Spanier and Gelbard \cite{SpanierGelbard1969}, Ch.~2--3, derive the moment equations for collision and track-length estimators in this generality. Lux and Koblinger \cite{LuxKoblinger1991} treat the weighted games, their second-moment kernels and when the second moment diverges. Horton and Kyprianou \cite{HortonKyprianou2023} write neutron transport as a branching Markov process and derive the many-to-one and many-to-two formulas that extend \cref{eq:e2-first,eq:e2-second} through fission.
+\end{readmore}

@@ -212,6 +212,26 @@ Numbers 0104–0106 mean different things on the two branches. Always write cf-N
   - **Lab A1 sweep** (132 of 168 cases): strong-norm exponent β in $|r|_1\propto G^{-\beta}$ on the fine mesh 0.5–0.65 (water), 0.3–0.4 (graphite), ≈ 0.05 (fast); on the coarse mesh with a material or rim lift β ≈ 0, $|r|_1$ stuck at 0.68 (water): spatial resolution, not groups, sets that floor.
   - **Lab A2 pairing Monte Carlo** (166 of 256 tasks; the rest ran out of memory at 96 workers per node): maximal-coupling pairs gain per evaluation 3.5 (capture), 2.5 (fission), 1.5 (rim capture) in graphite with 30% coalescence, 2.9, 6.1, 1.8 in water with 65%, flat across an 8× range of energy-grid resolution. The book's prediction that the gain falls with refinement is not borne out, but the test cannot show the continuous-space obstruction it was meant to probe: the lab's positions are flat-source cells (two members in one cell coalesce for free) and refining the lethargy grid refines both members' kernels together, so their total-variation overlap is grid-independent. A test of the obstruction needs continuous positions and the elastic energy–angle constraint.
 
+- **Gate B2 reconciled; production's epithermal residual is a radial current; theory book Vol. II begun (17 Dec, `gates/angular_moments.py`, `theory_lab/run_angular_pl.py`, `theory_lab/lab_design.py`, `reports/book/vol2/`) [M, L, D].**
+  - **B2 failed as predicted, for a resolution reason.** The book's > 0.8 came from the lab's 2400 fine bins per group. On production's design (12 energies × 12 directions per position), the lab gives a same-direction share of 0.51 (production-like field) and 0.35 (exact isotropic field) against production's 0.25. Same-energy shares are 0.87 and 0.91 against 0.91.
+  - **Angular decomposition of the round-4 snapshots (9600 snapshots, 256 lines; noise-free power from R1·R2).**
+    - Moderator 4 eV–5.53 keV (0.748 of the mass): power l = 0 0.06, l = 1 0.71 (radial 0.99), l = 2 0.14, remainder 0.09; noise/signal power 0.06. Absolute residual left after removing l ≤ 0, 1, 2 at each position and energy: 0.94, 0.61, 0.35.
+    - Cold moderator (0.129) and fuel 4 eV–5.53 keV (0.059): 98% l = 0.
+    - Reading: the field's isotropic emission is right in the epithermal band; it misses the radial current of the resonance shadow, $Q_1=\int K_1(E'\to E)\,J(E')\,dE'$, whose kernel is sign-alternating in lethargy. Carbon's mean |μ_lab| is 0.50 although its mean μ_lab is 0.056.
+  - **Angular floors in lab v2 (g30 slab, capture per neutron produced, analog relative variance 2.58 per history).**
+    - Exact P_L fields: $|r|_1$ = 0.224, 0.048, 0.015, 0.009 for L = 0–3; variance per state 0.124, 0.0058, 0.0006, 0.0002; FOM at zero cost 41, 1190, 12 400, 30 500.
+    - Exact isotropic part + region-averaged P1: 0.065, FOM0 594, which is about 8 at 30 histories per state and 25 at 9.
+    - Production-like isotropic part + P1 (+P2): 0.404 → 0.327 (0.312); variance ×1.5 (×1.7). The current pays only once the isotropic part is resolved.
+  - **Readings [I].**
+    - Field first: a current-carrying field (production's `cc_p1`: q1, q2 per region and sub-bin) for the epithermal moderator, and POD for the cold moderator. These are disjoint parts.
+    - Pairing then handles the evaluator noise and the l ≥ 2 remainder. The current is the structure pairs couple worst (opposite directions).
+  - **Predictions for test T1 (g30 with `--p1 --p2`) [P].** Epithermal moderator mass to 0.6–0.75 (P1) and 0.4–0.55 (P1+P2); total injected weight to 0.7–0.8 and 0.55–0.7; capture variance ×1.3–2. Refuted if the epithermal mass falls by less than 15% with P1.
+  - **Corrections to Vol. I:**
+    - §6.5 and §8.5: the same-direction share depends on energy resolution.
+    - §10.3: the population fit is withdrawn at production length (d12N4L 0.088 against d12L ≈ 0.10).
+    - Ch. 16: A2 is uninformative on continuous space, because positions are cells.
+    - Vol. II Ch. 3: in 3D a pair's state laws become absolutely continuous only after two flights and two collisions (3k ≥ 2d). A slab needs one, so a continuous lab must be 3D in state. Two-step maximal coupling is computable through a 1D root sum; lab v3 is designed.
+
 ## 1. Quick answers (13 December 2026)
 
 **Q1. Has a fission iteration been tried, and did it make no difference?**
@@ -668,3 +688,4 @@ $$\delta Q_A=\big(r_A+B_{AQ}(I-B_{QQ})^{-1}r_Q\big)+\big(B_{AA}+B_{AQ}(I-B_{QQ})
 - 2026-12-17: round 4: population scaling (d12N4 best uncontrolled, FOM 0.129), 256-line basis snapshots (evaluator noise floor in moderator resonance band), analog 5x5.
 - 2026-12-17: book Vol. I revised against §0.5 (inferences retagged, ×10 routing price withdrawn, evaluator-noise term, marginal cost, measured residual split, Track C reordered); angular laboratory v2 (sign structure reproduced, 74% not; thermal share is a normalization effect; coarse importance overweights it; pairing needs the field first; epithermal pairs share directions).
 - 2026-12-17: round 5 (d12N4L FOM 0.088, control table noise, noise variants: J/roulette unused in hybrid mode, lattice control lowers the noise) and lab A1/A2 campaigns.
+- 2026-12-17: B2 reconciled (energy resolution); production epithermal residual is a radial current (l = 1 power 0.71, 99% radial); lab angular floors (exact P1 field FOM0 1190; production-like + P1 x1.5); theory book Vol. II chapters 1-4; Vol. I errata.

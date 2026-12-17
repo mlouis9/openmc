@@ -1,0 +1,120 @@
+\documentclass[10pt,openany]{book}
+\usepackage[letterpaper,margin=1.05in,headheight=14pt]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{mathpazo}
+\usepackage[scaled=0.88]{helvet}
+\usepackage{courier}
+\usepackage[expansion=false]{microtype}
+\usepackage[autostyle]{csquotes}
+\usepackage{amsmath,amssymb,amsthm,mathtools,bm}
+\usepackage{graphicx,xcolor,booktabs,tabularx,multirow,array,longtable}
+\usepackage[most]{tcolorbox}
+\usepackage[ruled,vlined,linesnumbered]{algorithm2e}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc,shapes.geometric,decorations.pathmorphing,fit,backgrounds}
+\usepackage{enumitem}
+\usepackage{fancyhdr}
+\usepackage{caption,subcaption}
+\usepackage[hidelinks]{hyperref}
+\usepackage{cleveref}
+\setlist{itemsep=1pt,topsep=3pt}
+\captionsetup{font=small,labelfont=bf}
+
+\definecolor{ink}{HTML}{191919}
+\definecolor{ink2}{HTML}{666666}
+\definecolor{blu}{HTML}{257de0}
+\definecolor{org}{HTML}{f47230}
+\definecolor{aqu}{HTML}{00b894}
+\definecolor{vio}{HTML}{6a4ce2}
+\definecolor{boxbg}{HTML}{f4f8fd}
+\definecolor{warnbg}{HTML}{fff4ec}
+
+\hypersetup{colorlinks=true,linkcolor=blu,citecolor=blu,urlcolor=blu}
+
+\newtcolorbox{keyresult}[1][]{colback=boxbg,colframe=blu,boxrule=0.6pt,arc=2pt,left=6pt,right=6pt,top=4pt,bottom=4pt,fonttitle=\bfseries\small,title={#1}}
+\newtcolorbox{physics}[1][]{colback=white,colframe=aqu,boxrule=0.6pt,arc=2pt,left=6pt,right=6pt,top=4pt,bottom=4pt,fonttitle=\bfseries\small,title={Physics: #1}}
+\newtcolorbox{verdict}[1][]{colback=warnbg,colframe=org,boxrule=0.6pt,arc=2pt,left=6pt,right=6pt,top=4pt,bottom=4pt,fonttitle=\bfseries\small,title={#1}}
+\newtcolorbox{wherehold}[1][]{colback=white,colframe=org!70!black,boxrule=0.5pt,arc=2pt,left=6pt,right=6pt,top=3pt,bottom=3pt,fonttitle=\bfseries\small,title={Where this holds: #1}}
+\newtcolorbox{readmore}[1][]{colback=white,colframe=vio,boxrule=0.5pt,arc=2pt,left=6pt,right=6pt,top=3pt,bottom=3pt,fonttitle=\bfseries\small,title={Further reading: #1}}
+
+\theoremstyle{plain}
+\newtheorem{proposition}{Proposition}[chapter]
+\newtheorem{theorem}[proposition]{Theorem}
+\newtheorem{lemma}[proposition]{Lemma}
+\theoremstyle{definition}
+\newtheorem{definition}[proposition]{Definition}
+\theoremstyle{remark}
+\newtheorem{remark}[proposition]{Remark}
+\newtheorem{example}[proposition]{Example}
+
+% status tags
+\newcommand{\tagD}{\textsf{\scriptsize[D]}}
+\newcommand{\tagM}{\textsf{\scriptsize[M]}}
+\newcommand{\tagI}{\textsf{\scriptsize[I]}}
+\newcommand{\tagP}{\textsf{\scriptsize[P]}}
+\newcommand{\tagL}{\textsf{\scriptsize[L]}}
+
+% notation
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\Var}{\operatorname{Var}}
+\newcommand{\Cov}{\operatorname{Cov}}
+\newcommand{\ip}[2]{\langle #1,\,#2\rangle}
+\newcommand{\norm}[1]{\lVert #1\rVert}
+\newcommand{\Om}{\bm{\Omega}}
+\newcommand{\x}{\bm{x}}
+\newcommand{\FOM}{\mathrm{FOM}}
+\newcommand{\rr}{|r|_1}
+\newcommand{\Nem}{N_{\mathrm{em}}}
+\newcommand{\cres}{c_{\mathrm{res}}}
+\newcommand{\figdir}{figs}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[LE]{\small\thepage\quad\leftmark}
+\fancyhead[RO]{\small\rightmark\quad\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+
+\setcounter{tocdepth}{1}
+\setlength{\emergencystretch}{2.5em}
+
+
+\newcommand{\Ks}{K_{\mathrm s}}
+\newcommand{\Kf}{K_{\mathrm f}}
+\newcommand{\Bs}{B_{\mathrm s}}
+\newcommand{\Bf}{B_{\mathrm f}}
+\newcommand{\QF}{Q_{\mathrm F}}
+\newcommand{\dd}{\mathrm{d}}
+\newcommand{\one}{\mathbf 1}
+\raggedbottom
+\begin{document}
+\frontmatter
+\begin{titlepage}
+\centering
+\vspace*{2.2cm}
+{\Huge\bfseries Residual Monte Carlo\\[4pt] for Reactor Physics\par}
+\vspace{0.8cm}
+{\Large Second edition}\par
+\vspace{0.5cm}
+{\large Foundations: eigenvalue transport, random walks, the residual and its variance\par}
+\vspace{2.2cm}
+{\large Written for Matthew Louis (MIT CRPG)\par}
+\vspace{0.4cm}
+{\normalsize First installment, 17 December 2026\par}
+\vfill
+\begin{minipage}{0.84\textwidth}\small\itshape
+Claims carry tags: \tagD\ derived here or in a cited source; \tagL\ computed on the laboratory; \tagM\ measured in production, with its source; \tagI\ an interpretation not separately tested; \tagP\ a prediction, stated before the test, with what would refute it.
+\end{minipage}
+\end{titlepage}
+\input{e2_preface}
+\tableofcontents
+\input{e2_notation}
+\mainmatter
+\part{The problem and its Monte Carlo}
+\input{e2_ch01_problem}
+\input{e2_ch02_walk}
+\part{The residual}
+\input{e2_ch03_residual}
+\input{e2_ch04_variance}
+\backmatter
+\input{e2_bib}
+\end{document}

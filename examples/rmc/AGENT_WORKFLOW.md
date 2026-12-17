@@ -9,7 +9,7 @@ Every agent working on the RMC project reads this before writing a file. The tec
 |---|---|---|---|---|
 | GitHub (canonical) | `https://github.com/mlouis9/openmc` | `rmc-continuous-forward` | nobody directly | Matthew, or a Claude Code session he has approved |
 | Matthew's machine, main checkout | host `~/projects/openmc/rmc/openmc`, container `/workspaces/rmc/openmc` | leave it alone (the worktree holds the RMC branch) | nobody | — |
-| Matthew's machine, RMC worktree | host `~/projects/openmc/rmc/openmc-cf`, container `/workspaces/rmc/openmc-cf` | `rmc-continuous-forward` | agents with access to this folder | Matthew (section 3) |
+| Matthew's machine, RMC worktree | host `~/projects/openmc/rmc/openmc-cf`, container `/workspaces/rmc/openmc-cf` | local `cf-campaign`, tracking `origin/rmc-continuous-forward` | agents with access to this folder | Matthew (section 3) |
 | Claude Code cloud clone | `/home/claude/ommc` | `rmc-continuous-forward` | the Claude Code session | that session, only after Matthew approves each push |
 | Bitterroot | `$RMCDIR/openmc-cf` (`/scratch/louimatt3/rmc/openmc-cf`) | `rmc-continuous-forward` | nobody (pull only) | — |
 
@@ -72,8 +72,12 @@ git pull --rebase --autostash           # take anything pushed from the cloud se
 git add examples/rmc/<paths the agent listed>
 git commit -F examples/rmc/COMMIT_MSG.txt   # or: git commit -m "rmc: ..."
 rm -f examples/rmc/COMMIT_MSG.txt
-git push origin rmc-continuous-forward
+git push origin HEAD:rmc-continuous-forward   # the worktree's branch is cf-campaign
 ```
+
+The worktree's local branch is `cf-campaign`, which tracks `origin/rmc-continuous-forward`.
+`git push origin rmc-continuous-forward` would push a different, stale local branch of that name and be
+rejected as non-fast-forward. With `git config push.default upstream` set once, a plain `git push` also works.
 
 Then on Bitterroot: `cd $RMCDIR/openmc-cf && git pull`.
 

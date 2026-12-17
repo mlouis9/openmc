@@ -1,0 +1,157 @@
+\chapter{Sampling the residual: the variance law}\label{ch:e2-variance}
+
+The control identity says what to estimate, $\delta R_j=\ip{r}{g_j}$. This chapter asks how well it can be estimated. The answer, the variance law, follows from the second-moment equation of \cref{ch:e2-walk} applied to a source with signed weights. Every factor in it is defined here, and its assumptions are listed where they are used.
+
+\section{Signed densities and their size}\label{sec:e2-sample}
+
+The residual is a signed density. Split it into where it is positive and where it is negative (the Jordan decomposition),
+\begin{equation}
+r=r^+-r^-,\qquad |r|=r^++r^-,
+\end{equation}
+with $r^\pm\ge0$ living on disjoint sets. Two different objects carry the name \enquote{absolute residual}, and the distinction matters throughout.
+\begin{itemize}
+\item $|r|$ is a \emph{density}: the pointwise magnitude, saying where the residual is.
+\item $\rr=\int\dd|r|$ is a \emph{number}: the total absolute residual, its $L^1$ norm, saying how much there is.
+\end{itemize}
+The net residual $\int\dd r$ can be tiny while $\rr$ is large, when positive and negative parts nearly cancel in total. Normalizing $|r|$ by its mass gives a probability density,
+\begin{equation}
+\hat r=\frac{|r|}{\rr}, \label{eq:e2-rhat}
+\end{equation}
+the residual's \emph{shape}. The hat means normalized, not estimated.
+
+\paragraph{Per source neutron, and per emission.} All residuals in this book are normalized per source neutron (per fission neutron of the generation). Then $\rr$ is the total absolute residual injected per history's worth of source. With $\norm{Q}_1=\Nem$ the expected emissions per source neutron, define the residual per emission
+\begin{equation}
+\rho_r=\frac{\rr}{\norm{Q}_1},\qquad\text{so that}\qquad\rr=\rho_r\,\Nem\quad\text{(an identity).} \label{eq:e2-rhor}
+\end{equation}
+$\rho_r$ is the field's average absolute error per emission: how much, in absolute value, one collision of true physics changes the field's emission, divided by the emission itself. A field that is wrong by 1\% at every emission, in a lattice where a neutron is emitted 80 times between birth and death, leaves $\rr\approx0.8$: small per-collision errors add up, in absolute value, over a long history. The first edition's \enquote{$\rr\approx1$ in graphite} multiplied two separately estimated factors. Nobody has integrated $|r|$ over production's phase space, because production's residual is never formed as a function: it is evaluated at sampled states.
+
+\section{Sampling a signed source}
+
+To estimate $\delta R_j=\ip{r}{g_j}$, draw residual states from a proposal density $p$, attach the signed weight
+\begin{equation}
+w(z)=\frac{r(z)}{p(z)}\qquad\Big(\text{the Radon--Nikodym derivative }\tfrac{\dd r}{\dd p}\Big),
+\end{equation}
+and continue each one as an ordinary history scoring $X_j$. The proposal must be positive wherever $r$ is nonzero.
+
+\paragraph{The mean.} Conditioning on the state first, $\E[wX_j]=\int p\,\frac{r}{p}\,g_j=\ip{r}{g_j}=\delta R_j$ \tagD. The weight's sign carries the residual's sign through, so positive and negative parts subtract in expectation.
+
+\paragraph{The second moment.} The same conditioning, with $\E[X_j^2\mid z]=M_j(z)$:
+\begin{equation}
+\E\big[(wX_j)^2\big]=\int p\,\frac{r^2}{p^2}\,M_j=\int\frac{r^2}{p}\,M_j. \label{eq:e2-sm-general}
+\end{equation}
+The sign of the residual disappears when squared. Positive and negative parts do \emph{not} cancel in the second moment, which is the root of every difficulty in the method.
+
+\paragraph{Which proposal is best.} Minimize \cref{eq:e2-sm-general} over densities $p$. By the Cauchy--Schwarz inequality,
+\begin{equation}
+\Big(\int|r|\sqrt{M_j}\Big)^2=\Big(\int\frac{|r|\sqrt{M_j}}{\sqrt p}\sqrt p\Big)^2\le\int\frac{r^2M_j}{p}\int p=\int\frac{r^2M_j}{p},
+\end{equation}
+with equality when $p\propto|r|\sqrt{M_j}$ \tagD. The optimum depends on the response through $M_j$. A sampler meant for many responses uses the response-free choice $p=\hat r$, which gives $w=\pm\rr$, the same magnitude for every particle.
+
+\paragraph{The second moment of the weight.} Set $M_j\equiv1$ in \cref{eq:e2-sm-general}: $\E w^2=\int r^2/p$. Cauchy--Schwarz with the same argument gives $\E w^2\ge\rr^2$, with equality only for $p=\hat r$ \tagD. So $\rr^2$ is the \emph{smallest} second moment the injected weight can have under any proposal. Production draws states from importance tables, shadow and rim batches and a defensive floor, so its weights are unequal and its $\E w^2$ exceeds $\rr^2$. On the other hand $\E|w|=\int|r|=\rr$ for \emph{every} proposal, so the mean absolute injected weight per state, which production logs, estimates $\rr$ directly once it is normalized per source neutron. That is the cheapest way to measure it \tagD.
+
+\section{The variance law}\label{sec:e2-law}
+
+Take the response-free proposal $p=\hat r$. Then \cref{eq:e2-sm-general} becomes $\rr\ip{|r|}{M_j}$ and, for $N$ independent residual particles,
+\begin{equation}
+\boxed{\;N\,\Var\big[\widehat{\delta R}_j\big]=\rr\ip{|r|}{M_j}-\delta R_j^2,\qquad N\,\Var\big[\hat R_j^{\mathrm{analog}}\big]=\ip{q}{M_j}-R_j^2.\;} \label{eq:e2-law}
+\end{equation}
+The analog formula is \cref{eq:e2-var-analog}; the residual formula is \cref{eq:e2-var-weighted} with a signed source of total absolute strength $\rr$. In both, the subtracted term is the squared mean, which is not fluctuation. For the correction it is usually negligible, because a good field makes $\delta R_j$ small while $\rr\ip{|r|}{M_j}$ is not small: the cancellation that makes $\delta R_j$ small happens in the mean, not in the second moment.
+
+\paragraph{Factoring the ratio.} Assume the subtracted terms are small. Write $\ip{|r|}{M_j}=\rr\ip{\hat r}{M_j}$ and divide:
+\begin{equation}
+\frac{\Var\big[\widehat{\delta R}_j\big]}{\Var\big[\hat R_j^{\mathrm{analog}}\big]}\approx\rr^2\;\theta_j,\qquad \theta_j=\frac{\ip{\hat r}{M_j}}{\ip{q}{M_j}}. \label{eq:e2-ratio-law}
+\end{equation}
+Both factors have a meaning.
+\begin{itemize}
+\item $\rr^2$ is the price of the weights: every residual particle carries weight $\pm\rr$, against weight 1 for an analog history.
+\item $\theta_j$, the \emph{overlap}, compares where the residual starts its particles with where the source starts its histories, each weighted by the response's second moment. A residual concentrated where the response's future is uncertain has $\theta_j>1$; one concentrated where nothing that matters to response $j$ happens has $\theta_j\ll1$.
+\end{itemize}
+
+\paragraph{What an ideal sampler can gain.} Take an integral response, whose second moment is spread over the whole cell so that $\theta_j\approx1$. Then the variance per sample falls by $\rr^2$ and no more. With $\rr$ between 0.4 (the laboratory's production-like field) and 1 (the first edition's estimate for production), that is a factor of 1 to 6. \enquote{Ideal} here means four things together:
+\begin{itemize}
+\item the residual is known exactly, with no evaluator noise;
+\item states are drawn from $\hat r$;
+\item evaluating a state costs nothing;
+\item each particle continues as an analog history.
+\end{itemize}
+Every real sampler gives up something on each count. The gain grows only by making $\rr$ smaller (a better field) or $\theta_j$ smaller (a residual that avoids what the response cares about), or by changing the continuation (\cref{sec:e2-limits}).
+
+\paragraph{Injection and transport.} Split the second moment as $M_j=g_j^2+V_j$ (\cref{sec:e2-decomp}):
+\begin{equation}
+\rr\ip{|r|}{M_j}=\underbrace{\rr\ip{|r|}{g_j^2}}_{\text{injection}}+\underbrace{\rr\ip{Q_{\mathrm{abs}}}{\Gamma_j}}_{\text{transport}},\qquad Q_{\mathrm{abs}}=(I-\Bs)^{-1}|r|. \label{eq:e2-split-var}
+\end{equation}
+The second form uses $V_j=(I-\Bs^\dagger)^{-1}\Gamma_j$ and duality. The injection term is the variance of \emph{where} the residual particles start, measured by the importance of their starting states. The transport term is the variance their analog continuations produce, accumulated over $Q_{\mathrm{abs}}$, the emission density of a population started from $|r|$, in which every particle counts positively. The two respond to different levers:
+\begin{itemize}
+\item pairing and controls at injection act on the injection term only;
+\item cancellation between particles of opposite sign acts on the transport term, because it reduces $Q_{\mathrm{abs}}$ directly.
+\end{itemize}
+In the laboratory, for capture per neutron produced, the transport term is 77\% of the total for both the production-like field and the exact isotropic field, and 75--86\% for every field tried; for U-238 capture in the fuel alone it is 44--50\% \tagL. Better fields do not shift the balance toward injection, so injection controls alone cannot remove most of the variance.
+
+\section{Costs and the figure of merit}\label{sec:e2-cost}
+
+Variance per sample is half the story; the other half is what a sample costs. Measure cost in the same units for both methods, for example seconds or collision-equivalents.
+\begin{itemize}
+\item $c_A$: the cost of one analog history, about the number of collisions from birth to absorption times the cost of a collision.
+\item $c_{\mathrm{res}}$: the cost of evaluating the residual at one state. In the laboratory it is zero, since $r$ is a stored array. In production it is the dominant cost: backward lines, control variates, tables.
+\item $c_R$: the cost of continuing one residual particle, its flights and collisions until it is absorbed or cancelled.
+\end{itemize}
+The figure of merit of an estimate is $\FOM=1/(\sigma_{\mathrm{rel}}^2T)$, with $\sigma_{\mathrm{rel}}$ its relative standard deviation and $T$ the computing time. It does not depend on how long the calculation runs, because $\sigma^2\propto1/N$ and $T\propto N$. Divide the analog variance and cost by the residual's:
+\begin{equation}
+\frac{\FOM_{\mathrm{RMC}}}{\FOM_{\mathrm{analog}}}=\frac{\big(\ip{q}{M_j}-R_j^2\big)\,c_A}{\big(\rr\ip{|r|}{M_j}-\delta R_j^2\big)\,(c_{\mathrm{res}}+c_R)}\approx\frac{1}{\rr^2\,\theta_j}\cdot\frac{c_A}{c_{\mathrm{res}}+c_R}. \label{eq:e2-fom}
+\end{equation}
+The field's deterministic part is computed once and is excluded here, or amortized over all the responses and runs that use it.
+
+\Cref{tab:e2-law} evaluates \cref{eq:e2-fom}'s ingredients on the laboratory at zero evaluation cost. Production's average $c_{\mathrm{res}}$ is about 30 analog histories per state. Its marginal cost, which is what \cref{eq:e2-fom} needs, is perhaps a third of that, because a generation also has large fixed costs; the cost model is treated in Part~V \tagI.
+
+\begin{table}[h]\centering\small
+\caption{The variance law's factors on the laboratory, U-238 capture. The v1 columns use the consistent 8-group field with material-averaged lifts and plain capture. The g30 columns use capture per neutron produced, with production's field design (\enquote{production-like}) and with the exact isotropic part of the emission as the field. FOM ratios are at zero evaluation cost. \tagL}\label{tab:e2-law}
+\begin{tabular}{lcccc}
+\toprule
+ & water & graphite & g30 slab & g30 slab \\
+quantity & (v1) & (v1) & production-like & exact isotropic \\
+\midrule
+emissions per source neutron $\Nem$ & 27.8 & 83.5 & 97 & 97 \\
+residual per emission $\rho_r$ & 0.0087 & 0.0062 & 0.0042 & 0.0023 \\
+total absolute residual $\rr$ & 0.24 & 0.52 & 0.40 & 0.22 \\
+FOM ratio at $c_{\mathrm{res}}=0$ & 11 & 3.5 & 11.6 & 41 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Where the variance law holds}\label{sec:e2-limits}
+
+\begin{wherehold}[the variance law \cref{eq:e2-law}]
+\begin{enumerate}
+\item \textbf{Independent residual particles.} Each state is drawn independently from $\hat r$. Production's states are drawn from other proposals, which costs a factor $\E w^2/\rr^2\ge1$. They are also evaluated in batches that share line and table randomness, which adds a term that does not fall with the number of states.
+\item \textbf{The exact residual.} Production injects an estimate $\hat r$ with $\E[\hat r\mid z]=r$. With per-state noise of variance $\sigma^2(z)$, $r^2$ becomes $r^2+\sigma^2$ in \cref{eq:e2-sm-general}, and $\rr$ in the law becomes $\int(r^2+\sigma^2)^{1/2}$ at the best proposal.
+\item \textbf{Analog continuation.} $M_j$ is the analog walk's second moment. Production's bank is cancelled by mixture reweighting and resampled each generation, which changes the continuation's second moment, for the better where cancellation removes weight.
+\item \textbf{One generation, frozen source.} In the eigenvalue loop the bank carries injections across generations (\cref{eq:e2-loop}). The variance of a time average then includes the correlation between generations, a factor of order $(1+\lambda_2)/(1-\lambda_2)$ for a persistent mode with eigenvalue $\lambda_2$ of $L$.
+\item \textbf{Ratios.} For responses per neutron produced, $g_j$ and $M_j$ are those of the linearized ratio score \cref{eq:e2-hratio}, and the law holds to first order.
+\item \textbf{Costs.} \Cref{eq:e2-fom} assumes cost proportional to the number of states. A generation's fixed costs break that, and the optimum number of states per generation then depends on how much of the variance falls with it.
+\end{enumerate}
+\end{wherehold}
+
+None of these caveats changes the law's central message. The weights make the residual's second moment scale with the square of its absolute mass, and cancellation in the mean does nothing for it. The levers are therefore:
+\begin{itemize}
+\item a field whose \emph{absolute} error is small: a strong norm, not a weak one;
+\item a residual that avoids what the response cares about;
+\item cheap evaluations;
+\item continuations in which particles of opposite sign actually cancel.
+\end{itemize}
+The rest of the book is about those four.
+
+\begin{readmore}{importance sampling and signed estimators}
+Owen \cite{Owen2013}, Ch.~9, derives the optimal proposal and the Cauchy--Schwarz bounds used here. The idea of transporting a residual by the same random walk goes back to Halton's sequential Monte Carlo \cite{Halton1962} and to Booth's exponentially convergent transport schemes \cite{Booth1985exp}. Kong and Spanier \cite{KongSpanier2008} give a convergence theory for transport residual iteration.
+\end{readmore}
+
+\chapter*{What follows in the next installments}
+\addcontentsline{toc}{chapter}{What follows in the next installments}
+\markboth{What follows}{What follows}
+
+The later parts will be rewritten in the same manner: definitions first, derivations step by step, intuition that is earned, and the limits of every formula stated. Until each is rewritten, Volumes~I and~II remain the reference for its content.
+\begin{description}[leftmargin=0pt]
+\item[Part III, the outer iteration.] The one-collision loop as a linear filter. The slow mode as the slowing-down series, and how normalization noise drives it. Amplitude rules, macrosteps and why they were withdrawn. Exact injection control and frozen tables, with their shared-error accounting. Generation correlation and the variance of time averages.
+\item[Part IV, the physics of the residual.] Weak and strong norms, and why equivalence theory is exact in one and not the other. Resonance self-shielding and the rim. The angular residual and the radial current: production's decomposition and the angular floors. Spikiness and reciprocity.
+\item[Part V, cancellation and cost.] Pairing as coupling, discrete and continuous. The dimension count and two-step densities. The production cost model, average and marginal. The algorithm in detail.
+\item[Part VI, context.] The literature and the state of production Monte Carlo, related methods, generality across reactor types, the research program, and a learning map.
+\end{description}

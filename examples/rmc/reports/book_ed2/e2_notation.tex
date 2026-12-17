@@ -1,0 +1,64 @@
+\chapter*{Notation}
+\addcontentsline{toc}{chapter}{Notation}
+\markboth{Notation}{Notation}
+
+\small
+\begin{longtable}{@{}p{0.2\textwidth}p{0.62\textwidth}p{0.12\textwidth}@{}}
+\toprule
+symbol & meaning & where \\
+\midrule
+\endhead
+\multicolumn{3}{@{}l}{\emph{Phase space and physical quantities}}\\
+$\x,\ E,\ \Om$ & position, energy, unit direction & \S\ref{sec:e2-tee} \\
+$u=\ln(E_{\max}/E)$ & lethargy & \S\ref{sec:e2-tee} \\
+$P=(\x,E,\Om)$, $\mathcal P$ & a phase-space point; the phase space & \S\ref{sec:e2-tee} \\
+$\psi,\ \phi,\ \bm J$ & angular flux; scalar flux $\int\psi\,\dd\Om$; current $\int\Om\psi\,\dd\Om$ & \S\ref{sec:e2-tee} \\
+$\Sigma_t,\Sigma_s,\Sigma_\gamma,\Sigma_f$ & macroscopic total, scattering, capture, fission cross sections & \S\ref{sec:e2-tee} \\
+$\nu,\ \chi(E)$ & neutrons per fission; fission spectrum & \S\ref{sec:e2-tee} \\
+$k,\ \lambda=1/k$ & multiplication eigenvalue and its inverse & \S\ref{sec:e2-tee} \\
+$\tau(\x\to\x')$ & optical distance along a straight path & \S\ref{sec:e2-integral} \\
+$\mu_0$, $\alpha=\big(\tfrac{A-1}{A+1}\big)^2$ & lab scattering cosine; minimum energy ratio after elastic scattering on mass $A$ & \S\ref{sec:e2-kernels} \\[3pt]
+\multicolumn{3}{@{}l}{\emph{Densities, kernels and operators}}\\
+$z,\ y$ & an emission state (just after birth or scattering); a collision state (just before the outcome) & \S\ref{sec:e2-integral} \\
+$Q(\dd z)$ & emission density: expected emissions per unit phase space & \S\ref{sec:e2-integral} \\
+$C(\dd y)$ & collision density, $C=GQ=\Sigma_t\psi$ & \S\ref{sec:e2-integral} \\
+$G(\dd y\mid z)$ & flight kernel: law of the next collision state after emission at $z$ & \S\ref{sec:e2-integral} \\
+$\Ks(\dd z\mid y)$ & scattering kernel: emission produced by scattering at $y$ (mass $\Sigma_s/\Sigma_t\le1$) & \S\ref{sec:e2-kernels} \\
+$\Kf(\dd z\mid y)$ & fission kernel: fission neutrons emitted at $y$ (mass $\nu\Sigma_f/\Sigma_t$, not a probability) & \S\ref{sec:e2-kernels} \\
+$\Bs=\Ks G$, $\Bf=\Kf G$ & one-step operators: emission to the next scattering emission, or to fission emission & \S\ref{sec:e2-kernels} \\
+$L_\lambda=\Bs+\lambda\Bf$ & one-collision operator of the eigenvalue problem; $L_\lambda Q=Q$ at $\lambda=1/k$ & \S\ref{sec:e2-eig} \\
+$F=\Bf(I-\Bs)^{-1}$ & next-generation (fission-source) operator, $Fq=kq$ & \S\ref{sec:e2-eig} \\
+$q$ & fission emission density of one generation, the within-generation source & \S\ref{sec:e2-eig} \\
+$BQ$, $B^\dagger f$ & forward action on densities; adjoint action on functions, $(B^\dagger f)(z)=\int B(\dd z'\mid z)f(z')$ & \S\ref{sec:e2-kernels} \\
+$\ip{Q}{f}=\int f\,\dd Q$ & pairing of a density with a function; $\ip{BQ}{f}=\ip{Q}{B^\dagger f}$ & \S\ref{sec:e2-kernels} \\
+$Q^\dagger$ & adjoint fundamental mode, $L_\lambda^\dagger Q^\dagger=Q^\dagger$ & \S\ref{sec:e2-eig} \\[3pt]
+\multicolumn{3}{@{}l}{\emph{Responses and Monte Carlo}}\\
+$h_j(y)$ & score of response $j$ at a collision (collision estimator $\Sigma_j/\Sigma_t$) & \S\ref{sec:e2-resp} \\
+$R_j=\ip{C}{h_j}$ & response (reaction rate) & \S\ref{sec:e2-resp} \\
+$\rho_j=R_j/R_P$ & response per neutron produced, $R_P$ the $\nu$-fission rate & \S\ref{sec:e2-resp} \\
+$X_j(z)$ & random total score of one history begun at $z$ & \S\ref{sec:e2-first} \\
+$g_j=\E X_j$ & importance (first moment) & \S\ref{sec:e2-first} \\
+$M_j=\E X_j^2$ & second moment of a history's score & \S\ref{sec:e2-second} \\
+$V_j=M_j-g_j^2$ & conditional variance of a history begun at $z$ & \S\ref{sec:e2-decomp} \\
+$\Gamma_j$ & local variance source (variance produced by one random choice) & \S\ref{sec:e2-decomp} \\
+$\Nem=\norm{Q}_1/\norm{q}_1$ & emissions per source neutron (one per birth, one per scattering) & \S\ref{sec:e2-first} \\[3pt]
+\multicolumn{3}{@{}l}{\emph{Field, residual and sampling}}\\
+$\QF$, $\lambda_F$ & field (low-order emission density) and its eigenvalue estimate & \S\ref{sec:e2-field} \\
+$a=(a_s,a_f)$, $b$ & amplitudes of the field's scattering- and fission-born parts in the current and next generation & \S\ref{sec:e2-gen} \\
+$r$ & residual (a signed density) & \S\ref{sec:e2-field} \\
+$r^\pm$, $|r|=r^++r^-$ & positive and negative parts; absolute residual (a density) & \S\ref{sec:e2-sample} \\
+$\rr=\int|r|$ & total absolute residual (a number): its $L^1$ norm & \S\ref{sec:e2-sample} \\
+$\hat r=|r|/\rr$ & the residual's normalized magnitude, a probability density & \S\ref{sec:e2-sample} \\
+$\rho_r=\rr/\norm{Q}_1$ & absolute residual per emission & \S\ref{sec:e2-sample} \\
+$p$, $w=r/p$ & proposal density of residual states; the signed weight they carry & \S\ref{sec:e2-sample} \\
+$D_n$ & the bank's signed density at generation $n$ & \S\ref{sec:e2-gen} \\
+$\delta R_j=\ip{r}{g_j}$ & the correction's mean contribution to $R_j$ & \S\ref{sec:e2-control} \\
+$\theta_j$ & overlap: residual-weighted against source-weighted second moment & \S\ref{sec:e2-law} \\[3pt]
+\multicolumn{3}{@{}l}{\emph{Costs}}\\
+$c_A$ & cost of one analog history (from birth to absorption) & \S\ref{sec:e2-cost} \\
+$c_{\mathrm{res}}$ & cost of evaluating the residual at one state & \S\ref{sec:e2-cost} \\
+$c_R$ & cost of continuing one residual particle (its flights and collisions) & \S\ref{sec:e2-cost} \\
+$\FOM=1/(\sigma_{\mathrm{rel}}^2T)$ & figure of merit: inverse of relative variance times computing time & \S\ref{sec:e2-cost} \\
+\bottomrule
+\end{longtable}
+\normalsize
