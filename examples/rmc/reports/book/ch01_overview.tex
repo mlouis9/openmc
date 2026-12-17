@@ -44,7 +44,7 @@ Three more results complete the picture.
 
 \paragraph{The strong-norm gap (\cref{ch:physics}).} Group condensation and equivalence theory (Bondarenko self-shielding, SPH, discontinuity factors) make a low-order model exact for region-and-group reaction rates. This is a weak norm: the integral of the error against a few test functions. Deterministic integration then cancels the residual's oscillations for free. RMC instead pays the strong norm $\rr$, where nothing cancels. A perfectly consistent field can have a weak-norm error of $10^{-16}$ and still $\rr=0.5$ \tagL. This is why condensation looks so accurate and why correcting it is so hard. They are the same residual measured two ways.
 
-\paragraph{Reciprocity and spikiness (\cref{ch:spikiness}).} The residual is large where self-shielding is strong (resonance energies at the fuel rim), and so is the importance of every resonance-sensitive response, because both are functions of the same optical depths. The overlap factor in \cref{eq:ov-fom} is therefore response-specific, and that is the spikiness. A response whose importance varies on the residual's own scale gains least, and an importance that is smooth across the residual's oscillations gains most. The analog side adds a second response-specific factor: local responses are expensive for analog, integral ones are cheap. Together these predict the observed ordering (pin shapes and trace rates win, integral capture and $k$ lose).
+\paragraph{Reciprocity and spikiness (\cref{ch:spikiness}).} Where self-shielding is strong (resonance energies at the fuel rim, and in the moderator next to the fuel, which sees the fuel's resonance shadow), the residual is large, and so is the importance of every resonance-sensitive response, because both are functions of the same optical depths. The overlap factor in \cref{eq:ov-fom} is therefore response-specific, and that is the spikiness. A response whose importance varies on the residual's own scale gains least, and an importance that is smooth across the residual's oscillations gains most. The analog side adds a second response-specific factor: local responses are expensive for analog, integral ones are cheap. Together these predict the observed ordering (pin shapes and trace rates win, integral capture and $k$ lose).
 
 \paragraph{Cancellation is coupling (\cref{ch:cancellation}).} The sign problem has the same structure as in fermion quantum Monte Carlo: the absolute mass of a signed population evolves with $|B|$ while the signal evolves with $B$. The only remedy is to make positive and negative weight meet. Exact cancellation of two particles is a \emph{coupling} of their transitions, and the probability that they meet is $1-\mathrm{TV}$ between their next-state laws (Doeblin, Lindvall). Three consequences follow.
 \begin{itemize}
@@ -53,45 +53,46 @@ Three more results complete the picture.
 \item In continuous space the one-collision kernel is singular (supported on lines), so exact meeting needs the two-collision density. That is the deep reason the production code reweights over two-collision mixtures.
 \end{itemize}
 
-\paragraph{The outer iteration is a separate problem (\cref{ch:outer}).} Everything above concerns one generation (the slowing-down and thermal history from fission to absorption), which is where self-shielding lives. The eigenvalue adds an outer iteration in which a signed population of a \emph{critical} branching process would accumulate variance linearly in time without deflation or cancellation (many-to-two theory). The production code's one-collision closed loop exposes the slowing-down series as a slow outer mode and routes normalization noise into it. That is a design choice, not a law. The theory separates the two problems, inner (residual physics) and outer (deflation), and says to solve them separately.
+\paragraph{The outer iteration is a separate problem (\cref{ch:outer}).} Everything above concerns one generation (the slowing-down and thermal history from fission to absorption), which is where self-shielding lives. The eigenvalue adds an outer iteration in which a signed population of a \emph{critical} branching process would accumulate variance linearly in time without deflation or cancellation (many-to-two theory). The production code's one-collision closed loop exposes the slowing-down series as a slow outer mode and routes normalization noise into it. That is a design choice, not a law, and the production record now shows that its cost on capture is a few times at most. The theory separates the two problems, inner (residual physics) and outer (deflation), and says to solve them separately.
 
 \section{What the laboratory shows}
 
-The laboratory (Appendix~\ref{app:lab}) is a 1D slab lattice with fourteen Doppler-broadened U-238 resonances, a fine rim mesh (the outer fuel cell is 55\,\textmu m), stationary-target elastic scattering, a thermal group and three moderators. Every quantity of the theory is computed exactly by forward and adjoint sweeps, and a Monte Carlo on the same discrete chain reproduces the predicted variances to within their statistics. \Cref{tab:ov-lab} summarizes it.
+The laboratory (Appendix~\ref{app:lab}) is a 1D slab lattice with fourteen Doppler-broadened U-238 resonances, a fine rim mesh (the outer fuel cell is 55\,\textmu m), stationary-target elastic scattering, a thermal group and three moderators. Every quantity of the theory is computed exactly by forward and adjoint sweeps, and a Monte Carlo on the same discrete chain reproduces the predicted variances to within their statistics. \Cref{tab:ov-lab} summarizes it. A second, angular laboratory (\cref{sec:phys-prod}) adds what the first could not show: production's low-energy physics (stationary targets down to the 1e-5\,eV cutoff), direction-resolved emission, and production-like fields. It is the one to use for questions about where the residual sits.
 
 \begin{table}[h]\centering\small
 \caption{The laboratory in four lines (water and graphite lattices, consistent 8-group field with material-averaged energy lift). FOM ratios at zero residual-evaluation cost and at a production-like cost of 30 analog histories per state. \tagL}\label{tab:ov-lab}
-\begin{tabular}{lcccc}
+\begin{tabular}{lcc}
 \toprule
- & $\rho_r$ & $\Nem$ & $\rr$ & FOM ratio, capture / fission / rim-capture \\
+quantity & water & graphite \\
 \midrule
-water, $\cres=0$ & 0.0087 & 27.8 & 0.24 & 11 / 12 / 19 \\
-water, $\cres=30c_A$ & & & & 0.37 / 0.39 / 0.64 \\
-graphite, $\cres=0$ & 0.0062 & 83.5 & 0.52 & 3.5 / 4.9 / 7.0 \\
-graphite, $\cres=30c_A$ & & & & 0.05 / 0.08 / 0.11 \\
+residual per collision $\rho_r$ & 0.0087 & 0.0062 \\
+emissions per history $\Nem$ & 27.8 & 83.5 \\
+residual per source neutron $\rr$ & 0.24 & 0.52 \\
+FOM ratio at $\cres=0$, capture / fission / rim capture & 11 / 12 / 19 & 3.5 / 4.9 / 7.0 \\
+FOM ratio at $\cres=30c_A$, capture / fission / rim capture & 0.37 / 0.39 / 0.64 & 0.05 / 0.08 / 0.11 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-At production-like cost the laboratory reproduces the production order of magnitude for graphite capture (measured 0.04--0.12) \tagM. Nothing in the laboratory was tuned to make this so, and it is the strongest evidence that the variance law captures the mechanism.
+At production's average cost the laboratory gives graphite capture 0.05--0.11, the order of magnitude production measured (0.04--0.12). The first edition called this the strongest evidence for the law. It is only a consistency check \tagI: the cost of 30 histories per state was taken from production, production's $\rr$ has not been measured, and the law needs the marginal cost of a state, which is several times below the average (\cref{sec:cost-marginal}).
 
 \section{Where the project stands, read through the theory}
 
-\begin{verdict}[Diagnosis in five sentences]
-(1) The production field's residual mass per history is of order one in graphite and about one half in water, so even an ideal sampler could gain only a few times on integral rates. (2) Each residual state costs about 30 analog histories to evaluate, which turns a small gain into a large loss. (3) Capture's further deficit (one to two orders of magnitude below fission shapes) is partly the overlap factor (reciprocity), partly estimator choices tuned to fission (proposals, tally energies), and partly the one-collision closed loop, which feeds normalization noise into the slowing-down mode (about $10\times$ on capture). (4) None of the levers tried since November changed $\rr$ or $\cres$ by more than a factor of two; most rearranged variance between terms of \cref{eq:ov-fom}. (5) The two levers the theory ranks highest, paired injection with coupled annihilation and a strong-norm field where reciprocity bites, have not been tried.
+\begin{verdict}[Diagnosis in five sentences (revised 17 December)]
+(1) The production field's residual mass per history has not been measured. It is inferred at order one in graphite \tagI, and the angular laboratory puts a production-like field at 0.4 and the best possible isotropic field at 0.22 \tagL, so even an ideal sampler gains only a few times on integral rates. (2) An evaluated state costs about 30 analog histories on average, but perhaps a third of that at the margin, and 82\% of each generation is a fixed cost that does not scale with the draws (\cref{sec:cost-marginal}). (3) Capture's further deficit is partly the overlap factor and estimator choices tuned to fission, and partly its normalization: per neutron produced, capture sees the field's thermal-moderator error through the fission rate. The first edition's \enquote{about $10\times$} from the one-collision closed loop is withdrawn; the record shows a few times at most (\cref{sec:out-record}). (4) No lever tried since November changed $\rr$ or the cost by more than a factor of two, but two exact devices, designed rays and a frozen injection control, have taken capture from 0.06 to about 0.17 of analog \tagM. (5) The two levers the theory ranks highest have now been measured but not built. One is a field that removes the one-signed thermal-moderator error (four POD modes remove 90\% of it). The other is same-point pairing for the zero-sum epithermal structure ($\times6.6$ on that part's injection term). They multiply only in that order (\cref{sec:phys-prod}).
 \end{verdict}
 
 The scoreboard is in \cref{tab:ov-score}. Two results there are robust and worth building on: shape responses beat analog in graphite and fast lattices, and differences between nearby compositions (the twin) gain 19--44 because the coupling between two CE processes is pathwise. The second fits the theory exactly. A twin is a coupling whose residual is small in the strong norm, because both processes see the same resonances.
 
 \begin{table}[h]\centering\small
-\caption{Production scoreboard, FOM against analog (sources in the Living Synthesis, \S3.2, and the 16 December campaign). \tagM}\label{tab:ov-score}
+\caption{Production scoreboard, FOM against analog (sources in the Living Synthesis, \S3.2 and \S0.5, through 17 December). $^{a}$0.06 for the iid configuration, 0.13 with designed rays and four times the draws, about 0.17 with designed rays and the frozen injection control at production length. \tagM}\label{tab:ov-score}
 \begin{tabular}{lcccc}
 \toprule
 response & graphite 1.26 cm & graphite 3.0 cm & water 1.26 cm & fast \\
 \midrule
 intra-pin fission shape & $\approx5$ & 1.3--2.2 & 0.43--0.47 & 4.4--5.4 \\
 eigenvalue & \multicolumn{4}{c}{0.3--0.6 on every lattice} \\
-U-238 capture (fuel) & -- & 0.055 (0.12 best combination) & -- & -- \\
+U-238 capture (fuel) & -- & 0.06--0.17$^{a}$ & -- & -- \\
 U-238 absorption, burned & \multicolumn{4}{c}{0.003--0.06} \\
 depletion-step differences & \multicolumn{4}{c}{pin shape 19--44, regional 11--46, $\Delta k$ 4--14} \\
 \bottomrule

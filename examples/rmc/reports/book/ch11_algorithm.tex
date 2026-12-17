@@ -1,6 +1,6 @@
 \chapter{Anatomy of the production method}\label{ch:algorithm}
 
-This chapter maps the production algorithm (branch \texttt{rmc-continuous-forward}, ``band\_lr'' variant, through cf-0111) onto the mathematics of Parts~II--III. Each step is labeled with the operation it performs (\cref{ch:operations}) and the term of the variance law it affects.
+This chapter maps the production algorithm (branch \texttt{rmc-continuous-forward}, \enquote{band\_lr} variant, through cf-0111) onto the mathematics of Parts~II--III. Each step is labeled with the operation it performs (\cref{ch:operations}) and the term of the variance law it affects.
 
 \section{Precompute: building the field}
 
@@ -59,7 +59,7 @@ The guide's exactness checklist (twenty items, each learned from a bias) reads, 
 
 \begin{algorithm}[h]\small
 \caption{Generation-based paired residual Monte Carlo (proposed, \cref{ch:program})}\label{alg:proposed}
-\KwIn{field $Q^F$ (consistent, rim-resolved lift); deflation coefficient from frozen constants}
+\KwIn{field $Q^F$ (consistent, with the thermal-group regional error removed, e.g.\ POD lanes); deflation coefficient from frozen constants}
 \For{each generation (fission birth to absorption)}{
   Draw positions $\x_i$ from the residual's spatial marginal; trace lines once per position\tcp*{amortize $\cres$}
   At each $\x_i$ draw a pair $(E_+,\Om_+)\sim r^+(\x_i,\cdot)$, $(E_-,\Om_-)\sim r^-(\x_i,\cdot)$ and the unmatched excess\tcp*{same-point pairing}

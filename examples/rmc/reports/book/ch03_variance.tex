@@ -20,7 +20,7 @@ This is a martingale: by \cref{eq:rw-imp}, the expected future never changes on 
 \begin{equation}
 \Var_z[S_j] = \E_z\sum_{n}\Gamma_j(Z_n),\qquad \Gamma_j(z)=\E_z\big[(h_j(Y)+\mathbf 1\,g_j(Z'))^2\big]-g_j(z)^2. \label{eq:var-doob}
 \end{equation}
-$\Gamma_j$ is the \emph{carr\'e du champ} (``square of the field'') of the walk applied to $g_j$ \cite{BakryGentilLedoux2014}. It measures how much a single step can change your forecast of the final score. Summing \cref{eq:var-doob} over the analog population gives the identity this book uses most:
+$\Gamma_j$ is the \emph{carr\'e du champ} (\enquote{square of the field}) of the walk applied to $g_j$ \cite{BakryGentilLedoux2014}. It measures how much a single step can change your forecast of the final score. Summing \cref{eq:var-doob} over the analog population gives the identity this book uses most:
 
 \begin{keyresult}[Analog variance as an integral of local roughness]
 \begin{equation}
@@ -39,7 +39,7 @@ Read \cref{eq:var-analog} as a physicist. The variance is large where neutrons \
 
 \section{Two-replica diagrams}
 
-There is a pictorial way to read second moments that you may find useful, because it is the closest thing this subject has to Feynman diagrams. A second moment $\E[S^2]$ is an expectation over \emph{two copies} of a history that coincide up to some step and then evolve independently. Draw each history as a line. A second moment is then a sum over ``diagrams'' in which two lines share a trunk and split at a vertex. The vertex weight is $\Gamma$, and the two branches beyond it carry $g$ each, which is \cref{eq:var-doob}. For a branching process (fission), the two lines can also split at a fission vertex into two \emph{different} offspring, which is the many-to-two formula of Horton and Kyprianou \cite[Ch.~5]{HortonKyprianou2023}. With signed particles, a diagram carries the product of the two signs, and a cancellation vertex lets a $+$ line and a $-$ line meet and end. In this language, every variance-reduction method either deletes diagrams (conditioning), changes vertex weights (change of measure), or adds diagrams with opposite sign that cancel the old ones (controls and coupling). \Cref{ch:cancellation} draws the diagrams of paired annihilation.
+There is a pictorial way to read second moments that you may find useful, because it is the closest thing this subject has to Feynman diagrams. A second moment $\E[S^2]$ is an expectation over \emph{two copies} of a history that coincide up to some step and then evolve independently. Draw each history as a line. A second moment is then a sum over \enquote{diagrams} in which two lines share a trunk and split at a vertex. The vertex weight is $\Gamma$, and the two branches beyond it carry $g$ each, which is \cref{eq:var-doob}. For a branching process (fission), the two lines can also split at a fission vertex into two \emph{different} offspring, which is the many-to-two formula of Horton and Kyprianou \cite[Ch.~5]{HortonKyprianou2023}. With signed particles, a diagram carries the product of the two signs, and a cancellation vertex lets a $+$ line and a $-$ line meet and end. In this language, every variance-reduction method either deletes diagrams (conditioning), changes vertex weights (change of measure), or adds diagrams with opposite sign that cancel the old ones (controls and coupling). \Cref{ch:cancellation} draws the diagrams of paired annihilation.
 
 \section{The zero-variance walk and why it is a fixed point, not a method}
 

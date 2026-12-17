@@ -35,17 +35,33 @@ cd examples/rmc/theory_lab
 python3 make_figures.py figs
 \end{verbatim}
 
-On Bitterroot, the two campaigns of \cref{ch:program} run as one node each. I could not confirm whether Bitterroot schedules with PBS or Slurm, so both templates are provided. Set the project or account line first.
+On Bitterroot (Slurm, with the account through \texttt{--wckey} and the environment through \texttt{\$HPC\_ENV}, as for \texttt{campaign/hpc}), the two campaigns of \cref{ch:program} run as one node each:
 \begin{verbatim}
-cd ~/projects/openmc/rmc/openmc-cf/examples/rmc/theory_lab
-S=/scratch/$USER/rmc/theory_lab
-# PBS:
-qsub -v KIND=sweep,OUT=$S/sweep bitterroot_lab.pbs
-qsub -v KIND=mc,OUT=$S/mc bitterroot_lab.pbs
-# Slurm:
-sbatch --export=ALL,KIND=sweep,OUT=$S/sweep bitterroot_lab.slurm
-sbatch --export=ALL,KIND=mc,OUT=$S/mc bitterroot_lab.slurm
+cd $RMCDIR/openmc-cf/examples/rmc/theory_lab
+S=$RMCDIR/theory_lab
+sbatch --wckey=$HPC_PROJECT --export=ALL,KIND=sweep,OUT=$S/sweep \
+       bitterroot_lab.slurm
+sbatch --wckey=$HPC_PROJECT --export=ALL,KIND=mc,OUT=$S/mc \
+       bitterroot_lab.slurm
 # or, inside any interactive allocation:
 bash run_campaign.sh sweep $S/sweep 24
 \end{verbatim}
 The sweep has 168 tasks of 10--60\,s each. The Monte Carlo campaign has 256 tasks (two lattices, four energy-grid resolutions, 32 replicas, $2\times10^5$ samples each) of a few minutes each and about 2\,GB of memory per worker. Each task writes one JSON file, so a killed job can simply be resubmitted. \texttt{analyze\_campaign.py OUTDIR} writes \texttt{summary.txt} and \texttt{mc\_summary.json}.
+
+\section{The angular laboratory}
+
+\texttt{rmc\_lab/angular.py} and \texttt{rmc\_lab/angular\_diag.py} are the second laboratory of \cref{sec:phys-prod}. It differs from the first in four places.
+\begin{description}[leftmargin=0pt]
+\item[Energy.] 2663 lethargy bins from 10\,MeV down to a 1e-5\,eV cutoff ($\Delta u=0.003$ from 300 to 0.625\,eV, 0.05 below). Elastic scattering is off stationary targets at every energy, mass below the cutoff is lost, and there is no thermal pool. This is production's physics.
+\item[Angle.] Twelve equal bins of the slab direction cosine. Each nuclide's lethargy gain is cut into 16 slices of the lab scattering cosine. For each slice the redistribution between direction bins is integrated exactly over the azimuth (arccos form of the conditional law), so emission carries the elastic energy--angle correlation.
+\item[Transport.] Flat source per cell and direction bin, with exact first-collision probabilities including all reflective images (closed form for the round trip). Each probability records whether the neutron arrives with its own or the mirrored direction. Forward and adjoint solves sweep down or up in energy and iterate only on within-bin self-scattering.
+\item[Fields and gates.] \texttt{LowOrderAng} builds CASMO-8 fields with exact or isotropic (P0) collapse, any region map, and per-region, per-material or flat lifts. The gates mirror \texttt{gates/samepoint\_pairing.py} and \texttt{gates/collided\_g30.py}, with exact or coarse-projected importance and with the continuation terms.
+\end{description}
+\texttt{run\_angular.py} checks the fixed point $Q=q+BQ$ (to $3\times10^{-15}$) and the forward--adjoint agreement of every response (below $10^{-12}$) on every run. \texttt{test\_angular.py} also checks the adjoint kernel computed two ways (to $5\times10^{-16}$) and carbon's mean lab cosine ($0.056$ against $2/(3A)=0.056$). One preset (the g30 slab, 23 cells) takes about 90\,s and under 2\,GB on one core:
+\begin{verbatim}
+cd examples/rmc/theory_lab
+PYTHONPATH=. python3 run_angular.py g30slab _cache/angular_g30slab.json
+PYTHONPATH=. python3 make_figures_v2.py g30slab figs
+\end{verbatim}
+Hydrogen is not supported yet: its kernel has no lower bound in lethargy, so the windowed slice tables used here would be dense. Water needs a separate treatment of the hydrogen kernel.
+

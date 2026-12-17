@@ -16,7 +16,8 @@ Nov (to 0045) & MG field with binned netting: biased ($+1050\pm360$\,pcm). Norma
 0060--0070 & Traced add-back (bank weight 8.3$\to$3.7), amplitude rule, cone and lattice CV & precancellation lowers $\rr$; controls inside $\cres$ \\
 0071--0084 & Efficiency identity; data floor; completion region fails; importance-weighted add-back ($\times2$ graphite, $\times6$ water); fixed constants & overlap reshaped by proposals; run-level accumulators frozen \\
 0085--0095 & Current field (water); correlated statepoints and twin (19--44 on differences); RQMC no rate gain; depletion campaign (capture 0.003--0.06) & twin is a strong-norm coupling; capture shows overlap + proposal mismatch \\
-8--16 Dec & Second-moment theory, atlas, missing term, normalization loop, replica baseline, variance calculus, frozen lane, designed rays, macrosteps, predictive theory & routing price measured; lane offset found; campaign result m16+d12 \\
+8--16 Dec & Second-moment theory, atlas, missing term, normalization loop, replica baseline, variance calculus, frozen lane, designed rays, macrosteps, predictive theory & routing price estimated (later found much smaller); lane offset found; campaign result m16+d12 \\
+15--17 Dec & Production record: macrosteps withdrawn, exact injection control, POD basis, same-point pairing ceiling, population scaling; this book's revision and angular laboratory & capture 0.06 $\to$ 0.17 of analog; residual located in the moderator \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -34,10 +35,11 @@ Nov (to 0045) & MG field with binned netting: biased ($+1050\pm360$\,pcm). Norma
 \section{What was retried, and why it kept failing}
 
 \begin{itemize}
-\item \textbf{History-based or multi-collision steps} were tried three times in November and again as macrosteps in December. Each time the normalization stayed closed-loop, which is the cause of the original failure. The open-loop, deflated variant has never been built (Living Synthesis Q1, Q2).
+\item \textbf{History-based or multi-collision steps} were tried three times in November and again as macrosteps in December. In November the normalization stayed closed-loop, which caused those failures. The December macrosteps (72 replicas per setting) gained nothing and probably added a small bias, and they were withdrawn. In the fitted model, an open-loop variant gives the same variance, so the loop is no longer the suspected ceiling (\cref{sec:out-record}). The open-loop, deflated variant has never been built.
 \item \textbf{Conditioning the first flight of injected states} (0104) cannot help when the variance is between positions, as \cref{eq:div-split-var} predicts. The injection term is $\rr\ip{|r|}{g^2}$, a sum over positions, and conditioning within a position does not touch it. Pairing does.
 \item \textbf{Clusters of states at one position} multiply the between-position variance at fixed state count. Pairs differ because their members have opposite signs.
-\item \textbf{More rays, more lines, larger banks, RQMC.} These rearrange or reduce a term already near its optimal allocation, which is why they keep returning 0--15\%.
+\item \textbf{More rays, more lines, larger banks, RQMC.} These rearrange or reduce a term already near its optimal allocation, which is why they keep returning 0--15\%. Larger banks are the exception once designed rays have removed the shared lane error (\cref{sec:cost-marginal}).
+\item \textbf{Ruled out by 17 December, not to be re-proposed}: conditioned injection; the collided-residual control (its 0.29 ratio is the ceiling of the mixture reweighting that already runs); point energy beyond sub-bins, and per-group lift coefficients; coarse martingale controls on cell weights; RQMC for the rate \tagM.
 \end{itemize}
 
 \section{What was right, and should be kept}
@@ -51,5 +53,5 @@ Nov (to 0045) & MG field with binned netting: biased ($+1050\pm360$\,pcm). Norma
 \end{itemize}
 
 \begin{verdict}[The confusion, named]
-The project oscillated between improving the estimator (lines, proposals, conditioning) and improving the framework around it (amplitudes, normalization, accumulators). The variance law says these act on different factors. The estimator work acted on the overlap and on $\cres$, but never cut $\cres$ by the needed factor of 10--30. The framework work acted on the routing price, which is a self-inflicted factor. Two levers were never pulled: $\rr$ itself, through a strong-norm field where reciprocity bites, and the $\rr^2$, through paired injection. Measured against the right objective, the project spent its effort on the factors that were cheapest to touch, not on the ones that set the ceiling.
+The project oscillated between improving the estimator (lines, proposals, conditioning) and improving the framework around it (amplitudes, normalization, accumulators). The variance law says these act on different factors. The estimator work acted on the overlap and on $\cres$, but never cut $\cres$ by the needed factor. The framework work acted on the routing price, which turned out smaller than estimated. Two levers were not pulled until 16--17 December, when both were measured for the first time. The first is $\rr$ itself, through a field that removes the one-signed regional error; production now locates that error in the thermal moderator, where four POD modes remove 90\% of it. The second is the $\rr^2$, through paired injection, whose same-point ceiling on production residuals is now known (\cref{sec:phys-prod}). Measured against the right objective, the project spent its effort on the factors that were cheapest to touch, not on the ones that set the ceiling.
 \end{verdict}

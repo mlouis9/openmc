@@ -12,7 +12,7 @@ that is, $c_R\,u^\top\Sigma_Ru\le c_A\,u^\top\Sigma_Au$ for every linear combina
 \item Cross-stage covariance matters. Analog's stage errors partly cancel in accumulated inventories, and RMC's twin differences add on a shared base, so a stagewise test can pass while the trajectory fails.
 \item Equal-precision allocation across responses: with response-weighted local gains $G_j$ and analog sensitivity-cost weights $\alpha_j$, the optimally allocated campaign gain is $\big(\sum_j\alpha_j/\sqrt{G_j}\big)^{-2}$. One weak direction with 10\% of the weight and $G=0.05$ caps an otherwise tenfold campaign at about 2.
 \end{enumerate}
-Is this a good framing? Yes. It is the only framing in which ``speedup'' means the designer gets every number they need faster, and it makes the spikiness problem precise. It has been formalized in this project (the subspace and trajectory gates). I know of no published Monte Carlo method that claims or tests it. The closest analog practice is FW-CADIS or UFS for uniform relative precision, which targets the diagonal of $\Sigma_A$ over pins, not its full Loewner order.
+Is this a good framing? Yes. It is the only framing in which \enquote{speedup} means the designer gets every number they need faster, and it makes the spikiness problem precise. It has been formalized in this project (the subspace and trajectory gates). I know of no published Monte Carlo method that claims or tests it. The closest analog practice is FW-CADIS or UFS for uniform relative precision, which targets the diagonal of $\Sigma_A$ over pins, not its full Loewner order.
 
 \section{What the theory says is achievable}
 
@@ -20,18 +20,18 @@ By \cref{eq:sp-avg}, the transport part of \cref{eq:gen-loewner} holds for all r
 
 \begin{description}
 \item[Fast spectrum (sodium, lead, gas).] Short histories, smooth fluxes and a field that is nearly exact away from the resonance tail ($\rr\approx0.01$ in the laboratory, $\rho_r\approx5\%$ in production, probably because of inelastic and field limitations there). The production pin-shape FOM is already 4--5. Capture-type rates pay reciprocity ($\theta\approx6$--8), which an importance-aware pairing must handle. This is the best case for a general claim \tagI.
-\item[Light-water lattices.] $\Nem\approx20$. A strong-norm field with a rim-resolved lift and the current is needed, plus S($\alpha,\beta$) and inelastic kernels before any claim. The ceiling is moderate. Paired injection is predicted to gain 3--6 per state evaluation. The case is plausible if $\cres$ falls about tenfold \tagP.
-\item[Graphite (HTGR, MSR with graphite).] $\Nem\approx80$ multiplies every per-collision error. A general speedup needs a field about four times better than in water and pairing that survives long thermal diffusion. This is the hardest thermal case \tagI.
+\item[Light-water lattices.] $\Nem\approx20$. A strong-norm field that carries the current (hydrogen's emission is strongly forward, so the angular residual of an isotropic field is larger than in graphite) is needed, plus S($\alpha,\beta$) and inelastic kernels before any claim. The ceiling is moderate. Paired injection is predicted to gain 3--6 per state evaluation once the field's one-signed regional error is removed. The case is plausible if the cost per state falls several-fold \tagP.
+\item[Graphite (HTGR, MSR with graphite).] $\Nem\approx80$--100 multiplies every per-collision error. Even an exact isotropic field leaves $\rr\approx0.2$ of angular residual in the g30 slab (\cref{sec:phys-prod}). A general speedup needs the thermal-group field error removed, pairing for the angular epithermal residual (where graphite's flat $\Sigma_t$ makes coupled first flights exact), and pairing that survives long thermal diffusion. This is the hardest thermal case \tagI.
 \item[Cores.] Per-pin FOM ratios carry over from the lattice if the residual per pin is the same. The decisive full-core advantages are elsewhere: no wasted inactive generations, and possibly quieter slow modes than analog's fission source, if the field is coarse-consistent and the deflation is quiet (\cref{ch:outer}). This is the most important open experiment \tagP.
 \item[Gd pins and high-burnup rims.] These are the worst overlaps. They must be passed, not excluded.
 \end{description}
 
 \section{The honest bottom line}
 
-With today's field ($\rr\approx0.5$--1) and today's cost ($\cres\approx30$ histories), no general speedup is possible on integral rates in a pincell, whatever the estimator \tagD\tagM. The theory names the three conditions that would change this, each with a target.
+With today's field ($\rr$ inferred at 0.5--1, not yet measured) and today's cost (about 30 histories per state on average, perhaps 9 at the margin), no general speedup is possible on integral rates in a pincell, whatever the estimator \tagD\tagI. The production record of 17 December has moved capture from 0.06 to about 0.17 of analog with two exact devices, designed rays and the frozen injection control \tagM. The theory names the conditions for the rest, each with a target.
 \begin{itemize}
-\item $\cres$ must fall by about $10\times$, through amortized lines and paired states.
-\item The injection's $\rr^2$ must be replaced by a paired floor, worth 3--6 per evaluation in water.
-\item The field's strong norm must improve about twofold where reciprocity bites, at the rim's resonances.
+\item \textbf{Field.} Remove the one-signed regional error, which production locates in the thermal moderator and which a four-mode reduced basis already cuts tenfold there. Through the normalization it affects every power-normalized rate.
+\item \textbf{Pairing.} Then replace the injection's $\rr^2$ for the remaining zero-sum structure by a paired floor, with coupled first flights. On an exact isotropic field the laboratory bounds this at about $7\times$ on the full estimator with annihilating pairs. Production's ceiling on injection alone, with today's field, is 1.35.
+\item \textbf{Cost.} Cut the fixed cost per generation (82\% of it) and the marginal cost per evaluated state, through amortized lines and paired states.
 \end{itemize}
-Together these give a factor of order 100. That is the distance between today's capture FOM of 0.05--0.1 and a parity that would make the general claim credible. None of the three needs new physics, and each can be tested separately.
+Together these could give a factor of order 30--100 over the uncontrolled baseline. That is the distance between capture's present 0.06--0.17 and a parity that would make the general claim credible. None of the three needs new physics, and each can be tested separately \tagP.

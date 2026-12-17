@@ -1,6 +1,6 @@
 \chapter{The outer iteration: eigenvalue, normalization and slow modes}\label{ch:outer}
 
-Everything so far concerned one fission generation, the fixed-source inner problem where self-shielding lives. A reactor calculation is an eigenvalue problem, and the way the eigenvalue is handled can add more variance than the residual physics. In the production code it adds about $10\times$ on capture. This chapter separates the two problems and says what the outer iteration must do.
+Everything so far concerned one fission generation, the fixed-source inner problem where self-shielding lives. A reactor calculation is an eigenvalue problem, and the way the eigenvalue is handled can add variance of its own. The first edition said that in the production code it adds about $10\times$ on capture. That figure came from comparing an atlas's linear budget with the measured variance on 13 December \tagI, and the measurements since contradict it (\cref{sec:out-record}): macrosteps that remove the normalization injection at its source gained nothing, and 120-generation blocks of 480-generation runs are uncorrelated. On today's setup the loop costs a few times at most, and capture's ceiling is set by per-generation variance. This chapter separates the two problems and says what the outer iteration must do.
 
 \section{Two ways to iterate}
 
@@ -23,7 +23,9 @@ If no quantity estimated from the run's own draws ($f_n$, $k_n$, $a_n$, running 
 With one collision per generation, the slowing-down series becomes part of the outer iteration. Carbon's mean lethargy gain is 0.158, so content injected at 100\,keV needs $\ln(1000)/0.158\approx44$ collisions to reach 100\,eV. As an outer iteration that is a mode with eigenvalue $\lambda\approx1-1/44\approx0.977$ \tagD. The production measured transfers of 0.98--0.99 for the bank's leading mode, the net weight of scattering-tag neutrons at 100\,eV--10\,keV in graphite, which carried 59\% of the bank's fluctuation \tagM. Normalization noise enters every generation as an injection $(a_n-b)BQ^F$, and its capture importance is $-26$ per unit amplitude. The low part responds immediately ($L_n\propto a_n$), while the bank's compensating content scores over the whole slowing-down lifetime. Capture is in resonance escape, so it sees the mode; the intra-pin shape sums to zero and does not.
 
 \begin{verdict}[Reading of the slow mode]
-The slow mode is not a property of the reactor or of the residual. It is the inner slowing-down series exposed as an outer iteration by the one-collision design, and then driven by normalization noise. A generation-based (history) inner transport removes it by construction, as long as the normalization does not feed back. The November history-mode attempts failed for a different reason: a closed-loop normalization with a feedback gain of about $-50$. That combination is not the one the theory recommends.
+The slow mode is not a property of the reactor or of the residual. It is the inner slowing-down series exposed as an outer iteration by the one-collision design, and then driven by normalization noise. A generation-based (history) inner transport removes it by construction, as long as the normalization does not feed back. The November history-mode attempts failed for a different reason: a closed-loop normalization with a feedback gain of about $-50$.
+
+The mode is real on the scale of tens of generations, but the production record (next section) shows that it does not set capture's ceiling. An empirical model's 0.998 eigenvalue (a 600-generation memory) was an artifact of the model: blocks of 120 generations are uncorrelated in 480-generation runs \tagM.
 \end{verdict}
 
 \section{Macrosteps and the 16 December campaign}
@@ -45,8 +47,23 @@ This book's reanalysis of the raw replicas finds the following.
 \end{itemize}
 The lag-covariance closure that attributes the gain to bank--normalization covariance over 1--47 generations was fitted after the fact to this one campaign. It is a description, not yet a mechanism.
 
-\begin{verdict}[What to do with the campaign]
-Treat m16+d12 as a hypothesis. Before building on it, replicate it with fresh seeds, pre-registered, on capture \emph{and} on a second response (Pu-239 fission at the rim), with a tail-robust statistic. If it replicates, the mechanism is still the closed loop. The open-loop design of the next section should remove the problem instead of reshaping it.
+\begin{verdict}[What to do with the campaign (first edition)]
+Treat m16+d12 as a hypothesis. Before building on it, replicate it with fresh seeds, pre-registered, on capture \emph{and} on a second response (Pu-239 fission at the rim), with a tail-robust statistic.
+\end{verdict}
+
+\section{What the production record settled}\label{sec:out-record}
+
+The project did not wait for that replication. The record of 16--17 December (Living Synthesis \S0.5) settles the macrostep question and several others \tagM.
+\begin{itemize}
+\item \textbf{Macrosteps are withdrawn.} Across $m=4$--32 (72 replicas each) none gained on capture. Their mean capture exceeds the non-macrostep configurations' by $2.1\times10^{-4}$ relative (Welch $p=0.004$), a likely bias. The toy fixed-point argument for their exactness does not carry over to the finite-population iteration. This agrees with this book's reanalysis: the m16+d12 effect does not survive allowing for the configurations tried.
+\item \textbf{Persistence is not the ceiling.} In 36 runs of 480 active generations, consecutive 120-generation blocks are uncorrelated ($|\mathrm{corr}|\le0.2$), and the per-generation variance holds at length, so the replica variance falls as $1/N$. The per-generation capture score is Gaussian (excess kurtosis 0.1). Even with no correlation between generations, capture's FOM would reach only about 0.32 of analog. Capture's ceiling is the per-generation variance, not the slow mode.
+\item \textbf{Heavy tails live at the replica level only.} This book's 72-replica means had kurtosis 4.4 (iid) and 4.6 (m16), an excess about two standard errors above zero for 72 samples. That is consistent with Gaussian per-generation scores and a few slow excursions per run. Replica statistics should stay tail-robust, but per-generation diagnostics may assume normality.
+\item \textbf{Exact injection control works.} A linearized impulse response of the closed-loop model gives the capture importance of each cell's injection innovation per generation. Subtracting $Z=\sum g\,e_{\mathrm{inj}}$, with the model, the injection law and the impulse response fitted on independent replicas and frozen, keeps 0.57 of iid's variance and 0.63 of d12's, with mean shifts of $0.00$ and $-0.21$ standard deviations. That is a control in the sense of \cref{ch:operations}, unbiased because nothing in it is fitted on the run it corrects. With designed rays at production length, capture reaches FOM $\approx0.17$ of analog (iid: 0.06).
+\item \textbf{Coarse controls and the open loop do not help.} Frozen martingale controls on coarse cell weights explain 1--9\% of the per-generation capture variance. In the fitted model an open-loop variant (fixed amplitudes and $k$) gives the same variance, because the variance is persistence of a physical mode, not feedback.
+\end{itemize}
+
+\begin{verdict}[The outer iteration after the record]
+Capture's routing price is a few times at most, not ten. The cheapest exact gain on the outer side is the frozen injection control (about $\times1.6$--2). The open-loop, history-based iteration of the next section remains the clean formulation, but it is no longer the first thing to build: it removes a cost the record no longer shows. It moves to the end of the program (\cref{ch:program}).
 \end{verdict}
 
 \section{The deflated fixed-source formulation}
@@ -78,6 +95,6 @@ A large core has spatial modes with dominance ratio $d\to1$. A mode model (\cref
 The full-core case for a residual method therefore rests on three things, in order of confidence:
 \begin{enumerate}
 \item \textbf{No inactive generations wasted on source convergence.} A field that is already the right shape starts the iteration converged. In a large core analog needs hundreds of inactive generations; RMC with a coarse-consistent field needs few.
-\item \textbf{Per-pin advantage independent of core size.} Both methods dilute their samples over $N_{\mathrm{pins}}$ in the same way, so the pincell FOM ratio carries over to each pin of a core, if the residual per pin is the same.
+\item \textbf{Per-pin advantage independent of core size.} Both methods dilute their samples over $N_{\mathrm{pins}}$ in the same way, so the pincell FOM ratio carries over to each pin of a core, if the residual per pin is the same. This needs care in graphite. Production's analog $n\times n$ reflective graphite supercells, at fixed histories per pin, give per-pin U-238 capture relative variances of 1.94, 1.01, 0.97 and $0.91\times10^{-6}$ for $n=1,2,3,5$ \tagM. The variance falls from one pin to four and then saturates, because the migration length is much larger than the pitch, so every pin's capture integrates histories from the whole supercell. In that strongly coupled regime a per-pin rate behaves like an integral response for analog, and neither analog's large-system weakness nor any RMC advantage from common-mode noise (production's per-region capture variance is only 3.5 times the whole-fuel value, against 56 for independent regions) can show. Both arguments need a weakly coupled system, one much larger than the migration length.
 \item \textbf{Inter-cycle correlation.} Whether the bank's slow modes can be kept quieter than analog's fission-source noise depends on the coarse consistency of the field and on the deflation's noise. It is untested, and it is the experiment of \cref{ch:program}.
 \end{enumerate}

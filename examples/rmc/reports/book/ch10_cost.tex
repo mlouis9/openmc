@@ -1,6 +1,6 @@
 \chapter{Cost}\label{ch:cost}
 
-The variance law has a cost factor, $c_A/(\cres+c_R)$, and in production it is the largest single factor. One residual state costs about 30 analog histories (Efficiency Theory report: one state carries 51--74 histories' worth of pin information at 28--36 times their cost) \tagM. \Cref{fig:master}(b) shows what that does. In graphite, a laboratory field whose ceiling is 3.5--7 at zero evaluation cost falls to 0.05--0.11 at production-like cost \tagL. No improvement of the field or of the overlap can compete with a factor of 30 in cost.
+The variance law has a cost factor, $c_A/(\cres+c_R)$, and in production it is the largest single factor. On average one residual state costs about 30 analog histories (Efficiency Theory report: one state carries 51--74 histories' worth of pin information at 28--36 times their cost) \tagM. \Cref{fig:master}(b) shows what that does. In graphite, a laboratory field whose ceiling is 3.5--7 at zero evaluation cost falls to 0.05--0.11 at that cost \tagL. The first edition called this agreement with production's 0.04--0.12 the strongest evidence for the law. It is weaker than it looked, for three reasons \tagI: the cost of 30 histories was itself taken from production; the laboratory's $\rr$ is not production's, which has not been measured; and the 30 is an average, while the law needs the marginal cost of one more state, which is several times smaller (\cref{sec:cost-marginal}). The agreement is a consistency check of the order of magnitude, not a test.
 
 \section{Why a residual state is expensive}
 
@@ -21,13 +21,46 @@ the classical optimal inner sample size. Your measurements put about 75\% of the
 \item \textbf{Reduce the continuation cost.} Pairs that annihilate stop early. In water the paired estimator's collisions per pair equal the unpaired estimator's per state \tagL.
 \end{enumerate}
 
+\section{Average and marginal cost}\label{sec:cost-marginal}
+
+A generation has a large fixed part (long rays, the lane sweep, the evaluated add-back states, cancellation) and a part that scales with the number of drawn particles. Its variance likewise has a part that falls with the draws and a part they cannot touch (shared errors, \cref{eq:div-shared}, and the fixed evaluations' own sampling). Write
+\begin{equation}
+V(N)=\frac{a}{N}+b,\qquad T(N)=T_0+cN\quad\Longrightarrow\quad N^\star=\sqrt{\frac{a\,T_0}{b\,c}},\qquad \FOM\propto\frac{1}{V(N)\,T(N)}, \label{eq:cost-two}
+\end{equation}
+with $N$ the population factor. The marginal cost $c$ and the drawn share $a$ decide whether more draws pay. The production population-scaling runs (32 replicas each, 120 active generations) measure all four constants (\cref{tab:cost-pop}) \tagM.
+
+\begin{table}[h]\centering\small
+\caption{Production population scaling, g30 U-238 capture (Living Synthesis \S0.5, round 4), with the two-component fit of \cref{eq:cost-two}. Quantities are rows, configurations are columns. Two runs per configuration determine the fit exactly, so the fitted rows are interpretations. \tagM\tagI}\label{tab:cost-pop}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}Xcccc}
+\toprule
+quantity & iid & iidN4 & d12 & d12N4 \\
+\midrule
+bank and add-back draws & $1\times$ & $4\times$ & $1\times$ & $4\times$ \\
+relative variance per generation & $1.03\times10^{-4}$ & $6.65\times10^{-5}$ & $7.64\times10^{-5}$ & $2.94\times10^{-5}$ \\
+s per generation & 16.7 & 25.5 & 16.7 & 25.8 \\
+FOM against analog & 0.057 & 0.058 & 0.078 & 0.129 \\
+fitted share of $V(1)$ that falls with draws & \multicolumn{2}{c}{0.47} & \multicolumn{2}{c}{0.82} \\
+fitted fixed share of $T(1)$ & \multicolumn{2}{c}{0.82} & \multicolumn{2}{c}{0.82} \\
+optimal population factor $N^\star$ (FOM gain over $N=1$) & \multicolumn{2}{c}{2.1 ($\times1.11$)} & \multicolumn{2}{c}{4.5 ($\times1.69$)} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The fit reads as follows. Without designed rays, half of the per-generation variance is a part the draws cannot reach (the lane term among it), so quadrupling the draws buys almost nothing. With designed rays that part shrinks to a fifth, the draws become the bottleneck, and four times the draws is close to optimal. The marginal cost of draws is less than a fifth of the generation's time. For the evaluated add-back states themselves, the half-state run (nz3k: 1.60 times the variance at 0.87 times the time) puts the marginal cost of one evaluated state at about 0.73\,ms against an average residual-step time of about 2.3\,ms per state, so roughly a third of the average, near 9 analog histories rather than 30 \tagI.
+
+Two consequences for the rest of the book.
+\begin{itemize}
+\item The FOM formula \cref{eq:div-fom} holds per generation with $\cres$ the marginal cost and with the fixed cost and the shared variance counted separately. Quoting a single cost of 30 histories mixes the two and overstates the penalty of adding states.
+\item The engineering target of the next section, $N_\ell d_\ell$ per useful state, still stands, but the fixed cost $T_0$ (82\% of a generation) is now the larger lever. The long rays and the evaluated add-back states dominate it.
+\end{itemize}
+
 \section{A cost model to compute with}
 
 For planning, cost each operation in units of an analog collision, $t_c$ (a flight plus a cross-section lookup, about 0.1--1\,\textmu s on a CPU core for CE data):
 \[
 c_A\approx\Nem\,t_c,\qquad \cres\approx N_\ell\,d_\ell\,(t_{\mathrm{lane}}+t_c),\qquad c_R\approx\bar n_R\,t_c+c_{\mathrm{cancel}},
 \]
-with $N_\ell$ lines of depth $d_\ell$ per state, a lane sweep cost $t_{\mathrm{lane}}$ per segment, $\bar n_R$ collisions of continuation and a cancellation cost per particle (in production, pair evaluation is 67\% of the kernel and path tracing 21\%). With $N_\ell d_\ell$ of a few hundred, $\cres/c_A\approx30$ follows directly. That is the production number. It says the most valuable engineering target is $N_\ell d_\ell$ per useful state, ahead of any change to the field \tagI.
+with $N_\ell$ lines of depth $d_\ell$ per state, a lane sweep cost $t_{\mathrm{lane}}$ per segment, $\bar n_R$ collisions of continuation and a cancellation cost per particle (in production, pair evaluation is 67\% of the kernel and path tracing 21\%). With $N_\ell d_\ell$ of a few hundred, $\cres/c_A\approx30$ follows directly. That is production's average. It says the most valuable engineering target is $N_\ell d_\ell$ per useful state, together with the fixed cost per generation of \cref{sec:cost-marginal} \tagI.
 
 \section{The hardware view}
 

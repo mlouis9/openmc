@@ -43,11 +43,11 @@ For U-238 capture in a pincell, $g_j(z)$ is the probability that a neutron emitt
 
 \section{Feynman--Kac: why the two pictures agree}
 
-The bridge between the pictures is the Feynman--Kac formula: for a Markov process $Z_t$ with generator $\mathcal L$, killing rate $V$ and source $f$, the function $u(z)=\E_z\big[\int_0^{\zeta}e^{-\int_0^tV}\,f(Z_t)\,dt\big]$ solves $(\mathcal L-V)u=-f$. For neutrons, the process is ``fly along $\Om$, collide at rate $\Sigma_t$, scatter or die'', and $u$ is the importance: the backward transport equation is Feynman--Kac for the neutron random walk. Horton and Kyprianou make this rigorous in exactly our setting (their Chapters 2--3), including the branching case, where fission is a birth \cite{HortonKyprianou2023}. Two consequences matter here.
+The bridge between the pictures is the Feynman--Kac formula: for a Markov process $Z_t$ with generator $\mathcal L$, killing rate $V$ and source $f$, the function $u(z)=\E_z\big[\int_0^{\zeta}e^{-\int_0^tV}\,f(Z_t)\,dt\big]$ solves $(\mathcal L-V)u=-f$. For neutrons, the process is \enquote{fly along $\Om$, collide at rate $\Sigma_t$, scatter or die}, and $u$ is the importance: the backward transport equation is Feynman--Kac for the neutron random walk. Horton and Kyprianou make this rigorous in exactly our setting (their Chapters 2--3), including the branching case, where fission is a birth \cite{HortonKyprianou2023}. Two consequences matter here.
 
 \begin{enumerate}
 \item Any linear functional of the solution is an expectation over paths, so it has an unbiased Monte Carlo estimator, even when the space is infinite-dimensional and no grid exists. This is why Monte Carlo has no discretization error and why its rate, $N^{-1/2}$, does not depend on dimension.
-\item Changing the path measure (importance sampling) is a Doob $h$-transform. With $h=g_j$ it produces the zero-variance walk, the neutron ``conditioned to score''. Horton and Kyprianou's spine decomposition is exactly this size-biased particle \cite[Ch.~6, 11]{HortonKyprianou2023}.
+\item Changing the path measure (importance sampling) is a Doob $h$-transform. With $h=g_j$ it produces the zero-variance walk, the neutron \enquote{conditioned to score}. Horton and Kyprianou's spine decomposition is exactly this size-biased particle \cite[Ch.~6, 11]{HortonKyprianou2023}.
 \end{enumerate}
 
 \section{Generations, fission and the eigenvalue}

@@ -12,7 +12,7 @@ Replace a random quantity by its conditional expectation over some of the random
 
 \section{Control (subtracting a known mean)}
 
-Write $X=(X-Y)+Y$ where $\E Y$ is known exactly, and sample only $X-Y$. The variance becomes $\Var(X-Y)$, which is small when $Y$ tracks $X$. A control does not redistribute effort; it \emph{removes} the part of the answer you already know. RMC is a control: $Y$ is the field's own contribution, known by deterministic integration, and $X-Y$ is the correction. Henderson and Glynn's approximating-martingale method \cite{HendersonGlynn2002} gives the walk version. For any trial importance $u$, the increments $u(Z_{n+1})-(Bu)(Z_n)$ have mean zero, and subtracting their sum replaces $g$ by $g-u$ in \cref{eq:var-doob}. The adjoint version of RMC is this, and so is the ``variational double residual'' you tried.
+Write $X=(X-Y)+Y$ where $\E Y$ is known exactly, and sample only $X-Y$. The variance becomes $\Var(X-Y)$, which is small when $Y$ tracks $X$. A control does not redistribute effort; it \emph{removes} the part of the answer you already know. RMC is a control: $Y$ is the field's own contribution, known by deterministic integration, and $X-Y$ is the correction. Henderson and Glynn's approximating-martingale method \cite{HendersonGlynn2002} gives the walk version. For any trial importance $u$, the increments $u(Z_{n+1})-(Bu)(Z_n)$ have mean zero, and subtracting their sum replaces $g$ by $g-u$ in \cref{eq:var-doob}. The adjoint version of RMC is this, and so is the \enquote{variational double residual} you tried.
 
 \section{Coupling (shared randomness)}
 
@@ -31,7 +31,7 @@ The structural difference between analog VR and RMC is now visible. Analog VR (w
 
 \section{A steel-manned analog}
 
-The fair comparator for RMC is not ``analog OpenMC with default settings''. It is the best analog practice, which already uses all four operations:
+The fair comparator for RMC is not \enquote{analog OpenMC with default settings}. It is the best analog practice, which already uses all four operations:
 \begin{itemize}
 \item \emph{Conditioning} everywhere: track-length and collision estimators, implicit capture with roulette, and expected-value tallies of reaction rates.
 \item \emph{Change of measure} for global tallies: the uniform fission site method, which spreads source sites so that every pin has comparable relative error \cite{KellyUFS}. FW-CADIS-style weight windows target uniform relative precision over a mesh, and OpenMC now generates them from its own random-ray adjoint solver \cite{OpenMCVR}.
