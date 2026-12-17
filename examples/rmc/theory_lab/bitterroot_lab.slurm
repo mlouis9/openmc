@@ -12,5 +12,6 @@
 cd "$SLURM_SUBMIT_DIR"
 : "${HPC_ENV:?export HPC_ENV=<path to your env file>}"
 source "$HPC_ENV"
-NPAR=${NPAR:-96}   # A2 needs ~2 GB per worker; 96 workers fit the 245 GB general nodes
+# A2 (mc) peaks near 8 GB per worker at the finest grid: 24 workers on a 245 GB node; A1 (sweep) is light
+if [ "${KIND:-sweep}" = mc ]; then NPAR=${NPAR:-24}; else NPAR=${NPAR:-96}; fi
 bash run_campaign.sh "${KIND:-sweep}" "${OUT:-$SLURM_SUBMIT_DIR/out_${KIND:-sweep}}" "$NPAR"
