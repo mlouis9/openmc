@@ -439,3 +439,27 @@ for v in base J256 norr not1 nolcv nocone; do echo "$v $(ls $RMCDIR/hpc_out3/noi
 ```
 
 **Copy back** `hpc_out3` as before. The new parts are the `noise_*`, `podB` and report files and `hpc_d12N4L.npz`.
+
+## 13. Round 6 (17 December): line scan, add-back state scaling, a large control table, lab reruns
+
+```bash
+unset $(env | grep -o '^SLURM_[A-Z_]*'); source $HPC_ENV
+cd $RMCDIR/openmc-cf && git pull && cd examples/rmc/campaign/hpc && bash overnight4_slurm.sh
+```
+
+| part | question | resources |
+|---|---|---|
+| line scan (`lines_16` … `lines_1024`) | does the add-back noise fall as $M^{-1/2}$ with the number of backward lines on the same states, or is it heavy-tailed or per-state | 4 nodes, 2–10 h |
+| `d12S12kL`, `d12S24kL` | production-length variance and cost with 2× and 4× add-back states (the bank-size scaling of round 5 bought nothing) | 6 nodes, ≈ 4–8 h |
+| `iidL2` | 72 fresh iid replicas × 480 generations: a table large enough that the exact control's table noise is small against one run | 3 nodes, ≈ 4 h |
+| lab A2/A1 reruns | the tasks that ran out of memory in round 5 (A2 at 24 workers, A1 at 48) | 2 nodes |
+
+Failure checks after 15 minutes:
+
+```bash
+grep -h FAILED logs/lines*_*.out logs/rmc_d12S*.out logs/rmc_iidL2_*.out logs/lab*_*.out
+ls $RMCDIR/hpc_out4/lines_*/pod_*.npz | wc -l        # 48 when the scan is done
+```
+
+Hand-off: `rsync -av bitterroot:/scratch/louimatt3/rmc/hpc_out4/ ~/projects/openmc/rmc/hpc_out4/` and the
+lab directory as in section 12 (`report_round6.txt` and the three `hpc_*.npz` packs are what I need).
