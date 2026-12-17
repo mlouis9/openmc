@@ -5,8 +5,8 @@
 #   sbatch --wckey=$HPC_PROJECT --export=ALL,KIND=mc,OUT=$RMCDIR/theory_lab/mc       bitterroot_lab.slurm
 #SBATCH -J rmc_lab
 #SBATCH -N 1
-#SBATCH --ntasks-per-node=1
-#SBATCH --cpus-per-task=224
+#SBATCH --exclusive
+#SBATCH --mem=0
 #SBATCH -t 08:00:00
 #SBATCH -o rmc_lab_%j.out
 cd "$SLURM_SUBMIT_DIR"
