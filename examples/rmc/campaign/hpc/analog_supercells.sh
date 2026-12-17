@@ -3,7 +3,8 @@
 #   bash analog_supercells.sh N FIRST LAST NPAR
 source "$(cd "$(dirname "$0")/.." && pwd)/local_env.sh"
 n=$1; first=$2; last=$3; npar=$4
-export RMC_PITCH=3.0 RMC_CUTOFF=1e-5 OMP_NUM_THREADS=1
+export RMC_PITCH=3.0 RMC_CUTOFF=1e-5 OMP_NUM_THREADS=1 OPENMC_CROSS_SECTIONS=$XS HDF5_USE_FILE_LOCKING=FALSE
+export PATH=$WT/build/bin:$PATH   # this build's openmc executable, not another install
 OUTD=$RMCDIR/hpc_out3/analog; mkdir -p $OUTD
 export n OUTD
 here=$(cd "$(dirname "$0")" && pwd); export here
