@@ -1,0 +1,70 @@
+\chapter{Cancellation is coupling}\label{ch:cancellation}
+
+The variance law has $\rr^2$ in front because positive and negative particles are sampled and transported independently. Their net weight is small, but each one carries its own noise. This chapter treats the one remedy that attacks $\rr$ itself without a better field: making positive and negative weight meet.
+
+\section{The sign problem}
+
+The sign problem of quantum Monte Carlo has the same structure. In full-configuration-interaction QMC, walkers of both signs propagate under a matrix $T$. The signal grows at the rate of $T$'s dominant eigenvalue, but the total walker mass grows at the rate of $|T|$'s, so the signal-to-noise ratio decays geometrically in the gap. Annihilation (removing opposite-sign walkers on the same determinant) works only above a critical population, where walkers meet often enough \cite{Booth2009FCIQMC,Spencer2012}. In transport, $B\ge0$, so the absolute mass of a signed bank evolves exactly like a physical population. Signed transport does not reduce $\norm{|w|}_1$ at all, and only cancellation does. \Cref{fig:gen} shows what is at stake. In graphite, after five collisions the net residual $\norm{B^nr}_1$ has fallen to 0.8\% of its initial mass while the absolute mass $\norm{B^n|r|}_1$ is still at 82\%. After 50 collisions the figures are $5\times10^{-4}$ and 36\%. For U-238 capture, 90\% of the net correction is realized in the first collision generation, but 90\% of the absolute score takes 80 generations in graphite and 26 in water \tagL. The signal arrives at once; the noise keeps coming for a whole slowing-down lifetime.
+
+\begin{figure}[t]\centering
+\includegraphics[width=\textwidth]{\figdir/fig_generations}
+\caption{(a) Net and absolute residual mass by collision generation (water and graphite, consistent field with material lift). (b) Graphite: per-generation net score (solid) and absolute score (dotted) relative to each response. (c) Graphite: the cumulative fraction of the absolute score, a measure of how long uncancelled residual weight keeps making noise. \tagL}
+\label{fig:gen}
+\end{figure}
+
+There is a sharper version for the eigenvalue problem. When fission is followed, $B$ has spectral radius one, so a population of signed particles is a \emph{critical} branching process. Its second moment grows linearly in time (the many-to-two formula of Horton and Kyprianou \cite[Thm.~5.3 and Ch.~9]{HortonKyprianou2023}). Without cancellation or deflation, the variance of an eigenvalue correction run therefore grows without bound. The production code's per-generation normalization is the device that stops this, and its price is the subject of \cref{ch:outer}.
+
+\section{Exact cancellation is a coupling}
+
+Two particles of weights $+w$ and $-w$ that occupy the same state contribute exactly zero to every future tally, so they can be removed: this is exact cancellation. Two particles at nearby but different states can be made to occupy the same state at their next step by sampling their transitions \emph{jointly}. The maximal-coupling inequality says how often this can succeed \cite{Lindvall1992,LevinPeresWilmer2017}:
+\begin{equation}
+\Pr\big(Z'_+=Z'_-\big)\;\le\;1-\mathrm{TV}\big(K(z_+,\cdot),\,K(z_-,\cdot)\big), \label{eq:can-tv}
+\end{equation}
+and the bound is attained by the maximal coupling. Draw $X$ from the first law, keep it for the second with probability $\min(1,K_-(X)/K_+(X))$, and otherwise draw the second from the normalized excess. Each particle still moves with its own exact law, so every tally stays unbiased. Exactness is never at risk; only efficiency depends on the overlap of the two laws \tagD.
+
+This one inequality organizes everything the project built for cancellation.
+\begin{itemize}
+\item Binned netting is a coupling that ignores the laws, and therefore it is biased.
+\item The production's mixture reweighting computes, for each candidate, its density under every parent of a group and reweights by the signed mixture. It is the population-level version of \cref{eq:can-tv}, and its efficiency is the overlap of the parents' laws.
+\item Belanger, Mancusi and Zoia's exact regional cancellation is the same idea with regions as the coupling device \cite{Belanger2021,Belanger2022}.
+\end{itemize}
+
+\section{The cheapest place to cancel: injection}
+
+The production samples its residual states independently, from a proposal shaped like $|r|$ and an importance. Positive and negative states never know about each other until two collisions later, by which time they have separated. The variance law says this is where the $\rr^2$ comes from. A better plan is to draw the residual in pairs. Draw $(z_+,z_-)$ from a coupling $\pi$ of $r^+$ and $r^-$ (plus any unmatched excess alone), and score $m\,[S(z_+)-S(z_-)]$. The injection variance becomes
+\begin{equation}
+m^2\,\E_\pi\big[(g_j(z_+)-g_j(z_-))^2\big] - (\ldots)^2\;\;\ge\;\; m^2\,W_2^2\big(g_j\#\hat r^+,\,g_j\#\hat r^-\big), \label{eq:can-pair}
+\end{equation}
+a Wasserstein distance between the positive and negative residuals, measured in the response's importance \tagD. The unpaired estimator pays $\rr\ip{|r|}{g_j^2}$, which is the importance's \emph{size} over the residual. The paired one pays its \emph{variation} across pairs. Because the residual oscillates on the scale of a resonance or a rim, while most importances are smooth on that scale, the variation is far smaller than the size.
+
+The laboratory computes both exactly, for two couplings: \emph{proximity} pairing (within each cell, monotone in lethargy, which uses no response at all) and the importance-sorted optimal transport (the best possible for one response). Per state evaluated, proximity pairing gains 4--21 on integral responses in water and 6--18 in graphite. The ideal coupling gains 100--560 \tagL. It gains least, 1.0--2.0, on rim-cell capture, whose importance varies on the same scale as the residual. That is reciprocity again, now as a statement about pairs.
+
+\section{Coupled histories: from pairs to annihilation}
+
+A pair drawn close together can be kept together. Couple the two members' flights, reaction choices and outgoing energies maximally at every collision, and annihilate them when they coincide. On the laboratory's discrete chain this is easy to implement exactly (\texttt{mc.rmc\_pair\_maximal}), and \cref{fig:pair} shows the result \tagL.
+\begin{itemize}
+\item In water, 65\% of pairs coalesce, most within 5 collisions. Variance $\times$ collisions falls by 6.4 (capture), 13 (fission), 12 (moderator absorption and the Xe-like thermal flux) and 3.5 (rim capture) relative to unpaired RMC. Per state evaluation, which is what matters when $\cres$ dominates, the gains are 3.1, 6.4, 5.5--5.9 and 1.7.
+\item In graphite, 30\% coalesce (thermal diffusion is long, and members that miss each other early wander apart). The gains are 2.1--4.6 per collision and 1.6--3.6 per evaluation.
+\end{itemize}
+
+\begin{figure}[t]\centering
+\includegraphics[width=\textwidth]{\figdir/fig_pairing_mc}
+\caption{Monte Carlo on the laboratory chain (consistent field, material lift): variance $\times$ collisions for analog, unpaired RMC, and RMC with proximity-paired injection and maximal coupling of the pair's histories, with exact annihilation at coalescence. Right: distribution of the number of collisions to coalescence. \tagL}
+\label{fig:pair}
+\end{figure}
+
+\section{Why continuous space is harder, and what the production code already knows}
+
+On a discrete chain, two particles can land in the same state. In continuous phase space they cannot after a single flight. From two different points, the next-collision laws are supported on different rays, so their total variation is one and \cref{eq:can-tv} gives zero. Stationary-target elastic scattering adds a second singularity: the outgoing energy and the lab angle lie on a curve fixed by the incident energy, so two particles of different energies cannot coincide in $(E,\Om)$ after one collision even at the same point \tagD. The way out is regularity. The density of a particle's position after \emph{two} collisions is absolutely continuous in 3D, which is the transport analogue of velocity averaging \cite{GolseLionsPerthameSentis1988}. Coupling, and so exact cancellation, therefore needs at least the two-collision law. This is the first-principles reason your exact cancellation kernels are two-collision mixtures; the 0059 and 0080 exactness rules about intermediate weights and grouping keys are the conditions for those two-collision densities to be computed correctly.
+
+The proposal of this chapter, translated to continuous energy, is therefore:
+\begin{enumerate}
+\item \textbf{Same-point paired injection.} Evaluate the residual at a sampled position for a set of energies and directions (the add-back already traces lines from a common point). Draw a positive and a negative outgoing state \emph{at the same position}, from $r^+$ and $r^-$ there. This makes the position part of the coupling exact.
+\item \textbf{Coupled first flight.} Give both members the same direction when their emission laws allow it (isotropic parts do), and couple their flight distances maximally. Two exponentials with rates $\Sigma_t(E_\pm)$ along the same ray overlap strongly unless one energy sits in a resonance.
+\item \textbf{Pair-level two-collision reweighting.} Apply the existing two-collision mixture reweighting to each pair's descendants as a group of two, before they are pooled with the bank.
+\end{enumerate}
+Steps 1 and 2 are cheap and exact. Step 3 reuses existing kernels. The laboratory bounds the prize at a 2--6$\times$ gain per state evaluation, but that bound assumes exact discrete coalescence. In continuous space the coalescence will be partial, and how partial is the experiment \tagP.
+
+\begin{physics}[an analogy: annihilation kinetics]
+A signed bank with cancellation is a two-species reaction--diffusion system $A+B\to\emptyset$. Statistical physics has a sobering result for it. If $A$ and $B$ start uniformly mixed but randomly placed, local fluctuations make them segregate into $A$-rich and $B$-rich domains, and annihilation then happens only at domain boundaries. The density decays as $t^{-d/4}$ instead of exponentially \cite{ToussaintWilczek1983}. This is the regime of a bank whose positive and negative weight were injected independently: they separate before they meet. Paired injection removes the initial fluctuation that seeds segregation, because each $+$ is born next to its $-$. That is why the pairs' coalescence times in \cref{fig:pair} are short. The analogy also predicts that the gain should fall with the diffusion length of the medium: graphite's long thermal diffusion lets pair members wander apart before they meet, so it coalesces less than water \tagI.
+\end{physics}

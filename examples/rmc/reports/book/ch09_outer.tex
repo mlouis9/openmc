@@ -1,0 +1,83 @@
+\chapter{The outer iteration: eigenvalue, normalization and slow modes}\label{ch:outer}
+
+Everything so far concerned one fission generation, the fixed-source inner problem where self-shielding lives. A reactor calculation is an eigenvalue problem, and the way the eigenvalue is handled can add more variance than the residual physics. In the production code it adds about $10\times$ on capture. This chapter separates the two problems and says what the outer iteration must do.
+
+\section{Two ways to iterate}
+
+\paragraph{Generation-based (analog-like).} Transport every particle from fission birth to absorption, which integrates the inner series $(I-B_s)^{-1}$ inside the generation, then normalize the next fission source. Analog power iteration does this. The inner problem never sees the normalization.
+
+\paragraph{Collision-based (production RMC).} One collision per generation. The residual is formed against an amplitude-scaled field, $r_n=B(a_nQ^F)-b\,Q^F$, the bank is flown one collision, the production estimate $f_n$ sets the next amplitude $a_{n+1}=b/f_n$, and $k$ is a running balance. The inner series is unrolled across outer iterations.
+
+The two are not equivalent once anything acts on the whole population between collisions (normalization, amplitude feedback, combing, cancellation), even though the flights alone are the same random variable in either order (Living Synthesis C39) \tagD.
+
+\section{Routing maps and the production importance}
+
+The Variance Calculus report's Propositions~3--6 sort the deterministic steps of a generation into two kinds. \emph{Conditioning maps} (expected-value tallies, mixture reweighting) replace a quantity by a conditional expectation and can only lower variance. \emph{Routing maps} (normalization by $f_n$, the amplitude update, the balance eigenvalue, damping, alternation) decide how strongly each random draw reaches the tally, and they can move variance up or down without bound. The production importance $G_n(z)$, the change in the final answer per unit weight added at $z$ including every normalization, is then not the analog importance $g$. The atlas measured a correlation of $-0.04$ between the two for capture \tagM. The Living Synthesis's linear-budget proposition (C17) states when they agree, and it is the design rule of this chapter:
+
+\begin{keyresult}[Open-loop condition (Living Synthesis C17) \tagD]
+If no quantity estimated from the run's own draws ($f_n$, $k_n$, $a_n$, running accumulators) enters the transport or the injection, and the fundamental mode is removed by a deterministic linear deflation, then the production importance equals the deflated analog importance. The variance is then the sum of local terms of \cref{ch:variance,ch:division}, with no routing price.
+\end{keyresult}
+
+\section{Where the slow mode comes from}
+
+With one collision per generation, the slowing-down series becomes part of the outer iteration. Carbon's mean lethargy gain is 0.158, so content injected at 100\,keV needs $\ln(1000)/0.158\approx44$ collisions to reach 100\,eV. As an outer iteration that is a mode with eigenvalue $\lambda\approx1-1/44\approx0.977$ \tagD. The production measured transfers of 0.98--0.99 for the bank's leading mode, the net weight of scattering-tag neutrons at 100\,eV--10\,keV in graphite, which carried 59\% of the bank's fluctuation \tagM. Normalization noise enters every generation as an injection $(a_n-b)BQ^F$, and its capture importance is $-26$ per unit amplitude. The low part responds immediately ($L_n\propto a_n$), while the bank's compensating content scores over the whole slowing-down lifetime. Capture is in resonance escape, so it sees the mode; the intra-pin shape sums to zero and does not.
+
+\begin{verdict}[Reading of the slow mode]
+The slow mode is not a property of the reactor or of the residual. It is the inner slowing-down series exposed as an outer iteration by the one-collision design, and then driven by normalization noise. A generation-based (history) inner transport removes it by construction, as long as the normalization does not feed back. The November history-mode attempts failed for a different reason: a closed-loop normalization with a feedback gain of about $-50$. That combination is not the one the theory recommends.
+\end{verdict}
+
+\section{Macrosteps and the 16 December campaign}
+
+A macrostep of $m$ collisions moves the normalization to the end of the block. The predictive-theory report showed that exact regrouping of the old loop cannot change the answer, while moving the normalization defines a new model \tagD. The 72-replica campaign tested $m=4,8,16,32$, designed rays (d12), and the combination \tagM. \Cref{fig:hpc} summarizes it.
+
+\begin{figure}[t]\centering
+\includegraphics[width=0.72\textwidth]{\figdir/fig_hpc_campaign}
+\caption{Capture variance ratios of the 16 December campaign against iid (72 replicas each), with the reported normal-theory 90\% F intervals, whole-replica bootstrap intervals for three configurations (this book's reanalysis), and the band expected under the null for eight tests.}
+\label{fig:hpc}
+\end{figure}
+
+This book's reanalysis of the raw replicas finds the following.
+\begin{itemize}
+\item The run means are heavy-tailed (kurtosis 4.4 for iid, 4.6 for m16), so normal-theory F intervals are too narrow.
+\item The combination m16+d12 has variance ratio 0.48: bootstrap 90\% interval 0.30--0.77, Brown--Forsythe $p=0.014$ \tagM. That is significant as a single comparison, but not after allowing for the roughly eight configurations tried (family-wise $p\approx0.1$).
+\item Neither factor alone resolves an effect (d12 0.75, m16 1.10), and their product predicts 0.82.
+\item A robust (median-absolute-deviation) scale gives 0.58 for the combination and 0.68 for m16 alone. Macrostep 16 may tighten the bulk while adding outliers.
+\end{itemize}
+The lag-covariance closure that attributes the gain to bank--normalization covariance over 1--47 generations was fitted after the fact to this one campaign. It is a description, not yet a mechanism.
+
+\begin{verdict}[What to do with the campaign]
+Treat m16+d12 as a hypothesis. Before building on it, replicate it with fresh seeds, pre-registered, on capture \emph{and} on a second response (Pu-239 fission at the rim), with a tail-robust statistic. If it replicates, the mechanism is still the closed loop. The open-loop design of the next section should remove the problem instead of reshaping it.
+\end{verdict}
+
+\section{The deflated fixed-source formulation}
+
+Your own notes contain the key identity. If $B^\dagger Q^\dagger=Q^\dagger$ is the fundamental adjoint at the exact eigenvalue, the exact residual of any field satisfies
+\begin{equation}
+\ip{Q^\dagger}{r}=\ip{Q^\dagger}{(B-I)Q_0}=\ip{(B^\dagger-I)Q^\dagger}{Q_0}=0, \label{eq:out-orth}
+\end{equation}
+so the residual has no net fundamental content. The shape correction then solves a fixed-source problem with the deflated operator $D=B-P$, where $P$ projects onto the fundamental:
+\begin{equation}
+\delta Q_\perp=(I-D)^{-1}r=\sum_{n\ge0}B^nr,\qquad F(t)=\frac{Pq}{1-t}+(I-tD)^{-1}(I-P)q. \label{eq:out-defl}
+\end{equation}
+The generating function $F(t)$ separates the fundamental's pole at $t=1$ from the regular part, and $F_r(1)=\delta Q_\perp$ \tagD. Two warnings come from the theory.
+\begin{enumerate}
+\item \textbf{Deflation must be pathwise.} \Cref{eq:out-orth} holds for the expectation. A finite signed population has fundamental-mode noise every generation, and at criticality that noise is a critical branching process whose variance grows linearly (\cref{ch:cancellation}). The deflation must therefore act on the population, through a rank-one sink with a deterministic coefficient (booked against the field with frozen constants), through fission-count tags (the generating-function coefficient form), or through a subcritical shift and a scalar series (the NSCM idea from your depletion paper).
+\item \textbf{The sink's own noise must be smaller than what it replaces.} This is the open question S2 of the Living Synthesis, and it is the first thing the model must check.
+\end{enumerate}
+
+\section{Dominance ratio and the full-core question}
+
+A large core has spatial modes with dominance ratio $d\to1$. A mode model (\cref{fig:outer}) shows how both methods pay for them. Analog's source noise projected on a mode persists for $1/(1-d)$ generations, so its variance contribution scales as $(1-d)^{-2}$. This is the origin of the real-to-apparent variance ratios of 4--10 for assembly powers in full-core calculations \cite{Miao2018,ParkMcCARD2014} \tagD. A residual method's bank noise projected on the same mode persists equally long, so it pays the same factor. What differs is the bank's absolute weight. If the residual has slow-mode content, the bank's absolute weight grows like $1+s\,d/(1-d)$, and the RMC advantage $\rr^{-2}$ is eroded by the square of that. A \emph{coarse-consistent} field, whose residual has no slow-mode content ($s=0$), keeps the full advantage at every dominance ratio \tagI.
+
+\begin{figure}[t]\centering
+\includegraphics[width=\textwidth]{\figdir/fig_outer_modes}
+\caption{A one-mode model of the outer iteration. (a) Variance multiplier of a mode with dominance ratio $d$: analog's source noise and RMC's bank noise both persist as $(1-d)^{-2}$, but slow-mode content $s$ in the residual inflates the bank's weight. (b) The RMC advantage relative to $\rr^{-2}$ as a function of $d$ and $s$. Illustrative, not fitted. \tagD\tagI}
+\label{fig:outer}
+\end{figure}
+
+The full-core case for a residual method therefore rests on three things, in order of confidence:
+\begin{enumerate}
+\item \textbf{No inactive generations wasted on source convergence.} A field that is already the right shape starts the iteration converged. In a large core analog needs hundreds of inactive generations; RMC with a coarse-consistent field needs few.
+\item \textbf{Per-pin advantage independent of core size.} Both methods dilute their samples over $N_{\mathrm{pins}}$ in the same way, so the pincell FOM ratio carries over to each pin of a core, if the residual per pin is the same.
+\item \textbf{Inter-cycle correlation.} Whether the bank's slow modes can be kept quieter than analog's fission-source noise depends on the coarse consistency of the field and on the deflation's noise. It is untested, and it is the experiment of \cref{ch:program}.
+\end{enumerate}

@@ -1,0 +1,68 @@
+\chapter{The physics of the residual}\label{ch:physics}
+
+What does the residual look like? This chapter answers in the language of a lattice physicist, because the residual is exactly the list of things a lattice code approximates. For each approximation we ask three questions: where in $(\x,E,\Om)$ the residual it leaves lives, how large it is in the strong norm, and which responses' importance lives in the same place.
+
+\section{What a lattice code approximates}
+
+\begin{physics}[the lattice-physics chain in one paragraph]
+A lattice code condenses continuous-energy data to $G$ groups with a weighting flux, collapses space to regions, and solves the multigroup transport problem in each assembly. Inside a resonance the flux dips (energy self-shielding), and the dip is deeper at the fuel surface than inside (spatial self-shielding, the rim effect). Equivalence theory replaces the heterogeneous cell by a homogeneous mixture with an extra escape cross section $\Sigma_e$ (Wigner's rational approximation, Dancoff and Bell corrections), so that tabulated infinite-dilution data can be shielded by a background cross section $\sigma_0$ (Bondarenko). The narrow-resonance (NR) limit treats the absorber's own scattering as if it left the resonance; the wide-resonance (WR) limit treats it as if it did not; intermediate resonance (IR) theory interpolates with Goldstein--Cohen's $\lambda$. Subgroup and probability-table methods replace the energy variable inside a group by the cross section's value, a Lebesgue rather than a Riemann quadrature. SPH factors and discontinuity factors then patch what is left so that region reaction rates and surface currents match a reference \cite{StammlerAbbate1983,Hebert2009,KnottYamamoto2010}.
+\end{physics}
+
+Every one of these steps is designed to preserve integrals: region-group reaction rates, currents, $k$. None preserves the pointwise shape. The residual of a field built this way is therefore made of exactly the pointwise structure that the integrals average over.
+
+\section{The anatomy of a residual}
+
+\Cref{fig:spectra} shows the physics of the laboratory's water lattice, and \cref{fig:residual-maps} the residuals of three fields built from it.
+
+\begin{figure}[t]\centering
+\includegraphics[width=\textwidth]{\figdir/fig_spectra_rim}
+\caption{Water lattice. (a) Flux per lethargy at the fuel centre, in the 55\,\textmu m rim cell and in the moderator, with the U-238 capture cross section in gray. The dips are energy self-shielding, and their depth difference between centre and rim is spatial self-shielding. (b) Capture density across the fuel at two resonances and in total. At 6.7\,eV the rim captures about 10 times the fuel average (17 times the centre), and integrated over energy about 4.5 times. \tagL}
+\label{fig:spectra}
+\end{figure}
+
+\begin{figure}[t]\centering
+\includegraphics[width=\textwidth]{\figdir/fig_residual_maps}
+\caption{The residual $r(x,E)$ per unit lethargy (signed, symmetric-log color) of three consistent 8-group fields on the water lattice. Left: flat lift within groups. The residual is the whole energy fine structure: resonance dips in the fuel and the moderator's spectral shape, $\rr=1.8$. Centre: the exact emission shape averaged over each material. What remains is the coupling of space and energy, $\rr=0.24$: resonance-energy stripes that change sign between rim and centre, and a fast-energy mismatch in the moderator next to the fuel. Right: one region per material with that lift. The rim and the fast-to-epithermal moderator gradient return, $\rr=0.68$. \tagL}
+\label{fig:residual-maps}
+\end{figure}
+
+Reading the maps, the residual has five physical components.
+
+\begin{enumerate}
+\item \textbf{Energy fine structure (the WR channel).} The emission density is smooth in the NR limit, because neutrons scattered by light nuclei arrive from a lethargy window much wider than a resonance. The exception is U-238's own scattering: its lethargy step, $\ln(1/\alpha)\approx0.017$, is narrower than the practical width of the low-lying resonances (about 0.1 in lethargy at 6.7\,eV), so a neutron scattered by U-238 stays inside the resonance. The emission inherits the flux's dip there, and a lift that is flat within the group misses it. This is the dominant term of the flat-lift residual, and it is why your earlier multigrid analysis found that a single collision does not smooth the residual: the smoothing argument holds for the moderator kernel and fails exactly in the U-238 channel.
+\item \textbf{Space--energy coupling (the rim).} The dip is deeper near the fuel surface, because unshielded neutrons arrive there from the moderator. A lift averaged over the fuel is too shallow at the rim and too deep inside, and the residual changes sign across the pellet at every resonance (centre panel). In the production cylindrical pin this is concentrated in the outer tens of microns, where your Section~5 maps showed $+300\%$ to $+4000\%$ pointwise defects.
+\item \textbf{Spectral mismatch at interfaces.} Next to the fuel, the moderator sees a harder spectrum than far from it, because fission neutrons stream in before they slow down. A moderator-averaged lift misses this gradient, leaving a residual at 10\,keV--1\,MeV over a few mean free paths of the interface. The same physics appears at assembly interfaces, at the core--reflector boundary, around control rods and burnable-poison pins. It is the content that discontinuity factors correct for in nodal methods.
+\item \textbf{Thermal disadvantage.} The thermal flux is depressed in the fuel. A spatially flat thermal lift misses this. In the laboratory, whose thermal group is a single energy, it is part of the coarse-mesh residual.
+\item \textbf{Angle.} Near interfaces the emission is anisotropic, because scattering off light nuclei is forward peaked in the lab frame and because streaming is directional. The laboratory's emission is isotropic, so it has none of this. The production code's water lattice needed a current-carrying field for exactly this reason (patch 0089).
+\end{enumerate}
+
+\section{The residual under depletion and feedback}
+
+A depletion calculation moves every component of the residual, and the reactor physics tells you which way.
+\begin{itemize}
+\item \textbf{Plutonium at the rim.} Resonance capture at the rim breeds Pu-239 there, so the rim's fission density and its own Pu-240 and Pu-242 resonances grow with burnup (the high-burnup rim structure). The rim component of $r$ grows, and so does the number of responses whose importance lives there (Pu-239 fission, Pu-240 capture at 1.06\,eV, Pu-242 capture). Expect the strong-norm error of a field built once to worsen with burnup unless its rim lift is rebuilt.
+\item \textbf{Fission products.} Xe-135 and Sm-149 are thermal absorbers. Xe is nearly $1/v$, and Sm has a 0.0973\,eV resonance. Their importance is smooth in space inside a pin but follows the thermal flux shape, so their overlap with the residual is set by the thermal disadvantage term. They are trace responses, which analog estimates poorly, so they favor RMC.
+\item \textbf{Burnable absorbers.} Gadolinium is the hard case. Its thermal cross section is so large that it burns as an onion skin from the outside in. The residual and the Gd capture importance are then both concentrated in a moving shell a few tens of microns thick, which is the worst possible overlap (\cref{ch:spikiness}). Any claim of a general speedup must be tested on a Gd pin.
+\item \textbf{Temperature.} Doppler broadening widens resonances and changes their self-shielding. A field built at one temperature carries a temperature residual. It is smooth in space but sits at resonance energies, the same place as capture's importance.
+\end{itemize}
+
+\section{The low order the residual wants}
+
+\Cref{fig:lo} makes the design question quantitative. Panel (a) shows the strong norm $\rr$ against group count for four kinds of field. Consistency (exact region-group rates) buys almost nothing in the strong norm: an NR-shielded field and a perfectly consistent field with the same flat lift have nearly the same residual mass (1.65 and 1.82 in water at 8 groups). The lift dominates: a flat lift has $\rr\approx1.8$ in water at 8 groups, and the material-averaged exact lift $0.24$. Refining groups helps only slowly, $\rr\propto G^{-0.3}$ to $G^{-0.5}$. Panel (b) shows the weak--strong gap directly: every consistent field has a weak-norm error at round-off and a strong-norm error from 0.04 to 5.
+
+\begin{figure}[t]\centering
+\includegraphics[width=\textwidth]{\figdir/fig_lo_refinement}
+\caption{(a) Strong-norm residual mass against group count for four kinds of field (solid water, dashed graphite). (b) Weak-norm error (region-group collision rates) against strong norm. Consistent fields reach round-off in the weak norm at every group count, while their strong norm varies over two decades. \tagL}
+\label{fig:lo}
+\end{figure}
+
+Three design rules follow.
+\begin{enumerate}
+\item \textbf{Optimize the importance-weighted strong norm, not the weak norm.} The target is $\sum_j\alpha_j\,\ip{\hat r}{M_j}\,\rr^2$ over the depletion-relevant responses (\cref{eq:div-law}), not region-group rate errors. This is a goal-oriented (dual-weighted residual) criterion in the sense of Becker and Rannacher \cite{BeckerRannacher2001}: refine the field where $|r|$ and the response's importance overlap.
+\item \textbf{Spend representation on the lift, locally.} The material lift removes about 85\% of $\rr$ in water. The remainder sits in the rim at resonance energies and in the moderator near the fuel at fast energies. A rim-resolved lift removes a further 10\%, because the laboratory's material lift is already close at the rim. In production the cylindrical rim is sharper and the gain should be larger.
+\item \textbf{Do not expect groups to do the work.} At $\beta\approx0.3$--$0.5$, halving $\rr$ costs 4--10 times more groups. Resonance structure is better represented by the subgroup or Lebesgue view (bands, as RESOLVE does) than by refining groups.
+\end{enumerate}
+
+\begin{verdict}[What the reactor physics says about the residual]
+The residual of a good consistent field is the space--energy coupling of resonance self-shielding (the rim, at every resolved resonance) plus the spectral transient at material interfaces. Both are pointwise structures that equivalence theory averages over by design. Both grow with burnup and both concentrate exactly where capture-type importances live. Light water is the most favorable thermal case (short histories). Graphite needs a field about four times better for the same ceiling. Gadolinium pins and high-burnup rims are the hard cases a general claim must pass.
+\end{verdict}

@@ -1,0 +1,46 @@
+\chapter{The state of the art of production Monte Carlo}\label{ch:sota}
+
+A residual method competes with an analog that keeps getting better. This chapter is the steel man: what production codes do today, why, where the field is going, and what each trend means for RMC.
+
+\section{The codes}
+
+\begin{tabularx}{\textwidth}{@{}p{0.17\textwidth}X@{}}
+\toprule
+OpenMC & Open source (ANL/MIT); CSG and DAGMC geometry; windowed multipole; depletion with CRAM and several integrators; random-ray solver used for FW-CADIS weight windows; GPU port by OpenMP offloading that runs on AMD, NVIDIA and Intel hardware \cite{Romano2015,Tramm2024,OpenMCVR}. \\
+Shift & ORNL; event-based GPU transport at exascale; the transport engine of VERA and of hybrid CE/MG depletion with Kotlyar's group \cite{Hamilton2019Shift,LujanMontiel2024}. \\
+Serpent 2 & VTT; unionized energy grid, delta tracking, efficient burnup and group-constant generation for nodal codes; the reference lattice code of many fuel-cycle studies \cite{Leppanen2015}. \\
+MCNP 6 & LANL; the general-purpose reference; IFP adjoint weighting, KSEN sensitivities, weight windows and mesh tallies \cite{Kiedrowski2011IFP}. \\
+MC21, TRIPOLI-4, KENO, McCARD, MCS & Naval reactors, CEA, ORNL/SCALE, SNU and UNIST production codes. The real-variance work for full cores (McCARD) is directly relevant to \cref{ch:outer} \cite{ParkMcCARD2014}. \\
+Peacock & Studsvik's new CE code with built-in depletion and CASMO5-generated input, aimed at industrial lattice and core work \cite{DawnPeacock}. \\
+MC/DC & CEMeNT's Python/Numba code for methods research on CPUs and GPUs, notably for transients and population control \cite{MCDC2023}. \\
+\bottomrule
+\end{tabularx}
+
+\section{What makes analog fast}
+
+\paragraph{Nuclear data.} The cross-section lookup dominates the cost of a collision and is memory-bound. The responses are unionized or hashed energy grids (Serpent, OpenMC), and on-the-fly Doppler broadening with windowed multipole, which replaces temperature tables by a pole expansion evaluated with Faddeeva functions \cite{Josey2016WMP}. The trend is to trade memory for arithmetic, because arithmetic is cheap on GPUs and memory bandwidth is not. For RMC this argues for fields and residuals that are \emph{computed} on the fly from compact representations rather than tabulated in large lane tables.
+
+\paragraph{Tracking.} Surface tracking against CSG is exact. Woodcock delta tracking avoids boundary crossings with a majorant cross section and is decisive in fine heterogeneous geometry. Negative-weight variants extend it to non-majorant cases.
+
+\paragraph{Event-based processing on GPUs.} Histories are processed in batches by event type so that threads in a warp do the same work and memory accesses can be sorted. Shift and the OpenMC GPU port show full-reactor transport at tens of millions of particles per second per GPU \cite{Hamilton2019Shift,Tramm2024}. RMC's backward lines resemble MOC sweeps, which map well to GPUs, and its pairwise cancellation is a sort plus a small gather. The method should be costed on GPUs before its factor of 30 is accepted as fixed (\cref{ch:cost}).
+
+\paragraph{Tallies.} Track-length estimators for fluxes, collision or expected-value estimators for reactions, mesh tallies on GPUs, and functional-expansion tallies for continuous shapes. Nuclide-wise depletion tallies are expensive: in your depletion campaign they cost 2.2--3.4 times analog's transport. Any honest comparison must charge both methods for them.
+
+\paragraph{Depletion.} CRAM for the Bateman equations; predictor--corrector, CE/LI and higher-order integrators; substeps; and stochastic implicit Euler (Dufek) against xenon spatial oscillations in large cores. Kotlyar's group couples CE and multigroup Monte Carlo in Shift (the hybrid-resolution method). The CE solve sets the spectrum at a few points, and cheaper multigroup solves on the same explicit geometry update the flux in between \cite{LujanMontiel2024,KimHR2024}. This is a division of labor in the \emph{time} direction, the dual of RMC's in each statepoint, and the two could compose.
+
+\paragraph{Source convergence and the outer iteration.} Shannon-entropy diagnostics, CMFD and Wielandt acceleration, the fission matrix, and uniform fission sites for balanced pin statistics \cite{LeeSmithCMFD,CarneyFM,KellyUFS}. The variance underestimation from inter-generation correlation in full cores is understood and partly predictable \cite{Miao2018}.
+
+\paragraph{Variance reduction.} Weight windows from MAGIC or FW-CADIS, with the adjoint now produced by OpenMC's own random-ray solver on the same geometry \cite{OpenMCVR}. For eigenvalue problems, FW-CADIS targets uniform relative precision over the core, the importance-sampling counterpart of a ``general speedup'' (\cref{ch:general}).
+
+\section{Trends and what they mean for RMC}
+
+\begin{enumerate}
+\item \textbf{Compute is cheap, memory is not.} Favor on-the-fly residual evaluation from compact fields, multipole-like analytic lifts and pairwise cancellation. Avoid large tables.
+\item \textbf{GPUs reward regularity.} Ray-based residual evaluation and sorted pair cancellation fit; history-length branching with signed weights needs careful population control.
+\item \textbf{Analog keeps absorbing VR.} Random-ray FW-CADIS is in production OpenMC. The comparator in two years will be analog with automatic weight windows for uniform pin precision. RMC must beat \emph{that} on pin rates.
+\item \textbf{Depletion is the workload.} Twin-style correlated statepoints and hybrid CE/MG substepping are both moving the cost of depletion from absolute statepoints to differences. RMC's strongest measured result (19--44 on differences) lives exactly there.
+\end{enumerate}
+
+\begin{readmore}[production Monte Carlo]
+Romano and Forget's OpenMC paper and the OpenMC theory manual \cite{Romano2015}; Brown's lecture notes on Monte Carlo criticality (LANL, freely available); Leppänen's Serpent papers on unionized grids and delta tracking \cite{Leppanen2015}; Tramm's GPU papers \cite{Tramm2024}; Hamilton and Evans on Shift's event-based design \cite{Hamilton2019Shift}; the CEMeNT population-control analysis \cite{Variansyah2022}; Isotalo and Aarnio on depletion integrators; Dufek on stochastic implicit Euler.
+\end{readmore}

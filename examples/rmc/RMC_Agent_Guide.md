@@ -43,6 +43,8 @@ Read this guide in order the first time. Sections 1–3 tell you what the method
 
 ## 2. Repository and patches
 
+**Agents without GitHub access, or working in Matthew's folder:** read `AGENT_WORKFLOW.md` (where to write, the worktree path fix, how Matthew pushes).
+
 | item | value |
 |---|---|
 | repository | `/home/claude/ommc` (OpenMC fork), remote `origin = https://github.com/mlouis9/openmc.git` |

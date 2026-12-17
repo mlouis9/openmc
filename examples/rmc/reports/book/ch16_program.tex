@@ -1,0 +1,43 @@
+\chapter{A research program}\label{ch:program}
+
+The program has three tracks, ordered by information per unit effort: experiments on the laboratory that sharpen the theory, measurements on production that test it, and builds that act on it. Each item has a prediction, a cost and a stopping rule.
+
+\section{Track A: the laboratory (ready to run)}
+
+The code is in \texttt{examples/rmc/theory\_lab/} of the \texttt{openmc-cf} worktree (Appendix~\ref{app:lab}). Two batch experiments are ready for Bitterroot.
+\begin{description}
+\item[A1. Variance-law sweep.] Every field variant (weighting, groups 2--128, mesh, lift) on three lattices, with exact functionals, pairing floors and FOM curves against $\cres$. Output: one JSON per case. Purpose: the full map of $\rr$, overlap and FOM, and the strong-norm convergence exponent $\beta$ for each lift type.
+\item[A2. Pairing and annihilation Monte Carlo.] Unpaired, CRN-paired and maximally coupled paired estimators, $10^5$--$10^6$ samples per replica, 32 replicas per configuration, on water, graphite and fast. A coarsened state space emulates larger or smaller kernel overlap (the continuous-space limit, \cref{ch:cancellation}). Output: variance $\times$ cost per response, coalescence-time distributions, and gain against coarsening. Prediction: the gain falls smoothly as the state space is refined. The rate of that fall estimates how much of the discrete-chain gain survives in continuous space \tagP.
+\end{description}
+
+\section{Track B: measurements on production (instrumentation only)}
+
+\begin{description}
+\item[B1. Measure $\rr$, $\Nem$ and $\varrho$.] Log the absolute injected mass per generation, the analog emissions per history (from an analog run on the same lattice), and the bank's absolute weight by phase-space cell (the 84-cell logs exist). Prediction: $\rr\approx1.0$ (g30) and $\approx0.5$ (water), and the variance law \cref{eq:div-law} with measured overlap reproduces the replica variances within a factor of 2. Refuted if it misses by more than 3 on both lattices.
+\item[B2. Replicate m16+d12.] Fresh seeds, pre-registered, 72 replicas each for iid, d12 and m16+d12, capture and Pu-239 rim fission, Brown--Forsythe and bootstrap. Stop building on macrosteps if the variance ratio's 90\% interval includes 0.8.
+\item[B3. Price $\cres$.] Profile one state: lines, lane segments, cone, CV. Report $N_\ell d_\ell$ per state and its share of the generation. The target from \cref{ch:general} is a tenfold reduction.
+\end{description}
+
+\section{Track C: builds}
+
+\begin{description}
+\item[C1. Same-point paired add-back.] Draw a position, trace its lines once, and draw a $(+,-)$ pair of outgoing states at that position from $r^\pm$, plus the excess. Keep the existing bank. Prediction: injection variance per evaluation falls 3--6 in water and 2--4 in graphite (\cref{ch:cancellation}), with no change in bias. Gate: pin $\chi^2$ and $k$ against analog, and replica variance on capture and the pin shape.
+\item[C2. Coupled first flights for pairs.] Common direction where allowed, maximally coupled distances, two-collision reweighting within pairs. Gate: coalescence fraction and replica variance.
+\item[C3. Open-loop generation-based iteration.] Model first in the laboratory, extended with fission (the eigenvalue version is a small addition to \texttt{lattice.py}): history transport within a generation, deterministic rank-one deflation, no feedback. Then build it. Prediction: capture's routing price ($\approx10\times$) disappears.
+\item[C4. Rim-resolved strong-norm lift.] Per-ring resonance-resolved lifts in the outer rings of the fuel, chosen by the importance-weighted strong norm. Prediction: $\rr$ falls 20--40\% on capture-relevant states.
+\item[C5. Hard cases.] A Gd pin, a burned rim and a 3$\times$3 assembly with vacuum boundaries.
+\end{description}
+
+\section{Stopping rules}
+
+If after C1--C3 graphite capture is below 0.3 of analog and water capture below 0.5, re-scope the claim to differences (the twin), shapes, fast spectra and the theory itself. If C1 shows no pairing gain in production while A2 shows one in the laboratory, the continuous-space obstruction is decisive, and pair coupling must move to two-collision densities before anything else.
+
+\section{Theory still to be done}
+
+\begin{enumerate}
+\item Extend the laboratory to the eigenvalue problem with fission births and a deflated outer iteration, and test the mode model of \cref{ch:outer}.
+\item Compute the optimal multi-response coupling, an optimal transport in importance-vector space, and compare it with proximity pairing.
+\item Derive the continuous-space coalescence probability of same-point pairs under two-collision laws as a function of $|E_+-E_-|$ and $\Sigma_t$ contrast.
+\item Write the two-replica diagram rules for signed branching with cancellation vertices, and use them to bound the variance of an open-loop deflated iteration.
+\item Build an angular-flux and residual viewer for the laboratory (Volume~II companion), so that the residual and importance can be seen in $(\x,E,\Om)$.
+\end{enumerate}

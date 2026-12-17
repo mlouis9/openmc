@@ -1,0 +1,51 @@
+\chapter{The slab-lattice laboratory}\label{app:lab}
+
+\section{What it is}
+
+The laboratory is a high-order transport model small enough to solve exactly, yet rich enough to have the physics of \cref{ch:physics}. It lives in \texttt{examples/rmc/theory\_lab/} (package \texttt{rmc\_lab}) and needs only NumPy, SciPy and Matplotlib.
+
+\begin{description}
+\item[Geometry.] A 1D slab lattice, reflective at the fuel centre and at the moderator edge, so it is an infinite array of plates. Fuel cells shrink geometrically toward the rim (7 cells, the outermost 55\,\textmu m wide). There are 5 moderator cells. Flat-source collision probabilities are computed with $E_3$ functions, summing reflected images until the optical gap exceeds 28; rows sum to one within $10^{-13}$.
+\item[Energy.] 2442 lethargy bins from 10\,MeV to 0.625\,eV (fine, $\Delta u=0.003$, below 300\,eV), plus a thermal state per cell with Maxwellian-averaged cross sections.
+\item[Data.] Fourteen Doppler-broadened SLBW resonances of U-238 at 900\,K, with interference, averaged over each bin from a sub-grid; U-235 is $1/v$ with a fast plateau; H, O, C and Na scatter with constant cross sections. A trace 1.056\,eV absorber (Pu-240-like) and a trace thermal absorber (Xe-like) serve as responses only.
+\item[Scattering.] Elastic off stationary targets, isotropic in the centre-of-mass frame: the lethargy gain has density $e^{-\Delta u}/(1-\alpha)$ on $[0,\ln1/\alpha]$, the same model as the production code.
+\item[Lattices.] Water (UO$_2$ 3\%, H$_2$O at 0.74\,g/cc, $k_\infty=1.46$), graphite ($1.9$\,cm half-thickness of carbon, $k_\infty=0.84$) and a sodium-cooled 20\% fast lattice ($k_\infty=2.01$; no inelastic scattering, so it is a caricature at high energy).
+\end{description}
+
+\section{What it computes}
+
+\begin{tabularx}{\textwidth}{@{}p{0.28\textwidth}X@{}}
+\toprule
+\texttt{SlabLattice.forward(q)} & $Q=q+BQ$ by one sweep down in energy (exact on the grid; signed $q$ allowed)\\
+\texttt{SlabLattice.adjoint(s)} & $u=G^\dagger(s+K^\dagger u)$: importance ($s=h$), second moment ($s=h^2+2hKg$), collision count ($s=1$)\\
+\texttt{LowOrder(...)} & a field: weighting ID/NR/EQ, $G$ groups, fine or coarse mesh, lift flat/material/rim/cell\\
+\texttt{theory.analyze} & $r$, $g_j$, $M_j$, $\Gamma_j$, $Q_{\mathrm{abs}}$, $\delta Q$; per response $\delta_j,\varepsilon_j,\theta_j$, analog and RMC variances split into injection and transport, floor, perfect-cancellation bound, costs\\
+\texttt{theory.pairing\_floor} & exact injection variance of proximity-paired and importance-sorted (OT) couplings\\
+\texttt{mc.analog}, \texttt{mc.rmc}, \texttt{mc.rmc\_pair}, \texttt{mc.rmc\_pair\_maximal} & event-based Monte Carlo on the same chain; the last couples each pair maximally (flight cell, channel, outgoing bin) and annihilates at coalescence\\
+\bottomrule
+\end{tabularx}
+
+Identities checked on every run: $R_j=\ip{a_j^{[0]}}{Q_0}+\ip{g_j}{r}$ to $10^{-15}$; $\ip{q}{M_j}-R_j^2=(\ip{q}{g_j^2}-R_j^2)+\ip{Q}{\Gamma_j}$ to $10^{-15}$; $\delta Q=(I-B)^{-1}r=Q-Q_0$ to $10^{-15}$. Monte Carlo matches the exact variances within its statistics.
+
+\section{Running it}
+
+On a laptop, all figures of this book come from one command (about 4 minutes after the first build):
+\begin{verbatim}
+cd examples/rmc/theory_lab
+python3 make_figures.py figs
+\end{verbatim}
+
+On Bitterroot, the two campaigns of \cref{ch:program} run as one node each. I could not confirm whether Bitterroot schedules with PBS or Slurm, so both templates are provided. Set the project or account line first.
+\begin{verbatim}
+cd ~/projects/openmc/rmc/openmc-cf/examples/rmc/theory_lab
+S=/scratch/$USER/rmc/theory_lab
+# PBS:
+qsub -v KIND=sweep,OUT=$S/sweep bitterroot_lab.pbs
+qsub -v KIND=mc,OUT=$S/mc bitterroot_lab.pbs
+# Slurm:
+sbatch --export=ALL,KIND=sweep,OUT=$S/sweep bitterroot_lab.slurm
+sbatch --export=ALL,KIND=mc,OUT=$S/mc bitterroot_lab.slurm
+# or, inside any interactive allocation:
+bash run_campaign.sh sweep $S/sweep 24
+\end{verbatim}
+The sweep has 168 tasks of 10--60\,s each. The Monte Carlo campaign has 256 tasks (two lattices, four energy-grid resolutions, 32 replicas, $2\times10^5$ samples each) of a few minutes each and about 2\,GB of memory per worker. Each task writes one JSON file, so a killed job can simply be resubmitted. \texttt{analyze\_campaign.py OUTDIR} writes \texttt{summary.txt} and \texttt{mc\_summary.json}.

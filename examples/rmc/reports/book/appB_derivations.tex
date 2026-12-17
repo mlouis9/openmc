@@ -1,0 +1,21 @@
+\chapter{Derivations}\label{app:deriv}
+
+\section{The RMC variance with analog continuation}
+
+Draw $z\sim p$, weight $w=r(z)/p(z)$, continue as an analog particle with total score $S(z)$. Then $\E[wS]=\sum_zr(z)g(z)=\delta R$ and $\E[w^2S^2]=\sum_z r(z)^2M(z)/p(z)$, which is \cref{eq:div-var}. With $p=|r|/\rr$ this is $\rr\sum|r|M$. Split $M=g^2+V$ and use $V=(I-B^\dagger)^{-1}\Gamma$ to write $\rr\sum_z|r|V=\rr\ip{(I-B)^{-1}|r|}{\Gamma}=\rr\ip{Q_{\mathrm{abs}}}{\Gamma}$. This gives \cref{eq:div-split-var}. The optimal proposal minimizes $\sum r^2M/p$ subject to $\sum p=1$, so $p\propto|r|\sqrt M$ by Cauchy--Schwarz, with minimum $(\sum|r|\sqrt M)^2-\delta R^2$.
+
+\section{The carr\'e du champ identity}
+
+With $\mathcal M_n$ as in \cref{ch:variance}, $\E[\Delta_n\mid\mathcal F_n]=0$ by \cref{eq:rw-imp}, so increments are orthogonal and $\Var S=\sum_n\E[\Delta_n^2]=\E\sum_n\Gamma(Z_n)$, where $\Gamma(z)=\E_z[(h(Y)+\mathbf 1g(Z'))^2]-g(z)^2$. Summing over a source $q$ adds the birth term $\ip{q}{g^2}-R^2$. The expected number of visits to $z$ from $q$ is the emission density $Q(z)$, which gives \cref{eq:var-analog}.
+
+\section{The paired injection variance}
+
+Let $\pi$ be a coupling of $r^+$ and $r^-$ with common mass $m$ (after trimming), and $e$ the unmatched remainder. The paired estimator $X=m[S(Z_+)-S(Z_-)]+\mathrm{sgn}(e)\norm{e}_1S(Z_e)$ with $(Z_+,Z_-)\sim\pi/m$ and $Z_e\sim|e|/\norm{e}_1$ is unbiased. At the injection level, replacing $S$ by $g$, its variance is $m^2\E_\pi[(\Delta g)^2]-(m\E_\pi\Delta g)^2$ plus the excess term. For a scalar $g$, the monotone coupling of the pushforwards $g\#r^\pm$ minimizes $\E_\pi[(\Delta g)^2]$, which is the 1D optimal transport result \cite{Villani2009}. This is the ``importance'' bound computed in \cref{ch:cancellation}.
+
+\section{Maximal coupling}
+
+For laws $\mu,\nu$ on a countable space, let $X\sim\mu$ and $U\sim\mathcal U(0,1)$. Set $Y=X$ if $U\mu(X)\le\nu(X)$, and otherwise draw $Y$ from $(\nu-\mu)^+/\norm{(\nu-\mu)^+}_1$. Then $Y\sim\nu$ and $\Pr(X=Y)=\sum\min(\mu,\nu)=1-\mathrm{TV}(\mu,\nu)$, the largest possible \cite{Lindvall1992}. Applied stagewise (flight, channel, outgoing bin), each member's marginal law is exact, so all tallies are unbiased. Coalesced members have identical futures with opposite weights, so removing both is exact.
+
+\section{The optimal division of labor}
+
+$T(W)=W+C\,W^{-2\beta}/\epsilon^2$ with $C=A^2\bar mc$. Setting $T'(W)=0$ gives $W^\star=(2\beta C/\epsilon^2)^{1/(1+2\beta)}$ and $T^\star=(1+\tfrac{1}{2\beta})W^\star\propto\epsilon^{-2/(1+2\beta)}$.

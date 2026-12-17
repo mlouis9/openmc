@@ -1,0 +1,64 @@
+\chapter{Transport as a random walk}\label{ch:randomwalk}
+
+\section{Two pictures of one neutron}
+
+There are two ways to think about a neutron population, and almost every idea in this book comes from moving between them. In the \emph{field} picture, the neutrons are a density $\psi(\x,E,\Om)$ that obeys a balance law, the Boltzmann transport equation. In the \emph{particle} picture, each neutron is a random walk: it is born, flies a random distance, collides, chooses a reaction, and either dies or is reborn with a new energy and direction. The field is the expectation of the particle picture, and the particle picture is a sampler for the field. Monte Carlo lives in the particle picture. Deterministic methods live in the field picture. Residual Monte Carlo uses both at once.
+
+\section{The emission-density form}
+
+It pays to write transport in terms of the emission density $Q(z)$, the rate at which neutrons \emph{start} a flight at phase-space point $z=(\x,E,\Om)$, rather than the flux. Two operators act in sequence.
+\begin{description}
+\item[Flight, $G$.] It maps emissions to collisions: a neutron emitted at $z$ has its next collision at $\x'=\x+s\Om$ with density $\Sigma_t(\x',E)\,e^{-\tau(\x,\x';E)}$, where $\tau$ is the optical depth. The flux follows as $\psi = G_\psi Q$, and the collision density as $\Sigma_t\psi$.
+\item[Collision, $K$.] It maps a collision at $(\x',E',\Om')$ to new emissions at $(\x',E,\Om)$ with kernel $\Sigma_s(E'\!\to\!E,\Om'\!\cdot\!\Om)/\Sigma_t(E')$ for scattering, plus fission births if fission is followed.
+\end{description}
+Their product $B=KG$ is the one-collision operator: given today's emissions, it returns tomorrow's. With a source $q$ (the fission births of one generation),
+\begin{equation}
+Q = q + BQ = \sum_{n\ge0}B^n q, \label{eq:rw-neumann}
+\end{equation}
+and the $n$-th term is the density of neutrons emitted after exactly $n$ collisions. The Neumann series is the history, collision by collision. Analog Monte Carlo is the statement that you can sample this series without ever storing $B$. You sample one term after another along a single random path, and the path's average contribution is the series.
+
+\begin{physics}[how long is a history?]
+The number of terms that matter in \cref{eq:rw-neumann} is the number of collisions a neutron makes between birth and death, and it is set by moderation. Elastic scattering off a nucleus of mass ratio $A$ moves a neutron up in lethargy $u=\ln(E_0/E)$ by an average
+\[
+\xi = 1+\frac{\alpha\ln\alpha}{1-\alpha},\qquad \alpha=\Big(\frac{A-1}{A+1}\Big)^2,
+\]
+which is 1.00 for hydrogen, 0.158 for carbon, 0.120 for oxygen and 0.0084 for U-238. Slowing from 2\,MeV to 1\,eV is 14.5 units of lethargy: about 15 collisions in hydrogen and 92 in carbon, before the thermal collisions begin. In the laboratory the emissions per history are $\Nem=28$ (water), 84 (graphite) and 54 (the sodium-cooled fast lattice, where the heavy fuel does much of the scattering) \tagL. Keep these numbers in mind: in \cref{ch:division} they become the lever arm that turns a 1\% per-collision error into a residual of order one per history.
+\end{physics}
+
+\section{Importance: the expected future}
+
+Let $h_j(y)$ be the score that response $j$ assigns to a collision at $y$; for a collision estimator of a reaction rate $\int\Sigma_x\psi$ over a region, $h_j=\Sigma_x/\Sigma_t$ inside the region. The response is $R_j=\ip{h_j}{G Q}$. Define the \emph{first-flight importance} $a_j^{[0]}=G^\dagger h_j$, the expected score of the first collision after an emission at $z$. Then the importance of $n$-collided descendants is $a_j^{[n]}=(B^\dagger)^n a_j^{[0]}$, and the total importance
+\begin{equation}
+g_j = \sum_{n\ge0}a_j^{[n]} = a_j^{[0]} + B^\dagger g_j \label{eq:rw-imp}
+\end{equation}
+is the expected total score of a neutron emitted at $z$. Both identities in your own notes follow at once:
+\begin{equation}
+R_j=\ip{q}{g_j},\qquad \ip{h_j}{G\,\delta Q} = \ip{g_j}{r}\quad\text{whenever } \delta Q=(I-B)^{-1}r. \label{eq:rw-dual}
+\end{equation}
+The importance is the adjoint solution. It is also the most important object in Monte Carlo theory, because the zero-variance sampler, every importance-sampling scheme, CADIS and every control variate in this book are built from it.
+
+\begin{remark}[What importance looks like, physically]
+For U-238 capture in a pincell, $g_j(z)$ is the probability that a neutron emitted at $z$ is eventually captured by U-238 (with the collision estimator, its expected capture score). A fission neutron has $g\approx0.25$. A neutron emitted at 6.7\,eV inside the fuel rim, pointing inward, has $g$ close to one, because it is almost certainly absorbed in the resonance on its first flight. The same neutron pointing outward into the water has $g$ near the resonance-escape value of a neutron that must slow down again. So the importance of capture is sharp in energy (resonance widths), in space (rim depths of tens of microns) and in direction. The importance of total fission, by contrast, is smooth almost everywhere. This difference is the root of spikiness (\cref{ch:spikiness}).
+\end{remark}
+
+\section{Feynman--Kac: why the two pictures agree}
+
+The bridge between the pictures is the Feynman--Kac formula: for a Markov process $Z_t$ with generator $\mathcal L$, killing rate $V$ and source $f$, the function $u(z)=\E_z\big[\int_0^{\zeta}e^{-\int_0^tV}\,f(Z_t)\,dt\big]$ solves $(\mathcal L-V)u=-f$. For neutrons, the process is ``fly along $\Om$, collide at rate $\Sigma_t$, scatter or die'', and $u$ is the importance: the backward transport equation is Feynman--Kac for the neutron random walk. Horton and Kyprianou make this rigorous in exactly our setting (their Chapters 2--3), including the branching case, where fission is a birth \cite{HortonKyprianou2023}. Two consequences matter here.
+
+\begin{enumerate}
+\item Any linear functional of the solution is an expectation over paths, so it has an unbiased Monte Carlo estimator, even when the space is infinite-dimensional and no grid exists. This is why Monte Carlo has no discretization error and why its rate, $N^{-1/2}$, does not depend on dimension.
+\item Changing the path measure (importance sampling) is a Doob $h$-transform. With $h=g_j$ it produces the zero-variance walk, the neutron ``conditioned to score''. Horton and Kyprianou's spine decomposition is exactly this size-biased particle \cite[Ch.~6, 11]{HortonKyprianou2023}.
+\end{enumerate}
+
+\section{Generations, fission and the eigenvalue}
+
+So far fission was a scored event. In the eigenvalue problem it is a birth: the fission operator $F$ maps collisions to new emissions with spectrum $\chi$. One \emph{generation} is the whole inner series, from birth to absorption. The fission source $S$ then obeys $S_{n+1}=\frac1k\mathcal F S_n$, where $\mathcal F = F\,G\,(I-B_s)^{-1}$ is the generation operator. Its dominant eigenvalue is $k$, and the ratio $d=k_2/k_1$ of the next one is the dominance ratio. Two time scales therefore organize every reactor calculation:
+\begin{itemize}
+\item the \emph{inner} scale, set by collisions within a generation, where self-shielding, slowing down and thermalization happen ($\Nem$ collisions);
+\item the \emph{outer} scale, set by generations, where the fission source shape relaxes ($1/(1-d)$ generations; hundreds in a large core).
+\end{itemize}
+Analog power iteration integrates the inner scale exactly inside each generation and iterates the outer scale. The production RMC iterates one collision per generation, so the inner scale becomes part of the outer iteration. This choice has consequences that \cref{ch:outer} traces.
+
+\begin{readmore}[random walks and transport]
+Duderstadt and Martin, \emph{Transport Theory} \cite{DuderstadtMartin1979}, Ch.~1--3 and 11 (the particle picture and Monte Carlo); Spanier and Gelbard \cite{SpanierGelbard1969} (the collision-density and emission-density formulations, rigorously); Lux and Koblinger \cite{LuxKoblinger1991} (the most complete account of estimators); Horton and Kyprianou \cite{HortonKyprianou2023} (the modern probabilistic treatment, with Feynman--Kac and many-to-few formulas). For intuition about harmonic functions of walks, Doyle and Snell \cite{DoyleSnell1984}.
+\end{readmore}

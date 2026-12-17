@@ -1,0 +1,338 @@
+[
+ {
+  "lat": "water",
+  "variant": "ID/8/coarse/flat",
+  "resp": "U238 capture, fuel",
+  "norm_r": 2.5356517737882314,
+  "fom": 0.14070110339329336
+ },
+ {
+  "lat": "water",
+  "variant": "ID/8/coarse/flat",
+  "resp": "fission, fuel",
+  "norm_r": 2.5356517737882314,
+  "fom": 0.09818426188779965
+ },
+ {
+  "lat": "water",
+  "variant": "NR/8/fine/flat",
+  "resp": "U238 capture, fuel",
+  "norm_r": 1.64685050141124,
+  "fom": 0.24845683416456513
+ },
+ {
+  "lat": "water",
+  "variant": "NR/8/fine/flat",
+  "resp": "fission, fuel",
+  "norm_r": 1.64685050141124,
+  "fom": 0.2027629344535865
+ },
+ {
+  "lat": "water",
+  "variant": "EQ/8/fine/flat",
+  "resp": "U238 capture, fuel",
+  "norm_r": 1.8146630469709621,
+  "fom": 0.2096447059613617
+ },
+ {
+  "lat": "water",
+  "variant": "EQ/8/fine/flat",
+  "resp": "fission, fuel",
+  "norm_r": 1.8146630469709621,
+  "fom": 0.1680635333585096
+ },
+ {
+  "lat": "water",
+  "variant": "EQ/4/fine/material",
+  "resp": "U238 capture, fuel",
+  "norm_r": 0.24779759854740824,
+  "fom": 10.711119446544584
+ },
+ {
+  "lat": "water",
+  "variant": "EQ/4/fine/material",
+  "resp": "fission, fuel",
+  "norm_r": 0.24779759854740824,
+  "fom": 10.989812709223255
+ },
+ {
+  "lat": "water",
+  "variant": "EQ/8/fine/material",
+  "resp": "U238 capture, fuel",
+  "norm_r": 0.2408798334269395,
+  "fom": 11.069981583106536
+ },
+ {
+  "lat": "water",
+  "variant": "EQ/8/fine/material",
+  "resp": "fission, fuel",
+  "norm_r": 0.2408798334269395,
+  "fom": 11.600202168627277
+ },
+ {
+  "lat": "water",
+  "variant": "EQ/8/coarse/material",
+  "resp": "U238 capture, fuel",
+  "norm_r": 0.6807002968632531,
+  "fom": 3.012752583732317
+ },
+ {
+  "lat": "water",
+  "variant": "EQ/8/coarse/material",
+  "resp": "fission, fuel",
+  "norm_r": 0.6807002968632531,
+  "fom": 1.5004326663291245
+ },
+ {
+  "lat": "water",
+  "variant": "EQ/8/fine/rim",
+  "resp": "U238 capture, fuel",
+  "norm_r": 0.220410035552453,
+  "fom": 13.4645907866536
+ },
+ {
+  "lat": "water",
+  "variant": "EQ/8/fine/rim",
+  "resp": "fission, fuel",
+  "norm_r": 0.220410035552453,
+  "fom": 13.1772513350098
+ },
+ {
+  "lat": "water",
+  "variant": "EQ/32/fine/material",
+  "resp": "U238 capture, fuel",
+  "norm_r": 0.08895797705130845,
+  "fom": 76.36463085001401
+ },
+ {
+  "lat": "water",
+  "variant": "EQ/32/fine/material",
+  "resp": "fission, fuel",
+  "norm_r": 0.08895797705130845,
+  "fom": 126.19141224111841
+ },
+ {
+  "lat": "graphite",
+  "variant": "ID/8/coarse/flat",
+  "resp": "U238 capture, fuel",
+  "norm_r": 4.594875691836219,
+  "fom": 0.03456553704002349
+ },
+ {
+  "lat": "graphite",
+  "variant": "ID/8/coarse/flat",
+  "resp": "fission, fuel",
+  "norm_r": 4.594875691836219,
+  "fom": 0.047776335709102426
+ },
+ {
+  "lat": "graphite",
+  "variant": "NR/8/fine/flat",
+  "resp": "U238 capture, fuel",
+  "norm_r": 4.174775913341714,
+  "fom": 0.04444059251752192
+ },
+ {
+  "lat": "graphite",
+  "variant": "NR/8/fine/flat",
+  "resp": "fission, fuel",
+  "norm_r": 4.174775913341714,
+  "fom": 0.050028876867758844
+ },
+ {
+  "lat": "graphite",
+  "variant": "EQ/8/fine/flat",
+  "resp": "U238 capture, fuel",
+  "norm_r": 4.33479111310568,
+  "fom": 0.04407919625185834
+ },
+ {
+  "lat": "graphite",
+  "variant": "EQ/8/fine/flat",
+  "resp": "fission, fuel",
+  "norm_r": 4.33479111310568,
+  "fom": 0.04815822036173345
+ },
+ {
+  "lat": "graphite",
+  "variant": "EQ/4/fine/material",
+  "resp": "U238 capture, fuel",
+  "norm_r": 0.6173627968056397,
+  "fom": 2.2183162432177586
+ },
+ {
+  "lat": "graphite",
+  "variant": "EQ/4/fine/material",
+  "resp": "fission, fuel",
+  "norm_r": 0.6173627968056397,
+  "fom": 3.0965437041811583
+ },
+ {
+  "lat": "graphite",
+  "variant": "EQ/8/fine/material",
+  "resp": "U238 capture, fuel",
+  "norm_r": 0.5188602426394889,
+  "fom": 3.4626819827273234
+ },
+ {
+  "lat": "graphite",
+  "variant": "EQ/8/fine/material",
+  "resp": "fission, fuel",
+  "norm_r": 0.5188602426394889,
+  "fom": 4.879875303453042
+ },
+ {
+  "lat": "graphite",
+  "variant": "EQ/8/coarse/material",
+  "resp": "U238 capture, fuel",
+  "norm_r": 0.7041550464172951,
+  "fom": 1.9775438926141637
+ },
+ {
+  "lat": "graphite",
+  "variant": "EQ/8/coarse/material",
+  "resp": "fission, fuel",
+  "norm_r": 0.7041550464172951,
+  "fom": 2.0799242893262706
+ },
+ {
+  "lat": "graphite",
+  "variant": "EQ/8/fine/rim",
+  "resp": "U238 capture, fuel",
+  "norm_r": 0.4379417506752614,
+  "fom": 4.467573036600707
+ },
+ {
+  "lat": "graphite",
+  "variant": "EQ/8/fine/rim",
+  "resp": "fission, fuel",
+  "norm_r": 0.4379417506752614,
+  "fom": 6.148052240141644
+ },
+ {
+  "lat": "graphite",
+  "variant": "EQ/32/fine/material",
+  "resp": "U238 capture, fuel",
+  "norm_r": 0.36066947838888375,
+  "fom": 10.551371262692408
+ },
+ {
+  "lat": "graphite",
+  "variant": "EQ/32/fine/material",
+  "resp": "fission, fuel",
+  "norm_r": 0.36066947838888375,
+  "fom": 14.59322588574933
+ },
+ {
+  "lat": "fast",
+  "variant": "ID/8/coarse/flat",
+  "resp": "U238 capture, fuel",
+  "norm_r": 1.7858130600340096,
+  "fom": 0.11303811272960208
+ },
+ {
+  "lat": "fast",
+  "variant": "ID/8/coarse/flat",
+  "resp": "fission, fuel",
+  "norm_r": 1.7858130600340096,
+  "fom": 0.20408983892892935
+ },
+ {
+  "lat": "fast",
+  "variant": "NR/8/fine/flat",
+  "resp": "U238 capture, fuel",
+  "norm_r": 1.800849584732359,
+  "fom": 0.10726184168047345
+ },
+ {
+  "lat": "fast",
+  "variant": "NR/8/fine/flat",
+  "resp": "fission, fuel",
+  "norm_r": 1.800849584732359,
+  "fom": 0.20381444614694405
+ },
+ {
+  "lat": "fast",
+  "variant": "EQ/8/fine/flat",
+  "resp": "U238 capture, fuel",
+  "norm_r": 2.034280089007563,
+  "fom": 0.08099909267891382
+ },
+ {
+  "lat": "fast",
+  "variant": "EQ/8/fine/flat",
+  "resp": "fission, fuel",
+  "norm_r": 2.034280089007563,
+  "fom": 0.16836118373229975
+ },
+ {
+  "lat": "fast",
+  "variant": "EQ/4/fine/material",
+  "resp": "U238 capture, fuel",
+  "norm_r": 0.011811324661223548,
+  "fom": 1627.7537379843054
+ },
+ {
+  "lat": "fast",
+  "variant": "EQ/4/fine/material",
+  "resp": "fission, fuel",
+  "norm_r": 0.011811324661223548,
+  "fom": 5394.141643005734
+ },
+ {
+  "lat": "fast",
+  "variant": "EQ/8/fine/material",
+  "resp": "U238 capture, fuel",
+  "norm_r": 0.008497397523946001,
+  "fom": 2731.824609702511
+ },
+ {
+  "lat": "fast",
+  "variant": "EQ/8/fine/material",
+  "resp": "fission, fuel",
+  "norm_r": 0.008497397523946001,
+  "fom": 12283.052983835849
+ },
+ {
+  "lat": "fast",
+  "variant": "EQ/8/coarse/material",
+  "resp": "U238 capture, fuel",
+  "norm_r": 0.013447364356158458,
+  "fom": 1381.4737960456628
+ },
+ {
+  "lat": "fast",
+  "variant": "EQ/8/coarse/material",
+  "resp": "fission, fuel",
+  "norm_r": 0.013447364356158458,
+  "fom": 4163.921759872001
+ },
+ {
+  "lat": "fast",
+  "variant": "EQ/8/fine/rim",
+  "resp": "U238 capture, fuel",
+  "norm_r": 0.006834807576226108,
+  "fom": 4414.504335965669
+ },
+ {
+  "lat": "fast",
+  "variant": "EQ/8/fine/rim",
+  "resp": "fission, fuel",
+  "norm_r": 0.006834807576226108,
+  "fom": 17948.53228607769
+ },
+ {
+  "lat": "fast",
+  "variant": "EQ/32/fine/material",
+  "resp": "U238 capture, fuel",
+  "norm_r": 0.004408720375301011,
+  "fom": 8640.951936539279
+ },
+ {
+  "lat": "fast",
+  "variant": "EQ/32/fine/material",
+  "resp": "fission, fuel",
+  "norm_r": 0.004408720375301011,
+  "fom": 80523.14137337977
+ }
+]

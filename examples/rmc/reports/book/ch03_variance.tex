@@ -1,0 +1,50 @@
+\chapter{The variance of a random walk}\label{ch:variance}
+
+The variance of a Monte Carlo estimator is not a mysterious global property. It is a sum of local contributions, one for each random choice a particle makes, weighted by how much that choice changes the expected future. This chapter derives that statement, because every later result in the book uses it.
+
+\section{The second-moment equation}
+
+Let $S_j$ be the total collision-estimator score of a history that starts at emission state $z$. One step consists of a flight to a collision $y$, a score $h_j(y)$, and then either a new emission $z'$ (with kernel $K(y,z')$) or death. Squaring $S_j=h_j(Y)+\mathbf 1_{\text{scatter}}S_j(Z')$ and taking expectations gives the classical second-moment equation \cite{AmsterDjomehri1976,LuxKoblinger1991}
+\begin{equation}
+M_j(z)=\E_z[S_j^2]=\sum_y G(z,y)\Big[h_j^2+2h_j\,(Kg_j)+(KM_j)\Big](y), \label{eq:var-M}
+\end{equation}
+where $(Kg)(y)$ is the expected importance after a collision at $y$. Equation~\eqref{eq:var-M} has the same form as the importance equation, with a different source, so it is solved by the same adjoint sweep. The variance of an analog estimator of $R_j$ from $N$ histories is $\big(\ip{q}{M_j}-R_j^2\big)/N$.
+
+\section{Doob's decomposition and the carr\'e du champ}
+
+A more illuminating form comes from martingales. Along a history $Z_0,Z_1,\dots$ define
+\[
+\mathcal M_n = \sum_{m<n}h_j(Y_m) + g_j(Z_n)\quad(\text{score so far} + \text{expected future}).
+\]
+This is a martingale: by \cref{eq:rw-imp}, the expected future never changes on average. Its increments $\Delta_n=\mathcal M_{n+1}-\mathcal M_n$ are uncorrelated, so the conditional variance of the total score is the sum of the conditional variances of the increments:
+\begin{equation}
+\Var_z[S_j] = \E_z\sum_{n}\Gamma_j(Z_n),\qquad \Gamma_j(z)=\E_z\big[(h_j(Y)+\mathbf 1\,g_j(Z'))^2\big]-g_j(z)^2. \label{eq:var-doob}
+\end{equation}
+$\Gamma_j$ is the \emph{carr\'e du champ} (``square of the field'') of the walk applied to $g_j$ \cite{BakryGentilLedoux2014}. It measures how much a single step can change your forecast of the final score. Summing \cref{eq:var-doob} over the analog population gives the identity this book uses most:
+
+\begin{keyresult}[Analog variance as an integral of local roughness]
+\begin{equation}
+N\Var_{\mathrm{analog}}[\hat R_j] = \underbrace{\ip{q}{g_j^2}-R_j^2}_{\text{where the neutron is born}} \;+\; \underbrace{\ip{Q}{\Gamma_j}}_{\text{every later step}}, \label{eq:var-analog}
+\end{equation}
+where $Q=(I-B)^{-1}q$ is the analog emission density. The noise of analog Monte Carlo is the importance's roughness, $\Gamma_j$, integrated against the physical population. \tagD
+\end{keyresult}
+
+Read \cref{eq:var-analog} as a physicist. The variance is large where neutrons \emph{are} (large $Q$) \emph{and} where a single random step sharply changes their prospects (large $\Gamma_j$): a flight that does or does not reach the fuel rim, a scattering that does or does not land in a resonance, a direction that points into the fuel or away. Variance reduction is the art of making either factor small where the other is large. In the laboratory, \cref{eq:var-analog} matches the direct second moment to $10^{-15}$ \tagL.
+
+\begin{figure}[t]\centering
+\includegraphics[width=\textwidth]{\figdir/fig_density_ratio}
+\caption{Graphite lattice, consistent 8-group field with material lift. (a) The density ratio $\varrho=\rr Q_{\mathrm{abs}}/Q$ of the residual population to the analog population (\cref{ch:spikiness}). (b, c) Where the analog variance of two responses comes from, $\Gamma_jQ$. Capture's variance lives at resonance energies in the fuel and in the epithermal moderator; the fission shape's lives at thermal energies near the rim. \tagL}
+\label{fig:density-ratio}
+\end{figure}
+
+\section{Two-replica diagrams}
+
+There is a pictorial way to read second moments that you may find useful, because it is the closest thing this subject has to Feynman diagrams. A second moment $\E[S^2]$ is an expectation over \emph{two copies} of a history that coincide up to some step and then evolve independently. Draw each history as a line. A second moment is then a sum over ``diagrams'' in which two lines share a trunk and split at a vertex. The vertex weight is $\Gamma$, and the two branches beyond it carry $g$ each, which is \cref{eq:var-doob}. For a branching process (fission), the two lines can also split at a fission vertex into two \emph{different} offspring, which is the many-to-two formula of Horton and Kyprianou \cite[Ch.~5]{HortonKyprianou2023}. With signed particles, a diagram carries the product of the two signs, and a cancellation vertex lets a $+$ line and a $-$ line meet and end. In this language, every variance-reduction method either deletes diagrams (conditioning), changes vertex weights (change of measure), or adds diagrams with opposite sign that cancel the old ones (controls and coupling). \Cref{ch:cancellation} draws the diagrams of paired annihilation.
+
+\section{The zero-variance walk and why it is a fixed point, not a method}
+
+If you sample the next state with probability proportional to $K(y,z')\,g_j(z')$ and correct the weight accordingly, every history scores exactly $R_j$: the zero-variance walk (Kahn; Booth; Doob $h$-transform with $h=g_j$). It is not a method, because it needs $g_j$, which is the answer. It is a fixed point that organizes every method: a scheme is good to the extent that it uses an approximation of $g_j$ (importance sampling, CADIS) or of $Q$ (control variates, RMC), and its remaining variance is the error of that approximation, measured in the right norm. Finding the right norm is the subject of \cref{ch:division}.
+
+\begin{readmore}[variance of walks]
+Williams, \emph{Probability with Martingales} \cite{Williams1991} for Doob's decomposition (short and beautiful); Bakry, Gentil and Ledoux \cite{BakryGentilLedoux2014}, Ch.~1 for the carr\'e du champ (terse; read only the first chapter); Lux and Koblinger \cite{LuxKoblinger1991} Ch.~4 for second-moment equations of transport estimators; Booth's papers on zero-variance and exponential convergence \cite{Booth1985}; Owen's online book \cite{OwenMCbook} for the clearest modern treatment of variance reduction.
+\end{readmore}

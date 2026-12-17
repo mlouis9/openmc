@@ -1,0 +1,144 @@
+\chapter{The bet, the theory in one chapter, and where we stand}\label{ch:overview}
+
+\section{The bet}
+
+A reactor designer wants pin-by-pin reaction rates for every nuclide that matters to depletion (U-235 and Pu fission, U-238 and Pu-240 capture, Xe-135 and Sm-149), at every statepoint of a cycle, in a full core, with continuous-energy (CE) physics and no homogenization error. Analog Monte Carlo can deliver this, but slowly: each history carries one neutron's worth of information, and a full-core pin-power map needs billions of them. Deterministic methods deliver the same map in minutes but carry the errors of group condensation, homogenization and spatial discretization.
+
+Residual Monte Carlo (RMC) is the bet that the two can divide the labor. Let the deterministic solver compute an approximate emission density $Q_0$ (the \emph{field}). Write the exact emission density as $Q=Q_0+\delta Q$. The correction obeys
+\begin{equation}
+\delta Q = B\,\delta Q + r,\qquad r = q + BQ_0 - Q_0, \label{eq:ov-res}
+\end{equation}
+which is the transport equation itself with the field's \emph{residual} $r$ as its source. Any response is then split exactly into a deterministic part and a stochastic part,
+\begin{equation}
+R_j = \ip{a_j^{[0]}}{Q_0} + \ip{g_j}{r}, \label{eq:ov-split}
+\end{equation}
+where $a_j^{[0]}$ is the first-flight importance and $g_j$ the full importance of response $j$. Only the second term is sampled. If the field is good, $r$ is small, and a small source should make small noise. The bet is that this makes every depletion-relevant rate cheaper than analog, so that the whole reaction-rate covariance matrix shrinks, not just a few favored tallies.
+
+\section{Why the bet is harder than it looks}
+
+The bet hides a confusion between two sizes. The \emph{net} correction $\ip{g_j}{r}$ is small. But Monte Carlo does not sample the net correction; it samples positive and negative particles from $r^+$ and $r^-$ separately, and each one carries its own noise until something cancels it. Noise follows the \emph{absolute} residual $|r|$, not the signed one. In the graphite lattice of this book's laboratory, the best 8-group field leaves a net correction of $8\times10^{-3}$ of the U-238 capture rate, while the importance-weighted absolute residual it must sample is $0.52$ of the response, sixty times larger \tagL.
+
+The second hidden size is time. The residual is defined per collision, because $B$ is the one-collision operator, but a history has many collisions: about 20 in water, 80 in graphite. An error of 1\% per collision becomes a residual mass of order one per history. The single most useful number in this book is therefore
+\begin{equation}
+\boxed{\;\rr \;=\; \frac{\norm{r}_1}{\norm{q}_1}\;=\;\rho_r\,\Nem,\qquad \rho_r=\frac{\norm{r}_1}{\norm{Q}_1},\quad \Nem=\frac{\norm{Q}_1}{\norm{q}_1}\;} \label{eq:ov-mass}
+\end{equation}
+the absolute residual per source neutron, which is the field's per-collision error $\rho_r$ times the number of emissions per history $\Nem$. In production graphite, $\rho_r\approx1.3\%$ and $\Nem\approx80$, so $\rr\approx1$ \tagM.
+
+\section{The theory in one page}
+
+\begin{keyresult}[The variance law of residual Monte Carlo (Ch.~\ref*{ch:division})]
+For an estimator that draws residual states $z\sim|r|/\rr$, gives them weight $\pm\rr$ and continues them as analog particles, the variance per sample for response $j$ is exactly \tagD
+\begin{equation}
+N\Var\big[\widehat{\delta R}_j\big] \;=\; \rr^2\,\ip{\hat r}{M_j} - \delta R_j^2,\qquad \hat r=|r|/\rr, \label{eq:ov-law}
+\end{equation}
+where $M_j(z)$ is the second moment of the analog score from $z$. Analog has $N\Var=\ip{q}{M_j}-R_j^2$. Hence, before cost,
+\begin{equation}
+\frac{\FOM_{\mathrm{RMC}}}{\FOM_{\mathrm{analog}}}\;\approx\;\frac{1}{\rr^{2}}\cdot\frac{\ip{q}{M_j}-R_j^2}{\ip{\hat r}{M_j}}\cdot\frac{c_A}{\cres+c_R}, \label{eq:ov-fom}
+\end{equation}
+three factors: the \textbf{residual mass} $\rr$ (field quality times history length), the \textbf{overlap} of the residual with the response's second moment (physics of the response: reciprocity), and the \textbf{cost} of evaluating the residual at a state, $\cres$, against the cost of an analog history $c_A$.
+\end{keyresult}
+
+Each project heuristic was one factor of \cref{eq:ov-fom}, seen alone. Absolute bank weight is $\rr$, the second moment of the weight distribution is the $\rr^2$ in front, importance weighting reshapes the overlap, and the $\kappa$, $s$, $\theta$ factors split the overlap further (\cref{ch:history}). None of them was wrong. Each was incomplete in a way that the next run exposed.
+
+Three more results complete the picture.
+
+\paragraph{The strong-norm gap (\cref{ch:physics}).} Group condensation and equivalence theory (Bondarenko self-shielding, SPH, discontinuity factors) make a low-order model exact for region-and-group reaction rates. This is a weak norm: the integral of the error against a few test functions. Deterministic integration then cancels the residual's oscillations for free. RMC instead pays the strong norm $\rr$, where nothing cancels. A perfectly consistent field can have a weak-norm error of $10^{-16}$ and still $\rr=0.5$ \tagL. This is why condensation looks so accurate and why correcting it is so hard. They are the same residual measured two ways.
+
+\paragraph{Reciprocity and spikiness (\cref{ch:spikiness}).} The residual is large where self-shielding is strong (resonance energies at the fuel rim), and so is the importance of every resonance-sensitive response, because both are functions of the same optical depths. The overlap factor in \cref{eq:ov-fom} is therefore response-specific, and that is the spikiness. A response whose importance varies on the residual's own scale gains least, and an importance that is smooth across the residual's oscillations gains most. The analog side adds a second response-specific factor: local responses are expensive for analog, integral ones are cheap. Together these predict the observed ordering (pin shapes and trace rates win, integral capture and $k$ lose).
+
+\paragraph{Cancellation is coupling (\cref{ch:cancellation}).} The sign problem has the same structure as in fermion quantum Monte Carlo: the absolute mass of a signed population evolves with $|B|$ while the signal evolves with $B$. The only remedy is to make positive and negative weight meet. Exact cancellation of two particles is a \emph{coupling} of their transitions, and the probability that they meet is $1-\mathrm{TV}$ between their next-state laws (Doeblin, Lindvall). Three consequences follow.
+\begin{itemize}
+\item The cheapest cancellation is at injection. Draw the residual as $(+,-)$ pairs that are close in phase space, and the variance of the injection drops to an optimal-transport distance between $r^+$ and $r^-$ measured in the response's importance.
+\item Coupling the pair's histories maximally makes most pairs annihilate exactly within a few collisions.
+\item In continuous space the one-collision kernel is singular (supported on lines), so exact meeting needs the two-collision density. That is the deep reason the production code reweights over two-collision mixtures.
+\end{itemize}
+
+\paragraph{The outer iteration is a separate problem (\cref{ch:outer}).} Everything above concerns one generation (the slowing-down and thermal history from fission to absorption), which is where self-shielding lives. The eigenvalue adds an outer iteration in which a signed population of a \emph{critical} branching process would accumulate variance linearly in time without deflation or cancellation (many-to-two theory). The production code's one-collision closed loop exposes the slowing-down series as a slow outer mode and routes normalization noise into it. That is a design choice, not a law. The theory separates the two problems, inner (residual physics) and outer (deflation), and says to solve them separately.
+
+\section{What the laboratory shows}
+
+The laboratory (Appendix~\ref{app:lab}) is a 1D slab lattice with fourteen Doppler-broadened U-238 resonances, a fine rim mesh (the outer fuel cell is 55\,\textmu m), stationary-target elastic scattering, a thermal group and three moderators. Every quantity of the theory is computed exactly by forward and adjoint sweeps, and a Monte Carlo on the same discrete chain reproduces the predicted variances to within their statistics. \Cref{tab:ov-lab} summarizes it.
+
+\begin{table}[h]\centering\small
+\caption{The laboratory in four lines (water and graphite lattices, consistent 8-group field with material-averaged energy lift). FOM ratios at zero residual-evaluation cost and at a production-like cost of 30 analog histories per state. \tagL}\label{tab:ov-lab}
+\begin{tabular}{lcccc}
+\toprule
+ & $\rho_r$ & $\Nem$ & $\rr$ & FOM ratio, capture / fission / rim-capture \\
+\midrule
+water, $\cres=0$ & 0.0087 & 27.8 & 0.24 & 11 / 12 / 19 \\
+water, $\cres=30c_A$ & & & & 0.37 / 0.39 / 0.64 \\
+graphite, $\cres=0$ & 0.0062 & 83.5 & 0.52 & 3.5 / 4.9 / 7.0 \\
+graphite, $\cres=30c_A$ & & & & 0.05 / 0.08 / 0.11 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+At production-like cost the laboratory reproduces the production order of magnitude for graphite capture (measured 0.04--0.12) \tagM. Nothing in the laboratory was tuned to make this so, and it is the strongest evidence that the variance law captures the mechanism.
+
+\section{Where the project stands, read through the theory}
+
+\begin{verdict}[Diagnosis in five sentences]
+(1) The production field's residual mass per history is of order one in graphite and about one half in water, so even an ideal sampler could gain only a few times on integral rates. (2) Each residual state costs about 30 analog histories to evaluate, which turns a small gain into a large loss. (3) Capture's further deficit (one to two orders of magnitude below fission shapes) is partly the overlap factor (reciprocity), partly estimator choices tuned to fission (proposals, tally energies), and partly the one-collision closed loop, which feeds normalization noise into the slowing-down mode (about $10\times$ on capture). (4) None of the levers tried since November changed $\rr$ or $\cres$ by more than a factor of two; most rearranged variance between terms of \cref{eq:ov-fom}. (5) The two levers the theory ranks highest, paired injection with coupled annihilation and a strong-norm field where reciprocity bites, have not been tried.
+\end{verdict}
+
+The scoreboard is in \cref{tab:ov-score}. Two results there are robust and worth building on: shape responses beat analog in graphite and fast lattices, and differences between nearby compositions (the twin) gain 19--44 because the coupling between two CE processes is pathwise. The second fits the theory exactly. A twin is a coupling whose residual is small in the strong norm, because both processes see the same resonances.
+
+\begin{table}[h]\centering\small
+\caption{Production scoreboard, FOM against analog (sources in the Living Synthesis, \S3.2, and the 16 December campaign). \tagM}\label{tab:ov-score}
+\begin{tabular}{lcccc}
+\toprule
+response & graphite 1.26 cm & graphite 3.0 cm & water 1.26 cm & fast \\
+\midrule
+intra-pin fission shape & $\approx5$ & 1.3--2.2 & 0.43--0.47 & 4.4--5.4 \\
+eigenvalue & \multicolumn{4}{c}{0.3--0.6 on every lattice} \\
+U-238 capture (fuel) & -- & 0.055 (0.12 best combination) & -- & -- \\
+U-238 absorption, burned & \multicolumn{4}{c}{0.003--0.06} \\
+depletion-step differences & \multicolumn{4}{c}{pin shape 19--44, regional 11--46, $\Delta k$ 4--14} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{The disciplines this theory draws on}
+
+The theory sits at a junction of six fields. Each one contributes a single idea, and the book uses only that idea.
+\begin{description}
+\item[Transport theory and reactor physics.] The emission-density form, collision probabilities, slowing down, resonance self-shielding, equivalence theory and the rim effect (Duderstadt--Hamilton, Stamm'ler--Abbate, Stacey, H\'ebert). These supply the physics of $r$ and of $g_j$.
+\item[Markov processes and martingales.] Doob's decomposition and the carr\'e du champ turn the variance of any walk into an integral of a local quantity (Williams, Bakry--Gentil--Ledoux, Horton--Kyprianou). They supply the exact variance functionals.
+\item[Variance reduction and Monte Carlo theory.] Control variates, importance sampling, conditioning and the zero-variance principle (Kalos--Whitlock, Spanier--Gelbard, Lux--Koblinger, Owen). These supply the four primitive operations and their algebra.
+\item[Coupling and optimal transport.] Maximal coupling, total variation, Wasserstein distances (Lindvall, Levin--Peres--Wilmer, Villani). These supply the theory of cancellation.
+\item[Numerical analysis.] Weak versus strong norms, $n$-widths, information-based complexity, multilevel Monte Carlo (Cohen--DeVore, Novak--Wo\'zniakowski, Giles). These supply the low-order design question.
+\item[Computer architecture.] Roofline, memory-bound versus compute-bound kernels, event-based GPU transport (Tramm, Hamilton). These supply the cost model and the trends that decide whether $\cres$ can fall.
+\end{description}
+
+\section{How this theory differs from the project's earlier frameworks}
+
+The earlier frameworks were not wrong; they were \emph{projections} of \cref{eq:ov-law} onto one of its factors, and each was overturned when a run moved a factor it ignored.
+
+\begin{itemize}
+\item \emph{Absolute bank weight} tracked $\rr$ but ignored the overlap, so two banks with equal weight could differ by $13\times$ in variance (your own observation).
+\item \emph{The second moment of weights} tracked $\rr^2$ but not where the weight sits relative to the importance.
+\item \emph{Importance weighting} optimized the overlap for one response, and so it was spiky by construction.
+\item \emph{The $\kappa,s,\theta$ factorization} split the overlap. But $\kappa=\varepsilon/|\delta|$ divides by the net correction, which a consistent field drives to zero for integrated responses ($\kappa\approx6000$ for fission in the laboratory), so $\kappa$ measures the field's weak-norm accuracy, not the method's difficulty. The meaningful quantity is $\varepsilon_j=\ip{|r|}{|g_j|}/R_j$ itself.
+\item \emph{The linear-noise and predictive-closure models} fit the production run's statistics as a stochastic computational graph. They are rigorous as statistics but carry no physics, so they can describe a campaign without predicting the next design. Their one durable contribution is the right definition of a general speedup (\cref{ch:general}): dominance of the cost-weighted covariance over every direction of the depletion-sensitive subspace.
+\end{itemize}
+
+This book keeps the exact identities and gives each factor a physical origin you can compute from cross sections, geometry and the field. That is what should keep it from being overturned by the next run. A run can change a factor, but it cannot change the law.
+
+\section{A map of the book}
+
+\begin{center}
+\begin{tikzpicture}[node distance=5mm and 7mm, every node/.style={font=\small,align=center}, box/.style={draw=blu,rounded corners=2pt,fill=boxbg,minimum width=27mm,minimum height=8mm}]
+\node[box] (rw) {Ch.\,2--4\\random walks,\\variance, VR};
+\node[box,right=of rw] (div) {Ch.\,5\\division of labor\\variance law};
+\node[box,above right=2mm and 7mm of div] (phy) {Ch.\,6\\physics of $r$};
+\node[box,below right=2mm and 7mm of div] (spk) {Ch.\,7\\reciprocity,\\spikiness};
+\node[box,right=24mm of div] (can) {Ch.\,8\\cancellation\\= coupling};
+\node[box,right=of can] (out) {Ch.\,9--10\\outer iteration,\\cost};
+\node[box,below=12mm of div] (hist) {Ch.\,11--12\\algorithm, history};
+\node[box,right=of hist] (ctx) {Ch.\,13--15\\state of the art,\\general speedup};
+\node[box,right=of ctx] (prog) {Ch.\,16--17\\program,\\learning map};
+\draw[-Stealth,ink2] (rw)--(div); \draw[-Stealth,ink2] (div)--(phy); \draw[-Stealth,ink2] (div)--(spk);
+\draw[-Stealth,ink2] (phy)--(can); \draw[-Stealth,ink2] (spk)--(can); \draw[-Stealth,ink2] (can)--(out);
+\draw[-Stealth,ink2] (hist)--(ctx); \draw[-Stealth,ink2] (ctx)--(prog); \draw[-Stealth,ink2] (out.south)|-(prog.east);
+\end{tikzpicture}
+\end{center}

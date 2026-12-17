@@ -1,0 +1,37 @@
+\chapter{What a general speedup would mean}\label{ch:general}
+
+\section{The definition}
+
+Let $\Sigma_A$ and $\Sigma_R$ be the covariance matrices of the reaction-rate vector (every pin, every depletion-relevant nuclide and reaction) under analog and RMC, per unit work, with costs $c_A$ and $c_R$. A \emph{general speedup} is the Loewner-order statement
+\begin{equation}
+c_R\,\Sigma_R\;\preceq\;c_A\,\Sigma_A\quad\text{on the depletion-sensitive subspace } \mathcal S, \label{eq:gen-loewner}
+\end{equation}
+that is, $c_R\,u^\top\Sigma_Ru\le c_A\,u^\top\Sigma_Au$ for every linear combination $u\in\mathcal S$ of rates that a depletion result depends on. The worst direction is the top generalized eigenvector of $(c_R\Sigma_R,\,c_A\Sigma_A)$ on $\mathcal S$, which is what the predictive-theory package's subspace gate computes. Three refinements matter in practice.
+\begin{enumerate}
+\item $\mathcal S$ is spanned by the rows of the Jacobian $J$ that maps rates to end-of-step inventories (and to the design figures: peaking, worth, inventory). It rotates with burnup. A favorable span at beginning of life can hide an unfavorable direction later, so the subspace must be followed along the trajectory.
+\item Cross-stage covariance matters. Analog's stage errors partly cancel in accumulated inventories, and RMC's twin differences add on a shared base, so a stagewise test can pass while the trajectory fails.
+\item Equal-precision allocation across responses: with response-weighted local gains $G_j$ and analog sensitivity-cost weights $\alpha_j$, the optimally allocated campaign gain is $\big(\sum_j\alpha_j/\sqrt{G_j}\big)^{-2}$. One weak direction with 10\% of the weight and $G=0.05$ caps an otherwise tenfold campaign at about 2.
+\end{enumerate}
+Is this a good framing? Yes. It is the only framing in which ``speedup'' means the designer gets every number they need faster, and it makes the spikiness problem precise. It has been formalized in this project (the subspace and trajectory gates). I know of no published Monte Carlo method that claims or tests it. The closest analog practice is FW-CADIS or UFS for uniform relative precision, which targets the diagonal of $\Sigma_A$ over pins, not its full Loewner order.
+
+\section{What the theory says is achievable}
+
+By \cref{eq:sp-avg}, the transport part of \cref{eq:gen-loewner} holds for all responses if the residual population is everywhere thinner than the analog population by more than the cost ratio. The injection part holds if pairing makes the residual's importance-weighted variation small for every response in $\mathcal S$. The verdict by system type, given today's field quality and cost, is as follows.
+
+\begin{description}
+\item[Fast spectrum (sodium, lead, gas).] Short histories, smooth fluxes and a field that is nearly exact away from the resonance tail ($\rr\approx0.01$ in the laboratory, $\rho_r\approx5\%$ in production, probably because of inelastic and field limitations there). The production pin-shape FOM is already 4--5. Capture-type rates pay reciprocity ($\theta\approx6$--8), which an importance-aware pairing must handle. This is the best case for a general claim \tagI.
+\item[Light-water lattices.] $\Nem\approx20$. A strong-norm field with a rim-resolved lift and the current is needed, plus S($\alpha,\beta$) and inelastic kernels before any claim. The ceiling is moderate. Paired injection is predicted to gain 3--6 per state evaluation. The case is plausible if $\cres$ falls about tenfold \tagP.
+\item[Graphite (HTGR, MSR with graphite).] $\Nem\approx80$ multiplies every per-collision error. A general speedup needs a field about four times better than in water and pairing that survives long thermal diffusion. This is the hardest thermal case \tagI.
+\item[Cores.] Per-pin FOM ratios carry over from the lattice if the residual per pin is the same. The decisive full-core advantages are elsewhere: no wasted inactive generations, and possibly quieter slow modes than analog's fission source, if the field is coarse-consistent and the deflation is quiet (\cref{ch:outer}). This is the most important open experiment \tagP.
+\item[Gd pins and high-burnup rims.] These are the worst overlaps. They must be passed, not excluded.
+\end{description}
+
+\section{The honest bottom line}
+
+With today's field ($\rr\approx0.5$--1) and today's cost ($\cres\approx30$ histories), no general speedup is possible on integral rates in a pincell, whatever the estimator \tagD\tagM. The theory names the three conditions that would change this, each with a target.
+\begin{itemize}
+\item $\cres$ must fall by about $10\times$, through amortized lines and paired states.
+\item The injection's $\rr^2$ must be replaced by a paired floor, worth 3--6 per evaluation in water.
+\item The field's strong norm must improve about twofold where reciprocity bites, at the rim's resonances.
+\end{itemize}
+Together these give a factor of order 100. That is the distance between today's capture FOM of 0.05--0.1 and a parity that would make the general claim credible. None of the three needs new physics, and each can be tested separately.

@@ -1,0 +1,45 @@
+\chapter{Four operations on a variance}\label{ch:operations}
+
+Your notes list four primitives: change of measure, conditioning, control and coupling. They are not just a taxonomy. Each one acts on the variance functional \cref{eq:var-analog} in a definite way, and once you see how, a new estimator can be priced on paper before it is built.
+
+\section{Change of measure (importance sampling)}
+
+Sample from $p$ instead of the physical law $\pi$ and carry the weight $\pi/p$. The mean is unchanged and the second moment becomes $\int (\pi^2/p)\,f^2$. In a walk, changing the measure at every step reshapes the weights of the diagrams. With $p\propto\pi\cdot g$ (the importance) the vertex weights $\Gamma$ vanish. Weight windows, CADIS and FW-CADIS are this operation, with $g$ from a deterministic adjoint \cite{WagnerHaghighat1998,Wagner2014FWCADIS}. It \emph{redistributes} sampling effort; it does not remove any expectation. Its ceiling is the quality of the adjoint, and its defining weakness is that one measure serves one importance. Making histories more numerous where capture's importance is large makes them rarer elsewhere.
+
+\section{Conditioning (Rao--Blackwell)}
+
+Replace a random quantity by its conditional expectation over some of the randomness: $\Var\E[X\mid\mathcal G]\le\Var X$. In the decomposition of \cref{eq:var-doob} this deletes every term in which the integrated choice enters. Expected-value tallies, track-length estimators, implicit capture, the analytic attenuation of MOC and the precancellation over incident states in RMC are all conditioning. It is never worse in variance. It costs the work of the integral, and it pays if and only if the variance share it removes exceeds its share of the time (the allocation rule of the Variance Calculus report).
+
+\section{Control (subtracting a known mean)}
+
+Write $X=(X-Y)+Y$ where $\E Y$ is known exactly, and sample only $X-Y$. The variance becomes $\Var(X-Y)$, which is small when $Y$ tracks $X$. A control does not redistribute effort; it \emph{removes} the part of the answer you already know. RMC is a control: $Y$ is the field's own contribution, known by deterministic integration, and $X-Y$ is the correction. Henderson and Glynn's approximating-martingale method \cite{HendersonGlynn2002} gives the walk version. For any trial importance $u$, the increments $u(Z_{n+1})-(Bu)(Z_n)$ have mean zero, and subtracting their sum replaces $g$ by $g-u$ in \cref{eq:var-doob}. The adjoint version of RMC is this, and so is the ``variational double residual'' you tried.
+
+\section{Coupling (shared randomness)}
+
+Make two estimators share random numbers so that their difference is small pathwise. Correlated sampling for perturbations, the twin and common random numbers are couplings. A coupling does nothing for one estimator, and it is decisive for differences. The deep fact, which \cref{ch:cancellation} develops, is that \emph{exact cancellation of signed particles is a coupling}: two particles of opposite sign that are made to land in the same state cancel, and the largest possible probability of landing together is one minus the total variation distance between their next-state laws \cite{Lindvall1992}.
+
+\begin{keyresult}[What each operation does to the variance functional]
+\begin{tabular}{@{}p{0.2\textwidth}p{0.74\textwidth}@{}}
+change of measure & reweights the vertices $\Gamma$ and the source term; needs an approximate $g$; serves one importance at a time.\\
+conditioning & deletes the vertices of the integrated choices; costs the integral; never increases variance.\\
+control & replaces $g$ (or $Q$) by its defect; needs a known mean; acts on every response through the same defect.\\
+coupling & shares randomness between two estimators; cancels their common diagrams; decisive for differences and for signed populations.
+\end{tabular}
+\end{keyresult}
+
+The structural difference between analog VR and RMC is now visible. Analog VR (weight windows, CADIS) is a change of measure driven by an approximate \emph{adjoint}; RMC is a control driven by an approximate \emph{forward} solution. They are complementary, not competing, because one reshapes where effort goes and the other removes what is already known. The production RMC uses both: its add-back proposals are a change of measure inside a control.
+
+\section{A steel-manned analog}
+
+The fair comparator for RMC is not ``analog OpenMC with default settings''. It is the best analog practice, which already uses all four operations:
+\begin{itemize}
+\item \emph{Conditioning} everywhere: track-length and collision estimators, implicit capture with roulette, and expected-value tallies of reaction rates.
+\item \emph{Change of measure} for global tallies: the uniform fission site method, which spreads source sites so that every pin has comparable relative error \cite{KellyUFS}. FW-CADIS-style weight windows target uniform relative precision over a mesh, and OpenMC now generates them from its own random-ray adjoint solver \cite{OpenMCVR}.
+\item \emph{Acceleration of the outer iteration}: CMFD or Wielandt shifting for source convergence, and the fission matrix for source diagnostics \cite{LeeSmithCMFD,CarneyFM}.
+\item \emph{Correlated sampling and differential operators} for perturbations and depletion sensitivities, and IFP or CLUTCH for adjoint-weighted quantities \cite{Kiedrowski2011IFP,PerfettiCLUTCH,AldrichOpenMCsens}.
+\end{itemize}
+Any claim that RMC beats analog on a response must hold against this analog. Two consequences follow for the project. First, analog's FOM on local rates in a full core can be raised several times by UFS or weight windows, so the RMC gain on pin rates must be measured against that. Second, the twin's gains on differences must be measured against correlated-sampling analog differences, not against two independent analog runs. Your notes ask exactly this, and the answer is that only part of the twin's gain is new. The new part is that the twin couples two \emph{corrections}, not two full solutions, as discussed in \cref{ch:related}.
+
+\begin{readmore}[variance reduction]
+Owen, \emph{Monte Carlo theory, methods and examples} \cite{OwenMCbook}, Ch.~8--10 (best modern exposition of IS, control variates, conditioning; free online); Glasserman \cite{Glasserman2004}, Ch.~4 (control variates done carefully); Haghighat, \emph{Monte Carlo Methods for Particle Transport} \cite{Haghighat2020} (transport VR in practice); Wagner and Haghighat \cite{WagnerHaghighat1998} (CADIS); Veach's thesis \cite{Veach1997} (multiple importance sampling and the balance heuristic, which is the mixture reweighting in your code).
+\end{readmore}

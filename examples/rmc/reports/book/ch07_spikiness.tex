@@ -1,0 +1,61 @@
+\chapter{Reciprocity and spikiness}\label{ch:spikiness}
+
+``Spikiness'' is the project's word for a method that beats analog on some responses and loses badly on others. The variance law has exactly two response-specific factors: the overlap of the residual with the response's second moment, and analog's own variance for that response. Spikiness is the product of the two. This chapter computes both, explains where they come from physically, and turns them into a criterion for a general speedup.
+
+\section{The overlap factor and reciprocity}
+
+Write the overlap in \cref{eq:div-law} as $\theta_j^{(M)}=\ip{\hat r}{M_j}/\ip{\hat q}{M_j}$: the response's second moment averaged over where the residual lives, against where the fission source lives. Its first-moment version, $\theta_j=\varepsilon_j/(\rho_r\Nem)$ with $\varepsilon_j=\ip{|r|}{|g_j|}/R_j$, is easier to picture. It compares the importance at the residual with the importance at the source.
+
+\begin{figure}[t]\centering
+\includegraphics[width=\textwidth]{\figdir/fig_importance_overlap}
+\caption{Water lattice, consistent field with material lift. Top: importance $g_j(x,E)$ of U-238 capture in the fuel, of capture in the rim cell and of fission. Bottom: the overlap $|r|\,g_j$ on a log scale, and $\theta_j$. Capture's importance is sharp at resonance energies; fission's is nearly flat except for the resonance dips of escape. \tagL}
+\label{fig:imp}
+\end{figure}
+
+Why should the overlap ever be large? Because of reciprocity. The residual at a resonance energy near the fuel rim is large because unshielded neutrons arrive there along incoming chords with weight $e^{-\tau}$. The capture importance of a neutron at that state is $\int\Sigma_c e^{-\tau}\,d\ell$ along its outgoing chords. Both are functions of the same optical depths, so wherever self-shielding makes the field wrong, it also makes capture's importance large and rapidly varying \tagI. The fast lattice shows the effect most cleanly (\cref{fig:spike}b). Its field is excellent everywhere except in the U-238 resonance tail, so its residual concentrates exactly there, and capture's $\theta$ is 6--8 while fission's is 0.85 \tagL. In the two thermal lattices the residual is spread over many energies and regions, and $\theta\approx1$ for every positive response. Thermal-lattice spikiness then comes from the analog side and from the estimator, as the next sections show.
+
+\begin{figure}[t]\centering
+\includegraphics[width=\textwidth]{\figdir/fig_spikiness}
+\caption{(a) FOM ratio at zero evaluation cost for eight responses on three lattices, consistent field with material lift. (b) The overlap factor $\theta_j$. The fast lattice's capture and trace-resonance responses show reciprocity ($\theta\approx6$--8). The sum-to-zero fission shape has $\theta\ll1$, because its importance changes sign inside the residual's support and largely cancels. \tagL}
+\label{fig:spike}
+\end{figure}
+
+\section{The analog side: local and integral responses}
+
+Analog's variance per history is small for integral responses (total fission, $k$, total capture: almost every history contributes) and large for local ones (a rim cell, a single pin in a core, a trace nuclide: few histories contribute). In the laboratory, analog's relative variance per history is about 1 for fuel-integrated rates and 15--50 for the rim cell, the 1.06\,eV trace absorber and the fission shape \tagL. RMC's variance tracks analog's for local responses but is suppressed by $\rr^2$. So local responses gain most, and integral responses least (\cref{fig:spike}a: rim-cell capture and the fission shape gain about twice as much as fuel-integrated capture in water).
+
+\begin{keyresult}[Spikiness, in one line]
+At fixed field quality, the FOM ratio of response $j$ is $\rr^{-2}\times(\text{analog's difficulty with } j)/(\text{residual's overlap with } j)\times(\text{cost})$. Responses that analog finds hard and whose importance is smooth across the residual win. Responses that analog finds easy (integral rates, $k$) and whose importance is sharp where the residual lives (resonance capture, rim rates, Gd) lose. This ordering is the one the project measured: pin shapes and regional rates gain; total capture and $k$ lose. \tagD\tagL
+\end{keyresult}
+
+\section{Why production capture is worse than the laboratory predicts}
+
+In the laboratory, at production-like cost, graphite capture's FOM ratio (0.05) is about two thirds of fission's (0.08). In production the gap between capture (0.04--0.12) and the pin shape (1.3--2.2) is 20--40$\times$. The theory attributes the excess to three mechanisms, none of which is intrinsic to the residual's physics.
+\begin{enumerate}
+\item \textbf{Proposals tuned to another response.} The add-back's state-importance table and the ray tally energies were built from the pin-shape importance. By \cref{eq:div-var}, a proposal $p$ costs a factor $\ip{\hat r}{M_j r/p}/\ip{\hat r}{M_j}$ relative to $p\propto|r|$, and that factor is large for any response whose importance lives where $p$ is thin. Capture's importance lives in epithermal moderator states and at resonance energies (the atlas put 70\% of capture's injection term in 4--100\,eV moderator states), which a thermal-shape proposal under-samples. The response-aware tally-energy proposal recovered $\times2.3$ in water, as this predicts \tagM\tagI.
+\item \textbf{The one-collision closed loop.} Normalization noise is injected each collision as $(a_n-b)BQ^F$, and capture's importance to that injection is about $-26$ per unit amplitude against $+4$ for fission (Normalization Loop report). That routing cost about $10\times$ in variance on capture and 10\% on the pin shape \tagM. It is an outer-iteration effect (\cref{ch:outer}).
+\item \textbf{A run-level accumulator.} The QOI-lane flux was accumulated over the run, which makes its error a common offset of every generation: about a third of capture's variance \tagM.
+\end{enumerate}
+What remains after removing these is the overlap physics of this chapter. It is real, but in thermal lattices it is a factor of order one, not two orders of magnitude.
+
+\section{The local density ratio and a criterion for a general speedup}
+
+The transport terms of \cref{eq:var-analog} and \cref{eq:div-split-var} have the same integrand $\Gamma_j$ against two different populations, analog's $Q$ and the residual's $\rr Q_{\mathrm{abs}}$. Define the \emph{local density ratio}
+\begin{equation}
+\varrho(z)=\frac{\rr\,Q_{\mathrm{abs}}(z)}{Q(z)}. \label{eq:sp-rho}
+\end{equation}
+Then the transport variance ratio for response $j$ is the $\Gamma_jQ$-weighted average of $\varrho$:
+\begin{equation}
+\frac{\rr\ip{Q_{\mathrm{abs}}}{\Gamma_j}}{\ip{Q}{\Gamma_j}}=\frac{\int\varrho\,\Gamma_jQ}{\int\Gamma_jQ}. \label{eq:sp-avg}
+\end{equation}
+This is an exact identity \tagD. It turns spikiness into geometry. Every response samples $\varrho$ through its own window $\Gamma_jQ$ (\cref{fig:density-ratio}b,c). A response whose window sits where $\varrho$ is large loses, and one whose window sits where $\varrho$ is small wins.
+
+\begin{keyresult}[A criterion for a general speedup \tagD\tagI]
+Because a local response's window $\Gamma_jQ$ can be concentrated near almost any part of phase space, the worst-case transport variance ratio over all linear responses approaches the supremum of $\varrho$ averaged over the smallest importance neighborhoods that responses can resolve. A method speeds up \emph{every} response, transport term included, only if
+\[
+\frac{\cres+c_R}{c_A}\;\sup_{\text{neighborhoods}}\overline{\varrho}\;<\;1:
+\]
+the residual population must be thinner than the physical population everywhere, by more than its cost per sample. In the graphite laboratory field, $\varrho$ has a median of 0.27 over the analog population (1st--99th percentile 0.02--0.8) and a maximum of 1.15 (\cref{fig:density-ratio}a). The maximum sits in the 55\,\textmu m rim cell at resonance energies (6.7 and 15--21\,eV, next to a group edge), and the whole thermal pool sits at 0.32 \tagL. Even at zero evaluation cost, a response concentrated at the rim's resonances barely breaks even on the transport term. That is the first place to fix.
+\end{keyresult}
+
+This is the physical content of the predictive-theory package's subspace gate (\cref{ch:general}). That gate certifies a speedup by a generalized eigenvalue of two covariance matrices. The density-ratio map says, before any run, where its weak direction will lie.

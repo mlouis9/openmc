@@ -1,0 +1,55 @@
+\chapter{A critical history of the project}\label{ch:history}
+
+This chapter reads the project's decisions through the variance law. The point is not to grade them. It is to see that most of them were reasonable moves on one factor of \cref{eq:div-fom}, and that the surprises came from the factors the move did not model.
+
+\section{Phases and their lessons}
+
+\begin{table}[h]\centering\small
+\caption{The project's phases, what each established, and the factor of the variance law it acted on.}\label{tab:hist}
+\begin{tabularx}{\textwidth}{@{}p{0.13\textwidth}p{0.4\textwidth}X@{}}
+\toprule
+period & established & through the theory \\
+\midrule
+Oct & Meshless random ray, pole flights, QMC on rays & variance of the field itself; rate unchanged by QMC because the integrand is rough (\cref{ch:division}) \\
+Nov (to 0045) & MG field with binned netting: biased ($+1050\pm360$\,pcm). Normalization loop exists. History mode unstable. & netting is a coupling that ignores the laws (\cref{ch:cancellation}); instability is a closed-loop gain (\cref{ch:outer}) \\
+0045--0059 & Band field, long rays, exact two-collision cancellation, expected-value bank tally ($\times30$ on pins), consistent field & cancellation made exact (coupling); EV tally is conditioning; consistency fixes the weak norm only \\
+0060--0070 & Traced add-back (bank weight 8.3$\to$3.7), amplitude rule, cone and lattice CV & precancellation lowers $\rr$; controls inside $\cres$ \\
+0071--0084 & Efficiency identity; data floor; completion region fails; importance-weighted add-back ($\times2$ graphite, $\times6$ water); fixed constants & overlap reshaped by proposals; run-level accumulators frozen \\
+0085--0095 & Current field (water); correlated statepoints and twin (19--44 on differences); RQMC no rate gain; depletion campaign (capture 0.003--0.06) & twin is a strong-norm coupling; capture shows overlap + proposal mismatch \\
+8--16 Dec & Second-moment theory, atlas, missing term, normalization loop, replica baseline, variance calculus, frozen lane, designed rays, macrosteps, predictive theory & routing price measured; lane offset found; campaign result m16+d12 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{The heuristics, reconciled}
+
+\begin{description}
+\item[Absolute bank weight.] This is $\rr$ propagated, $\norm{Q_{\mathrm{abs}}}_1\cdot\rr$ in \cref{eq:div-split-var}. It was the right first instinct. It failed as a predictor because it ignores where the weight sits relative to $\Gamma_j$: your own observation that removing the importance proposal cut FOM by 13 at similar weight.
+\item[Second moment of weights.] This is the $\rr^2$ and the injection term. It is right for the injection and blind to the transport overlap.
+\item[Importance weighting.] This is the optimal proposal $p\propto|r|\sqrt{M_j}$ of \cref{eq:div-var}, for one response. It produces gains (2--6) for that response and losses for others, which is spikiness by construction.
+\item[$\kappa$, $s$, $\theta$.] These split $\varepsilon_j$. $\kappa$ divides by the net correction, which a consistent field drives toward zero, so $\kappa$ measures weak-norm accuracy, not difficulty (\cref{ch:division}).
+\item[Linear-noise and predictive closures.] Statistical models of the outer iteration. They correctly found the lane accumulator and the normalization loop, and their subspace gate is the right definition of generality (\cref{ch:general}). They have no physical inputs, so they cannot rank designs that have never been run.
+\end{description}
+
+\section{What was retried, and why it kept failing}
+
+\begin{itemize}
+\item \textbf{History-based or multi-collision steps} were tried three times in November and again as macrosteps in December. Each time the normalization stayed closed-loop, which is the cause of the original failure. The open-loop, deflated variant has never been built (Living Synthesis Q1, Q2).
+\item \textbf{Conditioning the first flight of injected states} (0104) cannot help when the variance is between positions, as \cref{eq:div-split-var} predicts. The injection term is $\rr\ip{|r|}{g^2}$, a sum over positions, and conditioning within a position does not touch it. Pairing does.
+\item \textbf{Clusters of states at one position} multiply the between-position variance at fixed state count. Pairs differ because their members have opposite signs.
+\item \textbf{More rays, more lines, larger banks, RQMC.} These rearrange or reduce a term already near its optimal allocation, which is why they keep returning 0--15\%.
+\end{itemize}
+
+\section{What was right, and should be kept}
+
+\begin{itemize}
+\item Exactness as a non-negotiable, and the checklist that enforces it.
+\item The consistent field: weak-norm exactness is necessary even though it is not sufficient.
+\item Two-collision mixture reweighting: it is the correct continuous-space coupling, and pairs make it cheaper.
+\item The twin: a coupling of two CE processes is the strongest lever measured.
+\item Replica-based statistics for capture.
+\end{itemize}
+
+\begin{verdict}[The confusion, named]
+The project oscillated between improving the estimator (lines, proposals, conditioning) and improving the framework around it (amplitudes, normalization, accumulators). The variance law says these act on different factors. The estimator work acted on the overlap and on $\cres$, but never cut $\cres$ by the needed factor of 10--30. The framework work acted on the routing price, which is a self-inflicted factor. Two levers were never pulled: $\rr$ itself, through a strong-norm field where reciprocity bites, and the $\rr^2$, through paired injection. Measured against the right objective, the project spent its effort on the factors that were cheapest to touch, not on the ones that set the ceiling.
+\end{verdict}
