@@ -1,0 +1,87 @@
+\chapter{The laboratories, and reproducing this book}\label{app:e2-lab}
+
+\section{What it is}
+
+The laboratory is a high-order transport model small enough to solve exactly, yet rich enough to have the physics of \cref{ch:e2-where}. It lives in \texttt{examples/rmc/theory\_lab/} (package \texttt{rmc\_lab}) and needs only NumPy, SciPy and Matplotlib.
+
+\begin{description}
+\item[Geometry.] A 1D slab lattice, reflective at the fuel centre and at the moderator edge, so it is an infinite array of plates. Fuel cells shrink geometrically toward the rim (7 cells, the outermost 55\,\textmu m wide). There are 5 moderator cells. Flat-source collision probabilities are computed with $E_3$ functions, summing reflected images until the optical gap exceeds 28; rows sum to one within $10^{-13}$.
+\item[Energy.] 2442 lethargy bins from 10\,MeV to 0.625\,eV (fine, $\Delta u=0.003$, below 300\,eV), plus a thermal state per cell with Maxwellian-averaged cross sections.
+\item[Data.] Fourteen Doppler-broadened SLBW resonances of U-238 at 900\,K, with interference, averaged over each bin from a sub-grid; U-235 is $1/v$ with a fast plateau; H, O, C and Na scatter with constant cross sections. A trace 1.056\,eV absorber (Pu-240-like) and a trace thermal absorber (Xe-like) serve as responses only.
+\item[Scattering.] Elastic off stationary targets, isotropic in the centre-of-mass frame: the lethargy gain has density $e^{-\Delta u}/(1-\alpha)$ on $[0,\ln1/\alpha]$, the same model as the production code.
+\item[Lattices.] Water (UO$_2$ 3\%, H$_2$O at 0.74\,g/cc, $k_\infty=1.46$), graphite ($1.9$\,cm half-thickness of carbon, $k_\infty=0.84$) and a sodium-cooled 20\% fast lattice ($k_\infty=2.01$; no inelastic scattering, so it is a caricature at high energy).
+\end{description}
+
+\section{What it computes}
+
+\begin{tabularx}{\textwidth}{@{}p{0.31\textwidth}X@{}}
+\toprule
+\texttt{SlabLattice.forward(q)} & $Q=q+\Bs Q$ by one sweep down in energy (exact on the grid; signed $q$ allowed)\\
+\texttt{SlabLattice.adjoint(s)} & $u=G^\dagger(s+\Ks^\dagger u)$: importance ($s=h$), second moment ($s=h^2+2h\Ks^\dagger g$), collision count ($s=1$)\\
+\texttt{LowOrder(...)} & a field: weighting ID/NR/EQ, $G$ groups, fine or coarse mesh, lift flat/material/rim/cell\\
+\texttt{theory.analyze} & $r$, $g_j$, $M_j$, $\Gamma_j$, $Q_{\mathrm{abs}}$, $\delta Q$; per response $\delta_j,\varepsilon_j,\theta_j$, analog and RMC variances split into injection and transport, floor, perfect-cancellation bound, costs\\
+\texttt{theory.pairing\_floor} & exact injection variance of proximity-paired and importance-sorted (OT) couplings\\
+\texttt{mc.analog}, \texttt{mc.rmc}, \texttt{mc.rmc\_pair}, \texttt{mc.rmc\_pair\_maximal} & event-based Monte Carlo on the same chain; the last couples each pair maximally (flight cell, channel, outgoing bin) and annihilates at coalescence\\
+\bottomrule
+\end{tabularx}
+
+Identities checked on every run: the control identity $R_j=\ip{\QF}{G^\dagger h_j}+\ip{r}{g_j}$ to $10^{-15}$; $\ip{q}{M_j}-R_j^2=(\ip{q}{g_j^2}-R_j^2)+\ip{Q}{\Gamma_j}$ to $10^{-15}$; $(I-\Bs)^{-1}r=Q-\QF$ to $10^{-15}$. Monte Carlo matches the exact variances within its statistics.
+
+\section{Running it}
+
+On a laptop, all figures of this book come from one command (about 4 minutes after the first build):
+\begin{verbatim}
+cd examples/rmc/theory_lab
+python3 make_figures.py figs
+\end{verbatim}
+
+On Bitterroot (Slurm, with the account through \texttt{--wckey} and the environment through \texttt{\$HPC\_ENV}, as for \texttt{campaign/hpc}), the two campaigns of \cref{ch:e2-program} run as one node each:
+\begin{verbatim}
+cd $RMCDIR/openmc-cf/examples/rmc/theory_lab
+S=$RMCDIR/theory_lab
+sbatch --wckey=$HPC_PROJECT --export=ALL,KIND=sweep,OUT=$S/sweep \
+       bitterroot_lab.slurm
+sbatch --wckey=$HPC_PROJECT --export=ALL,KIND=mc,OUT=$S/mc \
+       bitterroot_lab.slurm
+# or, inside any interactive allocation:
+bash run_campaign.sh sweep $S/sweep 24
+\end{verbatim}
+The sweep has 168 tasks of 10--60\,s each. The Monte Carlo campaign has 256 tasks (two lattices, four energy-grid resolutions, 32 replicas, $2\times10^5$ samples each) of a few minutes each and about 2\,GB of memory per worker. Each task writes one JSON file, so a killed job can simply be resubmitted. \texttt{analyze\_campaign.py OUTDIR} writes \texttt{summary.txt} and \texttt{mc\_summary.json}.
+
+\section{The angular laboratory}
+
+\texttt{rmc\_lab/angular.py} and \texttt{rmc\_lab/angular\_diag.py} are the second laboratory of \cref{sec:e2-prod-meas,ch:e2-angular}. It differs from the first in four places.
+\begin{description}[leftmargin=0pt]
+\item[Energy.] 2663 lethargy bins from 10\,MeV down to a 1e-5\,eV cutoff ($\Delta u=0.003$ from 300 to 0.625\,eV, 0.05 below). Elastic scattering is off stationary targets at every energy, mass below the cutoff is lost, and there is no thermal pool. This is production's physics.
+\item[Angle.] Twelve equal bins of the slab direction cosine. Each nuclide's lethargy gain is cut into 16 slices of the lab scattering cosine. For each slice the redistribution between direction bins is integrated exactly over the azimuth (arccos form of the conditional law), so emission carries the elastic energy--angle correlation.
+\item[Transport.] Flat source per cell and direction bin, with exact first-collision probabilities including all reflective images (closed form for the round trip). Each probability records whether the neutron arrives with its own or the mirrored direction. Forward and adjoint solves sweep down or up in energy and iterate only on within-bin self-scattering.
+\item[Fields and gates.] \texttt{LowOrderAng} builds CASMO-8 fields with exact or isotropic (P0) collapse, any region map, and per-region, per-material or flat lifts. The gates mirror \texttt{gates/samepoint\_pairing.py} and \texttt{gates/collided\_g30.py}, with exact or coarse-projected importance and with the continuation terms.
+\end{description}
+\texttt{run\_angular.py} checks the fixed point $Q=q+\Bs Q$ (to $3\times10^{-15}$) and the forward--adjoint agreement of every response (below $10^{-12}$) on every run. \texttt{test\_angular.py} also checks the adjoint kernel computed two ways (to $5\times10^{-16}$) and carbon's mean lab cosine ($0.056$ against $2/(3A)=0.056$). One preset (the g30 slab, 23 cells) takes about 90\,s and under 2\,GB on one core:
+\begin{verbatim}
+cd examples/rmc/theory_lab
+PYTHONPATH=. python3 run_angular.py g30slab _cache/angular_g30slab.json
+PYTHONPATH=. python3 make_figures_v2.py g30slab figs
+\end{verbatim}
+Hydrogen is not supported yet: its kernel has no lower bound in lethargy, so the windowed slice tables used here would be dense. Water needs a separate treatment of the hydrogen kernel.
+
+\section{Reproducing the figures and tables of this edition}
+
+All paths are relative to \texttt{examples/rmc/} in the \texttt{openmc-cf} worktree.
+\begin{description}[leftmargin=0pt]
+\item[First-laboratory figures.] The script \texttt{theory\_lab/make\_figures.py}, as above, makes \cref{fig:e2-master,fig:e2-spectra,fig:e2-maps,fig:e2-lo,fig:e2-imp,fig:e2-spike,fig:e2-density,fig:e2-gen,fig:e2-pairing-mc,fig:e2-outer-modes}; the campaign figure comes from \texttt{analyze\_campaign.py}.
+\item[Angular-laboratory figures and tables] (\cref{fig:e2-ang-lab,fig:e2-floors,tab:e2-ang,tab:e2-floors-exact,tab:e2-floors-prod}):
+\begin{verbatim}
+cd theory_lab
+PYTHONPATH=. python3 run_angular.py g30slab _cache/angular_g30slab.json
+PYTHONPATH=. python3 run_angular_pl.py g30slab _cache/angular_pl_g30slab.json
+PYTHONPATH=. python3 lab_design.py
+PYTHONPATH=. python3 variance_profiles.py
+\end{verbatim}
+\item[Production angular orders] (\cref{tab:e2-prod-orders,fig:e2-orders}): from the round-4 snapshots of the 256-line pack,
+\begin{verbatim}
+OUT=prod_angular_moments.json python3 gates/angular_moments.py \
+    ~/projects/openmc/rmc/hpc_out3/pod256
+\end{verbatim}
+\item[This edition's own figures:] \texttt{reports/book\_ed2/make\_figs\_ed2.py} (geometry, cross sections, kinematics, where variance is produced) and \texttt{make\_figs\_ed2b.py} (norms, lethargy windows, carbon's $P_1$ kernel, coupling, cost model), run in \texttt{reports/book\_ed2/} after the laboratory caches exist. Both find the laboratory through \texttt{LAB} or the relative path \texttt{../../theory\_lab}. The diagrams are TikZ in the chapter sources.
+\end{description}

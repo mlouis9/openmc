@@ -1,0 +1,119 @@
+\chapter{What the field must get right: weak and strong accuracy}\label{ch:e2-norms}
+
+The variance law makes the residual's total absolute mass $\rr$ the quantity that limits RMC. Deterministic methods are not designed to make that small. They are designed to make region-and-group integrals exact. This chapter defines the two kinds of accuracy, derives the inequalities between them, and shows on the laboratory how far apart they are. It then asks what a better field is worth when the field itself costs computing time.
+
+\section{Two ways for a field to be accurate}\label{sec:e2-weakstrong}
+
+\paragraph{Weak accuracy.} A consistent low-order method (\cref{sec:e2-field}) is built so that, for every flat-source region $R$ and energy group $g$,
+\begin{equation}
+\ip{Q-\QF}{\chi_{R,g}}=0, \label{eq:e2-weak}
+\end{equation}
+where $\chi_{R,g}$ is the indicator function of region $R$ and group $g$. The error is zero \emph{when integrated against} a finite set of test functions. A response that is itself an integral over regions and groups is then computed exactly, whatever the error looks like inside them. Write $\norm{r}_{\mathrm{w}}=\max_{R,g}|\ip{r}{\chi_{R,g}}|$ for this weak seminorm. It is a seminorm, not a norm, because it is zero for many nonzero residuals.
+
+\paragraph{Strong accuracy.} RMC needs the residual small pointwise, in the norm $\rr=\int\dd|r|$. Nothing in \cref{eq:e2-weak} controls it. \Cref{fig:e2-norms} shows the simplest case: inside one group, a field equal to the group average of a resonance-shielded emission. The field is exact in the weak sense, because the group integral is right, but its residual has a deep negative dip at the resonance and positive wings around it.
+
+\begin{figure}[t]\centering
+\includegraphics[width=\textwidth]{\figdir/fig_norms}
+\caption{(a) A consistent field inside one group: the group average of a resonance-shielded emission. (b) Its residual has zero net value (weak norm), absolute mass $\rr=0.096$ (strong norm), and a transport distance $W_1=0.013$: the positive wings must move only a short way in lethargy to fill the dip. A sampler that treats each particle independently pays the second number; deterministic integration pays the first; a sampler that pairs positive with negative mass could pay something like the third. Arbitrary units.}
+\label{fig:e2-norms}
+\end{figure}
+
+\section{Three sizes of one residual}\label{sec:e2-three-sizes}
+
+The control identity needs $\delta R=\ip{r}{g}$. How large that number can be, and how large its estimate's noise is, are three different questions. Each has its own measure of the residual.
+
+\paragraph{What the sampler pays.} By the triangle inequality,
+\begin{equation}
+|\ip{r}{g}|\le\ip{|r|}{|g|}\le\norm{g}_\infty\,\rr. \label{eq:e2-strongbound}
+\end{equation}
+The middle term is the importance-weighted absolute residual, and by the variance law its square sets the noise of independent sampling. It counts positive and negative residual with the same sign.
+
+\paragraph{What pairing could pay.} Suppose the residual has zero net value, so $r^+$ and $r^-$ have equal mass $m=\rr/2$, as for any field that is weakly exact on a partition of phase space. Choose any \emph{transport plan} $\pi(\dd z,\dd z')$: a joint measure whose first marginal is $r^+$ and second is $r^-$, describing how positive mass at $z$ is matched to negative mass at $z'$. Then, step by step,
+\begin{align}
+\ip{r}{g}&=\int g\,\dd r^+-\int g\,\dd r^-=\int\big[g(z)-g(z')\big]\,\pi(\dd z,\dd z') \nonumber\\
+&\le\int|g(z)-g(z')|\,\pi(\dd z,\dd z')\le\mathrm{Lip}(g)\int d(z,z')\,\pi(\dd z,\dd z'),
+\end{align}
+where $d$ is a distance on phase space and $\mathrm{Lip}(g)$ is the largest ratio $|g(z)-g(z')|/d(z,z')$. The first equality uses the marginals: integrating $g(z)$ against $\pi$ gives $\int g\,\dd r^+$, and $g(z')$ gives $\int g\,\dd r^-$. The bound holds for every plan, so it holds for the cheapest:
+\begin{equation}
+|\ip{r}{g}|\le\mathrm{Lip}(g)\,W_1(r^+,r^-),\qquad W_1(r^+,r^-)=\min_{\pi}\int d(z,z')\,\pi(\dd z,\dd z'). \label{eq:e2-KR}
+\end{equation}
+$W_1$ is the Kantorovich--Rubinstein, or earth mover's, distance: the least total \enquote{mass times distance} needed to move the positive residual onto the negative \cite{Villani2009}. The Kantorovich--Rubinstein duality theorem says the bound is tight: $W_1$ is the supremum of $\ip{r}{g}$ over all $g$ with $\mathrm{Lip}(g)\le1$ \tagD.
+
+\paragraph{Why this is the right middle quantity.} A transport plan is a pairing: it says which positive particle should be matched with which negative one. If a sampler draws pairs $(z,z')$ from $\pi$ and lets each pair contribute $w\,[X(z)-X(z')]$, the mean is $\ip{r}{g}$, and the noise depends on how different the futures from $z$ and $z'$ are. When the importance varies slowly over the distance $d(z,z')$, paired futures nearly coincide and the pair contributes little noise. \Cref{eq:e2-KR} is the mean-value version of that statement; \cref{ch:e2-cancel} develops the variance version.
+
+\paragraph{What deterministic integration pays.} Nothing, if the response is a region-group integral and the field is weakly exact. For a smooth response the error is bounded by \cref{eq:e2-KR}: small because the positive and negative parts of the residual sit close together.
+
+\paragraph{Two ratios.} The project uses
+\begin{equation}
+\kappa_j=\frac{\ip{|r|}{|g_j|}}{|\ip{r}{g_j}|},\qquad \varepsilon_j=\frac{\ip{|r|}{|g_j|}}{R_j}. \label{eq:e2-kappa}
+\end{equation}
+$\kappa_j$ compares what the sampler pays with the correction it estimates, so it measures the field's \emph{weak} accuracy: a perfectly consistent field makes the denominator tiny and $\kappa_j$ huge. $\varepsilon_j$ compares the sampler's cost with the response itself, which is what the variance law needs. The design target is $\varepsilon_j$, or the full overlap $\theta_j$ of \cref{eq:e2-ratio-law}, not $\kappa_j$.
+
+\begin{keyresult}[Three sizes of a residual]
+\begin{equation*}
+\underbrace{|\ip{r}{g}|}_{\text{deterministic error}}\;\le\;\min\Big\{\underbrace{\mathrm{Lip}(g)\,W_1(r^+,r^-)}_{\text{scale of what pairing could reach}},\;\underbrace{\ip{|r|}{|g|}}_{\text{what independent sampling pays}}\Big\}.
+\end{equation*}
+A field built for deterministic transport makes the left side small. RMC with independent particles pays the right-hand member of the minimum. The gap between them is the gap between equivalence theory's success and residual sampling's difficulty. \tagD
+\end{keyresult}
+
+\section{The gap in the laboratory}\label{sec:e2-gap}
+
+A perfectly consistent 8-group field on the laboratory lattices drives the weak-norm error to $10^{-15}$, while $\rr$ stays at 0.24 in water and 0.52 in graphite. For total fission, $\kappa$ exceeds 6000 \tagL. Which part of $|r|$ remains is the subject of \cref{ch:e2-where}: resonance structure inside groups, the coupling of space and energy at the fuel rim, the moderator's spectral shape, and, in the angular laboratory, the direction of emission.
+
+\Cref{fig:e2-master} tests the variance law across eight fields on three lattices and two responses. Over five decades of $\rr$, the FOM ratio at zero evaluation cost follows $1/\rr^2$ times an overlap of order one. The exception is the fast lattice's capture, where reciprocity concentrates the residual where capture is important (\cref{ch:e2-spiky}). A Monte Carlo on the same discrete chain reproduces the exact variances: for water U-238 capture, 0.195 against the exact 0.203, and for moderator absorption 0.1422 against 0.1422 \tagL. Panel (b) shows what evaluation cost does to the same law. At production's average cost of 30 analog histories per state, every response on the graphite lattice loses to analog.
+
+\begin{figure}[t]\centering
+\includegraphics[width=\textwidth]{\figdir/fig_master_law}
+\caption{(a) FOM ratio at zero evaluation cost against the residual mass per source neutron, for eight fields on three lattices and two responses; the dashed line is $1/\rr^2$. (b) Graphite lattice, material lift: the cost of evaluating the residual at a state, $\cres$, turns the ceiling into a loss. The dotted line marks a production-like 30 analog histories per state. \tagL}
+\label{fig:e2-master}
+\end{figure}
+
+\begin{physics}[why a field accurate to 1\% per collision is not good enough]
+By \cref{eq:e2-rhor}, $\rr=\rho_r\Nem$: the field's average error per emission times the number of emissions per source neutron. A field with $\rho_r=1\%$ is excellent by deterministic standards. In graphite, with about 80 emissions between birth and death, it leaves $\rr\approx0.8$, and the ceiling $1/\rr^2$ is then about 1.5 before any cost. The production figures (1.3\% and 80 in graphite, 2.3\% and 20 in water) would give $\rr\approx1.0$ and $0.46$. Both factors are inferred, not measured on the same states, so these values are inferences \tagI.
+
+Moderation length is therefore a first-order input to the method. A graphite or heavy-water system needs a field roughly $\Nem/20$ times better per emission than a light-water one for the same ceiling. A fast system, with few collisions between birth and absorption and a smooth flux, is favorable. On the angular laboratory, with the g30 pin's mean chord and moderator ratio, even the exact isotropic emission leaves $\rr=0.22$: everything left is angular structure (\cref{ch:e2-angular}) \tagL.
+\end{physics}
+
+\section{What a better field is worth}\label{sec:e2-rate}
+
+A field costs computing time. Suppose a field built with work $W$ has strong-norm error
+\begin{equation}
+\rr(W)\approx A\,W^{-\beta},
+\end{equation}
+with $\beta$ its strong-norm convergence exponent. To reach relative standard deviation $\epsilon$ on a response, the variance law needs $N\approx\rr^2\,\bar m/\epsilon^2$ residual particles, where $\bar m=\ip{\hat r}{M_j}/R_j^2$ is the relative second moment per unit weight. At cost $c$ per particle, the total cost is
+\begin{equation}
+T(W)=W+\frac{A^2\bar m\,c}{\epsilon^2}\,W^{-2\beta}.
+\end{equation}
+\paragraph{Minimize over $W$.} Setting $\dd T/\dd W=0$ gives $1=2\beta\,(A^2\bar mc/\epsilon^2)\,W^{-2\beta-1}$, so
+\begin{equation}
+W^\star=\Big(\frac{2\beta A^2\bar m\,c}{\epsilon^2}\Big)^{1/(1+2\beta)}\propto\epsilon^{-2/(1+2\beta)}. \label{eq:e2-Wstar}
+\end{equation}
+At the optimum the sampling cost equals $W^\star/(2\beta)$, so both terms scale the same way and $T^\star\propto\epsilon^{-2/(1+2\beta)}$ \tagD.
+
+\paragraph{What it means.} Analog Monte Carlo costs $\epsilon^{-2}$. A residual method whose field is refined as the accuracy target tightens changes the \emph{rate}, not only the constant, by an amount set by the strong-norm exponent $\beta$. The weak-norm rate does not enter. This is the arithmetic of multilevel Monte Carlo \cite{Giles2015}, and it is the precise sense in which a better low order makes the correction cheaper. In the laboratory, refining the consistent field from 2 to 128 groups gives $\beta\approx0.5$ in water and $0.3$ in graphite (\cref{fig:e2-lo}), so the optimal-cost rates are $\epsilon^{-1}$ and $\epsilon^{-1.25}$ \tagL. These rates need a field that can be refined on demand. Production's field is built once.
+
+\section{Residual iteration and exponential convergence}\label{sec:e2-ecmc}
+
+The oldest residual methods iterate. Estimate the correction $\delta Q$ by Monte Carlo, project it onto the field's representation, add it to the field, recompute the residual and repeat. Booth showed in the 1980s that the error can fall geometrically with the stage \cite{Booth1985}. The \enquote{exponentially convergent Monte Carlo} line builds on this, from Bolding and Morel to Vermaak and Morel and, for continuous energy, Larsen, Bolding, Palmer and Morel \cite{BoldingMorel2017,VermaakMorel2022,LarsenBolding2026}.
+
+\paragraph{What converges.} Let $\mathcal P$ project onto the representation and $Q^\star$ be the representation's best approximation of $Q$ in the strong norm. At each stage the sampled correction is projected, so the field can approach $Q^\star$ but never $Q$. If each stage reduces the error by a factor $\varrho<1$ relative to that floor,
+\begin{equation}
+\rr^{(k+1)}-\rr^\star\approx\varrho\,\big(\rr^{(k)}-\rr^\star\big),\qquad\rr^\star=\norm{r[Q^\star]}_1,
+\end{equation}
+so $\rr^{(k)}\to\rr^\star$ geometrically \tagI. Exponential convergence is convergence to the representation floor. Beyond it, every further stage pays the plain Monte Carlo rate. The cost law \cref{eq:e2-Wstar} applies with the representation grown as the target tightens. Vermaak and Morel identify this pitfall: the method is efficient only if the residual is computed in a representation in which its absolute value is small \cite{VermaakMorel2022}. For continuous-energy reactor problems, the representation that holds pointwise self-shielding is the expensive part.
+
+\begin{verdict}[Why condensation works so well and correction so badly]
+They pay different sizes of the same residual. Condensation is designed so that the residual integrates to zero against region-group test functions. Deterministic transport then evaluates each response by an integral in which the residual's sign changes cancel. Independent Monte Carlo samples the residual pointwise, and its noise is set by $\int|r|$. Every resonance dip, rim gradient and spectral mismatch that equivalence theory averages away correctly is still in $|r|$. A field built for the weak norm is the wrong field for RMC. The right field minimizes an importance-weighted strong norm, and a sampler that pairs signs can aim at the transport distance instead.
+\end{verdict}
+
+\begin{wherehold}[the three sizes and the cost rate]
+\begin{itemize}
+\item \Cref{eq:e2-KR} needs a residual with zero net value. Otherwise the Kantorovich--Rubinstein norm, which adds a term for the net mass, replaces $W_1$.
+\item $W_1$ depends on the distance $d$ chosen on phase space (lethargy, position, direction), and $\mathrm{Lip}(g)$ must be measured in the same distance. Near a resonance the importance varies quickly in lethargy, so the bound is useful only at scales where $g$ is smooth.
+\item The cost rate assumes a power-law strong-norm convergence and a field cost proportional to $W$. A field with a hard floor (production's reduced basis, \cref{ch:e2-angular}) has $\beta=0$ beyond the floor.
+\end{itemize}
+\end{wherehold}
+
+\begin{readmore}[norms and transport]
+Villani \cite{Villani2009}, Ch.~6, for the Kantorovich--Rubinstein duality; read the statement and the one-dimensional case, where $W_1$ is the area between two cumulative distributions. Giles \cite{Giles2015} for the multilevel cost argument. Vermaak and Morel \cite{VermaakMorel2022} for residual iteration in transport and its representation floor.
+\end{readmore}

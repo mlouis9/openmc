@@ -1,0 +1,164 @@
+\chapter{Where the residual lives}\label{ch:e2-where}
+
+The residual is the list of things a lattice code approximates, evaluated pointwise. This chapter reads it that way. For each approximation it asks where in $(\x,E,\Om)$ the residual lives, how large it is in the strong norm, and which responses' importance lives in the same place. It then compares the laboratory's answer with what production measured, and keeps both: the laboratory explains mechanisms, production sets the shares.
+
+\section{What a lattice code approximates}
+
+\begin{physics}[the lattice-physics chain]
+A lattice code condenses continuous-energy data to $G$ groups with a weighting flux, collapses space to regions, and solves the multigroup transport problem. Inside a resonance the flux dips (energy self-shielding), and the dip is deeper at the fuel surface than inside (spatial self-shielding, the rim effect). Equivalence theory replaces the heterogeneous cell by a homogeneous mixture with an extra escape cross section (Wigner's rational approximation with Dancoff and Bell corrections), so that tabulated infinite-dilution data can be shielded by a background cross section $\sigma_0$ (Bondarenko).
+
+Two limits bracket the absorber's own scattering. The narrow-resonance (NR) limit treats a neutron scattered by the absorber as leaving the resonance; the wide-resonance (WR) limit treats it as staying. Intermediate-resonance theory interpolates with Goldstein and Cohen's $\lambda$. Subgroup and probability-table methods replace energy inside a group by the cross section's value, a Lebesgue rather than a Riemann quadrature. SPH factors and discontinuity factors then patch what is left, so that region reaction rates and surface currents match a reference \cite{StammlerAbbate1983,Hebert2009,KnottYamamoto2010}.
+\end{physics}
+
+Every step is designed to preserve integrals: region-group reaction rates, currents, $k$. None preserves pointwise shape. In the language of \cref{ch:e2-norms}, the chain makes the weak norm small. The residual of a field built this way is made of exactly the pointwise structure those integrals average over.
+
+\section{Five components}\label{sec:e2-anatomy}
+
+\Cref{fig:e2-spectra} shows the physics of the water lattice of the first laboratory, and \cref{fig:e2-maps} the residuals of three consistent fields built from it. Reading the maps, the residual has five physical components. Each has a mechanism that can be stated in one equation.
+
+\begin{figure}[t]\centering
+\includegraphics[width=\textwidth]{\figdir/fig_spectra_rim}
+\caption{Water lattice. (a) Flux per lethargy at the fuel centre, in the 55\,\textmu m rim cell and in the moderator, with the U-238 capture cross section in gray. The dips are energy self-shielding, and their depth difference between centre and rim is spatial self-shielding. (b) Capture density across the fuel at two resonances and in total. At 6.7\,eV the rim captures about 10 times the fuel average (17 times the centre), and integrated over energy about 4.5 times. \tagL}
+\label{fig:e2-spectra}
+\end{figure}
+
+\paragraph{1. Energy fine structure: the U-238 channel.} After an elastic collision with a nucleus of mass ratio $A$ at energy $E'$, the neutron's energy is uniform on $[\alpha E',E']$ with $\alpha=((A-1)/(A+1))^2$. The scattering emission density at $E$ therefore collects collisions from the window $E\le E'\le E/\alpha$,
+\begin{equation}
+q_A(E)=\int_E^{E/\alpha}\frac{\Sigma_{s,A}(E')\,\phi(E')}{(1-\alpha)E'}\,\dd E',
+\end{equation}
+which spans a lethargy width $\ln(1/\alpha)$. If the window is much wider than the flux dip, the dip is averaged out and $q_A$ is smooth through the resonance. That is the physical content of the NR approximation. Hydrogen's window is unbounded and carbon's is 0.34. U-238's is only 0.017, narrower than the 6.67\,eV resonance itself (\cref{fig:e2-windows}). A neutron scattered by U-238 stays inside the resonance, and the U-238 emission inherits the flux's dip. A lift flat within the group misses it. This is the dominant term of the flat-lift residual. It is also why a single collision does not smooth the residual: the smoothing argument holds for the moderator's window and fails in the U-238 channel \tagD.
+
+\begin{figure}[t]\centering
+\includegraphics[width=\textwidth]{\figdir/fig_windows}
+\caption{The largest lethargy step of one elastic collision with H-1, C-12 and U-238, against the laboratory's 6.67\,eV U-238 resonance at 900\,K. The moderators' windows average over the resonance; U-238's window lies inside it, so U-238's scattering emission keeps the resonance's shape. \tagL}
+\label{fig:e2-windows}
+\end{figure}
+
+\paragraph{2. Space--energy coupling: the rim.} At the 6.67\,eV peak, U-238's cross section in the laboratory is several thousand barns, so a neutron arriving from the moderator at that energy is absorbed within of order 100\,\textmu m of the fuel surface. The flux dip is therefore deeper at the rim than inside. A lift averaged over the fuel is too shallow at the rim and too deep inside, so the residual changes sign across the pellet at every resonance (\cref{fig:e2-maps}, centre). In the production cylindrical pin this is concentrated in the outer tens of microns, where earlier maps showed $+300\%$ to $+4000\%$ pointwise defects \tagM.
+
+\paragraph{3. Spectral mismatch at interfaces.} Next to the fuel, the moderator sees a harder spectrum than far from it, because fission neutrons stream in before they slow down. A moderator-averaged lift misses the gradient and leaves a residual at 10\,keV--1\,MeV over a few mean free paths of the interface. The same physics appears at assembly interfaces, at the core--reflector boundary, around control rods and burnable-poison pins. It is what discontinuity factors correct for in nodal methods.
+
+\paragraph{4. Thermal disadvantage.} The thermal flux is depressed in the fuel, which a spatially flat thermal lift misses. In the first laboratory, whose thermal group is a single energy, it is part of the coarse-mesh residual.
+
+\paragraph{5. Angle.} Near interfaces the emission is anisotropic: elastic scattering off light nuclei is forward-peaked in the lab frame, and streaming is directional. The first laboratory's emission is isotropic, so it has none of this. \Cref{ch:e2-angular} shows that in production this is the largest component.
+
+\begin{figure}[t]\centering
+\includegraphics[width=\textwidth]{\figdir/fig_residual_maps}
+\caption{The residual $r(x,E)$ per unit lethargy (signed, symmetric-log color) of three consistent 8-group fields on the water lattice. Left: flat lift within groups. The residual is the whole energy fine structure, resonance dips in the fuel and the moderator's spectral shape: $\rr=1.8$. Centre: the exact emission shape averaged over each material. What remains is the coupling of space and energy, $\rr=0.24$: resonance-energy stripes that change sign between rim and centre, and a fast-energy mismatch in the moderator next to the fuel. Right: one region per material with that lift. The rim and the fast-to-epithermal moderator gradient return, $\rr=0.68$. \tagL}
+\label{fig:e2-maps}
+\end{figure}
+
+\section{The residual under depletion and feedback}\label{sec:e2-depletion-res}
+
+A depletion calculation moves every component, and the reactor physics says which way.
+\begin{itemize}
+\item \textbf{Plutonium at the rim.} Resonance capture at the rim breeds Pu-239 there, so the rim's fission density and its Pu-240 and Pu-242 resonances grow with burnup. The rim component of $r$ grows, and so does the number of responses whose importance lives there (Pu-239 fission, Pu-240 capture at 1.06\,eV, Pu-242 capture). Expect the strong-norm error of a field built once to worsen with burnup unless its rim lift is rebuilt \tagI.
+\item \textbf{Fission products.} Xe-135 and Sm-149 are thermal absorbers. Xe is nearly $1/v$, and Sm has a 0.0973\,eV resonance. Their importance is smooth in space inside a pin but follows the thermal flux, so their overlap with the residual is set by the thermal disadvantage term. They are trace responses, which analog estimates poorly, so they favor RMC.
+\item \textbf{Burnable absorbers.} Gadolinium burns as an onion skin from the outside in, because its thermal cross section is so large. The residual and the Gd capture importance are then both concentrated in a moving shell a few tens of microns thick: the worst possible overlap (\cref{ch:e2-spiky}). Any claim of a general speedup must be tested on a Gd pin.
+\item \textbf{Temperature.} Doppler broadening widens resonances and changes their self-shielding. A field built at one temperature carries a temperature residual: smooth in space, but at resonance energies, where capture's importance is.
+\end{itemize}
+
+\section{The field the residual wants}\label{sec:e2-lo}
+
+\Cref{fig:e2-lo} makes the design question quantitative on the first laboratory. Panel (a) shows $\rr$ against group count for four kinds of field. Consistency (exact region-group rates) buys almost nothing in the strong norm: an NR-shielded field and a perfectly consistent field with the same flat lift have nearly the same residual mass, 1.65 and 1.82 in water at 8 groups. The lift dominates: a flat lift leaves $\rr\approx1.8$ in water at 8 groups, the material-averaged exact lift 0.24. Refining groups helps only slowly, $\rr\propto G^{-0.3}$ to $G^{-0.5}$. Panel (b) shows the weak--strong gap: every consistent field has a weak-norm error at round-off and a strong-norm error from 0.04 to 5 \tagL.
+
+\begin{figure}[t]\centering
+\includegraphics[width=\textwidth]{\figdir/fig_lo_refinement}
+\caption{(a) Strong-norm residual mass against group count for four kinds of field (solid water, dashed graphite). (b) Weak-norm error (region-group collision rates) against strong norm. Consistent fields reach round-off in the weak norm at every group count while their strong norm varies over two decades. \tagL}
+\label{fig:e2-lo}
+\end{figure}
+
+Three design rules follow.
+\begin{enumerate}
+\item \textbf{Optimize the importance-weighted strong norm.} The target is $\sum_j\alpha_j\,\rr^2\ip{\hat r}{M_j}$ over the responses that matter, with weights $\alpha_j$, not region-group rate errors. This is a goal-oriented criterion in the sense of Becker and Rannacher's dual-weighted residual \cite{BeckerRannacher2001}: refine the field where $|r|$ and the response's second moment overlap.
+\item \textbf{Spend representation where the residual is one-signed, and pair the rest.} A one-signed error at a point is reproducible and can be held by a better field. A zero-sum structure at a point cannot be held by an isotropic field, but it can be cancelled by pairing. The production measurements below say which is which.
+\item \textbf{Do not expect groups to do the work.} At $\beta\approx0.3$--$0.5$, halving $\rr$ costs 4 to 10 times more groups. Resonance structure is better represented by the subgroup or Lebesgue view (bands, as RESOLVE does) than by refining groups.
+\end{enumerate}
+
+\section{What production measured}\label{sec:e2-prod-meas}
+
+The first edition located the residual at the fuel rim. That was an inference from a laboratory whose moderator could not show anything else: isotropic emission, a single thermal state, and an energy correction exact per material \tagI. Production measured where the residual actually is.
+
+\paragraph{The measurement.} At 4800 add-back states of the g30 production run, the residual was evaluated at 144 energy--direction points per position (12 energies log-uniform across the state's CASMO-8 group, times 12 directions), twice with independent line seeds (\texttt{gates/pod\_defect\_g30.py}, \texttt{gates/samepoint\_pairing.py}) \tagM. The following quantities are computed from these evaluations, and the same ones on the laboratory.
+\begin{description}[leftmargin=1.2em, style=nextline]
+\item[mass share] The fraction of the total absolute residual $\rr$ (in production, of the absolute injected weight) in a class of states: a material and an energy group.
+\item[same-point mass gain] The absolute residual summed state by state, divided by the absolute value of its sum over each position's outgoing energies and directions: $\sum_z|r(z)|\,/\,\sum_x|\sum_{z\in x}r(z)|$. A gain of 1 means one-signed at every point; a large gain means nearly zero-sum at a point.
+\item[one-signed (DC) share] The share of the residual's \emph{power} at a point carried by its average over the point's outgoing states: $\sum_x\big(\sum_{z\in x}r(z)\big)^2\big/\sum_x W_x\sum_{z\in x}r(z)^2/w_z$, with $w_z$ the measure of state $z$ and $W_x$ their total at point $x$. It is 1 for a residual of constant density over each point's states and 0 for one that is zero-sum at every point. Being a ratio of squares, it is not the reciprocal of the mass gain.
+\item[same-direction share] Of the mass that cancels at a point, the fraction that can be paired between states with the same direction bin (and different energies). Its complement pairs across directions.
+\item[injection share] A class's share of the injection term $\rr\ip{|r|}{g^2}$ of \cref{eq:e2-split-var}, for capture per neutron produced, with either the exact importance or its average over production's coarse cells (6 energy bands $\times$ 7 radial classes).
+\item[pairing gain] The ratio of the unpaired to the paired second moment when positive and negative mass at a point are drawn as pairs. \enquote{Injection} counts only the injection term; \enquote{full estimator} also counts the continuations, with members followed independently or annihilated when they match.
+\item[collided ratio] $\norm{\Bs r}_1/\rr$ at the same states: how much of the residual's absolute mass survives one collision of true physics.
+\end{description}
+
+\paragraph{The results.} \Cref{tab:e2-ang} lists both sources. In production, by absolute injected weight, 74\% of the residual sits in the moderator at 4\,eV--5.53\,keV, 12\% in the cold moderator below 0.058\,eV, and about 6\% in the fuel at 4\,eV--5.53\,keV. In the epithermal moderator it is nearly zero-sum at a point (one-signed share 0.009, same-point gain 4.8). In the cold moderator it is one-signed (gain 1.05). Four reduced-basis (POD) modes per group remove nearly all of the cold-moderator residual, 0.10 of it left against an evaluator-noise floor of 0.09. In the epithermal moderator they leave 0.46, most of which is the noise floor of 0.35 \tagM.
+
+\paragraph{The angular laboratory.} To read these numbers, the laboratory was rebuilt with production's physics (\cref{sec:e2-lab}): stationary-target elastic scattering down to a $10^{-5}$\,eV cutoff, 12 direction bins with exact elastic angle--energy coupling, and production-like fields (CASMO-8 groups, per-region fine-energy lifts, isotropic emission). Its g30 slab has the production pin's mean chord and moderator ratio, and $\Nem=97$. Five fields are compared:
+\begin{itemize}
+\item \emph{exact isotropic}: the exact angle-averaged emission, so only the angular part is missing;
+\item \emph{P0 cells}: collision probabilities collapsed as if emission were isotropic, as a multigroup code with isotropic scattering sources does;
+\item \emph{EQ merged}: consistent, with flat sources over pairs of cells;
+\item \emph{production-like}: P0 collapse with merged regions;
+\item \emph{coarse}: one region per material.
+\end{itemize}
+
+\begin{table}[t]\centering\small
+\caption{Production's residual measurements against the angular laboratory. Quantities are rows (defined in the text), sources are columns. \enquote{Epi}: 4\,eV--5.53\,keV; \enquote{cold}: below 0.058\,eV; \enquote{thermal}: all moderator groups below 0.625\,eV. Injection shares use capture per neutron produced. \tagM\tagL}\label{tab:e2-ang}
+\footnotesize
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}Xcccc}
+\toprule
+quantity & production & lab, production-like & lab, exact isotropic & lab, coarse \\
+\midrule
+$\rr$ per source neutron & not measured & 0.40 & 0.22 & 1.26 \\
+mass share, moderator epi & 0.74 & 0.26 & 0.41 & 0.16 \\
+mass share, moderator cold & 0.12 & 0.11 & 0.07 & 0.15 \\
+mass share, fuel epi & 0.06 & 0.13 & 0.15 & 0.08 \\
+mass share, moderator above 0.82\,MeV & not reported & 0.24 & 0.26 & 0.31 \\
+same-point mass gain, moderator epi & 4.8 & 2.6 & 9.7 & 1.1 \\
+same-point mass gain, moderator cold & 1.05 & 1.02 & 3.1 & 1.00 \\
+one-signed share, moderator epi & 0.009 & 0.041 & 0.004 & 0.27 \\
+one-signed share, moderator cold & 0.23 & 0.44 & 0.06 & 0.51 \\
+same-direction share, moderator epi, fine energies & -- & 0.97 & 0.80 & 0.97 \\
+same-direction share, moderator epi, production's 12 energies & 0.26 & 0.51 & 0.35 & -- \\
+injection share, moderator cold, coarse / exact importance & 0.66 / -- & 0.38 / 0.28 & 0.29 / 0.19 & 0.44 / 0.38 \\
+injection share, moderator thermal, coarse / exact & $\ge0.66$ / -- & 0.57 / 0.42 & 0.51 / 0.33 & 0.66 / 0.57 \\
+injection share, moderator epi, coarse / exact & 0.28 / -- & 0.15 / 0.22 & 0.27 / 0.37 & 0.11 / 0.13 \\
+pairing gain, injection, coarse importance & 1.35 & 1.33 & 7.3 & 1.06 \\
+pairing gain, full estimator, members independent & -- & 1.17 & 1.9 & 1.02 \\
+pairing gain, full estimator, members annihilate & -- & 1.48 & 7.0 & 1.05 \\
+transport share of the unpaired variance & -- & 0.77 & 0.77 & 0.76 \\
+collided ratio $\norm{\Bs r}_1/\rr$ & 0.29 & 0.16 & 0.19 & 0.39 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{What the laboratory reproduces.} The sign structure. A production-like field leaves an epithermal-moderator residual that is nearly zero-sum at a point, and a cold-moderator residual that is one-signed. Its capture-weighted split and its injection pairing ceiling (1.33 against 1.35) come out close to production's \tagL. The cold-moderator residual is one-signed \emph{only} when the field has a region-level error: with the exact isotropic field it is purely directional and pairs well (gain 3.1). Production's one-signed cold residual is therefore an isotropic, region-level field error \tagI, consistent with POD removing it.
+
+\paragraph{What it does not reproduce.} The 74\% epithermal mass share. The laboratory puts a quarter of its mass in the moderator above 0.82\,MeV, which production's add-back snapshots may not cover (the long rays carry the fast uncollided part). It has fourteen resonances, all below 300\,eV, where production has thousands up to 20\,keV, so above 300\,eV its epithermal residual is smooth and small. Slab geometry and production's evaluator noise (\cref{ch:e2-evaluated}) add to the gap \tagI. The laboratory models the residual's \emph{structure}, not its production shares, and should not be used to rank designs by those shares.
+
+\section{What the laboratory adds}\label{sec:e2-lab-adds}
+
+\paragraph{The thermal share is a normalization effect.} With the plain capture importance (capture per source neutron), the thermal moderator carries 1.5\% of the injection term. With capture per neutron produced, which is how production reports and normalizes, it carries 42\% \tagL. The reason is the ratio importance of \cref{eq:e2-hratio}. A thermal neutron in the moderator rarely ends in U-238 capture, but it usually causes fission, so it lowers capture per production. Its ratio importance $(g_C-\rho\,g_P)/R_P$ is large and negative \tagD. A thermal-group field error therefore costs every power-normalized depletion rate at once, which makes the thermal field the most general lever.
+
+\paragraph{The coarse importance overweights the thermal moderator.} Averaging the importance over production's coarse cells raises the thermal share from 0.42 to 0.57 and lowers the fuel-epithermal share from 0.26 to 0.16. The average discards the importance's variation within a cell, which is largest at resonance energies \tagL. Production's 66\% is probably an overestimate in the same direction \tagI.
+
+\paragraph{Pairing needs the field first.} Same-point pairing cancels only the zero-sum part. With the production-like field, perfect pairing \emph{and} annihilation of matched members improves the full estimator by at most 1.48. With the exact isotropic field, whose residual is all angular, the bound is 7.0 \tagL. The levers multiply only in that order: remove the one-signed, region-level error first, then pair what is left.
+
+\paragraph{The transport term caps any injection device.} For capture per production, the transport term is 77\% of the unpaired variance in every field (\cref{ch:e2-variance}). An injection-only improvement of $10\times$ is worth at most $1/(0.77+0.023)\approx1.26$ on the total unless the continuations are coupled too \tagL. Production's split differs, because its bank is reweighted, so the transport fraction must be measured there before an injection ceiling is quoted as a variance gain \tagI.
+
+\begin{verdict}[What the reactor physics says about the residual]
+A good consistent isotropic field leaves three kinds of residual.
+\begin{itemize}
+\item \textbf{Angular structure}: the anisotropy of elastic emission near material interfaces, tied to energy by the scattering kinematics and to the resonance shadow of the fuel. No isotropic field can hold it, and it is zero-sum at a point. In production it is mostly a radial current, which a current-carrying field can hold (\cref{ch:e2-angular}).
+\item \textbf{Region-level isotropic error}: flat sources, isotropic collapse, and whatever the low-order solver gets wrong. It is one-signed at a point and reproducible, so a better field removes it, and through the normalization it is what power-normalized rates see most.
+\item \textbf{Space--energy self-shielding at the rim}: real, but a few per cent of production's residual in a fresh pin.
+\end{itemize}
+Light water is the most favorable thermal case (short histories). Graphite multiplies everything by $\Nem\approx80$--100. Gadolinium pins and high-burnup rims remain the hard cases a general claim must pass; their residual is rim-shaped by construction.
+\end{verdict}
+
+\begin{wherehold}[the laboratory's evidence on location]
+\begin{itemize}
+\item The laboratory is a slab with fourteen resonances below 300\,eV. It reproduces sign structure and normalization effects; it does not reproduce production's energy shares.
+\item Production's shares come from 4800 add-back states of one g30 run, with a 12-energy, 12-direction design per position. Any statement about pairing depends on that design (\cref{ch:e2-angular}).
+\item The coarse importance used in production's shares is an average over 42 cells; the laboratory shows it biases the thermal share upward.
+\end{itemize}
+\end{wherehold}

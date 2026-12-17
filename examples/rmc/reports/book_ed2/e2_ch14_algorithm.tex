@@ -1,0 +1,111 @@
+\chapter{Anatomy of the production method}\label{ch:e2-algorithm}
+
+This chapter maps the production algorithm (branch \texttt{rmc-continuous-forward}, the \enquote{band\_lr} variant, through cf-0111) onto the mathematics of the earlier chapters. Each step is labeled with the operation it performs (\cref{sec:e2-surgery}) and the term of the variance law it affects. The exactness rules are then derived as consequences of four principles, and the chapter ends with the variant the theory recommends.
+
+\section{The whole method in one picture}
+
+\Cref{fig:e2-flow} shows the two phases. The precompute builds the field once per lattice. Each generation then samples the residual of the amplitude-scaled field, flies the bank one collision, cancels, normalizes and scores.
+
+\begin{figure}[t]\centering
+\begin{tikzpicture}[>=Stealth, font=\scriptsize,
+  bx/.style={draw, rounded corners=2pt, align=center, inner sep=3pt, minimum height=0.75cm},
+  tag/.style={font=\scriptsize\itshape, text=vio, align=left}]
+\node[bx, fill=blu!10, text width=3.2cm] (mg) at (0,0) {multigroup random ray on the FSR mesh};
+\node[bx, fill=blu!10, text width=3.2cm] (lift) at (0,-1.15) {fine-energy lifts per region (6000 bins)};
+\node[bx, fill=blu!10, text width=3.2cm] (res) at (0,-2.3) {RESOLVE lanes, consistent field $\QF$, optional current};
+\node[bx, fill=blu!10, text width=3.2cm] (tab) at (0,-3.45) {fixed constants $X,L$; importance tables};
+\draw[->] (mg) -- (lift); \draw[->] (lift) -- (res); \draw[->] (res) -- (tab);
+\node[font=\small\bfseries] at (0,0.75) {precompute (once)};
+\node[bx, fill=org!12, text width=3.6cm] (amp) at (5.0,0) {amplitude rule $b_n=b(a_n,k_n)$};
+\node[bx, fill=org!12, text width=3.6cm] (inj) at (5.0,-1.15) {long rays + add-back: sample $r_n$};
+\node[bx, fill=org!12, text width=3.6cm] (fly) at (5.0,-2.3) {fly bank one collision};
+\node[bx, fill=org!12, text width=3.6cm] (can) at (5.0,-3.45) {cancel (even generations): two-collision mixture reweighting};
+\node[bx, fill=org!12, text width=3.6cm] (bal) at (5.0,-4.6) {balance $k$, amplitude $a_{n+1}$; comb; score $L+D+B$};
+\draw[->] (amp) -- (inj); \draw[->] (inj) -- (fly); \draw[->] (fly) -- (can); \draw[->] (can) -- (bal);
+\draw[->] (bal.east) -- ++(0.35,0) |- (amp.east);
+\node[font=\small\bfseries] at (5.0,0.75) {each generation};
+\draw[->, line width=0.8pt, ink2] (tab.east) -- ++(0.5,0) |- (inj.west);
+\node[tag] at (9.2,0) {routing map};
+\node[tag] at (9.2,-1.15) {injection term; conditioning};
+\node[tag] at (9.2,-2.3) {transport term};
+\node[tag] at (9.2,-3.45) {coupling (exact)};
+\node[tag] at (9.2,-4.6) {routing maps};
+\end{tikzpicture}
+\caption{The production method. Left: the precompute builds the field and its constants once. Right: one collision generation, with the role each step plays in the theory (italic). The loop closes through the amplitude and the balance eigenvalue.}
+\label{fig:e2-flow}
+\end{figure}
+
+\section{Precompute: building the field}
+
+\begin{algorithm}[h]\small
+\caption{Field construction (once per lattice; \texttt{production/build\_lattice.sh})}\label{alg:e2-field}
+\KwIn{CE model, mesh of flat-source regions (FSRs)}
+\KwOut{field $\QF$, control flux $\tilde\phi$, fixed constants $X,L$, importance tables}
+Multigroup random ray on the FSR mesh $\to$ group fluxes (\texttt{e2e\_precompute.py})\;
+Collision-matched multigroup lifts, then per-region relift on 6000 fine bins / 24\,000 sub-bins\tcp*{the lift of \cref{sec:e2-lo}}
+RESOLVE low order: common-basis lanes (band quadrature of $e^{-\ell\Sigma_t}$), lane sweep, eigensolve (\texttt{resolve\_build.py})\;
+Consistent field $\QF$: the control's own collision (\texttt{resolve\_cc.py})\tcp*{weak-norm exact}
+Optional first- and second-moment parts (\texttt{--p1 --p2}), fission births of the correction\tcp*{\cref{ch:e2-angular}}
+Fixed first-flight constants $X,L$ from 1000 draws; state-importance table; fuel resonance-shadow proposal\;
+\end{algorithm}
+
+In the language of \cref{ch:e2-norms,ch:e2-where}: steps 2--4 make the field consistent in the weak norm and give it a region-resolved energy lift; step 5 adds the angular moments that the epithermal moderator's residual needs. Its strong-norm quality, $\rho_r\approx1.3\%$ in graphite, is inferred, not measured \tagI.
+
+\section{One generation}
+
+\begin{algorithm}[h]\small
+\caption{One collision generation (\texttt{driver.generation}, \texttt{stage8.py})}\label{alg:e2-gen}
+$b\gets$ amplitude rule$(a,k)$\tcp*{routing map, fixed before sampling}
+\ForEach{tag $s\in\{\text{scatter},\text{fission}\}$}{
+  \textbf{Long rays} (\texttt{long\_ray\_residual}): sample sites on the flux magnitude along rays carrying $K$ lane energies; outgoing states from OpenMC collision routines; tally-only energies score $D_j$\tcp*{forward residual, terms $T_1,T_2$}
+  \textbf{Add-back} (\texttt{backward\_residual\_s}): draw outgoing states $z\sim p$ (importance table, shadow, rim, defensive floor); trace $M$ backward lines of depth $d$ through band lanes with tangent-linear CE correction; lattice control variate; cone term; subtract $a_s\QF(z)$; weight $=$ defect$/p(z)$\tcp*{conditioning; $\cres$}
+  Place $T_3$ (data term) and $T_4$; fission births of the moment parts\;
+}
+\textbf{Propagate}: fly the bank one collision (systematic parent selection); collision-estimated production and loss\tcp*{transport term}
+\If{generation is even}{\textbf{Cancel}: grouped fission-birth and two-collision mixture reweighting over groups of $G$ records ordered by energy key, then FSR\tcp*{coupling, exact}}
+\textbf{Balance}: $f_n=a\cdot X+P_B$; $k_{n+1}=\sum f/\sum L$; $a_{n+1}=b/f_n$\tcp*{routing maps}
+\textbf{Comb} the bank to $N_B$ (systematic, one offset)\;
+\textbf{Score} pins $L_j+D_j+B_j$ per generation; response $=\sum_n(L+D+B)/\sum_nf_n$\;
+\end{algorithm}
+
+\paragraph{Mapping to the theory.}
+\begin{itemize}
+\item The rays and the add-back together sample $r_n=L(a_n\cdot\QF)-b_n\cdot\QF$ of \cref{eq:e2-loop}: the injection term of \cref{eq:e2-split-var}.
+\item The flights are the transport term.
+\item Mixture reweighting is the coupling of \cref{eq:e2-tv}, at population level and on two-collision laws, the earliest at which three-dimensional laws have densities (\cref{sec:e2-dim}).
+\item The balance, the amplitude update and the comb are routing maps (\cref{sec:e2-routing}).
+\item The lane flux in $L_j$ was a run-level accumulator, a shared error (\cref{sec:e2-shared}), until cf-0109 froze it.
+\item The ratio form of the response makes capture's importance include $-\rho\times$(future production), the channel through which the normalization reaches capture (\cref{eq:e2-hratio}).
+\end{itemize}
+
+\section{The exactness rules, derived}\label{sec:e2-exactness}
+
+The agent guide's exactness checklist has twenty items, each learned from a bias. Through the theory they reduce to four principles, each a one-line consequence of the control identity or of the unbiasedness of importance sampling.
+
+\paragraph{1. Anything that reweights must be fixed before the draws it reweights} (rules 1, 15). Let a proposal $p_n$ be chosen using only information available before generation $n$'s draws (it is \emph{predictable}). Conditioning on that information first,
+\begin{equation}
+\E\Big[\frac{r(Z)}{p_n(Z)}\,\Big|\,\mathcal F_{n-1}\Big]=\int p_n\frac{r}{p_n}=\int r,
+\end{equation}
+so the estimator is unbiased whatever $p_n$ is. If $p_n$ depends on the very draws it weights (a proposal adapted to the current sample, a normalization computed from the same particles), the inner expectation no longer factorizes, and the estimator acquires a bias of the order of the correlation \tagD. The same argument covers controls: a control is exact if its coefficient is predictable.
+
+\paragraph{2. The field must be the same object everywhere it appears} (rules 2, 3, 10, 16, 17). The control identity \cref{eq:e2-control} is exact only if the $\QF$ in the deterministic term and the $\QF$ in the residual are the same. If the residual uses $\QF'=\QF+e$, the sampled correction estimates $\ip{r[\QF']}{g}$, which is the exact correction for $\QF'$, while the deterministic part integrates $\QF$. By the control identity for $\QF'$, the reported answer is then off by $-\ip{e}{G^\dagger h}$: the first-flight response of the discrepancy, a bias of its full size \tagD.
+
+\paragraph{3. Densities used in cancellation must be the true laws} (rules 4, 5). The maximal coupling of \cref{sec:e2-maxcoup} keeps each member's law exact only if the acceptance ratio uses each candidate's actual transition density. Grouping by a quantity that is itself random breaks this.
+
+\paragraph{4. Domain and data consistency} (rules 6, 12, 13, 14, 20). The analog and residual parts must solve the same transport problem: the same cutoff, the same band partition and the same booked collision outcomes. Otherwise the control identity compares two different operators $L$.
+
+\section{The variant the theory recommends}\label{sec:e2-proposed}
+
+\begin{algorithm}[h]\small
+\caption{Paired residual Monte Carlo with a current-carrying field (proposed, \cref{ch:e2-program})}\label{alg:e2-proposed}
+\KwIn{field $\QF$: consistent, with the cold-moderator regional error removed (reduced basis) and the epithermal current and second moment carried; frozen injection-control tables}
+\For{each generation}{
+  Draw positions $\x_i$ from the residual's spatial marginal; trace lines once per position\tcp*{amortize $\cres$}
+  At each $\x_i$ draw a pair $(E_+,\Om_+)\sim r^+(\x_i,\cdot)$, $(E_-,\Om_-)\sim r^-(\x_i,\cdot)$ and the unmatched excess\tcp*{same-point pairing}
+  Transport each pair with maximally coupled flights and outgoing laws; annihilate at coincidence; two-collision reweighting within each pair\tcp*{coupling}
+  Continue survivors with expected-value tallies; apply the frozen injection control\tcp*{control}
+  Later: move to generation-based transport with a deterministic rank-one deflation, no estimated quantity feeding back\tcp*{open loop, C17}
+}
+\end{algorithm}
+
+Every step of \cref{alg:e2-proposed} is exact for the same reasons as the production algorithm. What changes is the order of levers, which follows \cref{ch:e2-angular,ch:e2-cancel}: the field first (current in the epithermal moderator, reduced basis in the cold moderator), then pairing for what the field cannot hold, with the injection control kept throughout. The open-loop iteration comes last, because the record shows the loop's cost is a few times at most.

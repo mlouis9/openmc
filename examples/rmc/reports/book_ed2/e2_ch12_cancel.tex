@@ -1,0 +1,201 @@
+\chapter{Cancellation is coupling}\label{ch:e2-cancel}
+
+The variance law has $\rr^2$ in front because positive and negative particles are sampled and transported independently. In the diagrams of \cref{ch:e2-diagrams}, their cancellation lives only in disconnected diagrams, so it reduces the mean and not the variance. This chapter treats the one remedy that attacks the connected diagrams without a better field: making positive and negative weight meet.
+
+\section{The sign problem}\label{sec:e2-sign}
+
+\paragraph{The absolute mass does not decay.} Let a signed population have density $D=D^+-D^-$ and let each particle evolve independently under the physical kernel $\Bs\ge0$. The positive and negative parts evolve separately, $D^\pm\mapsto\Bs D^\pm$, so after $n$ collisions the net density is $\Bs^nr$ and the total absolute weight is
+\begin{equation}
+\norm{\Bs^nr^+}_1+\norm{\Bs^nr^-}_1=\norm{\Bs^n|r|}_1. \label{eq:e2-absmass}
+\end{equation}
+The absolute weight evolves exactly like a physical population started from $|r|$ \tagD. Independent signed transport does nothing to it; only cancellation does. The net weight can fall much faster, because $\Bs^nr^+$ and $\Bs^nr^-$ approach each other as the walk forgets where it started.
+
+\paragraph{How large the gap is.} \Cref{fig:e2-gen} shows it on the first laboratory. In graphite, after five collisions the net residual $\norm{\Bs^nr}_1$ has fallen to 0.8\% of its initial mass while the absolute mass $\norm{\Bs^n|r|}_1$ is still 82\%. After 50 collisions the figures are $5\times10^{-4}$ and 36\%. For U-238 capture, 90\% of the net correction is realized in the first collision generation, but 90\% of the absolute score takes 80 generations in graphite and 26 in water \tagL. The signal arrives at once; the noise keeps coming for a whole slowing-down lifetime.
+
+\begin{figure}[t]\centering
+\includegraphics[width=\textwidth]{\figdir/fig_generations}
+\caption{(a) Net and absolute residual mass by collision generation (water and graphite, consistent field with material lift). (b) Graphite: per-generation net score (solid) and absolute score (dotted) relative to each response. (c) Graphite: the cumulative fraction of the absolute score, a measure of how long uncancelled residual weight keeps making noise. \tagL}
+\label{fig:e2-gen}
+\end{figure}
+
+\paragraph{The analogy with quantum Monte Carlo.} The sign problem of full-configuration-interaction QMC has the same structure. Walkers of both signs propagate under a matrix $T$. The signal grows at the rate of $T$'s dominant eigenvalue, while the total walker mass grows at the rate of $|T|$'s, so the signal-to-noise ratio decays geometrically in the gap. Annihilation of opposite-sign walkers on the same determinant works only above a critical population, where walkers meet often enough \cite{Booth2009FCIQMC,Spencer2012}. In transport $\Bs\ge0$, so $|T|=T$ and there is no exponential sign problem; there is the linear one of \cref{eq:e2-absmass}.
+
+\paragraph{The eigenvalue version.} When fission is followed, $L$ has spectral radius one, so a signed population is a \emph{critical} branching process. By the many-to-two formula (\cref{sec:e2-branch}), each generation adds branch-vertex diagrams that never decay, and the second moment grows linearly in time \cite[Thm.~5.3 and Ch.~9]{HortonKyprianou2023}. Without cancellation or deflation the variance of an eigenvalue correction grows without bound. Production's per-generation normalization stops this, at the price discussed in \cref{ch:e2-outer}.
+
+\section{Exact cancellation is a coupling}\label{sec:e2-maxcoup}
+
+Two particles of weights $+w$ and $-w$ in the same state contribute exactly zero to every future tally, so they can be removed. Two particles at different states can be made to occupy the same next state by sampling their transitions jointly. How often?
+
+\paragraph{The bound.} Let $\mu_+$ and $\mu_-$ be the two particles' next-state laws, and let $(Z_+',Z_-')$ be any joint draw with those marginals. The event $Z_+'=Z_-'\in A$ is contained in both $\{Z_+'\in A\}$ and $\{Z_-'\in A\}$, so its probability is at most $\min(\mu_+(A),\mu_-(A))$. Summing over a fine partition,
+\begin{equation}
+\Pr(Z_+'=Z_-')\le\int\min(\mu_+,\mu_-)=1-d_{\mathrm{TV}}(\mu_+,\mu_-), \label{eq:e2-tv}
+\end{equation}
+where $d_{\mathrm{TV}}=\tfrac12\int|\mu_+-\mu_-|$ is the total-variation distance \cite{Lindvall1992,LevinPeresWilmer2017}.
+
+\paragraph{Attaining it.} Draw $X$ from $\mu_+$. Keep it for the second particle with probability $\min\{1,\mu_-(X)/\mu_+(X)\}$; otherwise draw the second particle from the normalized excess $(\mu_--\mu_+)^+$. The second particle's law is then exactly $\mu_-$: it takes the overlap part $\min(\mu_+,\mu_-)$ from the first branch and the excess from the second. The two coincide with probability exactly $1-d_{\mathrm{TV}}$ \tagD. Each particle still moves with its own exact law, so every tally stays unbiased; only efficiency depends on the overlap (\cref{fig:e2-coupling}a).
+
+\begin{figure}[t]\centering
+\includegraphics[width=\textwidth]{\figdir/fig_coupling}
+\caption{(a) The maximal coupling: two particles can be made to land in the same state with probability equal to the overlap of their next-state laws. (b) Pairing the positive and negative residual of \cref{fig:e2-norms} by quantile in lethargy: each pair pays the difference of the importance at its two members, not the importance itself. Illustrative units.}
+\label{fig:e2-coupling}
+\end{figure}
+
+This one inequality organizes everything built for cancellation.
+\begin{itemize}
+\item Binned netting is a coupling that ignores the laws, and therefore it is biased.
+\item Production's mixture reweighting computes, for each candidate, its density under every parent of a group and reweights by the signed mixture. It is the population version of \cref{eq:e2-tv}, and its efficiency is the overlap of the parents' laws.
+\item Belanger, Mancusi and Zoia's exact regional cancellation uses regions as the coupling device \cite{Belanger2021,Belanger2022}.
+\end{itemize}
+
+\section{The cheapest place to cancel: injection}\label{sec:e2-paired-inj}
+
+Production samples residual states independently. Positive and negative states never know about each other until two collisions later, by which time they have separated. A better plan is to draw the residual in pairs.
+
+\paragraph{The paired estimator.} Suppose the residual has zero net mass, $\norm{r^+}_1=\norm{r^-}_1=m$. Draw $(Z_+,Z_-)$ from a coupling $\pi$ of the normalized parts $\hat r^\pm=r^\pm/m$ and score
+\begin{equation}
+Y=m\big[X(Z_+)-X(Z_-)\big],\qquad\E Y=m\big(\ip{\hat r^+}{g}-\ip{\hat r^-}{g}\big)=\ip{r}{g}.
+\end{equation}
+With the two continuations independent given the pair, $\E[Y^2]=m^2\E_\pi\big[(g(Z_+)-g(Z_-))^2\big]+m^2\E_\pi\big[V(Z_+)+V(Z_-)\big]$. The first term is the injection part; the second is the transport part, which pairing alone does not touch.
+
+\paragraph{The best coupling for one response.} The injection part depends on the pair only through the importance values $g(Z_\pm)$. Any coupling of the states induces a coupling of the two distributions of importance values, $g_\#\hat r^+$ and $g_\#\hat r^-$, and the least mean squared difference over couplings of two distributions on the real line is the squared Wasserstein-2 distance:
+\begin{equation}
+m^2\,\E_\pi\big[(g(Z_+)-g(Z_-))^2\big]\ge m^2\,W_2^2\big(g_\#\hat r^+,\;g_\#\hat r^-\big), \label{eq:e2-pairbound}
+\end{equation}
+attained by pairing equal quantiles of $g$ \tagD. The unpaired estimator pays the importance's \emph{size} over the residual, $\rr\ip{|r|}{g^2}$; the paired one pays its \emph{variation} across pairs (\cref{fig:e2-coupling}b). Because the residual oscillates on the scale of a resonance or a rim while most importances are smooth on that scale, the variation is far smaller than the size. In diagram terms, the pair shares its source vertex, and the cross diagram with negative sign cancels most of each member's connected diagram.
+
+\paragraph{The laboratory.} Per state evaluated, \emph{proximity} pairing (within each cell, monotone in lethargy, using no response at all) gains 4--21 on integral responses in water and 6--18 in graphite. The importance-sorted optimal pairing, the best possible for one response, gains 100--560 \tagL. Pairing gains least, 1.0--2.0, on rim-cell capture, whose importance varies on the same scale as the residual: reciprocity again, now as a statement about pairs.
+
+\paragraph{Same-point pairing on production residuals.} Production measured the ceiling of the simplest coupling, pairing at one position \tagM. At the 4800 round-4 add-back states:
+\begin{itemize}
+\item in the epithermal moderator, summing the residual at a point cuts its absolute mass 4.8-fold, and capture's injection second moment 6.6-fold (coarse importance);
+\item in the cold moderator the residual is one-signed, and pairing gains nothing;
+\item overall, capture's injection term gains 1.35.
+\end{itemize}
+The angular laboratory reproduces that total (1.33) and adds three corrections (\cref{tab:e2-ang}). With the exact importance the injection gain is lower (1.27), because the coarse importance hides the importance's variation inside a pair. With the continuations included, independent members gain 1.17 per evaluation and perfectly annihilating members 1.48. On the exact isotropic field the same bounds are 1.9 and 7.0 \tagL. Pairing multiplies with the field lever only after the field has removed the one-signed part.
+
+\section{Coupled histories}\label{sec:e2-coupled-hist}
+
+A pair drawn close together can be kept together. Couple the two members' flights, reaction choices and outgoing energies maximally at every collision, and annihilate them when they coincide (\cref{fig:e2-pair-diag}). On the laboratory's discrete chain this is exact and easy (\texttt{mc.rmc\_pair\_maximal}); \cref{fig:e2-pairing-mc} shows the result \tagL.
+\begin{itemize}
+\item In water, 65\% of pairs coalesce, most within 5 collisions. Variance $\times$ collisions falls by 6.4 (capture), 13 (fission), 12 (moderator absorption and the Xe-like thermal flux) and 3.5 (rim capture) relative to unpaired RMC. Per state evaluation, which is what matters when $\cres$ dominates, the gains are 3.1, 6.4, 5.5--5.9 and 1.7.
+\item In graphite, 30\% coalesce: thermal diffusion is long, and members that miss each other early wander apart. The gains are 2.1--4.6 per collision and 1.6--3.6 per evaluation.
+\end{itemize}
+
+\begin{figure}[t]\centering
+\begin{tikzpicture}[>=Stealth]
+\node[srcv, fill=vio, label={[lab]below:pair drawn at one point}] (s) at (0,0) {};
+\node[vtx] (c1) at (1.6,0) {};
+\draw[plusline] (s) to[bend left=8] (c1);
+\draw[minusline] (s) to[bend right=8] (c1);
+\node[lab, align=center] at (0.8,0.55) {shared first flight};
+\node[vtx] (p2) at (3.0,0.7) {};
+\node[vtx] (m2) at (3.0,-0.6) {};
+\draw[plusline] (c1) -- (p2);
+\draw[minusline] (c1) -- (m2);
+\node[lab, align=center] at (3.0,1.15) {different outgoing states};
+\node[xvtx] (x) at (4.8,0.05) {};
+\draw[plusline] (p2) -- (x);
+\draw[minusline] (m2) -- (x);
+\node[lab, align=left, anchor=west] at (5.1,0.05) {maximal coupling lands both in one state\\with probability $1-d_{\mathrm{TV}}$: pair deleted};
+\draw[plusline] (p2) -- (6.0,1.1) node[endv, label={[lab]right:otherwise: continue, try again}] {};
+\end{tikzpicture}
+\caption{A coupled pair. Drawn at one point, the members share their first flight when their directions agree, separate at a collision, and are recoupled at every later step; when the coupling lands them in the same state, their futures cancel and the pair is removed.}
+\label{fig:e2-pair-diag}
+\end{figure}
+
+\begin{figure}[t]\centering
+\includegraphics[width=\textwidth]{\figdir/fig_pairing_mc}
+\caption{Monte Carlo on the laboratory chain (consistent field, material lift): variance $\times$ collisions for analog, unpaired RMC, and RMC with proximity-paired injection and maximal coupling of the pair's histories, with exact annihilation at coalescence. Right: distribution of the number of collisions to coalescence. \tagL}
+\label{fig:e2-pairing-mc}
+\end{figure}
+
+\paragraph{What the discrete laboratory cannot say.} A later version of this test (A2) drew pairs at injection, coupled them on the chain and annihilated them, and gained 3.5 on graphite capture, 2.9 on water capture and 1.5--1.8 on rim capture per evaluation. The first edition predicted that the gain would fall as the energy grid was refined, emulating the continuous limit. It did not fall \tagL. The prediction was mis-specified: the laboratory's positions are flat-source cells, so two members in the same cell are in the same state as far as position is concerned, whatever their flights. In continuous space the obstruction is first of all positional.
+
+\section{When can two particles meet? A dimension count}\label{sec:e2-dim}
+
+On a discrete chain two particles can land in the same state. In continuous phase space they cannot after one flight: from two different points the next-collision laws lie on different rays, their total variation is one, and \cref{eq:e2-tv} gives zero. Stationary-target elastic scattering adds a second singularity: the outgoing energy and lab angle lie on a curve fixed by the incident energy (\cref{eq:e2-ps}), so two particles of different energies cannot coincide in $(E,\Om)$ after one collision even at the same point.
+
+\begin{proposition}[Steps to absolute continuity \tagD]
+Let the state be $(\x,u,\Om)$ in $d$-dimensional space with directions on the $(d-1)$-sphere, so the state space has dimension $2d$. Each flight adds one random variable, the distance. Each elastic collision off a stationary target, isotropic in the centre of mass, adds two: the lethargy gain, which fixes the lab cosine, and the azimuth. Starting from a point state, the law after $k$ flight--collision steps lives on a set of dimension at most $3k$, so it can have a density on the state space only if $3k\ge2d$.
+\begin{itemize}
+\item In three dimensions ($2d=6$) that takes $k\ge2$: two flights and two collisions.
+\item In a slab with the direction cosine as the only angular variable, the state is $(x,u,\mu)$ and one step suffices: $(s,\Delta u,\varphi)\mapsto(x',u',\mu')$ is generically a local diffeomorphism.
+\end{itemize}
+\end{proposition}
+
+\begin{proof}[Reasoning]
+A law obtained by pushing $3k$ random variables through a smooth map is concentrated on the image of a $3k$-dimensional set, which has zero volume in a space of higher dimension. Conversely, when the Jacobian of the map has full rank $2d$, the image law has a density. \Cref{fig:e2-dim} counts the steps in three dimensions.
+\end{proof}
+
+\begin{figure}[t]\centering
+\begin{tikzpicture}[>=Stealth]
+\node[vtx, label={[lab]below:point state}] (a) at (0,0) {};
+\draw[ink2, line width=0.6pt] (a) -- (2.4,0.9);
+\node[lab, align=center] at (1.1,0.85) {flight: a ray\\(1 dim.)};
+\node[vtx] (b) at (2.4,0.9) {};
+\fill[blu!15] (2.4,0.9) -- (4.2,1.9) -- (4.2,-0.1) -- cycle;
+\draw[blu, line width=0.5pt] (2.4,0.9) -- (4.2,1.9); \draw[blu, line width=0.5pt] (2.4,0.9) -- (4.2,-0.1);
+\draw[blu, line width=0.5pt] (4.2,0.9) ellipse (0.25 and 1.0);
+\node[lab, align=center, text=blu] at (3.4,-0.75) {collision: energy fixes\\the cone, azimuth on it (+2)};
+\fill[vio!15] (6.0,0.9) ellipse (1.2 and 0.9);
+\node[lab, align=center, text=vio] at (6.0,0.9) {after 1 step:\\3 of 6 dims.};
+\draw[->, ink2] (4.5,0.9) -- (4.8,0.9);
+\fill[aqu!20] (9.2,0.9) circle (1.1);
+\node[lab, align=center, text=aqu!60!black] at (9.2,0.9) {after 2 steps:\\6 of 6 dims.\\a density};
+\draw[->, ink2] (7.3,0.9) -- (8.0,0.9);
+\end{tikzpicture}
+\caption{Counting dimensions in three-dimensional transport. A point state spreads along a ray in one flight; an elastic collision adds two more dimensions (the energy, which fixes the cone, and the azimuth). After one flight--collision step the law fills 3 of the 6 dimensions of $(\x,u,\Om)$ and has no density; after two steps it can fill all 6. Two particles can meet with positive probability only once their laws have densities.}
+\label{fig:e2-dim}
+\end{figure}
+
+Two consequences follow.
+\begin{itemize}
+\item \textbf{A slab underestimates the obstruction.} A one-dimensional continuous laboratory would let pairs couple after one collision, which three-dimensional transport does not allow. A laboratory that settles pairing must be three-dimensional in its state.
+\item \textbf{Production's two-collision kernels are the minimal ones.} Production computes the density of the state two collisions downstream and reweights mixtures with it, which is exactly where 3D laws first have densities. The 0059 and 0080 exactness rules about intermediate weights and grouping keys are the conditions for those densities to be computed correctly \tagD.
+\end{itemize}
+
+\paragraph{The two-step density is computable.} Fix a start $z=(\x,u,\Om)$ and a candidate $z''=(\x'',u'',\Om'')$ two steps later. The first collision site lies on the ray $\x+s\Om$. Given $s$, the intermediate direction is $\Om'(s)=(\x''-\x-s\Om)/|\x''-\x-s\Om|$, which fixes the first lab cosine $\Om\cdot\Om'$, which fixes the first lethargy gain and so $u'(s)$. The second lab cosine $\Om'\cdot\Om''$ must then match the gain $u''-u'(s)$. That is one scalar equation $F(s)=0$, so
+\begin{equation}
+p_2(z''\mid z)=\sum_{s^\ast:\,F(s^\ast)=0}\frac{w(s^\ast)}{|F'(s^\ast)|}, \label{eq:e2-twostep}
+\end{equation}
+a sum over the roots of a one-dimensional equation, with weights $w$ collecting the flight densities, scattering densities and the geometric Jacobian \tagD. One root search per candidate makes exact two-step maximal coupling implementable.
+
+\section{Which pairs can meet}\label{sec:e2-which-meet}
+
+The dimension count says when a meeting becomes possible, not how likely it is. Two limits bracket the answer \tagI.
+\begin{itemize}
+\item \textbf{Same direction, nearby energies.} With equal $\Sigma_t$ (graphite's flat epithermal moderator) the first flight is shared exactly and the first collision site is common. The outgoing laws differ only through $\Delta u=u_+-u_-$, which shifts the lethargy window and the cone, so the two-step laws should differ in total variation by $O(|\Delta u|/\ln(1/\alpha))$. For lethargy-paired members of a resolved resonance structure, with $\Delta u\sim0.01$--$0.05$ against carbon's $0.34$, that predicts meeting probabilities near 0.85--0.97.
+\item \textbf{Opposite directions, same energy.} This is the current-shaped residual of \cref{ch:e2-angular}. The members' first collision sites lie on opposite rays, about two mean free paths apart, and their two-step position laws overlap only near the origin. That predicts meeting probabilities of order 0.1--0.3.
+\end{itemize}
+The current that dominates production's epithermal residual is the structure pairs are worst at coupling: one more reason to remove it with the field and keep pairs for what remains.
+
+\section{A continuous laboratory (lab v3)}\label{sec:e2-lab3}
+
+\begin{description}[leftmargin=0pt]
+\item[Medium.] An infinite homogeneous carbon medium in three dimensions, with exact stationary-target kinematics and continuous lethargy; first with $\Sigma_t$ flat in energy, then with a fuel sphere of U-238 resonances for the shadow.
+\item[Pairs.] Members at a common point with prescribed $(\Delta u,\Om_+\cdot\Om_-)$, and the pairs production would draw (lethargy-quantile pairs from a resonance-shadow residual, and current-shaped pairs).
+\item[Coupling.] Shared first flight when the directions agree; two-step maximal coupling by \cref{eq:e2-twostep} at every second collision; annihilation on coincidence.
+\item[Outputs.] Meeting probability against $\Delta u$ and against the angle between members, the number of steps to meeting, and the variance per evaluation of a capture-like score, paired against unpaired.
+\item[Implementation.] Event-based C for the transport and root searches, Python for the analysis; about $10^7$ pairs per configuration, a few node-hours per scan.
+\end{description}
+
+\begin{verdict}[Predictions for lab v3, stated before it exists]
+\begin{itemize}
+\item Same-direction pairs with $\Delta u\le0.05$ meet with probability at least 0.8 by the second collision; opposite-direction pairs with probability at most 0.3 \tagP.
+\item The meeting probability falls roughly linearly in $\Delta u$ up to carbon's window and is near zero beyond it \tagP.
+\item On a resonance-shadow residual with a current-carrying field, paired injection gains 2--4 per evaluation on capture. Without the current removed it gains at most 1.5 \tagP.
+\end{itemize}
+Refuted if same-direction, small-$\Delta u$ pairs meet less than half the time: then even the most favorable continuous pairs do not couple, and cancellation must stay at the level of mixtures.
+\end{verdict}
+
+\begin{physics}[annihilation kinetics]
+A signed bank with cancellation is a two-species reaction--diffusion system $A+B\to\emptyset$. If $A$ and $B$ start uniformly mixed but randomly placed, local fluctuations make them segregate into $A$-rich and $B$-rich domains, and annihilation happens only at domain boundaries. The density then decays as $t^{-d/4}$ instead of exponentially \cite{ToussaintWilczek1983}. This is the regime of a bank whose positive and negative weight were injected independently: they separate before they meet. Paired injection removes the initial fluctuation that seeds segregation, because each $+$ is born next to its $-$; that is why paired coalescence times are short. The analogy predicts that the gain falls with the medium's diffusion length: graphite lets pair members wander apart, so it coalesces less than water \tagI.
+\end{physics}
+
+\begin{wherehold}[cancellation and coupling]
+\begin{itemize}
+\item \Cref{eq:e2-tv} bounds the meeting probability at one step. Over many steps, a pair that fails to meet can still meet later; the per-step bounds do not simply multiply, because the laws at later steps depend on where the members went.
+\item \Cref{eq:e2-pairbound} needs zero net residual; any excess is drawn alone and pays the unpaired law.
+\item The dimension count assumes stationary targets. Thermal motion of the target adds dimensions to each collision and makes one-collision laws absolutely continuous in energy and angle, though not in position.
+\end{itemize}
+\end{wherehold}

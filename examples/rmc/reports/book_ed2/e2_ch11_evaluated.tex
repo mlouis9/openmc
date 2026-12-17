@@ -1,0 +1,141 @@
+\chapter{The evaluated residual: noise and shared error}\label{ch:e2-evaluated}
+
+The variance law was written for the residual itself. Production injects an estimate of it, made by a nested Monte Carlo at every state, and corrects its answer with tables built once and frozen. Both add error terms with their own accounting. This chapter derives them, reads production's measurements through them, and states the rules that follow.
+
+\section{How production evaluates the residual}\label{sec:e2-addback}
+
+At a sampled state $z=(\x,E,\Om)$, production needs $r(z)=(L\QF)(z)-\QF(z)$. The second term is the field, known. The first is the field's emission after one collision of continuous-energy physics, an integral over all states from which a neutron could have arrived at $z$. Production estimates it with \emph{backward lines}: rays traced from $\x$ against incoming directions, along which the field's emission is attenuated and scattered into $z$ with continuous-energy cross sections at sampled incoming energies. Add to that a lattice control variate, a cone correction and a continuous-energy correction (the add-back). The estimate $\hat r(z)$ is unbiased, $\E[\hat r(z)\mid z]=r(z)$, which is all the control identity needs (\cref{fig:e2-addback}).
+
+\begin{figure}[t]\centering
+\begin{tikzpicture}[>=Stealth]
+\fill[org!15] (0,0) circle (1.2);
+\draw[org!70!black, line width=0.5pt] (0,0) circle (1.2);
+\node[lab] at (0,0) {fuel};
+\coordinate (Z) at (3.2,0.3);
+\node[vtx, label={[lab]right:state $z$}] at (Z) {};
+\foreach \a/\l in {150/3.0,170/3.9,190/3.9,210/3.0,120/2.4,240/2.4,95/2.2,265/2.2}{
+  \draw[blu, line width=0.6pt, -{Stealth[length=3pt]}] ($(Z)+(\a:\l)$) -- ($(Z)+(\a:0.12)$);}
+\node[lab, text=blu, align=left, anchor=west] at (-1.8,3.0) {backward lines: incoming chords,\\attenuated field emission, CE cross sections};
+\draw[vio, line width=0.8pt, dashed] (Z) circle (0.55);
+\node[lab, text=vio, align=left] at (4.9,-0.6) {shared by all lines of\\one evaluation: $\eta_s$};
+\node[lab, align=left] at (4.9,1.0) {each line: $\eta_i$};
+\end{tikzpicture}
+\caption{Evaluating the residual at one state. Backward lines from the state sample where neutrons could have come from, with continuous-energy physics. Each line carries its own randomness $\eta_i$; some randomness (a common energy offset, a common rotation of the line set, a shared roulette or table draw) is shared by all lines of one evaluation, $\eta_s$.}
+\label{fig:e2-addback}
+\end{figure}
+
+\section{Noise private to a state}\label{sec:e2-private}
+
+Draw $z\sim p$, evaluate $\hat r(z)$ with fresh draws, give the particle weight $\hat r(z)/p(z)$ and continue it. Condition on $z$ first, writing $\sigma^2(z)=\Var(\hat r(z)\mid z)$:
+\begin{equation}
+\E\Big[\Big(\frac{\hat r(z)}{p(z)}X\Big)^2\Big]=\int p\,\frac{\E[\hat r^2\mid z]}{p^2}\,M=\int\frac{r^2+\sigma^2}{p}\,M. \label{eq:e2-noise-sm}
+\end{equation}
+The second equality uses $\E[\hat r^2\mid z]=r^2+\sigma^2$ and the independence of the evaluation from the continuation. Everything in \cref{ch:e2-variance} holds with $r^2$ replaced by the mean square of the estimate \tagD.
+
+\paragraph{The root-mean-square residual.} Define $\tilde r=(r^2+\sigma^2)^{1/2}\ge|r|$. The best proposal is $p\propto\tilde r\sqrt M$, and with the response-free $p\propto\tilde r$ the variance law keeps its form with $\rr$ replaced by $\norm{\tilde r}_1$. The inflation $\norm{\tilde r}_1/\rr$ is small where the noise is small against the residual. Where the residual crosses zero, the noise fills in what was cancelling, and the inflation approaches $\norm{\sigma}_1/\rr$. The absolute injected weight production logs, $\sum|\hat r|/p$, already contains it.
+
+\paragraph{Noise does not shrink with the field.} The lines estimate the field's collided emission, whatever the field's error. A better field removes signal but not noise. A P1 field that removes 70\% of the epithermal signal power raises the noise-to-signal power ratio there from 0.06 to about 0.2 \tagI.
+
+\section{Noise shared by many states}\label{sec:e2-shared}
+
+Some randomness is common to many states: the long rays' lane flux within a run, a table built once, the precompute. Call it $\omega$. Given $\omega$, the evaluated residual $\hat r_\omega$ is a fixed random function, and the law of total variance splits the estimator's variance in two:
+\begin{equation}
+\Var\big[\widehat{\delta R}\big]=\E_\omega\Big[\Var\big(\widehat{\delta R}\mid\omega\big)\Big]+\Var_\omega\Big(\E\big[\widehat{\delta R}\mid\omega\big)\Big]=\E_\omega\Big[\Var\big(\widehat{\delta R}\mid\omega\big)\Big]+\Var_\omega\ip{\hat r_\omega}{g}. \label{eq:e2-shared}
+\end{equation}
+The first term falls with the number of states. The second does not: every particle in the run sees the same $\omega$, so its error is a common offset.
+
+\paragraph{In diagrams.} The shared term connects particles that never meet. Two residual particles drawn independently each carry the error of $\hat r_\omega$ at their own states. Because both errors come from the same $\omega$, the pair of score events is correlated through $\omega$, as if both lines hung from a common vertex (\cref{fig:e2-shared-diag}). In the language of \cref{ch:e2-diagrams}, shared randomness turns some disconnected diagrams into connected ones, with positive weight. Unlike the particles' own connected diagrams, these number $N^2$, not $N$, so they do not average away.
+
+\begin{figure}[t]\centering
+\begin{tikzpicture}[>=Stealth]
+\node[gamv, fill=vio!25, draw=vio, label={[lab, text=vio]above:shared draw $\omega$}] (w) at (2.0,1.4) {};
+\node[srcv] (a) at (0.6,0.4) {};
+\node[srcv] (b) at (3.4,0.4) {};
+\node[vtx] (a1) at (0.6,-0.9) {};
+\node[vtx] (b1) at (3.4,-0.9) {};
+\draw[vio, line width=0.7pt, dash pattern=on 2pt off 1.5pt] (w) -- (a);
+\draw[vio, line width=0.7pt, dash pattern=on 2pt off 1.5pt] (w) -- (b);
+\draw[meanline] (a) -- (a1);
+\draw[meanline] (b) -- (b1);
+\node[lab, align=center] at (0.6,-1.35) {particle $i$};
+\node[lab, align=center] at (3.4,-1.35) {particle $j$};
+\node[lab, align=left] at (6.4,0.3) {connected through $\omega$, not through a particle:\\$N^2$ such pairs, so the term does not fall with $N$:\\$\Var_\omega\ip{\hat r_\omega}{g}$};
+\end{tikzpicture}
+\caption{Shared randomness as a diagram. Two independently drawn residual particles inherit correlated errors from a common draw $\omega$ (a lane flux, a frozen table). The pair is connected through $\omega$; there are $N^2$ such pairs, so the term survives any number of particles.}
+\label{fig:e2-shared-diag}
+\end{figure}
+
+\paragraph{Production's instances.} The run-level lane accumulator carried about a third of capture's variance (Living Synthesis C19) \tagM. That is why a frozen lane flux turns it into a common error paid once and amortized over runs. A shared error is affordable only when it is computed with many more draws than one run uses.
+
+\section{Nested lines: shared or heavy-tailed}\label{sec:e2-lines}
+
+Write the evaluation at $z$ with $M$ lines as
+\begin{equation}
+\hat r_M(z)=r(z)+\eta_s(z)+\frac1M\sum_{i=1}^M\eta_i(z),\qquad\Var\big(\hat r_M\mid z\big)=\sigma_s^2(z)+\frac{\sigma_\ell^2(z)}{M}, \label{eq:e2-nested}
+\end{equation}
+with $\eta_s$ the randomness shared by all lines of one evaluation and $\eta_i$ each line's own \tagD. The classical optimal number of lines, which balances $\sigma_\ell^2/M$ against the cost of lines, assumes $\sigma_s=0$.
+
+\paragraph{What production measured.} Two independent evaluations of the same moderator states at 4\,eV--5.53\,keV differ by 0.35 of the absolute residual, with 64 lines and with 256 \tagM. Round 5 removed one component of the add-back at a time (\cref{tab:e2-noise}). The lattice control variate reduces the noise rather than causing it; neither the CE correction nor the cone is its source.
+
+\begin{table}[h]\centering\small
+\caption{Evaluator noise in the moderator, 4\,eV--5.53\,keV, as a fraction of the residual (round 5). The inner-energy and roulette settings are never reached in production's add-back, so that variant equals the base. \tagM}\label{tab:e2-noise}
+\begin{tabular}{lccccc}
+\toprule
+ & base & no CE correction & no cone & no lattice control & 256 inner draws, no roulette \\
+\midrule
+noise / residual & 0.37 & 0.37 & 0.34 & 0.54 & = base \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Two hypotheses.} Noise flat between 64 and 256 lines says $\sigma_\ell^2/64\ll\sigma_s^2$, or that the lines are not independent. The alternative is rare lines that cross the fuel at a resonance peak and carry outsized values. That mechanism has a definite signature. Suppose a line's value is proportional to a Lorentzian cross section $\sigma(E')=\sigma_0/(1+(2(E'-E_0)/\Gamma)^2)$ at an incoming energy $E'$ drawn uniformly across a window $\Delta E\gg\Gamma$. Then, step by step:
+\begin{enumerate}
+\item \textbf{Tail.} $\sigma(E')>t$ when $|E'-E_0|<\tfrac\Gamma2\sqrt{\sigma_0/t-1}$, so $P(X>t)=\frac{\Gamma}{\Delta E}\sqrt{\sigma_0/t-1}\approx\frac{\Gamma}{\Delta E}(\sigma_0/t)^{1/2}$ for $t\ll\sigma_0$: a power-law tail of index $1/2$, cut off at the peak.
+\item \textbf{Moments.} $\E X=\frac{1}{\Delta E}\int\sigma\,\dd E'=\frac{\pi\Gamma\sigma_0}{2\Delta E}$ and $\E X^2=\frac{1}{\Delta E}\int\sigma^2\,\dd E'=\frac{\pi\Gamma\sigma_0^2}{4\Delta E}$.
+\item \textbf{Relative variance.} $\E X^2/(\E X)^2=\Delta E/(\pi\Gamma)$: finite, but large, and carried by the fraction $\Gamma/\Delta E$ of lines near the peak \tagD.
+\end{enumerate}
+Such lines are still independent across $i$, so their noise must fall as $M^{-1/2}$ eventually. For $M\ll\Delta E/\Gamma$ most evaluations contain no peak line, so the spread between two evaluations is itself heavy-tailed and can look flat over a short range of $M$.
+
+\begin{verdict}[Predictions for the line scan (16, 64, 256, 1024 lines at fixed states)]
+\begin{itemize}
+\item \textbf{If the noise is shared per state:} the difference between two evaluations stays near 0.35 from 64 to 1024 lines and rises only at 16; the per-line part is below a tenth of the total at 64 lines; the logged line values are light-tailed. \textbf{This book's prediction} \tagP.
+\item \textbf{If rare heavy lines dominate:} the noise falls between 256 and 1024 lines, roughly as $M^{-1/2}$; the line values have a power-law tail (Hill index near $1/2$--1); the largest lines come from states whose backward lines cross the fuel at resonance energies.
+\end{itemize}
+Shared noise points to the evaluator's construction: find the shared draw, then remove or condition it. Heavy lines point to importance sampling of the incoming energy near resonances, or to stratifying lines by whether they cross the fuel.
+\end{verdict}
+
+\section{Noise and pairing}\label{sec:e2-noise-pair}
+
+In a same-point paired injection the evaluation at a position is shared by both members of a pair. The paired variance depends on the realized $\hat r$ at that position only through its matched and unmatched parts, so noise that sums to zero over a position's outgoing states cancels inside the pairs. Production measured exactly this: the same-point gain computed from one noisy evaluation equals the gain computed from the mean of two \tagM. Why the noise is zero-sum at a point is not established. One reading is that the add-back's band-lane and control terms are built to integrate to the field's group total at a point, so their errors only redistribute emission within the group \tagI. Either way, pairing removes the component of evaluator noise that floors a reduced-basis field, which no field improvement can touch.
+
+\section{Frozen tables: shared errors, not biases}\label{sec:e2-frozen}
+
+The exact injection control of \cref{sec:e2-out-record} subtracts
+\begin{equation}
+Z=\sum_{n,j}g_{nj}\,e_{nj},\qquad e_{nj}=\mathrm{inj}_{nj}-\hat\ell_j(a_n,k_n),
+\end{equation}
+the importance-weighted deviation of the injection in cell $j$ at generation $n$ from a law $\hat\ell$ fitted once on other runs. If the fitted law is off, $\hat\ell=\ell+\delta$, then $\E[e_{nj}\mid\hat\ell]=-\delta_j$ and $\E[Z\mid\hat\ell]=-\sum g\,\delta$. The controlled estimate has mean $R+\sum g\,\delta$ given the table and mean $R$ averaged over tables \tagD. The table's error is a shared error in the sense of \cref{sec:e2-shared}: every run that uses the same table carries the same offset. For $K$ runs sharing one table,
+\begin{equation}
+\Var\Big(\frac1K\sum_{k=1}^K\hat R_k\Big)=\frac{\Var_{\mathrm{run}}}{K}+g^{\mathsf T}\Cov(\delta)\,g,\qquad g^{\mathsf T}\Cov(\delta)\,g\propto\frac{1}{n_T}, \label{eq:e2-offset}
+\end{equation}
+with $n_T$ the generations used to fit the table \tagD. The replica spread sees only the first term, so a pooled mean over replicas sharing one table understates its uncertainty, and the understatement grows with $K$.
+
+\paragraph{In production.} The controlled d12N4L mean moved $-2.34$ standard deviations of the pooled mean, from 36 replicas sharing a table fitted from 4.5 times fewer generations, where the table term alone was expected at about 1.6. Refitting the table on subsets moves a single run's result by about 1\% of one run's variance, so a single production run keeps the full control gain, and pooled uncertainties are understated by 10--25\% \tagM. The shift remains a $2.3\sigma$ event after the table term; fresh replicas decide it.
+
+\begin{keyresult}[The accounting rule \tagD]
+Quote every controlled mean with $\Var_{\mathrm{run}}/K$ plus the table term, estimated by refitting on disjoint subsets or by bootstrap over the table's own runs. Charge the table's generations to the FOM of the runs that use it, divided among them. A table worth one run of generations, used by one run, halves that run's FOM gain. Used by many runs (a depletion sequence, a parametric study), it is amortized like the field.
+\end{keyresult}
+
+\section{Where capture's variance enters}\label{sec:e2-b1}
+
+Gate B1 regressed capture's per-replica deviation on the coarse 84-cell model's injection and flight innovations \tagM. The injection correlates $+0.68$ (iid) and $+0.61$ (designed rays) with capture, and the later flights $+0.25$ and $+0.14$. Together they account for about half the variance. The other half is invisible to a linear model on coarse cells.
+
+That is what the theory expects of the transport term \tagI. The continuation's variance $\rr\ip{Q_{\mathrm{abs}}}{\Gamma_j}$ is a sum of local conditional variances: a flight that does or does not reach the rim, a scattering that does or does not land in a resonance. These are nonlinear in coarse cell weights and average out of coarse innovations. The laboratory's 77\% continuation share can be tested only by lineage: score each injected particle's descendants separately by age, as patch 0104's lineage split did for the pin shape (first flight 30\%, ages $\ge1$ 27\% in g30), and do the same for capture (test T7, \cref{ch:e2-program}).
+
+\begin{wherehold}[the evaluated-residual accounting]
+\begin{itemize}
+\item \Cref{eq:e2-noise-sm} needs the evaluation's randomness to be independent of the continuation's. Lines that reuse the continuation's random numbers would add a covariance term.
+\item The shared-error term is a variance over $\omega$; estimating it needs several independent $\omega$ (tables, lane fluxes), not several runs with the same one.
+\item The Lorentzian model of heavy lines ignores Doppler broadening and interference, which change the tail's cutoff but not its index below the peak.
+\end{itemize}
+\end{wherehold}

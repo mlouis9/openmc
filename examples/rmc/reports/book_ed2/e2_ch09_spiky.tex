@@ -1,0 +1,122 @@
+\chapter{Reciprocity and spikiness}\label{ch:e2-spiky}
+
+\enquote{Spikiness} is the project's word for a method that beats analog on some responses and loses badly on others. The variance law of \cref{ch:e2-variance} has two response-specific factors: the residual's overlap with the response's second moment, $\theta_j$, and analog's own variance for that response. Spikiness is the product of the two. This chapter computes both, explains where they come from physically, and turns them into a criterion for a speedup on every response.
+
+\section{The overlap factor}\label{sec:e2-overlap}
+
+The overlap of \cref{eq:e2-ratio-law} is
+\begin{equation}
+\theta_j=\frac{\ip{\hat r}{M_j}}{\ip{q}{M_j}}:
+\end{equation}
+the response's second moment averaged over where the residual starts its particles, against where the fission source starts its histories. Its first-moment version is easier to picture. With $\varepsilon_j=\ip{|r|}{|g_j|}/R_j$ from \cref{eq:e2-kappa} and $R_j=\ip{q}{g_j}$,
+\begin{equation}
+\frac{\varepsilon_j}{\rr}=\frac{\ip{\hat r}{|g_j|}}{\ip{q}{g_j}},
+\end{equation}
+the importance averaged over the residual against the importance averaged over the source. \Cref{fig:e2-imp} shows both pieces on the water lattice.
+
+\begin{figure}[t]\centering
+\includegraphics[width=\textwidth]{\figdir/fig_importance_overlap}
+\caption{Water lattice, consistent field with material lift. Top: importance $g_j(x,E)$ of U-238 capture in the fuel, of capture in the rim cell and of fission. Bottom: the overlap $|r|\,g_j$ on a log scale, and $\theta_j$. Capture's importance is sharp at resonance energies; fission's is nearly flat except for the resonance dips of escape. \tagL}
+\label{fig:e2-imp}
+\end{figure}
+
+\section{Why the overlap can be large: reciprocity}\label{sec:e2-reciprocity}
+
+Why should the residual sit where a response's importance is large? Consider the simplest model: a fuel region bathed in an isotropic flux from the moderator, at a resonance energy where the fuel is nearly a pure absorber, and only first flights.
+
+\paragraph{The flux at a point.} A neutron reaches a point $\x$ in the fuel uncollided along each incoming chord with probability $e^{-\tau}$, where $\tau$ is the chord's optical length from the surface to $\x$. With incoming intensity $\psi_{\mathrm{in}}$ at the surface,
+\begin{equation}
+\phi_{\mathrm{unc}}(\x)=\int\psi_{\mathrm{in}}\,e^{-\tau(\x,-\Om)}\,\dd\Om=4\pi\psi_{\mathrm{in}}\,P_{\mathrm{esc}}(\x),\qquad P_{\mathrm{esc}}(\x)=\frac{1}{4\pi}\int e^{-\tau(\x,-\Om)}\,\dd\Om.
+\end{equation}
+
+\paragraph{The importance at the same point.} A neutron emitted isotropically at $\x$ leaves along chord $\Om$ and escapes uncollided with probability $e^{-\tau(\x,\Om)}$. Optical length is symmetric, so averaging over directions gives the same $P_{\mathrm{esc}}(\x)$. The probability that it is absorbed in the fuel on its first flight is $1-P_{\mathrm{esc}}(\x)$, so its first-flight capture importance is
+\begin{equation}
+g_c^{(1)}(\x)=\frac{\Sigma_c}{\Sigma_t}\big(1-P_{\mathrm{esc}}(\x)\big).
+\end{equation}
+
+\paragraph{The residual at the same point.} A field whose fine-energy lift is averaged over the fuel has the flux shape $\bar P_{\mathrm{esc}}$ instead of $P_{\mathrm{esc}}(\x)$, so its error in the emission at $\x$ is proportional to $P_{\mathrm{esc}}(\x)-\bar P_{\mathrm{esc}}$. Both the residual and the importance are functions of one quantity, the escape probability, and both vary fastest where it does: within about one mean free path of the surface at resonance energies \tagD for this model. \Cref{fig:e2-recip} draws the argument. Wherever self-shielding makes the field wrong, it also makes capture's importance large and rapidly varying \tagI.
+
+\begin{figure}[t]\centering
+\begin{tikzpicture}[>=Stealth]
+\fill[org!15] (0,0) circle (1.7);
+\draw[org!70!black, line width=0.6pt] (0,0) circle (1.7);
+\fill[org!35, even odd rule] (0,0) circle (1.7) (0,0) circle (1.35);
+\node[lab] at (0,0.2) {fuel};
+\node[lab, text=org!70!black] at (0,-1.52) {rim};
+\coordinate (X) at (1.15,0.6);
+\node[vtx, label={[lab]left:$\x$}] at (X) {};
+% incoming chord from outside to x
+\draw[->, blu, line width=1pt] (3.6,1.6) -- ($(X)+(0.12,0.05)$) node[pos=0.25, above, lab, text=blu] {in: $e^{-\tau}$};
+% outgoing chord from x to outside, opposite direction along same line
+\draw[->, aqu!70!black, line width=1pt, dash pattern=on 3pt off 1.5pt] ($(X)+(0.1,-0.1)$) -- (3.5,0.95) node[pos=0.8, below, lab, text=aqu!60!black] {out: $e^{-\tau}$};
+\node[lab, align=left] at (5.9,0.6) {same chord, same optical length:\\flux at $\x$ $\propto P_{\mathrm{esc}}(\x)$,\\capture importance at $\x$ $\propto 1-P_{\mathrm{esc}}(\x)$};
+\end{tikzpicture}
+\caption{Reciprocity. The uncollided flux reaching a point from the moderator and the probability that a neutron emitted there escapes are averages of the same chord transmissions. A field that misses the flux shape near the rim therefore errs exactly where capture's importance changes fastest.}
+\label{fig:e2-recip}
+\end{figure}
+
+\paragraph{What the laboratory shows.} The fast lattice shows the effect most cleanly (\cref{fig:e2-spike}b). Its field is excellent everywhere except in the U-238 resonance tail, so its residual concentrates there, and capture's $\theta$ is 6--8 while fission's is 0.85 \tagL. In the two thermal lattices the residual is spread over many energies and regions, and $\theta\approx1$ for every positive response. Thermal-lattice spikiness then comes from the analog side and from the estimator.
+
+\begin{figure}[t]\centering
+\includegraphics[width=\textwidth]{\figdir/fig_spikiness}
+\caption{(a) FOM ratio at zero evaluation cost for eight responses on three lattices, consistent field with material lift. (b) The overlap factor $\theta_j$. The fast lattice's capture and trace-resonance responses show reciprocity ($\theta\approx6$--8). The sum-to-zero fission shape has $\theta\ll1$, because its importance changes sign inside the residual's support. \tagL}
+\label{fig:e2-spike}
+\end{figure}
+
+\section{The analog side: local and integral responses}\label{sec:e2-local}
+
+Analog's relative variance per history, $\ip{q}{M_j}/R_j^2-1$, is small for integral responses (total fission, $k$, total capture: almost every history contributes) and large for local ones (a rim cell, one pin in a core, a trace nuclide: few histories contribute). In the laboratory it is about 1 for fuel-integrated rates and 15--50 for the rim cell, the 1.06\,eV trace absorber and the fission shape \tagL. RMC's variance tracks analog's for local responses, suppressed by $\rr^2$. Local responses therefore gain most and integral responses least: rim-cell capture and the fission shape gain about twice as much as fuel-integrated capture in water (\cref{fig:e2-spike}a).
+
+\begin{keyresult}[Spikiness in one line]
+At fixed field quality, the FOM ratio of response $j$ is
+\begin{equation*}
+\frac{1}{\rr^2}\times\frac{\text{analog's difficulty with }j}{\text{residual's overlap with }j}\times\frac{c_A}{\cres+c_R}.
+\end{equation*}
+Responses that analog finds hard and whose importance is smooth across the residual win. Responses that analog finds easy (integral rates, $k$) and whose importance is sharp where the residual lives (resonance capture, rim rates, Gd) lose. This is the ordering production measured: pin shapes and regional rates gain; total capture and $k$ lose. \tagD\tagL
+\end{keyresult}
+
+\section{Why production capture is worse than the laboratory predicts}\label{sec:e2-prod-capture}
+
+In the laboratory, at production-like cost, graphite capture's FOM ratio (0.05) is about two thirds of fission's (0.08). In production the gap between capture (0.04--0.12) and the pin shape (1.3--2.2) was 20--40 times. The theory attributes the excess to three mechanisms, none intrinsic to the residual's physics.
+\begin{enumerate}
+\item \textbf{Proposals tuned to another response.} The add-back's state-importance table and the ray tally energies were built from the pin-shape importance. A proposal $p$ costs a factor $\ip{\hat r}{M_j\,\hat r/p}/\ip{\hat r}{M_j}$ relative to $p=\hat r$ (\cref{eq:e2-sm-general}), which is large for any response whose importance lives where $p$ is thin. Capture's importance lives in epithermal moderator states and at resonance energies (an atlas put 70\% of capture's injection term in 4--100\,eV moderator states), which a thermal-shape proposal under-samples. The response-aware tally-energy proposal recovered $\times2.3$ in water, as this predicts \tagM\tagI.
+\item \textbf{The one-collision closed loop.} Normalization noise is injected each collision, and capture's importance to that injection is about $-26$ per unit amplitude against $+4$ for fission (Normalization Loop report). Measured routing costs are a few times at most (\cref{sec:e2-out-record}). It is an outer-iteration effect (\cref{ch:e2-outer}).
+\item \textbf{A run-level accumulator.} The QOI-lane flux was accumulated over the run, which made its error a common offset of every generation: about a third of capture's variance \tagM (\cref{ch:e2-evaluated}).
+\end{enumerate}
+What remains after these is the overlap physics of this chapter. It is real, but in thermal lattices it is a factor of order one, not two orders of magnitude.
+
+\section{The local density ratio}\label{sec:e2-density-ratio}
+
+\Cref{eq:e2-varsum,eq:e2-split-var} give both transport terms as integrals of the same local variance $\Gamma_j$, against two populations: analog's $Q$ and the residual's $\rr Q_{\mathrm{abs}}$, where $Q_{\mathrm{abs}}=(I-\Bs)^{-1}|r|$. Define the \emph{local density ratio}
+\begin{equation}
+\varrho(z)=\frac{\rr\,Q_{\mathrm{abs}}(z)}{Q(z)}, \label{eq:e2-varrho}
+\end{equation}
+the residual population's density relative to the physical one. Multiply and divide by $Q$ inside the residual's transport term:
+\begin{equation}
+\frac{\rr\ip{Q_{\mathrm{abs}}}{\Gamma_j}}{\ip{Q}{\Gamma_j}}=\frac{\int\varrho\,\Gamma_jQ}{\int\Gamma_jQ}. \label{eq:e2-window}
+\end{equation}
+This is an identity \tagD. It turns spikiness into geometry. Every response samples $\varrho$ through its own \emph{window} $\Gamma_jQ$, the place where its analog variance is produced. A response whose window sits where $\varrho$ is large loses, and one whose window sits where $\varrho$ is small wins (\cref{fig:e2-density}).
+
+\begin{figure}[t]\centering
+\includegraphics[width=\textwidth]{\figdir/fig_density_ratio}
+\caption{Graphite lattice, consistent 8-group field with material lift. (a) The density ratio $\varrho=\rr Q_{\mathrm{abs}}/Q$ of the residual population to the analog population. (b, c) Where the analog variance of two responses comes from, $\Gamma_jQ$. Capture's variance lives at resonance energies in the fuel and in the epithermal moderator; the fission shape's lives at thermal energies near the rim. \tagL}
+\label{fig:e2-density}
+\end{figure}
+
+\begin{keyresult}[A criterion for a speedup on every response \tagD\tagI]
+A local response's window can be concentrated near almost any part of phase space. So the worst-case transport variance ratio over all linear responses approaches the largest value of $\varrho$, averaged over the smallest neighborhoods that responses can resolve. A method speeds up \emph{every} response, transport term included, only if
+\begin{equation*}
+\frac{\cres+c_R}{c_A}\;\sup_{\text{neighborhoods}}\overline{\varrho}\;<\;1:
+\end{equation*}
+the residual population must be thinner than the physical population everywhere, by more than its cost per sample.
+\end{keyresult}
+
+In the graphite laboratory field, $\varrho$ has a median of 0.27 over the analog population (1st--99th percentile 0.02--0.8) and a maximum of 1.15 (\cref{fig:e2-density}a). The maximum sits in the 55\,\textmu m rim cell at resonance energies (6.7 and 15--21\,eV, next to a group edge), and the whole thermal pool sits at 0.32 \tagL. Even at zero evaluation cost, a response concentrated at the rim's resonances barely breaks even on the transport term. In production the rim carries only a few per cent of the residual (\cref{sec:e2-prod-meas}), so this maximum is a property of the first laboratory's field, not a production priority \tagI. The density-ratio map is also the physical content of the subspace gate of \cref{ch:e2-general}: it says before any run where that gate's weak direction will lie.
+
+\begin{wherehold}[reciprocity and the density ratio]
+\begin{itemize}
+\item The reciprocity argument uses first flights in a pure absorber with an isotropic external flux. Scattering in the fuel and the moderator's own spectral structure add terms; the argument says where the overlap is likely large, not its size.
+\item \Cref{eq:e2-window} is exact, but the criterion built on it is a worst case over responses. A finite set of responses of interest may all have windows where $\varrho$ is small.
+\item $\varrho$ uses the analog continuation of residual particles. Cancellation between signs reduces $Q_{\mathrm{abs}}$ and therefore $\varrho$; reweighting and resampling of the bank change it in ways the lab does not model.
+\end{itemize}
+\end{wherehold}

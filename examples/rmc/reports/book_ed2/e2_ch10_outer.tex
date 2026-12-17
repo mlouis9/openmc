@@ -1,0 +1,172 @@
+\chapter{The outer iteration: normalization and slow modes}\label{ch:e2-outer}
+
+Parts~I--III treated one generation with a frozen source. A reactor calculation is an eigenvalue problem, and the way the eigenvalue and the normalization are handled can add variance of its own. The first edition said that in production this costs about ten times on capture. That figure came from comparing an atlas's linear budget with one measured variance \tagI, and the measurements since contradict it: macrosteps that remove the normalization injection at its source gained nothing, and long runs show uncorrelated blocks. On today's setup the loop costs a few times at most. This chapter separates what the outer iteration does from what it costs, and says what it must do.
+
+\section{Two ways to iterate}\label{sec:e2-two-iter}
+
+\Cref{sec:e2-eig} gave two iterations with the same fixed point. In Monte Carlo they are two different algorithms (\cref{fig:e2-two-iter}).
+
+\paragraph{Generation-based.} Transport every particle from birth to absorption, which sums the inner series $(I-\Bs)^{-1}$ inside the generation, then normalize the next fission source. Analog power iteration does this. The normalization acts only between generations, on fission sites.
+
+\paragraph{Collision-based.} One collision per generation, as in production (\cref{sec:e2-gen}). The residual is formed against an amplitude-scaled field, $r_n=L_{\lambda_n}(a_n\cdot\QF)-b_n\cdot\QF$; the bank is flown one collision; a production estimate $f_n$ sets the next amplitude; and $k$ is a running balance. The inner series is unrolled across outer iterations.
+
+The flights alone are the same random variable in either order. The two algorithms differ once anything acts on the whole population between collisions: normalization, amplitude feedback, combing, cancellation (Living Synthesis C39) \tagD.
+
+\begin{figure}[t]\centering
+\begin{tikzpicture}[>=Stealth, font=\small]
+\node[lab, anchor=west] at (-0.2,1.85) {\textbf{generation-based}: one generation = whole histories};
+\foreach \g in {0,1,2}{
+  \draw[ink2, dashed] (4.2*\g,0.0) -- (4.2*\g,1.25);
+  \node[srcv] (s\g) at (4.2*\g+0.3,0.6) {};
+  \draw[meanline] (s\g) -- ++(0.6,0.35) -- ++(0.6,-0.5) -- ++(0.5,0.4) -- ++(0.6,-0.3) -- ++(0.5,0.2) node[xvtx]{};
+  \node[lab, text=vio, anchor=south] at (4.2*\g+4.2,1.27) {normalize};
+}
+\draw[ink2, dashed] (12.6,0.0) -- (12.6,1.25);
+\begin{scope}[yshift=-2.1cm]
+\node[lab, anchor=west] at (-0.2,1.6) {\textbf{collision-based}: one generation = one collision};
+\foreach \g in {0,...,9}{ \draw[ink2, dashed] (1.26*\g,0.0) -- (1.26*\g,1.25); \node[lab, text=vio] at (1.26*\g+0.63,0.12) {\tiny norm.}; }
+\draw[ink2, dashed] (12.6,0.0) -- (12.6,1.25);
+\node[srcv] (t) at (0.3,0.6) {};
+\draw[meanline] (t) -- (1.26,0.95) -- (2.52,0.45) -- (3.78,0.85) -- (5.04,0.55) -- (6.30,0.75) -- (7.56,0.5) -- (8.82,0.8) -- (10.08,0.6) node[xvtx]{};
+\end{scope}
+\end{tikzpicture}
+\caption{The same history under two iterations. Generation-based: the history is complete inside one generation, and normalization acts only between generations. Collision-based: each collision is a generation, so the normalization (and any feedback from the run's own estimates) acts between every pair of collisions, and the slowing-down series becomes part of the outer iteration.}
+\label{fig:e2-two-iter}
+\end{figure}
+
+\section{Routing maps and the production importance}\label{sec:e2-routing}
+
+The deterministic steps of a generation are of two kinds (Variance Calculus report, Propositions~3--6).
+\begin{itemize}
+\item \emph{Conditioning maps} (expected-value tallies, mixture reweighting) replace a quantity by a conditional expectation. They can only lower variance (\cref{sec:e2-surgery}).
+\item \emph{Routing maps} (normalization by $f_n$, the amplitude update, the balance eigenvalue, damping) decide how strongly each random draw reaches the tally. They can move variance up or down without bound.
+\end{itemize}
+
+\paragraph{The production importance.} Define $G_n(z)$ as the change in the final reported answer per unit weight added at state $z$ in generation $n$, \emph{including} every normalization and feedback that the weight passes through. Without routing maps, $G_n$ is the analog importance $g$. With them, it is not: the atlas measured a correlation of $-0.04$ between the two for capture \tagM.
+
+\paragraph{How a routing map injects variance.} The amplitude $a_n$ is computed from the run's own production estimate, so it carries that estimate's noise, $a_n=\bar a+\delta a_n$. By \cref{eq:e2-loop}, the injected residual contains $\delta a_n\,L_{\lambda_n}\QF$: a source of noise proportional to the estimate's error, injected into the bank every generation and scored with the importance of $L\QF$. For capture that importance is about $-26$ per unit amplitude, against $+4$ for fission (Normalization Loop report) \tagM. The low-order part of a capture tally responds to $a_n$ immediately, while the bank's compensating content scores over the whole slowing-down lifetime, so the two do not cancel within a generation.
+
+\begin{keyresult}[Open-loop condition (Living Synthesis C17) \tagD]
+If no quantity estimated from the run's own draws ($f_n$, $k_n$, $a_n$, running accumulators) enters the transport or the injection, and the fundamental mode is removed by a deterministic linear deflation, then the production importance equals the deflated analog importance. The variance is then the sum of local terms of Parts~I--II, with no routing price.
+\end{keyresult}
+
+\section{Where the slow mode comes from}\label{sec:e2-slow}
+
+With one collision per generation, slowing down becomes a sequence of generations. How many?
+
+\paragraph{The mean lethargy gain per collision.} For elastic scattering off a nucleus with parameter $\alpha$, the lethargy gain $\Delta u=\ln(E'/E)$ has density $e^{-\Delta u}/(1-\alpha)$ on $[0,\ln(1/\alpha)]$, because $E$ is uniform on $[\alpha E',E']$. Its mean is
+\begin{equation}
+\xi=\int_0^{\ln(1/\alpha)}\Delta u\,\frac{e^{-\Delta u}}{1-\alpha}\,\dd\Delta u=1+\frac{\alpha\ln\alpha}{1-\alpha}. \label{eq:e2-xi}
+\end{equation}
+The integral follows by parts: $\int_0^c x e^{-x}\dd x=1-(1+c)e^{-c}$ with $c=\ln(1/\alpha)$ and $e^{-c}=\alpha$. For carbon, $\alpha=0.716$ and $\xi=0.158$; for hydrogen, $\alpha=0$ and $\xi=1$ \tagD.
+
+\paragraph{The number of collisions.} Lethargy gains add, so the mean number of collisions to slow from $E_1$ to $E_2$ is about $\ln(E_1/E_2)/\xi$. From 100\,keV to 100\,eV in carbon that is $\ln(1000)/0.158\approx44$.
+
+\paragraph{The mode.} In a one-collision iteration, content injected at 100\,keV therefore takes about 44 generations to reach 100\,eV. As a linear iteration that behaves like a mode with eigenvalue
+\begin{equation}
+\lambda_{\mathrm{slow}}\approx1-\frac{1}{44}\approx0.977. \label{eq:e2-lamslow}
+\end{equation}
+Production measured transfers of 0.98--0.99 for the bank's leading mode: the net weight of scattering-tagged neutrons at 100\,eV--10\,keV in graphite, which carried 59\% of the bank's fluctuation \tagM. \Cref{fig:e2-ladder} draws it. Capture is in resonance escape, so it sees the mode; the intra-pin shape sums to zero and does not.
+
+\begin{figure}[t]\centering
+\begin{tikzpicture}[>=Stealth, xscale=0.95]
+\draw[->] (0,0) -- (12.4,0) node[below left, lab] {generation};
+\draw[->] (0,0) -- (0,3.6) node[above, lab] {lethargy};
+\foreach \u/\lab in {0.3/100\,keV,1.6/10\,keV,2.9/100\,eV}{\draw[ink2, dotted] (0,\u) -- (12.2,\u); \node[lab, anchor=east] at (0,\u) {\lab};}
+\fill[org!20] (0.6,1.2) rectangle (12.2,3.3);
+\node[lab, text=org!70!black, anchor=west] at (0.7,3.05) {U-238 resolved resonances (below 20\,keV): capture scores on the way down};
+\foreach \n in {0,...,44}{\pgfmathsetmacro{\x}{0.3+0.26*\n}\pgfmathsetmacro{\y}{0.3+0.0605*\n}\node[circle, fill=blu, inner sep=0.8pt] at (\x,\y) {};}
+\node[srcv, fill=vio] at (0.3,0.3) {};
+\node[lab, text=vio, anchor=west] at (0.45,0.12) {injection at 100\,keV};
+\node[lab, align=left, anchor=west] at (7.0,0.75) {mean gain $\xi=0.158$ per collision\\$\approx44$ generations to 100\,eV\\$\lambda_{\mathrm{slow}}\approx1-1/44$};
+\end{tikzpicture}
+\caption{The slow mode as the slowing-down ladder. In a one-collision iteration, weight injected at 100\,keV in graphite descends about 0.158 in lethargy per generation and reaches 100\,eV some 44 generations later, crossing the U-238 resonances on the way. A fluctuation injected now is scored by capture over that whole lifetime.}
+\label{fig:e2-ladder}
+\end{figure}
+
+\begin{verdict}[Reading of the slow mode]
+The slow mode is not a property of the reactor or of the residual. It is the inner slowing-down series exposed as an outer iteration by the one-collision design, then driven by normalization noise. A generation-based inner transport removes it by construction, as long as the normalization does not feed back. The November history-mode attempts failed for a different reason: a closed-loop normalization with a feedback gain of about $-50$ \tagM. The mode is real on the scale of tens of generations, but the record below shows it does not set capture's ceiling.
+\end{verdict}
+
+\section{The cost of a persistent mode}\label{sec:e2-mode-cost}
+
+Model the projection of the bank on one mode as $x_{n+1}=d\,x_n+e_n$, with innovations $e_n$ of variance $\sigma^2$, independent between generations. Three steps give the variance of a time average.
+\begin{enumerate}
+\item \textbf{Stationary variance.} Taking variances, $\Var x=d^2\Var x+\sigma^2$, so $\Var x=\sigma^2/(1-d^2)$.
+\item \textbf{Correlation.} $\Cov(x_n,x_{n+\ell})=d^{|\ell|}\Var x$.
+\item \textbf{Time average.} By the lag sum \cref{eq:e2-lagsum}, $\Var\bar x\approx\frac{1}{N_g}\frac{\sigma^2}{1-d^2}\cdot\frac{1+d}{1-d}=\frac{\sigma^2}{N_g(1-d)^2}$.
+\end{enumerate}
+A mode with dominance ratio $d$ therefore multiplies the innovation variance by $(1-d)^{-2}$ \tagD. At $d=0.977$ that is about 1900, so a mode carrying even a small share of the innovations can dominate. Whether it does is a measurement, which the next section reports.
+
+\section{What the production record settled}\label{sec:e2-out-record}
+
+\paragraph{The macrostep campaign.} A macrostep of $m$ collisions moves the normalization to the end of a block. Exact regrouping of the old loop cannot change the answer; moving the normalization defines a new model \tagD. A 72-replica campaign tested $m=4,8,16,32$, designed rays (d12), and the combination \tagM. \Cref{fig:e2-hpc} summarizes it.
+
+\begin{figure}[t]\centering
+\includegraphics[width=0.72\textwidth]{\figdir/fig_hpc_campaign}
+\caption{Capture variance ratios of the 16 December campaign against iid (72 replicas each), with normal-theory 90\% F intervals, whole-replica bootstrap intervals for three configurations (this book's reanalysis), and the band expected under the null for eight tests.}
+\label{fig:e2-hpc}
+\end{figure}
+
+This book's reanalysis of the raw replicas found:
+\begin{itemize}
+\item The run means are heavy-tailed (kurtosis 4.4 for iid, 4.6 for m16), so normal-theory F intervals are too narrow.
+\item The combination m16+d12 has variance ratio 0.48, bootstrap 90\% interval 0.30--0.77, Brown--Forsythe $p=0.014$ \tagM. That is significant as one comparison but not after allowing for the roughly eight configurations tried (family-wise $p\approx0.1$).
+\item Neither factor alone resolves an effect (d12 0.75, m16 1.10).
+\end{itemize}
+
+\paragraph{The record of 16--17 December} (Living Synthesis \S0.5) settled the question and several others \tagM.
+\begin{itemize}
+\item \textbf{Macrosteps are withdrawn.} Across $m=4$--32 none gained on capture. Their mean capture exceeds the non-macrostep configurations' by $2.1\times10^{-4}$ relative (Welch $p=0.004$), a likely bias.
+\item \textbf{Persistence is not the ceiling.} In 36 runs of 480 active generations, consecutive 120-generation blocks are uncorrelated ($|\mathrm{corr}|\le0.2$), and the replica variance falls as $1/N$. Even with no correlation between generations, capture's FOM would reach only about 0.32 of analog. Capture's ceiling is the per-generation variance, not the slow mode.
+\item \textbf{Heavy tails live at the replica level only.} The per-generation capture score is Gaussian (excess kurtosis 0.1). Replica statistics should stay tail-robust; per-generation diagnostics may assume normality.
+\item \textbf{Exact injection control works.} A linearized impulse response of the closed-loop model gives the capture importance of each cell's injection innovation per generation. Subtracting $Z=\sum g\,e_{\mathrm{inj}}$, with the model, the injection law and the impulse response fitted on independent replicas and frozen, keeps 0.57 of iid's variance and 0.63 of d12's, with mean shifts of $0.00$ and $-0.21$ standard deviations. It is a control in the sense of \cref{sec:e2-surgery}, unbiased because nothing in it is fitted on the run it corrects. With designed rays at production length, capture reaches FOM $\approx0.17$ of analog (iid: 0.06).
+\item \textbf{Coarse controls and the open loop do not help.} Frozen controls on coarse cell weights explain 1--9\% of the per-generation capture variance. In the fitted model an open-loop variant (fixed amplitudes and $k$) gives the same variance, because the variance is persistence of a physical mode, not feedback.
+\end{itemize}
+
+\begin{verdict}[The outer iteration after the record]
+Capture's routing price is a few times at most, not ten. The cheapest exact gain on the outer side is the frozen injection control (about $\times1.6$--2). The open-loop, history-based iteration of the next section remains the clean formulation, but it removes a cost the record no longer shows, so it moves to the end of the program (\cref{ch:e2-program}).
+\end{verdict}
+
+\section{The deflated fixed-source formulation}\label{sec:e2-deflation}
+
+\Cref{sec:e2-correct} showed that the residual at the exact eigenvalue has no component along the adjoint mode, $\ip{r}{Q^\dagger}=0$. That suggests solving for the shape correction as a fixed-source problem with the fundamental mode removed.
+
+\paragraph{The projector.} Let $P$ project onto the fundamental mode along the adjoint: $Pf=Q\,\ip{f}{Q^\dagger}/\ip{Q}{Q^\dagger}$. It commutes with $L$, and $LP=PL=P$ because $LQ=Q$ and $L^\dagger Q^\dagger=Q^\dagger$. Define the deflated operator $D=L-P$. Then $D^n(I-P)=L^n(I-P)$ for every $n$, and the spectral radius of $D$ is the second eigenvalue of $L$.
+
+\paragraph{The generating function.} Power iteration from a source $q$ produces $L^nq$ at step $n$. Weight step $n$ by $t^n$ and sum:
+\begin{equation}
+F(t)=\sum_{n\ge0}t^nL^nq=\sum_nt^nL^nPq+\sum_nt^nL^n(I-P)q=\frac{Pq}{1-t}+(I-tD)^{-1}(I-P)q. \label{eq:e2-genfun}
+\end{equation}
+The first sum uses $L^nP=P$; the second uses $L^n(I-P)=D^n(I-P)$ and sums a geometric series that converges for $|t|<1/\lambda_2$. The fundamental mode is the pole at $t=1$; the regular part at $t=1$ is the shape correction, $\delta Q_\perp=(I-D)^{-1}r$ for a source equal to the residual \tagD.
+
+\paragraph{Two warnings.}
+\begin{enumerate}
+\item \textbf{Deflation must act on the population.} $\ip{r}{Q^\dagger}=0$ holds for the expectation. A finite signed population carries fundamental-mode noise every generation, and at criticality that noise performs a critical branching walk whose variance grows linearly with time (\cref{ch:e2-cancel}). The deflation must therefore act on the particles: through a rank-one sink with a deterministic coefficient booked against the field with frozen constants, through fission-count tags (the generating-function coefficients), or through a subcritical shift and a scalar series (the NSCM idea of the depletion paper).
+\item \textbf{The sink's own noise must be smaller than what it replaces.} This is open question S2 of the Living Synthesis, and the first thing a model must check.
+\end{enumerate}
+
+\section{Dominance ratio and the full-core question}\label{sec:e2-fullcore}
+
+A large core has spatial modes with dominance ratio $d\to1$. By \cref{sec:e2-mode-cost}, analog's source noise projected on such a mode costs $(1-d)^{-2}$. This is the origin of real-to-apparent variance ratios of 4--10 for assembly powers in full-core calculations \cite{Miao2018,ParkMcCARD2014} \tagD. A residual method's bank noise projected on the same mode persists equally long and pays the same factor. What differs is the bank's absolute weight. If the residual has slow-mode content, a fraction $s$ of its weight per generation, the bank's absolute weight grows like $1+s\,d/(1-d)$, and the advantage $\rr^{-2}$ is eroded by the square of that. A \emph{coarse-consistent} field, whose residual has no slow-mode content ($s=0$), keeps the full advantage at every dominance ratio \tagI (\cref{fig:e2-outer-modes}).
+
+\begin{figure}[t]\centering
+\includegraphics[width=\textwidth]{\figdir/fig_outer_modes}
+\caption{A one-mode model of the outer iteration. (a) Variance multiplier of a mode with dominance ratio $d$: analog's source noise and RMC's bank noise both persist as $(1-d)^{-2}$, but slow-mode content $s$ in the residual inflates the bank's weight. (b) The RMC advantage relative to $\rr^{-2}$ as a function of $d$ and $s$. Illustrative, not fitted. \tagD\tagI}
+\label{fig:e2-outer-modes}
+\end{figure}
+
+The full-core case therefore rests on three things, in order of confidence.
+\begin{enumerate}
+\item \textbf{No inactive generations wasted on source convergence.} A field of the right shape starts the iteration converged. In a large core analog needs hundreds of inactive generations; RMC with a coarse-consistent field needs few.
+\item \textbf{A per-pin advantage independent of core size,} if the residual per pin is the same. This needs care in graphite. Production's analog $n\times n$ reflective graphite supercells, at fixed histories per pin, give per-pin U-238 capture relative variances of 1.94, 1.01, 0.97 and $0.91\times10^{-6}$ for $n=1,2,3,5$ \tagM. The variance falls from one pin to four and then saturates, because the migration length is much larger than the pitch, so every pin's capture integrates histories from the whole supercell. In that regime a per-pin rate behaves like an integral response, and neither analog's large-system weakness nor RMC's advantage can show. Both arguments need a system much larger than the migration length.
+\item \textbf{Inter-cycle correlation.} Whether the bank's slow modes can be kept quieter than analog's fission-source noise depends on the field's coarse consistency and on the deflation's noise. It is untested.
+\end{enumerate}
+
+\begin{wherehold}[the outer-iteration results]
+\begin{itemize}
+\item The mode model $x_{n+1}=dx_n+e_n$ assumes one mode and independent innovations. Several modes, or innovations correlated through the normalization, change the factor.
+\item \Cref{eq:e2-lamslow} is a heuristic: slowing down is not a single eigenmode, and the bank's leading mode mixes energies and positions. The measured 0.98--0.99 is the number to use.
+\item The production record is for one g30 pincell configuration. The open-loop equivalence holds in the fitted model, not yet in a production run.
+\end{itemize}
+\end{wherehold}

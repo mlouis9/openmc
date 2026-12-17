@@ -1,0 +1,369 @@
+\chapter{Diagrams: second moments as pairs of events}\label{ch:e2-diagrams}
+
+The variance law of \cref{ch:e2-variance} and the moment equations of \cref{ch:e2-walk} are compact, but they hide \emph{which pairs of events} make the variance. This chapter draws them. A second moment is an expectation of a product of two scores, so every term in it is a statement about two scoring events: whether they lie on the same particle, where their paths separated, and what each path did afterwards. Drawing those statements as lines and vertices gives a calculus in the spirit of Feynman diagrams. Each term of the Neumann series of a moment equation is one picture, and summing the pictures is solving the equation.
+
+The pictures are not decoration. They answer three questions that the equations answer only after some algebra:
+\begin{itemize}
+\item why the second-moment equation uses the same operator as the first;
+\item why signed weights cancel in the mean and not in the variance;
+\item what each variance-reduction method, including cancellation, actually does.
+\end{itemize}
+Every diagram rule below is derived from the walk, and each one could be replaced by its equation. The diagrams only show where each term comes from.
+
+\section{Pairs of scores on one history}\label{sec:e2-pairs}
+
+Take one analog history inside a generation, started from the fission source $q$. Its collisions are $Y_0,Y_1,\dots,Y_T$, the last one absorbing. With the collision estimator, its score is
+\begin{equation}
+X=\sum_{n=0}^{T}h(Y_n),
+\end{equation}
+dropping the response index $j$ in this chapter. Square it and separate equal from unequal indices:
+\begin{equation}
+X^2=\sum_{n}h(Y_n)^2+2\sum_{m<n}h(Y_m)\,h(Y_n). \label{eq:e2-pairsum}
+\end{equation}
+The second moment is therefore a sum over \emph{pairs of collisions on the same trajectory}, either the same collision twice or two different ones taken in order.
+
+\paragraph{The diagonal pairs.} The expected number of collisions in a set $A$, per history, is the collision density $C(A)$ of \cref{sec:e2-integral}. So $\E\sum_n h(Y_n)^2=\ip{C}{h^2}$.
+
+\paragraph{The off-diagonal pairs.} Condition on everything up to collision $m$. If the neutron survives that collision, it is emitted at $Z_{m+1}$, and the expected total score of all later collisions is $g(Z_{m+1})$. Averaging over the collision outcome gives $(\Ks^\dagger g)(Y_m)$, the expected future after a collision at $Y_m$, which already includes the probability of surviving it. Hence
+\begin{equation}
+\E\sum_{m<n}h(Y_m)h(Y_n)=\E\sum_m h(Y_m)\,\E\Big[\sum_{n>m}h(Y_n)\,\Big|\,Y_m\Big]=\ip{C}{h\,\Ks^\dagger g}. \label{eq:e2-offdiag}
+\end{equation}
+Adding the two kinds,
+\begin{equation}
+\E X^2=\ip{C}{\,h^2+2h\,\Ks^\dagger g\,}. \label{eq:e2-pairs-result}
+\end{equation}
+This is the second-moment equation of \cref{ch:e2-walk}, solved. With $C=G(I-\Bs)^{-1}q$ and the duality of forward and adjoint actions, $\ip{C}{f}=\ip{q}{(I-\Bs^\dagger)^{-1}G^\dagger f}$, and with $f=h^2+2h\Ks^\dagger g$ the right side is $\ip{q}{M}$ by \cref{eq:e2-second-op} \tagD.
+
+\begin{figure}[t]\centering
+\begin{tikzpicture}[>=Stealth]
+\begin{scope}
+\node[srcv,label=below:{\scriptsize $q$}] (s) at (0,0) {};
+\node[svtx] (y0) at (1.3,0.75) {};
+\node[vtx,label=below:{\scriptsize $Y_m$}] (y1) at (2.6,-0.15) {};
+\node[svtx] (y2) at (3.9,0.8) {};
+\node[vtx,label=below:{\scriptsize $Y_n$}] (y3) at (5.2,0.05) {};
+\node[svtx] (y4) at (6.4,0.75) {};
+\node[xvtx] (y5) at (7.4,0.0) {};
+\draw[pairline] (s) -- (y0) -- (y1);
+\draw[meanline] (y1) -- (y2) -- (y3);
+\draw[flight] (y3) -- (y4) -- (y5);
+\node[lab, align=center] at (1.3,-0.85) {both members of the pair\\travel together};
+\node[lab, align=center, text=blu] at (3.9,-0.85) {only the later\\member remains};
+\node[lab, align=center, text=ink2] at (6.6,-0.85) {irrelevant\\to this pair};
+\node[font=\small\bfseries] at (-0.5,1.3) {(a)};
+\end{scope}
+\begin{scope}[xshift=9.0cm]
+\node[font=\small\bfseries] at (-0.4,1.3) {(b)};
+\node[srcv] (a0) at (0,0.6) {};
+\node[vtx, label=right:{\scriptsize $h(y)^2$}] (a1) at (1.6,0.6) {};
+\draw[pairline] (a0) -- (a1);
+\node[lab] at (0.8,0.95) {diagonal};
+\node[srcv] (b0) at (0,-0.5) {};
+\node[vtx, label=below:{\scriptsize $h(y)$}] (b1) at (1.6,-0.5) {};
+\node[endv, label=right:{\scriptsize $g$}] (b2) at (3.0,-0.5) {};
+\draw[pairline] (b0) -- (b1);
+\draw[meanline] (b1) -- node[lab, above]{$\Ks^\dagger$} (b2);
+\node[lab] at (0.8,-0.15) {split};
+\end{scope}
+\end{tikzpicture}
+\caption{(a) One history and one off-diagonal pair of its collisions, $m<n$. Up to $Y_m$ both members of the pair are carried by the same neutron (doubled line). After $Y_m$ only the later member is still to come; its expected value is the importance (blue line). What happens after $Y_n$ does not affect this pair. (b) The two terminal vertices: both members score at the same collision ($h^2$), or one scores and the other is left to the neutron's future ($h\,\Ks^\dagger g$, counted twice for the two orders).}
+\label{fig:e2-pairs}
+\end{figure}
+
+\paragraph{The diagram rules.} \Cref{eq:e2-pairsum,eq:e2-pairs-result} translate into four rules (\cref{fig:e2-pairs}):
+\begin{enumerate}
+\item A \emph{doubled line} carries a pair of score events that have not yet separated. For one neutron they cannot separate in space: both members ride on the same particle. A doubled line therefore propagates with the physical kernels $G$ and $\Ks$, and its density is the physical emission density $Q$ (collision density $C$).
+\item A \emph{diagonal vertex} at a collision $y$ ends both members there, with weight $h(y)^2$.
+\item A \emph{split vertex} ends one member at $y$ with weight $h(y)$ and hands the other to the neutron's future. That future is a \emph{single line}, whose total weight is the importance, $(\Ks^\dagger g)(y)$. The two orders give a factor 2.
+\item Sum over the position of the terminal vertex.
+\end{enumerate}
+
+\paragraph{Why the first and second moments share an operator.} \Cref{fig:e2-moment-eq} draws the second-moment equation by asking what the doubled line does at its first collision: it terminates there (diagonal), it splits there, or it scatters and continues as a doubled line. The first-moment equation asks the same question of a single line: score there, or scatter and continue. The \enquote{continue} branches are identical, because a doubled line \emph{is} a neutron. The two equations differ only in their terminal vertices, which are their sources. That is the comparison of \cref{ch:e2-walk} read as a picture: same propagation, different ways of ending.
+
+\begin{figure}[t]\centering
+\begin{tikzpicture}[>=Stealth]
+\node at (-0.6,0) {$M(z)\;=$};
+\begin{scope}[xshift=0.3cm]
+\node[svtx,label=below:{\scriptsize $z$}] (a) at (0,0) {};
+\node[vtx,label=above:{\scriptsize $h^2$}] (b) at (1.3,0) {};
+\draw[pairline] (a) -- node[lab,below]{$G$} (b);
+\end{scope}
+\node at (2.1,0) {$+\;2$};
+\begin{scope}[xshift=2.7cm]
+\node[svtx,label=below:{\scriptsize $z$}] (a) at (0,0) {};
+\node[vtx,label=above:{\scriptsize $h$}] (b) at (1.3,0) {};
+\node[endv,label=above:{\scriptsize $g$}] (c) at (2.5,0) {};
+\draw[pairline] (a) -- node[lab,below]{$G$} (b);
+\draw[meanline] (b) -- node[lab,below]{$\Ks^\dagger$} (c);
+\end{scope}
+\node at (5.7,0) {$+$};
+\begin{scope}[xshift=6.2cm]
+\node[svtx,label=below:{\scriptsize $z$}] (a) at (0,0) {};
+\node[svtx] (b) at (1.3,0) {};
+\node[gamv, fill=white, draw=ink, label=above:{\scriptsize $M$}] (c) at (2.5,0) {};
+\draw[pairline] (a) -- node[lab,below]{$G$} (b);
+\draw[pairline] (b) -- node[lab,below]{$\Ks$} (c);
+\end{scope}
+\begin{scope}[yshift=-1.25cm]
+\node at (-0.6,0) {$g(z)\;=$};
+\begin{scope}[xshift=0.3cm]
+\node[svtx,label=below:{\scriptsize $z$}] (a) at (0,0) {};
+\node[vtx,label=above:{\scriptsize $h$}] (b) at (1.3,0) {};
+\draw[meanline] (a) -- node[lab,below]{$G$} (b);
+\end{scope}
+\node at (5.7,0) {$+$};
+\begin{scope}[xshift=6.2cm]
+\node[svtx,label=below:{\scriptsize $z$}] (a) at (0,0) {};
+\node[svtx] (b) at (1.3,0) {};
+\node[gamv, fill=white, draw=blu, label=above:{\scriptsize $g$}] (c) at (2.5,0) {};
+\draw[meanline] (a) -- node[lab,below]{$G$} (b);
+\draw[meanline] (b) -- node[lab,below]{$\Ks$} (c);
+\end{scope}
+\end{scope}
+\end{tikzpicture}
+\caption{The second-moment equation (top) and the importance equation (bottom), drawn by what happens at the first collision. The last diagram in each row, \enquote{scatter and start again}, is the same propagation, $\Bs^\dagger$. The rows differ only in how a line may end: a single line ends with one score, a doubled line with two scores at one collision or with a split.}
+\label{fig:e2-moment-eq}
+\end{figure}
+
+\section{Connected and disconnected: what the minus sign removes}\label{sec:e2-connected}
+
+The mean squared, $(\E X)^2=R^2$, is also a sum over pairs of score events, but on \emph{two independent histories}. Draw it as two single lines from two independent source points. No line joins them, so it is a \emph{disconnected} diagram. The second moment consists only of connected diagrams: both members of every pair descend from the same source neutron. So
+\begin{equation}
+\Var X=\underbrace{\E X^2}_{\text{connected: both events on one history}}-\underbrace{(\E X)^2}_{\text{disconnected: events on independent histories}}. \label{eq:e2-conn}
+\end{equation}
+The minus sign in every variance law removes the part of the connected sum that would be there even if the two events were unrelated. When most histories score nothing (a rare response), the connected sum is much larger than the disconnected one and the subtraction hardly matters. When every history scores about the same (an integral response), the two nearly cancel, and the variance is small.
+
+\paragraph{Reorganizing into single-vertex diagrams.} \Cref{eq:e2-conn} is a difference of two large sums. Doob's decomposition of \cref{sec:e2-decomp} reorganizes it so that only positive terms remain. Define the forecast $\mathcal M_n=\sum_{m<n}h(Y_m)+g(Z_n)$, the score so far plus the expected future. Its increments
+\begin{equation}
+\Delta_n=\mathcal M_{n+1}-\mathcal M_n=h(Y_n)+\one_{\mathrm{sc}}\,g(Z_{n+1})-g(Z_n)
+\end{equation}
+have zero mean given the past, so $\E[\Delta_m\Delta_n]=0$ for $m\ne n$: diagrams with fluctuation vertices at two different steps vanish. What survives is one fluctuation vertex per diagram, of weight $\Gamma(z)=\E[\Delta^2\mid Z=z]$, reached by a doubled line:
+\begin{equation}
+\Var X=\underbrace{\ip{q}{g^2}-R^2}_{\text{vertex at the source}}+\sum_{\text{steps}}\underbrace{\ip{Q}{\Gamma}}_{\text{doubled line to a vertex}}. \label{eq:e2-doob-diag}
+\end{equation}
+Nothing is attached beyond the vertex, because the fluctuations of later steps are uncorrelated with this one and have their own diagrams. \Cref{fig:e2-connected} shows both forms.
+
+\begin{figure}[t]\centering
+\begin{tikzpicture}[>=Stealth]
+\node[font=\small\bfseries] at (-0.4,1.0) {(a)};
+\node[srcv] (s) at (0,0) {};
+\node[vtx] (m) at (1.4,0.35) {};
+\node[vtx] (n) at (2.8,-0.1) {};
+\draw[pairline] (s) -- (m); \draw[meanline] (m) -- (n);
+\node[lab] at (1.4,-0.65) {connected: $\E X^2$};
+\node at (3.4,0) {$-$};
+\node[srcv] (s1) at (4.0,0.35) {};
+\node[vtx] (e1) at (5.4,0.35) {};
+\node[srcv] (s2) at (4.0,-0.35) {};
+\node[vtx] (e2) at (5.4,-0.35) {};
+\draw[meanline] (s1) -- (e1); \draw[meanline] (s2) -- (e2);
+\node[lab] at (4.7,-0.85) {disconnected: $R^2$};
+\begin{scope}[xshift=7.6cm]
+\node[font=\small\bfseries] at (-0.4,1.0) {(b)};
+\node at (0.1,0) {$\Var X\;=$};
+\node[srcv] (s) at (1.1,0) {};
+\node[gamv, label=above:{\scriptsize $g^2$}] (v) at (1.1,0) {};
+\node[lab] at (1.1,-0.6) {source};
+\node at (1.7,0) {$-R^2+$};
+\node[srcv] (s) at (2.4,0) {};
+\node[gamv, label=above:{\scriptsize $\Gamma$}] (v) at (4.0,0) {};
+\draw[pairline] (s) -- node[lab,below]{$Q$} (v);
+\node[lab] at (3.2,-0.6) {one vertex per step};
+\end{scope}
+\end{tikzpicture}
+\caption{(a) A variance is connected minus disconnected diagrams. (b) Doob's reorganization: only diagrams with a single fluctuation vertex survive, reached by a doubled line of density $Q$. Variance is produced where the population is (the doubled line) and a random step changes the forecast (the vertex $\Gamma$).}
+\label{fig:e2-connected}
+\end{figure}
+
+\section{Branching: pairs on different particles}\label{sec:e2-branch}
+
+Inside a fission generation a history does not branch, so a doubled line never splits into two particles. Three things in this book do branch: fission in the one-collision iteration of \cref{eq:e2-onecoll}, splitting and roulette, and the bank's resampling between generations. When a particle has descendants, the two members of a pair may lie on \emph{different} descendants. Their doubled line then runs to the last common ancestor and splits there into two single lines, one per descendant.
+
+\paragraph{The many-to-two formula.} Let a collision at $y$ produce $N$ offspring, independently distributed with law $k(\dd z'\mid y)$, and let the pairs of distinct offspring be counted in order. The expected number of such pairs is $\E[N(N-1)\mid y]$, and each member of the pair carries its own future, of mean $g$. The second-moment equation gains one term:
+\begin{equation}
+M=G^\dagger\big(h^2+2h\,K^\dagger g\big)+B^\dagger M+G^\dagger\Big(\E[N(N-1)\mid\cdot\,]\,\big(k^\dagger g\big)^2\Big), \label{eq:e2-many2}
+\end{equation}
+with $K=\E[N]\,k$ the mean offspring kernel and $B=KG$. The new term is the \emph{branch vertex} of \cref{fig:e2-branch}: a doubled line reaches $y$ and leaves as two single lines \tagD. Horton and Kyprianou call this the many-to-two formula and prove it for general branching Markov processes \cite{HortonKyprianou2023}.
+
+\paragraph{Example: splitting.} Split a particle into $n$ copies of weight $1/n$ at a state $z$, each followed independently. Its contribution to the second moment beyond $z$ becomes
+\begin{equation}
+n\cdot\frac{1}{n^2}M(z)+n(n-1)\cdot\frac{1}{n^2}g(z)^2=g(z)^2+\frac{1}{n}\big(M(z)-g(z)^2\big),
+\end{equation}
+so the conditional variance $V=M-g^2$ beyond the split is divided by $n$, at $n$ times the cost. The diagonal diagrams (same copy) are suppressed by $1/n$ and replaced by branch-vertex diagrams whose single lines are independent. Roulette is the reverse: it removes particles and raises the weights of survivors, so it adds diagonal weight.
+
+\paragraph{Example: fission.} For fission, $N=\nu$ and $\E[\nu(\nu-1)]$ is the second factorial moment of the multiplicity. For thermal fission of U-235 it is about $0.8\,\bar\nu^2$ (the Diven factor), against $\bar\nu^2$ for a Poisson multiplicity, so a fission vertex carries most of the weight that two independent births would. This is why a branching walk can have a much larger second moment than a non-branching walk with the same mean: in a supercritical or slowly converging generation, branch vertices accumulate.
+
+\begin{figure}[t]\centering
+\begin{tikzpicture}[>=Stealth]
+\node[srcv] (s) at (0,0) {};
+\node[vtx, label=below:{\scriptsize $y$}] (b) at (2.0,0) {};
+\node[endv, label=right:{\scriptsize $g$}] (u) at (3.8,0.7) {};
+\node[endv, label=right:{\scriptsize $g$}] (d) at (3.8,-0.7) {};
+\draw[pairline] (s) -- node[lab,above]{common ancestor} (b);
+\draw[meanline] (b) -- node[lab,above,sloped]{$k^\dagger$} (u);
+\draw[meanline] (b) -- node[lab,below,sloped]{$k^\dagger$} (d);
+\node[lab, align=left] at (2.0,-0.75) {weight\\$\E[N(N{-}1)\mid y]$};
+\begin{scope}[xshift=6.6cm]
+\node[lab] at (1.5,1.1) {splitting into $n$, weight $1/n$ each};
+\node[svtx] (s) at (0,0) {};
+\foreach \k/\yy in {1/0.6,2/0.2,3/-0.2,4/-0.6}{\node[endv] (e\k) at (2.6,\yy) {};}
+\draw[pairline] (s) -- (0.9,0);
+\foreach \k in {1,2,3,4}{\draw[meanline] (0.9,0) -- (e\k);}
+\node[lab, align=left] at (3.6,0) {diagonal: $\tfrac1n M$\\cross: $(1-\tfrac1n)g^2$};
+\end{scope}
+\end{tikzpicture}
+\caption{The branch vertex. A pair of score events on two different descendants shares a doubled line up to their last common ancestor and then follows two independent single lines. Splitting (right) converts diagonal weight into branch weight; the conditional variance beyond the split falls by $1/n$.}
+\label{fig:e2-branch}
+\end{figure}
+
+\section{Signed lines: why the residual's variance does not cancel}\label{sec:e2-signed}
+
+Now inject $N$ residual particles, as in \cref{ch:e2-variance}. Particle $i$ starts at $Z^{(i)}\sim\hat r$ with weight $w_i=\pm\rr$, the sign of $r$ there, and scores $X_i$ along an analog history. The estimator is $\widehat{\delta R}=N^{-1}\sum_iw_iX_i$, and
+\begin{equation}
+\E\Big(\sum_iw_iX_i\Big)^2=\underbrace{\sum_i\E\big[w_i^2X_i^2\big]}_{\text{connected: }i=j}+\underbrace{\sum_{i\ne j}\E[w_iX_i]\,\E[w_jX_j]}_{\text{disconnected: }i\ne j}.
+\end{equation}
+\begin{itemize}
+\item In a connected diagram both members of the pair lie on one particle, so the weight is $w_i^2=\rr^2$ \emph{whatever the sign}. Each connected diagram is positive, and their sum is $N\rr\ip{|r|}{M}$.
+\item In a disconnected diagram the two members lie on different particles, and the weight is $w_iw_j$, which is negative when the signs differ. Summed over pairs, these give $N(N-1)\,\delta R^2$. This is where positive and negative residual cancel.
+\end{itemize}
+Dividing by $N^2$ and subtracting $\delta R^2$ recovers \cref{eq:e2-law}. \Cref{fig:e2-signed} makes the asymmetry visible.
+
+\begin{keyresult}[The sign rule]
+Cancellation between the positive and negative parts of the residual happens only in disconnected diagrams, pairs of events on different particles, and those make up the mean squared. The variance is made of connected diagrams, pairs of events on the same particle, which carry the square of a weight and cannot cancel. A sampler that treats particles independently can therefore make $\delta R$ small but cannot make its own variance small; only a correlation between particles of opposite sign can. \tagD
+\end{keyresult}
+
+\begin{figure}[t]\centering
+\begin{tikzpicture}[>=Stealth]
+\node[font=\small\bfseries] at (-0.4,1.1) {(a)};
+\node[srcv, fill=blu, label=left:{\scriptsize $+$}] (p) at (0,0.5) {};
+\node[vtx] (p1) at (1.4,0.8) {};
+\node[endv] (p2) at (2.6,0.55) {};
+\draw[pairline, draw=blu] (p) -- (p1); \draw[plusline] (p1) -- (p2);
+\node[srcv, fill=org, label=left:{\scriptsize $-$}] (m) at (0,-0.5) {};
+\node[vtx] (m1) at (1.4,-0.8) {};
+\node[endv, fill=org] (m2) at (2.6,-0.55) {};
+\draw[pairline, draw=org] (m) -- (m1); \draw[minusline] (m1) -- (m2);
+\node[lab, align=center] at (1.3,-1.45) {connected: weight $(\pm\rr)^2=+\rr^2$};
+\begin{scope}[xshift=5.8cm]
+\node[font=\small\bfseries] at (-0.4,1.1) {(b)};
+\node[srcv, fill=blu, label=left:{\scriptsize $+$}] (p) at (0,0.5) {};
+\node[vtx] (p1) at (1.8,0.5) {};
+\draw[plusline] (p) -- (p1);
+\node[srcv, fill=org, label=left:{\scriptsize $-$}] (m) at (0,-0.5) {};
+\node[vtx] (m1) at (1.8,-0.5) {};
+\draw[minusline] (m) -- (m1);
+\node[lab, align=center] at (1.0,-1.45) {disconnected: weight $(+\rr)(-\rr)<0$};
+\node[lab, align=left] at (3.6,0) {these cancel:\\they form $\delta R^2$};
+\end{scope}
+\end{tikzpicture}
+\caption{Signed residual particles (blue solid: positive weight; orange dashed: negative). (a) Connected diagrams have both events on one particle and carry the square of its weight: always positive. (b) Disconnected diagrams pair events on different particles and carry the product of weights, negative for opposite signs. They are where the residual's positive and negative parts cancel, and they make up the mean squared, not the variance.}
+\label{fig:e2-signed}
+\end{figure}
+
+\section{Cancellation: connecting particles of opposite sign}\label{sec:e2-cancel-diag}
+
+To reduce the variance below the independent value, a sampler must create connected diagrams with negative weight, which means correlating particles of opposite sign. Take a positive particle at $z_1$ and a negative one at $z_2$, each of weight magnitude $w$, with futures $X_1$ and $X_2$:
+\begin{equation}
+\Var(wX_1-wX_2)=w^2\big(V(z_1)+V(z_2)-2\Cov(X_1,X_2)\big). \label{eq:e2-pairvar}
+\end{equation}
+Independent particles have $\Cov=0$. If the two are made to share randomness, their futures become positively correlated, and the cross term is a connected diagram joining two particles, with sign product $-1$. Its doubled line starts at the \emph{coupling vertex}, where the particles begin to share randomness.
+
+\paragraph{Coalescence.} The strongest form is to make the two particles land in the same state. From then on their futures are identical, $X_1=X_2$, and with opposite signs their contributions cancel exactly: the pair can be deleted. If the next-state laws are $\mu_1$ and $\mu_2$, the largest probability with which a coupling can make them land together is $1-d_{\mathrm{TV}}(\mu_1,\mu_2)$, one minus their total-variation distance \cite{Lindvall1992}. \Cref{fig:e2-cancel} draws the cancellation vertex. Whether a vertex like this can be built cheaply, and how often a pair meets it, is the subject of \cref{ch:e2-cancel}.
+
+\begin{figure}[t]\centering
+\begin{tikzpicture}[>=Stealth]
+\node[font=\small\bfseries] at (-0.5,1.1) {(a)};
+\node[srcv, fill=blu, label=left:{\scriptsize $+w$, $z_1$}] (p) at (0,0.6) {};
+\node[srcv, fill=org, label=left:{\scriptsize $-w$, $z_2$}] (m) at (0,-0.6) {};
+\node[vtx] (c) at (1.5,0) {};
+\node[lab, anchor=north] at (2.1,-0.3) {coupled step at the dot};
+\coordinate (s) at (2.6,0);
+\node[endv] (e1) at (3.6,0.6) {};
+\node[endv, fill=org] (e2) at (3.6,-0.6) {};
+\draw[plusline] (p) -- (c); \draw[minusline] (m) -- (c);
+\draw[pairline, draw=vio] (c) -- (s);
+\node[lab, text=vio, anchor=south] at (2.05,0.06) {shared};
+\draw[plusline] (s) -- (e1); \draw[minusline] (s) -- (e2);
+\node[lab, align=left, anchor=west] at (4.0,0) {cross diagram,\\sign $-1$:\\$-2w^2\Cov$};
+\begin{scope}[xshift=7.4cm]
+\node[font=\small\bfseries] at (-0.5,1.1) {(b)};
+\node[srcv, fill=blu] (p) at (0,0.6) {};
+\node[srcv, fill=org] (m) at (0,-0.6) {};
+\node[xvtx] (c) at (1.8,0) {};
+\draw[plusline] (p) -- (c); \draw[minusline] (m) -- (c);
+\node[lab, align=left, anchor=west] at (2.3,0) {same state:\\futures identical,\\pair deleted};
+\node[lab, align=center] at (1.4,-1.15) {probability at most $1-d_{\mathrm{TV}}(\mu_1,\mu_2)$};
+\end{scope}
+\end{tikzpicture}
+\caption{(a) Coupling two particles of opposite sign creates a connected diagram between different particles, with negative sign; it subtracts $2w^2\Cov(X_1,X_2)$ from the variance. (b) Coalescence: if the coupled step lands both particles in the same state, their futures cancel identically and the pair ends.}
+\label{fig:e2-cancel}
+\end{figure}
+
+\section{Variance reduction as surgery on diagrams}\label{sec:e2-surgery}
+
+Every variance-reduction method acts on the diagrams in one of four ways. Each line of \cref{tab:e2-surgery} follows from a derivation already made.
+
+\paragraph{Change of measure.} Sample a step from $p$ instead of the physical law $\pi$ and multiply the weight by $\pi/p$. A single line still propagates with $p\cdot(\pi/p)=\pi$, so the mean is unchanged. A doubled line carries the \emph{square} of the weight, so it propagates with $p\cdot(\pi/p)^2=\pi^2/p$. In the analog walk $p=\pi$ and the two propagators coincide, which is why \cref{sec:e2-pairs} found the doubled line to be a neutron. Under importance sampling they differ: the doubled line becomes heavier where $p<\pi$ and lighter where $p>\pi$. The weight's second moment of \cref{ch:e2-variance}, $\E w^2=\int r^2/p$, is the doubled propagator of the residual's first step. If every choice is sampled in proportion to its physical probability times the importance of its outcome, $p\propto\pi g$, every fluctuation vertex $\Gamma$ vanishes. This is the zero-variance walk (Doob's $h$-transform with $h=g$). It is not a method, because it needs the answer $g$, but every method that uses an approximate importance aims at it.
+
+\paragraph{Conditioning.} Replace a random choice by its expectation, as the expected-value estimator does with the flight. The vertex for that choice is deleted from every diagram, at the cost of computing the expectation. It can never add variance, because $\Var\E[X\mid\mathcal G]\le\Var X$.
+
+\paragraph{Control.} Subtract a quantity whose mean is known. Residual Monte Carlo is this operation: it subtracts the field's deterministic contribution, and every line now starts from the residual $r$ instead of the source $q$. The diagrams keep their shapes; their source vertices change.
+
+\paragraph{Coupling.} Make two lines share randomness. This adds cross diagrams between them. In a difference, or between particles of opposite sign, those cross diagrams have negative weight, and they are the only way to remove variance that the connected diagrams of independent particles carry.
+
+\begin{table}[h]\centering\small
+\caption{Each operation on the diagrams, what it needs, and what it cannot do.}\label{tab:e2-surgery}
+\begin{tabularx}{\textwidth}{@{}lXXX@{}}
+\toprule
+operation & effect on the diagrams & needs & cannot \\
+\midrule
+change of measure & doubled propagator becomes $\pi^2/p$; vertices reweighted & an approximate importance & serve many responses with one $p$ \\
+conditioning & deletes the vertex of the integrated choice & the integral & reduce variance from choices not integrated \\
+control & sources become the defect $q-\text{known}$ & a known mean & remove the connected weight of the defect \\
+coupling & adds cross diagrams between lines & a joint construction & help a single isolated particle \\
+splitting / roulette & branch vertices / extra diagonal weight & nothing & reduce variance per unit cost by itself \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Diagrams across generations}\label{sec:e2-gen-diag}
+
+In the production loop (\cref{sec:e2-gen}) a bank particle persists over many generations, and the residual is injected afresh each generation. Results are time averages over generations. A pair of scores can now lie in two different generations on the same line. Its diagram is a doubled line crossing one or more generation boundaries before it splits (\cref{fig:e2-gens}).
+
+\paragraph{The lag sum.} Suppose the per-generation estimate $\hat R_n$ is a stationary sequence with variance $\sigma^2$ and correlation $d^{|\ell|}$ at lag $\ell$, as for a single persistent mode with damping ratio $d$. The variance of the mean of $N_g$ generations is
+\begin{equation}
+\Var\Big[\frac1{N_g}\sum_n\hat R_n\Big]=\frac{\sigma^2}{N_g^2}\sum_{n,n'}d^{|n-n'|}\approx\frac{\sigma^2}{N_g}\sum_{\ell=-\infty}^{\infty}d^{|\ell|}=\frac{\sigma^2}{N_g}\cdot\frac{1+d}{1-d}. \label{eq:e2-lagsum}
+\end{equation}
+In diagram terms, the same-generation pairs give the 1 and each lag $\ell$ gives two families of crossing diagrams of weight $d^{|\ell|}$. When $d$ is close to one, as for the slowing-down mode in graphite, the crossing diagrams dominate. An estimate of the variance from the spread between generations counts only the 1 and underestimates the true variance by $(1+d)/(1-d)$ \tagD. Part~\ref{part:e2-outer} computes $d$.
+
+\begin{figure}[t]\centering
+\begin{tikzpicture}[>=Stealth]
+\foreach \g in {0,1,2,3,4}{\draw[ink2, dashed, line width=0.4pt] (2.2*\g,-1.1) -- (2.2*\g,1.2);}
+\foreach \g/\gl in {0/{$n$},1/{$n{+}1$},2/{$n{+}2$},3/{$n{+}3$}}{\node[lab, text=ink2] at (2.2*\g+1.1,1.4) {generation \gl};}
+\foreach \g in {0,1,2,3}{\node[srcv, fill=vio] at (2.2*\g+0.25,-0.85) {};}
+\node[lab, text=vio, anchor=west] at (8.9,-0.85) {residual injected every generation};
+\node[srcv, fill=vio] (s) at (0.25,0.2) {};
+\node[vtx, label=above:{\scriptsize score}] (a) at (1.5,0.4) {};
+\node[vtx, label=above:{\scriptsize score}] (b) at (6.0,0.45) {};
+\draw[pairline] (s) -- (a);
+\draw[meanline] (a) -- (2.2,0.2) -- (4.4,0.5) -- (b);
+\draw[flight] (b) -- (7.4,0.1);
+\node[lab, align=center, fill=white, inner sep=1pt] at (3.3,-0.3) {one particle carries\\the pair across boundaries};
+\end{tikzpicture}
+\caption{A crossing diagram in the generation loop. A residual particle injected in generation $n$ scores there and again two generations later; that pair contributes to the covariance of generations $n$ and $n+2$. Summing such diagrams over lags gives the factor $(1+d)/(1-d)$.}
+\label{fig:e2-gens}
+\end{figure}
+
+\begin{wherehold}[the diagram rules]
+\begin{itemize}
+\item The rules are a bookkeeping of the Neumann series of the moment equations. They hold whenever those equations hold: Markov walks, independent sources, finite second moments. They compute nothing the equations do not.
+\item A doubled line equals a neutron only in the analog walk. Under any change of measure, the doubled propagator is $\pi^2/p$, and a diagram drawn with physical propagators is wrong.
+\item The many-to-two vertex assumes offspring that are independent given the parent's collision. Correlated offspring (resampling with a fixed total) need a joint pair kernel.
+\item Cancellation diagrams depend on how the coupling is constructed. The bound $1-d_{\mathrm{TV}}$ is the best any construction can achieve, not what a given one does.
+\item The lag sum \cref{eq:e2-lagsum} assumes one persistent mode. Several slow modes give a sum of such factors weighted by each mode's share of the variance.
+\end{itemize}
+\end{wherehold}
+
+\begin{readmore}[diagrams for branching and weighted walks]
+Horton and Kyprianou \cite{HortonKyprianou2023}, Ch.~5, derive many-to-one and many-to-two formulas for branching Markov processes; their pictures of spines and pairs of spines are the rigorous form of the doubled line. Lux and Koblinger \cite{LuxKoblinger1991} give second-moment equations for weighted games. Lindvall \cite{Lindvall1992} is the standard reference on coupling, including the total-variation bound. Williams \cite{Williams1991} gives Doob's decomposition in a few pages.
+\end{readmore}

@@ -1,0 +1,96 @@
+\chapter{Cost}\label{ch:e2-cost}
+
+The variance law has a cost factor, $c_A/(\cres+c_R)$, and in production it is the largest single factor. On average one residual state costs about 30 analog histories: one state carries 51--74 histories' worth of pin information at 28--36 times their cost (Efficiency Theory report) \tagM. This chapter explains why a state is expensive, separates average from marginal cost, and shows which levers survive the cost.
+
+\section{Why a residual state is expensive}\label{sec:e2-why-expensive}
+
+Evaluating $r(z)=(L\QF)(z)-\QF(z)$ at one outgoing state means integrating the field's collided emission over every incident energy and direction that can scatter into $z$ (\cref{sec:e2-addback}). Production does this with $M$ backward lines of depth 16 traced through the band lanes, with a tangent-linear CE correction, a lattice control variate and a cone term.
+
+\paragraph{Why not skip it?} Sampling $L\QF$ and $\QF$ separately, as two independent populations, would be unbiased too. But it would inject the forward emission and subtract the field as separate particles, a signed source of absolute mass about $2\norm{\QF}_1=2\Nem$ instead of $\rr$. Evaluating $r$ at a state first is \emph{conditioning} in the sense of \cref{sec:e2-surgery}: it cancels the two terms before any particle is created. It is indispensable, since the variance law would otherwise carry $(2\Nem)^2$. But it is paid at every state.
+
+\section{Nested sampling: states and lines}\label{sec:e2-nested-cost}
+
+The economics are those of nested Monte Carlo. With $N_z$ states, $N_\ell$ lines per state, and the per-state value $Z$ of a state's scored contribution, the law of total variance gives
+\begin{equation}
+\Var\propto\frac{A}{N_z}+\frac{B}{N_zN_\ell},\qquad A=\Var_z\E[Z\mid z],\quad B=\E_z\Var(Z\mid z),
+\end{equation}
+at a cost $T=N_z(c_{\mathrm{state}}+N_\ell c_{\mathrm{line}})$. The figure of merit depends on the product $\Var\cdot T\propto(A+B/N_\ell)(c_{\mathrm{state}}+N_\ell c_{\mathrm{line}})$. Setting its derivative in $N_\ell$ to zero gives $-Bc_{\mathrm{state}}/N_\ell^2+Ac_{\mathrm{line}}=0$, so
+\begin{equation}
+N_\ell^\star=\sqrt{\frac{c_{\mathrm{state}}}{c_{\mathrm{line}}}\cdot\frac{B}{A}}, \label{eq:e2-nl-opt}
+\end{equation}
+the classical optimal inner sample size \tagD. Production's measurements put about 75\% of the fresh thermal-moderator states' second moment in line noise, and these states carry 69\% of the total, so the allocation is far from the regime where more lines are free \tagM. If the noise is shared per state (\cref{sec:e2-lines}), $B$ contains a term that does not fall with $N_\ell$ and \cref{eq:e2-nl-opt} must be rederived with it.
+
+\section{Average and marginal cost}\label{sec:e2-marginal}
+
+A generation has a large fixed part (long rays, the lane sweep, the evaluated add-back states, cancellation) and a part that scales with the number of drawn particles. Its variance likewise has a part that falls with the draws and a part they cannot touch (shared errors of \cref{sec:e2-shared}, and the fixed evaluations' own sampling). Model both with a population factor $N$:
+\begin{equation}
+V(N)=\frac aN+b,\qquad T(N)=T_0+cN.
+\end{equation}
+\paragraph{The optimum.} The FOM is $1/(VT)$, and $V(N)T(N)=aT_0/N+ac+bT_0+bcN$. Its derivative vanishes at
+\begin{equation}
+N^\star=\sqrt{\frac{a\,T_0}{b\,c}}. \label{eq:e2-nstar}
+\end{equation}
+More draws pay only if most of the variance is drawn ($a\gg b$) and most of the time is fixed ($T_0\gg c$) \tagD. \Cref{fig:e2-costmodel}(b) draws the gain for production's fixed time share.
+
+\paragraph{What production measured.} At 120 generations, the population runs (32 replicas each) gave the numbers in \cref{tab:e2-pop}, and a fit of the model put 82\% of the variance in the draws with designed rays, with an optimum near $N=4.5$. Production length overturned it: four times the bank at 480 generations gives FOM 0.088 against about 0.10 for $N=1$ \tagM. If the time ratio of 1.53 holds, the variance ratio is $(0.10/0.088)/1.53\approx0.74$, the drawn share is about 0.34, the optimal factor about 1.5, and its gain over $N=1$ a few per cent \tagI. The 120-generation value was a favorable draw.
+
+\begin{table}[h]\centering\small
+\caption{Production population scaling, g30 U-238 capture. Upper rows: 120 active generations, 32 replicas each (round 4). Lower rows: production length, 480 generations, 36 replicas each (round 5). Quantities are rows, configurations are columns. \tagM}\label{tab:e2-pop}
+\begin{tabular}{lcccc}
+\toprule
+quantity & iid & iidN4 & d12 & d12N4 \\
+\midrule
+draws (bank and add-back) & $1\times$ & $4\times$ & $1\times$ & $4\times$ \\
+relative variance per generation (120 gen.) & $1.03\times10^{-4}$ & $6.65\times10^{-5}$ & $7.64\times10^{-5}$ & $2.94\times10^{-5}$ \\
+seconds per generation & 16.7 & 25.5 & 16.7 & 25.8 \\
+FOM against analog (120 gen.) & 0.057 & 0.058 & 0.078 & 0.129 \\
+FOM against analog (480 gen.) & -- & -- & $\approx0.10$ & 0.088 \\
+FOM with the exact injection control (480 gen.) & -- & -- & 0.17 & $\approx0.16$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{verdict}[A rule the record has taught three times]
+Macrosteps, the m16+d12 combination and four times the bank each looked better at 120 generations than at production length or with more replicas. Configuration decisions need production-length replicas, enough of them for a tail-robust interval, and a prediction written before the run.
+\end{verdict}
+
+\paragraph{The marginal cost of an evaluated state.} The half-state run (nz3k: 1.60 times the variance at 0.87 times the time) puts the marginal cost of one evaluated add-back state at about 0.73\,ms, against an average residual-step time of about 2.3\,ms per state: roughly a third of the average, near 9 analog histories rather than 30 \tagI. The FOM formula \cref{eq:e2-fom} needs the marginal cost, with the fixed cost and the shared variance counted separately. Quoting a single cost of 30 histories mixes the two and overstates the penalty of adding states.
+
+\paragraph{Prediction for a larger add-back (12\,000 and 24\,000 states, production length).} A model $V=a/N_s+b$ fitted to nz3k puts 60\% of the variance in the add-back's sampling, at a time cost of about 26\% per doubling. Doubling the states then gives variance $\times0.70$ at time $\times1.26$, so FOM $\times1.13$; quadrupling gives FOM $\times1.0$ \tagP. The nz3k point came from 120-generation runs, so by the rule above this may be optimistic. Refuted if 12\,000 states gain more than 1.3.
+
+\section{Which levers survive the cost}\label{sec:e2-levers-cost}
+
+\Cref{fig:e2-costmodel}(a) puts the laboratory's fields of \cref{ch:e2-angular} through \cref{eq:e2-fom}, with each field's own continuation cost. At the marginal cost of about 9 histories per state, the production-like field loses to analog (0.7), the same field with a region-averaged current breaks even (1.0), the exact isotropic field gains about 2, and the exact isotropic field with a region-averaged current gains about 25, and 8 even at the average cost of 30 \tagL. A sampling device that gains a factor of 1.5 moves a curve up by 1.5; a field that removes the current moves it up by 50. The cost factor is the same for both, so the ranking of levers at zero cost survives at any cost, but only the large ones cross parity.
+
+\begin{figure}[t]\centering
+\includegraphics[width=\textwidth]{\figdir/fig_costmodel}
+\caption{(a) FOM ratio for capture per neutron produced on the g30 slab against the evaluation cost per state, for five laboratory fields, each with its own continuation cost. Dotted lines: production's marginal (about 9) and average (about 30) cost per state. (b) The two-component population model with production's fixed time share of 0.82: FOM against the population factor for three drawn shares; dots mark the optimum of \cref{eq:e2-nstar}. The production-length share is about 0.34. \tagL\tagI}
+\label{fig:e2-costmodel}
+\end{figure}
+
+\section{Four ways to cut $\cres$}\label{sec:e2-cut-cost}
+
+\begin{enumerate}
+\item \textbf{Amortize lines across a position.} The lines from one position serve every outgoing energy and direction at that position. Drawing several outgoing states per position, as same-point pairs do, divides the line cost among them. The 0104--0105 direction clusters failed because they multiplied the between-position variance at a fixed number of states, not because sharing lines is wrong; pairs share lines \emph{and} cancel the between-position term.
+\item \textbf{Make $r$ cheaper by construction.} A field whose collided emission has a closed form at a point (a lift whose energy shape is an analytic function of the local cross sections, as in windowed multipole) turns the line integral into a quadrature. This is the precompute-versus-compute trade of modern Monte Carlo (\cref{ch:e2-context}), and on GPUs the compute side wins.
+\item \textbf{Draw fewer states, each better used.} With pairing, a state does more work (\cref{ch:e2-cancel}).
+\item \textbf{Reduce the continuation cost.} Pairs that annihilate stop early. In water the paired estimator's collisions per pair equal the unpaired estimator's per state \tagL.
+\end{enumerate}
+
+\section{A cost model to compute with}\label{sec:e2-costmodel}
+
+For planning, cost each operation in units of an analog collision, $t_c$ (a flight plus a cross-section lookup, about 0.1--1\,\textmu s on a CPU core for CE data):
+\begin{equation}
+c_A\approx\Nem\,t_c,\qquad\cres\approx N_\ell\,d_\ell\,(t_{\mathrm{lane}}+t_c),\qquad c_R\approx\bar n_R\,t_c+c_{\mathrm{cancel}},
+\end{equation}
+with $N_\ell$ lines of depth $d_\ell$ per state, a lane sweep cost $t_{\mathrm{lane}}$ per segment, $\bar n_R$ collisions of continuation and a cancellation cost $c_{\mathrm{cancel}}$ per particle. In production, pair evaluation is 67\% of the cancellation kernel and path tracing 21\% \tagM. With $N_\ell d_\ell$ of a few hundred, $\cres/c_A\approx30$ follows directly. The most valuable engineering targets are $N_\ell d_\ell$ per useful state and the fixed cost per generation, of which long rays and the evaluated add-back states are the largest parts \tagI.
+
+\paragraph{The hardware view.} On modern hardware, Monte Carlo transport is memory-bound: a CE cross-section lookup is a random access into a large table. Event-based processing on GPUs gains by sorting particles so that memory accesses become coherent \cite{Hamilton2019Shift,Tramm2024}. RMC's backward lines touch lane tables along a ray, which is regular, closer to a MOC sweep than to a history in its memory pattern. The two-collision cancellation is a pairwise interaction within groups, also GPU-friendly if groups are formed by sorting. The cost model should be re-measured on a GPU build before the factor of 30 is taken as fixed; on different hardware the ranking of engineering levers can change \tagP.
+
+\begin{wherehold}[the cost results]
+\begin{itemize}
+\item The two-component model treats the fixed time and the undrawn variance as constants. Both depend on the configuration (designed rays changed the drawn share from 0.47 to 0.82 at 120 generations), so the model must be refitted per configuration, at production length.
+\item The marginal cost of 9 histories per state comes from one half-state run at 120 generations.
+\item \Cref{fig:e2-costmodel}(a) uses laboratory variances; production's continuation is reweighted and its fields are not the laboratory's.
+\end{itemize}
+\end{wherehold}

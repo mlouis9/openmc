@@ -1,0 +1,98 @@
+\chapter{What a general speedup would mean}\label{ch:e2-general}
+
+\Cref{ch:e2-spiky} showed that a residual method can win on some responses and lose on others. A designer running depletion needs every rate. This chapter defines a speedup on every rate at once, says how to test it, and states what the theory says is achievable by system type.
+
+\section{The definition}\label{sec:e2-loewner}
+
+Let $\Sigma_A$ and $\Sigma_R$ be the covariance matrices of the vector of reaction-rate estimates (every pin, every depletion-relevant nuclide and reaction) under analog and RMC, per unit work, with costs $c_A$ and $c_R$ per unit work. A designer uses linear combinations $u^{\mathsf T}\hat R$ of these rates: inventories after a step, peaking factors, worths. The variance of such a combination is $u^{\mathsf T}\Sigma u$. RMC is at least as good for that combination if $c_R\,u^{\mathsf T}\Sigma_Ru\le c_A\,u^{\mathsf T}\Sigma_Au$.
+
+\begin{definition}[General speedup]
+RMC gives a general speedup on a subspace $\mathcal S$ of combinations if
+\begin{equation}
+c_R\,u^{\mathsf T}\Sigma_Ru\le c_A\,u^{\mathsf T}\Sigma_Au\quad\text{for every }u\in\mathcal S,\qquad\text{written}\quad c_R\Sigma_R\preceq c_A\Sigma_A\ \text{on }\mathcal S. \label{eq:e2-loewner}
+\end{equation}
+\end{definition}
+The ordering $\preceq$ is the Loewner order of symmetric matrices. Geometrically, the covariance ellipsoid of RMC, scaled by cost, lies inside analog's on $\mathcal S$ (\cref{fig:e2-ellipses}).
+
+\paragraph{How to test it.} The worst combination maximizes the ratio $u^{\mathsf T}c_R\Sigma_Ru/u^{\mathsf T}c_A\Sigma_Au$ over $u\in\mathcal S$. Setting the gradient of this Rayleigh quotient to zero gives the generalized eigenvalue problem
+\begin{equation}
+c_R\Sigma_R\,u=\lambda\,c_A\Sigma_A\,u\quad\text{on }\mathcal S,
+\end{equation}
+and \cref{eq:e2-loewner} holds if and only if the largest generalized eigenvalue is at most one \tagD. Its eigenvector is the weak direction. This is what the predictive-theory package's subspace gate computes.
+
+\begin{figure}[t]\centering
+\begin{tikzpicture}[>=Stealth]
+\begin{scope}
+\draw[->, ink2] (-2.2,0) -- (2.3,0) node[right, lab] {rate 1};
+\draw[->, ink2] (0,-1.6) -- (0,1.7) node[above, lab] {rate 2};
+\draw[blu, line width=0.9pt] (0,0) ellipse (1.9 and 1.25);
+\draw[vio, line width=0.9pt, rotate=25] (0,0) ellipse (1.2 and 0.55);
+\node[lab, text=blu] at (1.6,1.3) {analog, $c_A\Sigma_A$};
+\node[lab, text=vio, anchor=west] at (1.2,-1.2) {RMC, $c_R\Sigma_R$};
+\node[font=\small\bfseries] at (-2.2,1.6) {(a)};
+\node[lab] at (0,-1.95) {inside in every direction: general speedup};
+\end{scope}
+\begin{scope}[xshift=6.3cm]
+\draw[->, ink2] (-2.2,0) -- (2.3,0) node[right, lab] {rate 1};
+\draw[->, ink2] (0,-1.6) -- (0,1.7) node[above, lab] {rate 2};
+\draw[blu, line width=0.9pt] (0,0) ellipse (1.9 and 1.25);
+\draw[vio, line width=0.9pt, rotate=70] (0,0) ellipse (1.55 and 0.35);
+\draw[->, org, line width=1pt] (0,0) -- (70:1.55);
+\node[lab, text=org, align=left, anchor=south west] at (0.6,1.45) {weak direction: top generalized eigenvector};
+\node[font=\small\bfseries] at (-2.2,1.6) {(b)};
+\node[lab] at (0,-1.95) {smaller on average, outside in one direction};
+\end{scope}
+\end{tikzpicture}
+\caption{Covariance ellipses scaled by cost. (a) A general speedup: RMC's ellipse lies inside analog's, so every combination of rates is estimated faster. (b) Spikiness: RMC's ellipse is smaller in area but leaves analog's along one direction, so some combination is estimated more slowly.}
+\label{fig:e2-ellipses}
+\end{figure}
+
+\paragraph{Three refinements.}
+\begin{enumerate}
+\item $\mathcal S$ is spanned by the rows of the Jacobian $J$ that maps rates to end-of-step inventories and design figures. It rotates with burnup, so a favorable span at beginning of life can hide an unfavorable direction later, and the subspace must be followed along the trajectory.
+\item Cross-stage covariance matters. Analog's stage errors partly cancel in accumulated inventories, and RMC's twin differences add on a shared base, so a stagewise test can pass while the trajectory fails.
+\item A campaign allocates effort among responses. That is the next section.
+\end{enumerate}
+
+\section{Allocating effort: the campaign gain}\label{sec:e2-campaign}
+
+Suppose a campaign needs a weighted sum of variances $\sum_jw_j\Var\hat R_j$ to be small, and that either method can run configurations targeted at single responses. Let $v_j$ be analog's variance of response $j$ per unit time, and $G_j$ RMC's FOM gain on that response. Spending time $t_j$ on response $j$ gives total weighted variance $\sum_jw_jv_j/(G_jt_j)$. Minimize it at fixed total time $T=\sum_jt_j$ with a Lagrange multiplier: $w_jv_j/(G_jt_j^2)=\lambda$, so $t_j\propto\sqrt{w_jv_j/G_j}$ and the minimum is
+\begin{equation}
+\frac{1}{T}\Big(\sum_j\sqrt{\frac{w_jv_j}{G_j}}\Big)^2.
+\end{equation}
+Analog is the case $G_j=1$. The ratio is the campaign gain,
+\begin{equation}
+G_{\mathrm{campaign}}=\Big(\sum_j\frac{\alpha_j}{\sqrt{G_j}}\Big)^{-2},\qquad\alpha_j=\frac{\sqrt{w_jv_j}}{\sum_k\sqrt{w_kv_k}}, \label{eq:e2-campaign}
+\end{equation}
+where $\alpha_j$ is response $j$'s share of analog's optimal effort \tagD. If instead one run must serve all responses, the gain is the harmonic mean $(\sum_ja_j/G_j)^{-1}$ with $a_j=w_jv_j/\sum_kw_kv_k$. Either way, the weakest responses dominate. With \cref{eq:e2-campaign}, one response with 10\% of the effort share and $G=0.05$ caps an otherwise tenfold campaign at about 2.
+
+\paragraph{Is this the right framing?} It is the only one in which \enquote{speedup} means the designer gets every number faster, and it makes spikiness precise. No published Monte Carlo method claims or tests it, as far as this book knows. The closest analog practice is FW-CADIS or UFS for uniform relative precision, which targets the diagonal of $\Sigma_A$ over pins, not its full Loewner order.
+
+\section{What the theory says is achievable}\label{sec:e2-achievable}
+
+By \cref{eq:e2-window}, the transport part of \cref{eq:e2-loewner} holds for all responses if the residual population is everywhere thinner than the analog population by more than the cost ratio. The injection part holds if the field and pairing make the residual's importance-weighted size or variation small for every response in $\mathcal S$. By system type:
+
+\begin{description}
+\item[Fast spectrum (sodium, lead, gas).] Short histories, smooth fluxes and a field that is nearly exact away from the resonance tail ($\rr\approx0.01$ in the laboratory; $\rho_r\approx5\%$ in production, probably from inelastic and field limitations). Production's pin-shape FOM is already 4--5 \tagM. Capture-type rates pay reciprocity ($\theta\approx6$--8), which an importance-aware pairing must handle. The best case for a general claim \tagI.
+\item[Light-water lattices.] $\Nem\approx20$. Hydrogen's emission is strongly forward, so a current-carrying field is needed (as patch 0089 found), plus S($\alpha,\beta$) and inelastic kernels before any claim. Plausible if the cost per state falls several-fold \tagP.
+\item[Graphite (HTGR, MSR with graphite).] $\Nem\approx80$--100 multiplies every per-collision error. The angular laboratory shows the path: an exact isotropic part and a region-averaged current give capture per production a FOM of about 25 at today's marginal cost (\cref{sec:e2-levers-cost}). Production's isotropic error sits in the cold moderator, where a reduced basis removes it, and its epithermal residual is a current, which its current-carrying field can hold. Long thermal diffusion limits pairing. The hardest thermal case, but no longer the least promising \tagI.
+\item[Cores.] Per-pin FOM ratios carry over from the lattice if the residual per pin is the same. The decisive full-core advantages are elsewhere: no wasted inactive generations, and possibly quieter slow modes than analog's fission source if the field is coarse-consistent (\cref{sec:e2-fullcore}). The most important open experiment \tagP.
+\item[Gd pins and high-burnup rims.] The worst overlaps. They must be passed, not excluded.
+\end{description}
+
+\section{The bottom line}\label{sec:e2-bottom}
+
+With today's field and cost, no general speedup is possible on integral rates in a graphite pincell, whatever the estimator \tagD\tagI. The record of 17 December moved capture from 0.06 to about 0.17 of analog with two exact devices, designed rays and the frozen injection control \tagM. The theory names the conditions for the rest.
+\begin{itemize}
+\item \textbf{Field.} Carry the epithermal current and second moment (predicted to remove 25--60\% of the epithermal mass, test T1), and remove the cold moderator's one-signed regional error with the reduced basis. Through the normalization, the second affects every power-normalized rate.
+\item \textbf{Pairing.} Then pair what the field cannot hold: evaluator noise and higher angular orders. On a near-exact field the laboratory bounds this at tens, on a residual already much smaller.
+\item \textbf{Cost.} Cut the fixed cost per generation (82\% of it) and the marginal cost per evaluated state, through amortized lines and paired states.
+\end{itemize}
+Together these could give a factor of order 30--100 over the uncontrolled baseline: the distance between capture's present 0.06--0.17 and a parity that would make the general claim credible. None of the three needs new physics, and each can be tested separately \tagP.
+
+\begin{wherehold}[the general-speedup criterion]
+\begin{itemize}
+\item \Cref{eq:e2-loewner} uses covariances per unit work, estimated from replicas; with heavy-tailed replica means, the generalized eigenvalue needs tail-robust covariance estimates and enough replicas to resolve the top eigenvalue.
+\item \Cref{eq:e2-campaign} assumes targeted runs and additive weighted variances. A real campaign mixes shared and targeted runs, and its gain must be computed for its own allocation.
+\end{itemize}
+\end{wherehold}

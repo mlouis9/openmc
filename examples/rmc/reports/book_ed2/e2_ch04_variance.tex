@@ -140,18 +140,6 @@ None of these caveats changes the law's central message. The weights make the re
 \end{itemize}
 The rest of the book is about those four.
 
-\begin{readmore}{importance sampling and signed estimators}
-Owen \cite{Owen2013}, Ch.~9, derives the optimal proposal and the Cauchy--Schwarz bounds used here. The idea of transporting a residual by the same random walk goes back to Halton's sequential Monte Carlo \cite{Halton1962} and to Booth's exponentially convergent transport schemes \cite{Booth1985exp}. Kong and Spanier \cite{KongSpanier2008} give a convergence theory for transport residual iteration.
+\begin{readmore}[importance sampling and signed estimators]
+Owen \cite{OwenMCbook}, Ch.~9, derives the optimal proposal and the Cauchy--Schwarz bounds used here. The idea of transporting a residual by the same random walk goes back to Halton's sequential Monte Carlo \cite{Halton1962} and to Booth's exponentially convergent transport schemes \cite{Booth1985}. Kong and Spanier \cite{KongSpanier2008} give a convergence theory for transport residual iteration.
 \end{readmore}
-
-\chapter*{What follows in the next installments}
-\addcontentsline{toc}{chapter}{What follows in the next installments}
-\markboth{What follows}{What follows}
-
-The later parts will be rewritten in the same manner: definitions first, derivations step by step, intuition that is earned, and the limits of every formula stated. Until each is rewritten, Volumes~I and~II remain the reference for its content.
-\begin{description}[leftmargin=0pt]
-\item[Part III, the outer iteration.] The one-collision loop as a linear filter. The slow mode as the slowing-down series, and how normalization noise drives it. Amplitude rules, macrosteps and why they were withdrawn. Exact injection control and frozen tables, with their shared-error accounting. Generation correlation and the variance of time averages.
-\item[Part IV, the physics of the residual.] Weak and strong norms, and why equivalence theory is exact in one and not the other. Resonance self-shielding and the rim. The angular residual and the radial current: production's decomposition and the angular floors. Spikiness and reciprocity.
-\item[Part V, cancellation and cost.] Pairing as coupling, discrete and continuous. The dimension count and two-step densities. The production cost model, average and marginal. The algorithm in detail.
-\item[Part VI, context.] The literature and the state of production Monte Carlo, related methods, generality across reactor types, the research program, and a learning map.
-\end{description}

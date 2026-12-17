@@ -1,0 +1,105 @@
+\chapter{Context: production Monte Carlo and related methods}\label{ch:e2-context}
+
+A residual method competes with an analog that keeps getting better, and it borrows from methods that solved neighboring problems first. This chapter is the steel man of the competition and a map of the neighbors.
+
+\section{The fair comparator}\label{sec:e2-steelman}
+
+The fair comparator for RMC is not analog OpenMC with default settings. It is the best analog practice, which already uses all four operations of \cref{sec:e2-surgery}.
+\begin{itemize}
+\item \emph{Conditioning} everywhere: track-length and collision estimators, implicit capture with roulette, expected-value tallies of reaction rates.
+\item \emph{Change of measure} for global tallies: the uniform fission site method, which spreads source sites so that every pin has comparable relative error \cite{KellyUFS}, and FW-CADIS-style weight windows for uniform relative precision over a mesh, which OpenMC now generates from its own random-ray adjoint solver \cite{OpenMCVR}.
+\item \emph{Acceleration of the outer iteration}: CMFD or Wielandt shifting for source convergence, and the fission matrix for diagnostics \cite{LeeSmithCMFD,CarneyFM}.
+\item \emph{Coupling} for perturbations and depletion sensitivities: correlated sampling and differential operators, and IFP or CLUTCH for adjoint-weighted quantities \cite{Kiedrowski2011IFP,PerfettiCLUTCH,AldrichOpenMCsens}.
+\end{itemize}
+Two consequences follow. Analog's FOM on local rates in a full core can be raised several times by UFS or weight windows, so an RMC gain on pin rates must be measured against that. And the twin's gains on differences must be measured against correlated-sampling analog differences, not against two independent analog runs. Only part of the twin's gain is new: it couples two \emph{corrections}, not two full solutions.
+
+\section{The codes}
+
+\begin{tabularx}{\textwidth}{@{}p{0.17\textwidth}X@{}}
+\toprule
+OpenMC & Open source (ANL/MIT); CSG and DAGMC geometry; windowed multipole; depletion with CRAM and several integrators; random-ray solver used for FW-CADIS weight windows; GPU port by OpenMP offloading on AMD, NVIDIA and Intel hardware \cite{Romano2015,Tramm2024,OpenMCVR}. \\
+Shift & ORNL; event-based GPU transport at exascale; the transport engine of VERA and of hybrid CE/MG depletion with Kotlyar's group \cite{Hamilton2019Shift,LujanMontiel2024}. \\
+Serpent 2 & VTT; unionized energy grid, delta tracking, efficient burnup and group-constant generation for nodal codes \cite{Leppanen2015}. \\
+MCNP 6 & LANL; the general-purpose reference; IFP adjoint weighting, KSEN sensitivities, weight windows and mesh tallies \cite{Kiedrowski2011IFP}. \\
+MC21, TRIPOLI-4, KENO, McCARD, MCS & Naval reactors, CEA, ORNL/SCALE, SNU and UNIST production codes. McCARD's real-variance work for full cores bears directly on \cref{sec:e2-fullcore} \cite{ParkMcCARD2014}. \\
+Peacock & Studsvik's CE code with built-in depletion and CASMO5-generated input, for industrial lattice and core work \cite{DawnPeacock}. \\
+MC/DC & CEMeNT's Python/Numba code for methods research on CPUs and GPUs, notably transients and population control \cite{MCDC2023}. \\
+\bottomrule
+\end{tabularx}
+
+\section{What makes analog fast}
+
+\paragraph{Nuclear data.} The cross-section lookup dominates the cost of a collision and is memory-bound. The answers are unionized or hashed energy grids (Serpent, OpenMC) and on-the-fly Doppler broadening with windowed multipole, which replaces temperature tables by a pole expansion evaluated with Faddeeva functions \cite{Josey2016WMP}. The trend is to trade memory for arithmetic, because arithmetic is cheap on GPUs and memory bandwidth is not. For RMC this argues for fields and residuals computed on the fly from compact representations rather than tabulated in large lane tables.
+
+\paragraph{Tracking.} Surface tracking against CSG is exact. Woodcock delta tracking avoids boundary crossings with a majorant cross section and is decisive in fine heterogeneous geometry.
+
+\paragraph{Event-based processing on GPUs.} Histories are processed in batches by event type so that threads do the same work and memory accesses can be sorted. Shift and the OpenMC GPU port show full-reactor transport at tens of millions of particles per second per GPU \cite{Hamilton2019Shift,Tramm2024}.
+
+\paragraph{Tallies.} Track-length estimators for fluxes, collision or expected-value estimators for reactions, mesh tallies on GPUs, functional-expansion tallies for continuous shapes. Nuclide-wise depletion tallies are expensive: in the project's depletion campaign they cost 2.2--3.4 times analog's transport \tagM. An honest comparison charges both methods for them.
+
+\paragraph{Depletion.} CRAM for the Bateman equations; predictor--corrector and higher-order integrators; substeps; stochastic implicit Euler against xenon oscillations. Kotlyar's group couples CE and multigroup Monte Carlo in Shift: the CE solve sets the spectrum at a few points, and cheaper multigroup solves on the same geometry update the flux in between \cite{LujanMontiel2024,KimHR2024}. That is a division of labor in the \emph{time} direction, the dual of RMC's at each statepoint, and the two could compose.
+
+\paragraph{Source convergence.} Shannon-entropy diagnostics, CMFD and Wielandt acceleration, the fission matrix, and uniform fission sites \cite{LeeSmithCMFD,CarneyFM,KellyUFS}. The variance underestimation from inter-generation correlation in full cores is understood and partly predictable \cite{Miao2018}.
+
+\section{Trends and what they mean for RMC}
+
+\begin{enumerate}
+\item \textbf{Compute is cheap, memory is not.} Favor on-the-fly residual evaluation from compact fields, multipole-like analytic lifts and pairwise cancellation. Avoid large tables.
+\item \textbf{GPUs reward regularity.} Ray-based residual evaluation and sorted pair cancellation fit; history-length branching with signed weights needs careful population control.
+\item \textbf{Analog keeps absorbing variance reduction.} The comparator in two years will be analog with automatic weight windows for uniform pin precision. RMC must beat that on pin rates.
+\item \textbf{Depletion is the workload.} Twin-style correlated statepoints and hybrid CE/MG substepping both move the cost of depletion from absolute statepoints to differences. RMC's strongest measured result, 19--44 on differences, lives there \tagM.
+\end{enumerate}
+
+\section{A map of related methods}\label{sec:e2-map}
+
+\Cref{fig:e2-map} places the neighbors by two questions: what does a method approximate deterministically, and which operation does it use that approximation for?
+
+\begin{figure}[t]\centering
+\begin{tikzpicture}[font=\scriptsize,
+  m/.style={draw, rounded corners=2pt, fill=white, align=center, inner sep=2.5pt, text width=2.4cm}]
+\fill[blu!6] (0,0) rectangle (4,5.4);
+\fill[aqu!8] (4,0) rectangle (8,5.4);
+\fill[org!8] (8,0) rectangle (12,5.4);
+\node[font=\small\bfseries] at (2,5.75) {adjoint $g$ approximated};
+\node[font=\small\bfseries] at (6,5.75) {both};
+\node[font=\small\bfseries] at (10,5.75) {forward $Q$ approximated};
+\foreach \y/\lab in {4.5/change of measure,3.2/control,1.9/coupling,0.6/acceleration}{\node[anchor=east, font=\small] at (-0.1,\y) {\lab}; \draw[ink2!30] (0,\y) -- (12,\y);}
+\node[m] at (2,4.5) {CADIS, FW-CADIS, weight windows};
+\node[m] at (2,3.2) {adjoint control variates};
+\node[m] at (6,3.2) {variational (Barrett--Larsen); double residual};
+\node[m, draw=vio, line width=0.8pt] at (10,3.2) {RMC, ECMC, residual iteration};
+\node[m] at (10,4.5) {RMC add-back proposals};
+\node[m] at (6,1.9) {correlated sampling, the twin};
+\node[m, draw=vio, line width=0.8pt] at (10,1.9) {exact cancellation, paired injection};
+\node[m] at (10,0.6) {CMFD, HOLO, fission matrix};
+\node[m] at (2,0.6) {IFP, CLUTCH (adjoint-weighted tallies)};
+\node[m] at (6,0.6) {multilevel MC};
+\end{tikzpicture}
+\caption{Neighboring methods by what they approximate deterministically (columns) and which operation of \cref{sec:e2-surgery} they use it for (rows; acceleration changes what is converged, not the variance per history). This project's methods are outlined. Importance sampling uses an approximate adjoint one response at a time; the residual control uses an approximate forward solution for every response at once.}
+\label{fig:e2-map}
+\end{figure}
+
+\paragraph{Residual Monte Carlo before this project.}
+\begin{description}
+\item[Sequential and exponentially convergent Monte Carlo.] Halton's sequential Monte Carlo, Booth's exponential convergence, Spanier's learning algorithms, and Kong and Spanier's correlated sampling for transport \cite{Halton1962,Booth1985,KongSpanier2008}. They iterate; \cref{sec:e2-ecmc} explains their convergence as convergence to a representation floor.
+\item[RMC for $S_N$ and thermal radiative transfer.] Evans, Urbatsch and collaborators; Bolding and Morel's ECMC with consistent low-order acceleration \cite{BoldingMorel2017}; Vermaak and Morel's RMC for $S_N$ error estimation, which names the pitfall that efficiency requires $|r|$ to be small, not only $r$ \cite{VermaakMorel2022}.
+\item[Continuous energy.] Larsen, Bolding, Palmer and Morel extend RMC to CE transport with elastic scattering, with a piecewise-constant trial space; because the scattering term has no closed-form residual distribution, they estimate it by Monte Carlo integration \cite{LarsenBolding2026}. Their fixed-source setting avoids the outer iteration.
+\end{description}
+
+\paragraph{What is new here.} Against this literature, the project's method adds exact precancellation of a CE residual over incident states by backward lines; exact two-collision mixture cancellation in 3D continuous phase space; an eigenvalue formulation with amplitudes; and correlated statepoints for depletion. This book adds the variance law with its strong-norm residual mass; the weak--strong gap as the explanation of where low-order accuracy goes; the diagram calculus with its sign rule; and the coupling theory of cancellation with paired injection and its dimension count.
+
+\paragraph{Neighbors.}
+\begin{description}
+\item[Correlated sampling and perturbation.] Differential-operator and correlated-sampling methods estimate response changes from shared histories with likelihood ratios. The twin is this, applied to the correction. If the low order captures most of what changes between two compositions, the correction's change is smaller still. The comparison with analog correlated sampling has not been run and should be.
+\item[Adjoint-weighted Monte Carlo.] IFP and CLUTCH give CE adjoint-weighted tallies and sensitivities \cite{Kiedrowski2011IFP,PerfettiCLUTCH}. A CE adjoint from random ray or MOC with lifts would give the $g_j$ that overlaps and optimal proposals need, for every depletion response at once.
+\item[Variational variance reduction.] Barrett and Larsen combine forward and adjoint approximations so that their errors enter at second order \cite{BarrettLarsen2001}. The project's \enquote{variational double residual} rediscovered this and found the adjoint residual not small: the adjoint field has a large strong-norm residual for the same reciprocity reason.
+\item[High-order/low-order acceleration.] CMFD, FMFD and moment-based HOLO methods use Monte Carlo to close a low-order system. They change \emph{what is converged}, not the variance per history; RMC changes \emph{what is sampled}. A CMFD-consistent field is the coarse-consistent field \cref{sec:e2-fullcore} asks for.
+\item[Signed weights elsewhere.] FCIQMC's annihilation and critical population \cite{Booth2009FCIQMC,Spencer2012}; Belanger, Mancusi and Zoia's exact regional cancellation \cite{Belanger2021,Belanger2022}; diffusion Monte Carlo's fixed-node approximation, a biased alternative to cancellation that transport should not adopt.
+\item[Multilevel Monte Carlo.] The cost law \cref{eq:e2-Wstar} is MLMC's \cite{Giles2015}. Multi-index variants on common rays (energy fidelity $\times$ spatial fidelity) are the extension if a third level is ever needed.
+\item[Control variates in statistics and graphics.] Henderson and Glynn's approximating martingales; neural control variates in rendering \cite{HendersonGlynn2002,Muller2020NCV}. Gradient-domain path tracing renders differences between neighboring pixels with \enquote{shift mappings} that couple nearby light paths: pairing and coupling under another name, and the most developed practical theory of coupling continuous paths \cite{Kettunen2015GDPT}.
+\item[Uncertainty propagation in depletion.] Statistical uncertainty propagates through the Bateman equations and accumulates over steps \cite{ParkShimKim2011,GarciaHerranz2008}. The rate-covariance-to-inventory-covariance map $J\Sigma_RJ^{\mathsf T}$ is that formulation's linear core.
+\end{description}
+
+\begin{readmore}[production Monte Carlo]
+Romano and Forget's OpenMC paper and the OpenMC theory manual \cite{Romano2015}; Leppänen's Serpent papers \cite{Leppanen2015}; Tramm's GPU papers \cite{Tramm2024}; Hamilton and Evans on Shift's event-based design \cite{Hamilton2019Shift}; the CEMeNT population-control analysis \cite{Variansyah2022}; Owen \cite{OwenMCbook}, Ch.~8--10, for importance sampling, control variates and conditioning; Veach's thesis \cite{Veach1997} for multiple importance sampling and the balance heuristic, which is the mixture reweighting of the production code.
+\end{readmore}

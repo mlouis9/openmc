@@ -54,11 +54,33 @@ $p$, $w=r/p$ & proposal density of residual states; the signed weight they carry
 $D_n$ & the bank's signed density at generation $n$ & \S\ref{sec:e2-gen} \\
 $\delta R_j=\ip{r}{g_j}$ & the correction's mean contribution to $R_j$ & \S\ref{sec:e2-control} \\
 $\theta_j$ & overlap: residual-weighted against source-weighted second moment & \S\ref{sec:e2-law} \\[3pt]
+$\Var,\ \Cov$ & variance; covariance & \S\ref{sec:e2-second} \\
+$q_{lm}$, $K_l$ & angular moments of the emission density; $l$-th Legendre moment of the transfer kernel & \S\ref{sec:e2-moments} \\
+$\bm Q_1$ & collided current: the first angular moment of the emission & \S\ref{sec:e2-moments} \\[3pt]
+\multicolumn{3}{@{}l}{\emph{Sizes of a residual and diagrams}}\\
+$\norm{r}_{\mathrm w}$ & weak seminorm: largest region-group integral of $r$ & \S\ref{sec:e2-weakstrong} \\
+$W_1(r^+,r^-)$ & transport (earth mover's) distance between the residual's positive and negative parts & \S\ref{sec:e2-three-sizes} \\
+$\kappa_j,\ \varepsilon_j$ & importance-weighted absolute residual divided by the net correction, and by the response & \S\ref{sec:e2-three-sizes} \\
+$\beta$ & strong-norm convergence exponent of a field, $\rr\propto W^{-\beta}$ & \S\ref{sec:e2-rate} \\
+doubled line, single line & a pair of score events not yet separated; the expected future (importance) of one & \S\ref{sec:e2-pairs} \\
+$Q_{\mathrm{abs}}=(I-\Bs)^{-1}|r|$ & emission density of a population started from $|r|$ with every particle counted positively & \S\ref{sec:e2-law} \\
+$\varrho=\rr Q_{\mathrm{abs}}/Q$ & local density ratio of residual to analog population & \S\ref{sec:e2-density-ratio} \\
+$d_{\mathrm{TV}}(\mu,\nu)$ & total-variation distance; $1-d_{\mathrm{TV}}$ is the largest meeting probability & \S\ref{sec:e2-maxcoup} \\
+$P_{\mathrm{esc}}(\x)$ & uncollided escape probability from $\x$ & \S\ref{sec:e2-reciprocity} \\[3pt]
+\multicolumn{3}{@{}l}{\emph{Outer iteration and evaluation}}\\
+$\xi$ & mean lethargy gain per elastic collision & \S\ref{sec:e2-slow} \\
+$d$ & dominance ratio, or damping ratio of a persistent mode & \S\ref{sec:e2-mode-cost} \\
+$P$, $D=L-P$ & projector onto the fundamental mode; deflated operator & \S\ref{sec:e2-deflation} \\
+$\sigma^2(z)$, $\tilde r$ & variance of the evaluated residual at $z$; root-mean-square residual $(r^2+\sigma^2)^{1/2}$ & \S\ref{sec:e2-private} \\
+$\eta_s,\ \eta_i$ & evaluation noise shared by all lines of one evaluation; noise of line $i$ & \S\ref{sec:e2-lines} \\
+$\omega$ & randomness shared by many states (a table, a lane flux) & \S\ref{sec:e2-shared} \\
+$\Sigma_A,\ \Sigma_R$ & covariance matrices of the rate vector per unit work, analog and RMC & \S\ref{sec:e2-loewner} \\[3pt]
 \multicolumn{3}{@{}l}{\emph{Costs}}\\
 $c_A$ & cost of one analog history (from birth to absorption) & \S\ref{sec:e2-cost} \\
 $c_{\mathrm{res}}$ & cost of evaluating the residual at one state & \S\ref{sec:e2-cost} \\
 $c_R$ & cost of continuing one residual particle (its flights and collisions) & \S\ref{sec:e2-cost} \\
 $\FOM=1/(\sigma_{\mathrm{rel}}^2T)$ & figure of merit: inverse of relative variance times computing time & \S\ref{sec:e2-cost} \\
+$N_\ell$, $N^\star$ & backward lines per evaluated state; optimal population factor & \S\ref{sec:e2-nested-cost}, \S\ref{sec:e2-marginal} \\
 \bottomrule
 \end{longtable}
 \normalsize

@@ -11,7 +11,7 @@
 \usepackage[most]{tcolorbox}
 \usepackage[ruled,vlined,linesnumbered]{algorithm2e}
 \usepackage{tikz}
-\usetikzlibrary{arrows.meta,positioning,calc,shapes.geometric,decorations.pathmorphing,fit,backgrounds}
+\usetikzlibrary{arrows.meta,positioning,calc,shapes.geometric,shapes.misc,decorations.pathmorphing,decorations.markings,fit,backgrounds,patterns}
 \usepackage{enumitem}
 \usepackage{fancyhdr}
 \usepackage{caption,subcaption}
@@ -85,6 +85,22 @@
 \newcommand{\QF}{Q_{\mathrm F}}
 \newcommand{\dd}{\mathrm{d}}
 \newcommand{\one}{\mathbf 1}
+% diagram styles (chapter on diagrams and later)
+\tikzset{
+  pairline/.style={draw=ink, line width=0.45pt, double=white, double distance=1.7pt},
+  meanline/.style={draw=blu, line width=1.1pt},
+  plusline/.style={draw=blu, line width=1.1pt},
+  minusline/.style={draw=org, line width=1.1pt, dash pattern=on 3pt off 1.6pt},
+  flight/.style={draw=ink2, line width=0.5pt, dotted},
+  vtx/.style={circle, fill=ink, inner sep=1.5pt},
+  svtx/.style={circle, draw=ink, fill=white, inner sep=1.5pt, line width=0.6pt},
+  srcv/.style={rectangle, fill=ink, inner sep=2.1pt},
+  gamv/.style={circle, draw=org!80!black, fill=org!25, inner sep=2.3pt, line width=0.6pt},
+  xvtx/.style={cross out, draw=ink, line width=0.9pt, inner sep=2.4pt},
+  endv/.style={circle, fill=blu, inner sep=1.7pt},
+  lab/.style={font=\scriptsize, text=ink},
+  mid arrow/.style={postaction={decorate}, decoration={markings, mark=at position 0.55 with {\arrow{Stealth[length=4pt]}}}},
+}
 \raggedbottom
 \begin{document}
 \frontmatter
@@ -95,11 +111,11 @@
 \vspace{0.8cm}
 {\Large Second edition}\par
 \vspace{0.5cm}
-{\large Foundations: eigenvalue transport, random walks, the residual and its variance\par}
+{\large Theory, physics and practice of a hybrid stochastic--deterministic method for eigenvalue transport\par}
 \vspace{2.2cm}
 {\large Written for Matthew Louis (MIT CRPG)\par}
 \vspace{0.4cm}
-{\normalsize First installment, 17 December 2026\par}
+{\normalsize Complete edition, incorporating Volumes I and II, 17 December 2026\par}
 \vfill
 \begin{minipage}{0.84\textwidth}\small\itshape
 Claims carry tags: \tagD\ derived here or in a cited source; \tagL\ computed on the laboratory; \tagM\ measured in production, with its source; \tagI\ an interpretation not separately tested; \tagP\ a prediction, stated before the test, with what would refute it.
@@ -112,9 +128,30 @@ Claims carry tags: \tagD\ derived here or in a cited source; \tagL\ computed on 
 \part{The problem and its Monte Carlo}
 \input{e2_ch01_problem}
 \input{e2_ch02_walk}
-\part{The residual}
+\part{The residual}\label{part:e2-residual}
 \input{e2_ch03_residual}
 \input{e2_ch04_variance}
+\input{e2_ch05_diagrams}
+\part{The physics of the residual}\label{part:e2-physics}
+\input{e2_ch06_norms}
+\input{e2_ch07_where}
+\input{e2_ch08_angular}
+\input{e2_ch09_spiky}
+\part{The outer iteration and the evaluated residual}\label{part:e2-outer}
+\input{e2_ch10_outer}
+\input{e2_ch11_evaluated}
+\part{Cancellation, cost and the algorithm}\label{part:e2-cost}
+\input{e2_ch12_cancel}
+\input{e2_ch13_cost}
+\input{e2_ch14_algorithm}
+\part{Context and program}\label{part:e2-context}
+\input{e2_ch15_record}
+\input{e2_ch16_context}
+\input{e2_ch17_general}
+\input{e2_ch18_program}
+\input{e2_ch19_learning}
+\appendix
+\input{e2_appA_lab}
 \backmatter
 \input{e2_bib}
 \end{document}

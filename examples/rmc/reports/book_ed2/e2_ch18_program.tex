@@ -1,0 +1,89 @@
+\chapter{A research program}\label{ch:e2-program}
+
+The program has three tracks, ordered by information per unit effort: experiments on the laboratory that sharpen the theory, measurements on production that test it, and builds that act on it. Each item has a prediction written before the run, a cost and a stopping rule. Items the record has settled are marked done; items it ruled out are listed at the end so that they are not proposed again. \Cref{fig:e2-program} shows the order and what each step unlocks.
+
+\begin{figure}[t]\centering
+\begin{tikzpicture}[>=Stealth, font=\scriptsize,
+  t/.style={draw, rounded corners=2pt, align=center, inner sep=3pt, text width=2.3cm, minimum height=0.85cm},
+  test/.style={t, fill=blu!8}, build/.style={t, fill=org!12}, labx/.style={t, fill=aqu!10}]
+\node[test] (T1) at (0,0) {T1: current-carrying field on g30};
+\node[test] (T2) at (0,-1.4) {T2: 48-energy snapshots};
+\node[test] (T6) at (0,-2.8) {T6/B3: fine importance cells};
+\node[test] (T7) at (0,-4.2) {T7: lineage split for capture};
+\node[build] (C1) at (3.6,0) {build: current in the add-back field};
+\node[build] (C3) at (3.6,-2.8) {build: reduced basis (cold moderator)};
+\node[build] (C4) at (3.6,-4.2) {build: frozen injection table};
+\node[build] (P) at (7.2,-1.4) {build: same-point pairs, coupled first flights};
+\node[labx] (L3) at (7.2,0.1) {lab v3: continuous 3D pairing};
+\node[build] (C5) at (10.6,-1.4) {hard cases: Gd, burned rim, assembly};
+\node[build] (C6) at (10.6,-3.4) {open-loop generation-based iteration};
+\node[test] (T3) at (7.2,-5.1) {T3--T5: line scan, add-back size, control table};
+\draw[->] (T1) -- (C1);
+\draw[->] (T6) -- (C3);
+\draw[->] (C1) -- (P); \draw[->] (C3) -- (P); \draw[->] (T2) -- (P); \draw[->] (L3) -- (P);
+\draw[->] (P) -- (C5);
+\draw[->] (C4) -- (C6);
+\draw[->] (T7) -- (C4);
+\draw[->] (C5) -- (C6);
+\node[lab] at (1.8,0.85) {field first};
+\node[lab] at (8.9,-0.55) {then pairing};
+\end{tikzpicture}
+\caption{The program as a dependency graph. Blue: measurements; orange: builds; green: laboratory. The field components come first because pairing multiplies with the field only after the field has removed the one-signed and current-shaped parts of the residual.}
+\label{fig:e2-program}
+\end{figure}
+
+\section{Track A: the laboratory}
+
+The code is in \texttt{examples/rmc/theory\_lab/} of the \texttt{openmc-cf} worktree (\cref{app:e2-lab}).
+\begin{description}
+\item[A1. Variance-law sweep.] Every field variant (weighting, groups 2--128, mesh, lift) on three lattices, with exact functionals, pairing floors and FOM curves against $\cres$. Purpose: the full map of $\rr$, overlap and FOM, and the strong-norm exponent $\beta$ for each lift type.
+\item[A2. Pairing and annihilation on the chain (done).] Paired, coupled histories gained 3.5 per evaluation on graphite capture; the gain did not fall with energy refinement, because positions are cells (\cref{sec:e2-coupled-hist}).
+\item[A3. Angular laboratory (done).] Production physics and angle-resolved emission (\cref{sec:e2-prod-meas,ch:e2-angular}).
+\item[A4. Angular laboratory, next.] Add U-238 resonances up to 20\,keV, a cylindrical-cell surrogate and production's fission-tag/scattering-tag split, then re-check the mass split. Prediction: the epithermal moderator share rises from 0.26 toward 0.5 \tagP. Add a reduced-basis field and measure the pairing ceiling on its residual; prediction: the annihilating full-estimator bound rises from 1.5 toward 3--5 \tagP.
+\item[A5. Lab v3.] Continuous three-dimensional pairing with two-step maximal coupling (\cref{sec:e2-lab3}), with its predictions.
+\end{description}
+
+\section{Track B: measurements on production}
+
+\begin{description}
+\item[T1. The current-carrying field on g30 (highest value).] Build g30's field with \texttt{--p1 --p2}; run the round-4 snapshot design with the first moment, then with both, and decompose the snapshots with the angular-moments gate (\texttt{gates/angular\_moments.py}); then 36 replicas of capture at production length (d12L with the injection control). Predictions in \cref{sec:e2-ang-prod}. If the add-back's field evaluation does not use the moments for scattering-tag states, wiring them in precedes the test.
+\item[T2. Snapshots at finer energy resolution (cheap).] 48 energies per group instead of 12, same directions and states. Prediction: the epithermal same-direction share rises from 0.25 toward 0.5--0.7, and the $l=1$ share falls as resonance-scale alternation becomes visible \tagP.
+\item[T3. Line scan.] Predictions in \cref{sec:e2-lines}.
+\item[T4. 12\,000 and 24\,000 add-back states.] Prediction in \cref{sec:e2-marginal}.
+\item[T5. Fresh replicas and the control table.] Prediction: with an independent table, the controlled mean lies within the run spread plus the table term of \cref{eq:e2-offset}, and the variance ratio stays 0.55--0.65 \tagP.
+\item[T6. Importance resolution (B3).] The same-point gate with \texttt{RMC\_CELLS=fine}. Prediction: the cold moderator's share of capture's injection term falls from 66\% toward 50\% \tagP.
+\item[T7. Lineage split for capture.] Score each injected particle's descendants by age for capture. Prediction: ages $\ge1$ carry at least half of capture's per-generation variance \tagP. It measures the transport fraction that B1 could not see.
+\item[B1. Measure $\rr$.] Log the absolute injected mass per generation against the analog emissions per history. Prediction: $\rr$ between 0.4 and 1.0 in g30 \tagP.
+\item[Done.] B2, the same-direction share (prediction failed, \cref{sec:e2-b2}); replication of m16+d12 (settled by the macrostep withdrawal); evaluator-noise components (round 5, \cref{tab:e2-noise}).
+\end{description}
+
+\section{Track C: builds}
+
+\begin{description}
+\item[C1. Current-carrying field in the g30 add-back,] if T1 shows it is not already used.
+\item[C2. Reduced basis in the consistent field] (\texttt{resolve\_cc} with the modes as extra lanes), for the cold moderator's isotropic error. Prediction: the thermal moderator's injection share falls about tenfold, and capture's total injection term by 1.5--3, depending on its true share (T6) \tagP. Every power-normalized rate gains.
+\item[C3. Same-point pairs, with coupled first flights,] after C1 and C2, for the evaluator noise and the higher-order remainder. Prediction with today's field: capture's injection second moment falls by 1.2--1.35, its epithermal part by 3--6.6 \tagP. Gate: pin $\chi^2$ and $k$ against analog, and replica variance on capture and the pin shape.
+\item[C4. Frozen injection table] in production, with the accounting rule of \cref{sec:e2-frozen}. Prediction: the ratio 0.57--0.63 holds, for FOM $\approx0.17$--0.2 of analog with designed rays \tagP.
+\item[C5. Hard cases.] A Gd pin, a burned rim, a $3\times3$ assembly with vacuum boundaries, and a graphite system much larger than the migration length for the per-pin question (\cref{sec:e2-fullcore}).
+\item[C6. Open-loop generation-based iteration (last).] History transport within a generation, deterministic rank-one deflation, no feedback: the clean formulation for cores, not a capture fix.
+\item[Deprioritized.] The rim-resolved strong-norm lift: production puts the fuel's epithermal residual at about 6\% of the mass.
+\end{description}
+
+\section{Stopping rules}
+
+If C1--C4 leave graphite capture below 0.3 of analog and water capture below 0.5, re-scope the claim to differences (the twin), shapes, fast spectra and the theory itself. If C3 shows no pairing gain in production while the angular laboratory predicts one for the same field, the continuous-space obstruction is decisive, and pair coupling must move to two-collision densities before anything else.
+
+\section{Ruled out: do not re-propose}
+
+From the record of 13--17 December \tagM: conditioned injection; the collided-residual control (its 0.29 ratio is the ceiling of the mixture reweighting that already runs); point energy beyond sub-bins, and per-group lift coefficients; coarse martingale controls on cell weights; RQMC for the rate; macrosteps; feeding the bank's net weight back into the amplitudes; four times the bank at fixed time share (\cref{sec:e2-marginal}).
+
+\section{Theory still to be done}
+
+\begin{enumerate}
+\item Extend the laboratory to the eigenvalue problem with fission births and a deflated outer iteration, and test the mode model of \cref{sec:e2-mode-cost}.
+\item Compute the optimal multi-response coupling, an optimal transport in importance-vector space, and compare it with proximity pairing.
+\item Derive the continuous-space meeting probability of same-point pairs under two-collision laws as a function of $\Delta u$, $\Sigma_t$ contrast and the angle between members.
+\item Use the diagram rules of \cref{ch:e2-diagrams}, with branch and cancellation vertices, to bound the variance of an open-loop deflated iteration.
+\item Explain why production's evaluator noise is zero-sum at a point, and whether that can be built in by construction.
+\item Build an angular residual viewer for the laboratory, so that the residual and importance can be seen in $(\x,E,\Om)$.
+\end{enumerate}
