@@ -148,6 +148,25 @@ Numbers 0104–0106 mean different things on the two branches. Always write cf-N
   - **Caveats.** The coefficients are the best fit per snapshot; a consistent-field (Galerkin) solve may do worse. Only add-back states are covered (about 80% of the injection). The mode count is limited by the snapshot count.
   - **Next.** More snapshots, then the basis inside the consistent field (`resolve_cc` with the modes as extra lanes) and production replicas.
 
+- **Round 3 (16 Dec, Bitterroot) [M].**
+  - **Analog supercells (`campaign/hpc/analog_supercell.py`).** n × n reflective graphite supercells, 20 000 particles per pin per batch, 48 replicas each. The table gives per-pin relative variance per replica, U-238 (n,γ) per neutron produced.
+
+| quantity | n = 1 | n = 2 | n = 3 |
+|---|---|---|---|
+| per-pin U-238 (n,γ) relative variance | 1.94e-6 | 1.01e-6 | 0.97e-6 |
+| whole-supercell capture relative variance | 1.24e-6 | 0.27e-6 | 0.16e-6 |
+| time per replica (s) | 219 | 894 | 2013 |
+| per-pin FOM relative to n = 1 | 1 | 0.47 | 0.22 |
+
+    At fixed histories per pin, the per-pin variance does not grow with the pin count. It halves from n = 1 to 2 and then saturates, because in graphite every pin's capture integrates histories from the whole supercell (migration length much larger than the pitch). The per-pin FOM falls with cost (∝ n²) only. **The 16 Dec multi-pin prediction (analog per-pin variance growing with the pin count, parity at about 20 pins) is withdrawn for this strongly coupled regime.** Per-pin RMC against analog in graphite needs an RMC supercell run; the effect predicted there needs a weakly coupled system.
+  - **Reduced-basis snapshots pooled (4800 snapshots, 64 lines).** Totals relative to the floor, with line noise of one evaluation in brackets:
+    - flat weight: 4 modes 0.436 (0.347), 8 modes 0.462, 16 modes 0.579;
+    - capture weight: 4 modes 0.374 (0.301);
+    - moderator 4 eV–5.5 keV (flat share 0.73): 0.47 (0.36);
+    - cold thermal moderator (capture share 0.39): 0.11 (0.10), i.e. nearly all of its signal;
+    - fuel 4 eV–5.5 keV: point energy alone 0.35 (0.32).
+  - **Why more modes look worse.** With ten times more snapshots, more than 4–8 modes still raise the error. The limit is the noise of the per-snapshot coefficient fit (m coefficients on 144 noisy points), not the basis. Round 4 repeats the snapshots with 256 lines.
+
 ## 1. Quick answers (13 December 2026)
 
 **Q1. Has a fission iteration been tried, and did it make no difference?**
@@ -599,3 +618,4 @@ $$\delta Q_A=\big(r_A+B_{AQ}(I-B_{QQ})^{-1}r_Q\big)+\big(B_{AA}+B_{AQ}(I-B_{QQ})
 - 2026-12-16: step 0 (record plus cell maps): stored-field cap, fast-range sign mixing, fission-tag injection, common-mode capture noise and the multi-pin prediction.
 - 2026-12-16: collided-residual ceiling at production add-back states (|B r|/|r| <= 0.29, capture-weighted 0.29).
 - 2026-12-16: POD representation lab: 4 shared modes per group leave ~0.3 of the residual's signal (flat and capture-weighted).
+- 2026-12-16: round 3: analog supercell per-pin scaling (prediction withdrawn for graphite), pooled reduced-basis snapshots.
