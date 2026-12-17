@@ -27,6 +27,7 @@ case $cfg in
   d12L) extra="--lr-lhs 12 --active 480"; base=10000000 ;;
   iidN4) extra="--N-B 400000 --N-delta 400000"; base=5000000 ;;
   d12N4) extra="--lr-lhs 12 --N-B 400000 --N-delta 400000"; base=11000000 ;;
+  d12N4L) extra="--lr-lhs 12 --N-B 400000 --N-delta 400000 --active 480"; base=12000000 ;;
   m16N4) extra="--macrostep 16 --N-B 400000 --N-delta 400000"; base=6000000 ;;
   *) echo "unknown CONFIG $cfg"; exit 1 ;;
 esac

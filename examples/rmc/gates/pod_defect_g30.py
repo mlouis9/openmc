@@ -13,7 +13,7 @@ state's proposal factor (from RMC_HYB_DUMP) these are the input of gates/pod_def
     PYTHON="python3 gates/pod_defect_g30.py" POD_OUT=out.npz RMC_HYB_DUMP=/tmp/hd \\
         bash production/run_g30.sh pod --inactive 1 --balance-reset 0 --active 1
 
-Environment: POD_DESIGN_SEED (1, keep it common to every run that is pooled), POD_N0 (240), POD_NE (12), POD_ND (12), POD_NX (2), POD_M (64 lines), POD_SEED.
+Environment: POD_J, POD_RRTAU, POD_RRP (override the evaluator's inner energy draws and line roulette), POD_DESIGN_SEED (1, keep it common to every run that is pooled), POD_N0 (240), POD_NE (12), POD_ND (12), POD_NX (2), POD_M (64 lines), POD_SEED.
 """
 import os
 import runpy
@@ -92,7 +92,10 @@ def _wrap(x, u, E, phi_cv, M=16, J=64, a=(1.0, 1.0), b_s=1.0, rr_tau=2.0, rr_p=0
         grp.append(g)
     X, U, EE = np.vstack(X), np.vstack(U), np.concatenate(EE)
     P = NX * ND * NE
-    call = lambda sd: _orig(X, U, EE, phi_cv, opt['m'], J, a, b_s, rr_tau, rr_p, sd, slot, True)[:, 0]
+    Jv = int(os.environ.get('POD_J', J))
+    rt = float(os.environ.get('POD_RRTAU', rr_tau))
+    rp = float(os.environ.get('POD_RRP', rr_p))
+    call = lambda sd: _orig(X, U, EE, phi_cv, opt['m'], Jv, a, b_s, rt, rp, sd, slot, True)[:, 0]
     R1 = call(seed + 501).reshape(len(sel), P)
     R2 = call(seed + 503).reshape(len(sel), P)
     np.savez(OUT, sel=sel, x=x[sel], u=u[sel], E=E[sel], reg=reg[sel], grp=np.array(grp), GE=GE,

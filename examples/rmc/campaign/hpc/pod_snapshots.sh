@@ -8,7 +8,7 @@ source "$(cd "$(dirname "$0")/.." && pwd)/local_env.sh"
 np=${1:-24}; n0=${2:-200}; M=${3:-64}; sub=${4:-pod}
 OUTD=$RMCDIR/hpc_out3/$sub; mkdir -p $OUTD $ROOT/g30/tq
 cd $WT/examples/rmc
-export n0 M OUTD sub
+export n0 M OUTD sub POD_EXTRA POD_J POD_RRTAU POD_RRP
 first=${POD_FIRST:-1}
 seq $first $((first + np - 1)) | xargs -P $np -I{} bash -c '
   i={}
@@ -16,7 +16,7 @@ seq $first $((first + np - 1)) | xargs -P $np -I{} bash -c '
   PYTHON="$PYTHON gates/pod_defect_g30.py" POD_OUT=$OUTD/pod_$i.npz POD_SEED=$i POD_N0=$n0 POD_M=$M \
   POD_DESIGN_SEED=1 RMC_HYB_DUMP=$OUTD/hd_$i \
     bash production/run_g30.sh ${sub}_$i --run-name ${sub}_$i --seed-base $((95000 + 1000 * i + 100000 * M)) \
-      --inactive 1 --balance-reset 0 --active 1
+      --inactive 1 --balance-reset 0 --active 1 $POD_EXTRA
   if [ -f $OUTD/pod_$i.npz ]; then echo "ok $i"; rm -f $OUTD/hd_${i}_002.npz $ROOT/g30/tq/${sub}_$i.json $ROOT/g30/tq/${sub}_$i.qoi.json
   else echo "FAILED $i"; tail -n 5 $ROOT/g30/tq/${sub}_$i.log; fi'
 echo "$(ls $OUTD/pod_*.npz | wc -l) snapshot files"

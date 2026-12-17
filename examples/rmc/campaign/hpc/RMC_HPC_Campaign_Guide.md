@@ -412,3 +412,30 @@ rsync -avP <bitterroot-host>:/scratch/louimatt3/rmc/hpc_out3 ~/projects/openmc/r
 ```
 
 The folder is about 80 MB.
+
+---
+
+## 12. Round 5: evaluator noise, d12N4L with the exact control, more snapshots
+
+| part | what | resources |
+|---|---|---|
+| evaluator noise | the same 600 states and design evaluated under six variants (production; inner energy draws J = 256; no line roulette; no tangent-linear CE correction; no lattice control; no cone) | 1 node, about 1–2 h |
+| d12N4L | designed rays, 4× population, 480 active generations, 36 replicas (8 per node, 5 jobs) | about 4–6 h per job |
+| more snapshots | 48 runs × 200 states, 64 lines, common design (`podB`) | 2 nodes, about 1 h |
+| summary | `report_noise.txt` (noise column per variant), `report_d12N4L.txt` (replica statistics and the exact control with the round-4 iidN4 replicas as table), `hpc_d12N4L.npz` | automatic |
+
+```bash
+unset $(env | grep -o '^SLURM_[A-Z_]*'); source $HPC_ENV
+cd $RMCDIR/openmc-cf && git checkout examples/rmc && git pull && git log --oneline -1
+cd examples/rmc/campaign/hpc && bash overnight3_slurm.sh
+squeue -u $USER
+```
+
+**Check for failures** about 15 minutes after the jobs start:
+
+```bash
+grep -h FAILED logs/noise_*.out logs/podB_*.out logs/rmc_d12N4L_*.out
+for v in base J256 norr not1 nolcv nocone; do echo "$v $(ls $RMCDIR/hpc_out3/noise_$v/pod_*.npz 2>/dev/null | wc -l)/4"; done
+```
+
+**Copy back** `hpc_out3` as before. The new parts are the `noise_*`, `podB` and report files and `hpc_d12N4L.npz`.
