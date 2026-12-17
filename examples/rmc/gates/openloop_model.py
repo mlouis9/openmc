@@ -33,7 +33,7 @@ import sys
 
 import numpy as np
 
-CF = '/home/claude/vwork/g30/const_fixed_u238.json'
+CF = os.environ.get('RMC_CONST_FIXED', os.path.join(os.environ.get('ROOT', '/home/claude/vwork'), 'g30', 'const_fixed_u238.json'))
 RESET = 29
 
 

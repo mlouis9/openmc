@@ -167,6 +167,26 @@ Numbers 0104–0106 mean different things on the two branches. Always write cf-N
     - fuel 4 eV–5.5 keV: point energy alone 0.35 (0.32).
   - **Why more modes look worse.** With ten times more snapshots, more than 4–8 modes still raise the error. The limit is the noise of the per-snapshot coefficient fit (m coefficients on 144 noisy points), not the basis. Round 4 repeats the snapshots with 256 lines.
 
+- **Round 4 and the rest of round 3 (17 Dec, Bitterroot) [M].**
+  - **Analog 5 × 5 supercell.** Per-pin U-238 (n,γ) relative variance 0.91e-6 (n = 1, 2, 3, 5: 1.94, 1.01, 0.97, 0.91 × 10⁻⁶) at 5530 s per replica. The per-pin FOM relative to n = 1 is 0.085, falling with cost only.
+  - **Population scaling** (32 replicas each, 120 active generations; FOM against analog):
+
+| quantity | iid | iidN4 | d12 | d12N4 |
+|---|---|---|---|---|
+| bank and add-back draws | 1× | 4× | 1× | 4× |
+| relative variance per generation | 1.03e-4 | 6.65e-5 | 7.64e-5 | 2.94e-5 |
+| s per generation | 16.7 | 25.5 | 16.7 | 25.8 |
+| FOM against analog | 0.057 | 0.058 | 0.078 | 0.129 |
+
+    Four times the bank and add-back draws cuts iid's variance only 1.55× at 1.53× the cost; the 6000 add-back states and the long rays do not scale with these arguments. With designed rays the cut is 2.6×, so FOM ×1.65, which makes d12N4 the best production setting without the control (with the round-2 control ratio about 0.63, an estimated FOM about 0.2 of analog).
+  - **Reduced-basis snapshots with 256 lines** (4800 snapshots). The two evaluations agree to correlation 0.996, but the evaluation-to-evaluation difference in the moderator 4 eV–5.5 keV band stays at 0.35 of the floor, as with 64 lines. That component is not line noise; it comes from another sampled part of the add-back evaluation (inner energy draws J, roulette, CE correction).
+    - Flat weight: 4 modes 0.427, 8 modes 0.424 (difference 0.327).
+    - Capture weight: 4 modes 0.363, 8 modes 0.368 (difference 0.287).
+    - Moderator 4 eV–5.5 keV (flat share 0.74): 0.46 (0.35).
+    - Cold thermal moderator: 0.10 (0.09).
+    - Fuel 4 eV–5.5 keV: point energy alone 0.24 (0.20).
+  - **Reading.** The basis removes about 70% of the residual's reproducible part, but this evaluator noise, which is injected with the residual, is then the floor: about 0.3 of today's injected absolute weight. A shared basis is therefore worth about 2.5× in injected weight unless that noise is also reduced. Its source is the next cheap lab.
+
 ## 1. Quick answers (13 December 2026)
 
 **Q1. Has a fission iteration been tried, and did it make no difference?**
@@ -619,3 +639,4 @@ $$\delta Q_A=\big(r_A+B_{AQ}(I-B_{QQ})^{-1}r_Q\big)+\big(B_{AA}+B_{AQ}(I-B_{QQ})
 - 2026-12-16: collided-residual ceiling at production add-back states (|B r|/|r| <= 0.29, capture-weighted 0.29).
 - 2026-12-16: POD representation lab: 4 shared modes per group leave ~0.3 of the residual's signal (flat and capture-weighted).
 - 2026-12-16: round 3: analog supercell per-pin scaling (prediction withdrawn for graphite), pooled reduced-basis snapshots.
+- 2026-12-17: round 4: population scaling (d12N4 best uncontrolled, FOM 0.129), 256-line basis snapshots (evaluator noise floor in moderator resonance band), analog 5x5.
