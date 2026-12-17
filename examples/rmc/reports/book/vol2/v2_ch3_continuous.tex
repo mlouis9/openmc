@@ -1,0 +1,61 @@
+\chapter{Pairing where positions are continuous}\label{ch:v2-continuous}
+
+Volume~I argued that cancellation is coupling and that exact coupling in continuous phase space needs two-collision densities. Its laboratory could not test that argument, and its prediction for the test it did run failed. This chapter says why, makes the argument quantitative with a dimension count, and specifies a laboratory that can test it.
+
+\section{What A2 measured, and why it cannot speak to continuous space}
+
+Laboratory A2 drew $(+,-)$ pairs at injection, coupled their histories maximally on the discrete chain and annihilated them on coalescence. Per state evaluation, the paired estimator gained 3.5 on graphite capture, 2.9 on water capture and 1.5--1.8 on rim capture \tagL. Volume~I predicted that the gain would fall as the energy grid was refined, emulating the continuous limit. It did not fall.
+
+The prediction was mis-specified. The laboratory's positions are flat-source cells: two members in the same cell are in the same state as far as position is concerned, whatever their flights. Refining energy does nothing to that. In continuous space the obstruction is first of all positional: two particles leaving one point in different directions land on different rays, and their collision-site laws are mutually singular. A laboratory that settles pairing needs continuous positions and the elastic energy--angle constraint.
+
+\section{When can two particles meet? A dimension count}\label{sec:v2-dim}
+
+Exact cancellation of a pair needs the two members' state laws, after some number of steps, to overlap with positive mass. By the coupling inequality (Volume~I, \S8.2) the meeting probability is at most $1-\mathrm{TV}$ of the two laws, so the laws must have densities on the full state space. Count dimensions.
+
+\begin{proposition}[Steps to absolute continuity \tagD]
+Let the state be $(\x,u,\Om)$ in $d$-dimensional space with directions on the $(d-1)$-sphere, so the state space has dimension $2d$. Each flight adds one random variable (the distance). Each elastic collision off a stationary target, isotropic in the centre of mass, adds two: the lethargy gain $\Delta u$, which fixes the lab cosine, and the azimuth. Starting from a point state, the law after $k$ flight--collision steps is carried by a set of dimension at most $3k$. It can be absolutely continuous on the state space only if $3k\ge2d$.
+\begin{itemize}
+\item In three dimensions ($2d=6$) that takes $k\ge2$: two flights and two collisions.
+\item In a slab with the direction cosine as the only angular variable, the state is $(x,u,\mu)$ and one step suffices: $(s,\Delta u,\varphi)\mapsto(x',u',\mu')$ is generically a local diffeomorphism.
+\end{itemize}
+\end{proposition}
+
+Two consequences follow.
+\begin{itemize}
+\item \textbf{A slab underestimates the obstruction.} A one-dimensional continuous laboratory would let pairs couple after one collision, which three-dimensional transport does not allow. The test laboratory must be three-dimensional in its state, even if its geometry is simple.
+\item \textbf{Production's two-collision kernels are the minimal ones.} Production computes the density of the state two collisions downstream and reweights mixtures with it, which is exactly where 3D laws first become absolutely continuous. That design is not a convenience. It is the earliest point at which exact cancellation is possible \tagD.
+\end{itemize}
+
+\paragraph{The two-step density is computable.} Fix a starting state $z=(\x,u,\Om)$ and a candidate state $z''=(\x'',u'',\Om'')$ two steps later. The first collision site lies on the ray $\x+s\Om$. Given $s$, the intermediate direction is $\Om'(s)=(\x''-\x-s\Om)/|\cdot|$, which fixes the first lab cosine $\Om\cdot\Om'$. That cosine fixes the first lethargy gain and so $u'(s)$. The second lab cosine $\Om'\cdot\Om''$ must then match the gain $u''-u'(s)$. That is one scalar equation in $s$, so
+\begin{equation}
+p_2(z''\mid z)=\sum_{s^\ast:\,F(s^\ast)=0}\frac{w(s^\ast)}{|F'(s^\ast)|}, \label{eq:v2-twostep}
+\end{equation}
+a sum over the roots of a one-dimensional equation with explicit Jacobian weights $w$ (flight densities, scattering densities and the geometric factor of the change of variables) \tagD. Evaluating it costs a root search per candidate. That makes exact two-step maximal coupling implementable. Draw $z''_+$ from the $+$ member's two-step law. Accept it for the $-$ member with probability $\min\{1,p_2(z''_+\mid z_-)/p_2(z''_+\mid z_+)\}$, otherwise draw the $-$ member from the residual law. Both members then follow their exact laws, and they coincide with probability $1-\mathrm{TV}$.
+
+\section{Which pairs can meet}
+
+The dimension count says when a meeting becomes possible, not how likely it is. Two limits bracket the answer \tagI.
+\begin{itemize}
+\item \textbf{Same direction, nearby energies.} With equal $\Sigma_t$ (graphite's flat epithermal moderator) the first flight is shared exactly and the first collision site is common. The outgoing laws differ only through $\Delta u=u_+-u_-$, which shifts the lethargy window and the cone. The two-step laws should differ in total variation by $O(|\Delta u|/\ln(1/\alpha))$. For lethargy-paired members of a resolved resonance structure, with $\Delta u\sim0.01$--$0.05$ against carbon's $0.34$, that predicts meeting probabilities near 0.85--0.97.
+\item \textbf{Opposite directions, same energy.} This is the current-shaped residual of \cref{ch:v2-angular}. The members' first collision sites lie on opposite rays, about two mean free paths apart. Their two-step position laws overlap only near the origin, within about one mean free path. That predicts meeting probabilities of order 0.1--0.3.
+\end{itemize}
+The current that dominates production's epithermal residual is therefore the structure pairs are worst at coupling. That is one more reason to remove it with the field (\cref{ch:v2-angular}) and to keep pairs for what remains.
+
+\section{A continuous laboratory (lab v3): design}\label{sec:v2-lab3}
+
+\begin{description}[leftmargin=0pt]
+\item[Medium.] An infinite homogeneous carbon medium in three dimensions, with exact stationary-target kinematics and continuous lethargy. First with $\Sigma_t$ flat in energy (the epithermal moderator), then with a fuel sphere of U-238 resonances to bring in the shadow.
+\item[Pairs.] $(+,-)$ members at a common point, with prescribed $(\Delta u,\Om_+\cdot\Om_-)$, and the pairs production would draw (lethargy-quantile pairs from a resonance-shadow residual, and current-shaped pairs).
+\item[Coupling.] Shared first flight when the directions agree. Two-step maximal coupling by \cref{eq:v2-twostep} at every second collision, then annihilation on coincidence.
+\item[Outputs.] Meeting probability against $\Delta u$ and against the angle between the members, the number of steps to meeting, and the variance per evaluation of a capture-like score for paired against unpaired injection.
+\item[Implementation.] Event-based C for the transport and the root searches, Python for the analysis. About $10^7$ pairs per configuration, a few node-hours per scan.
+\end{description}
+
+\begin{verdict}[Predictions for lab v3, stated before it exists]
+\begin{itemize}
+\item Same-direction pairs with $\Delta u\le0.05$ meet with probability at least 0.8 by the second collision; opposite-direction pairs with probability at most 0.3 \tagP.
+\item The meeting probability falls roughly linearly in $\Delta u$ up to carbon's window and is near zero beyond it \tagP.
+\item On a resonance-shadow residual with a current-carrying field (current removed), paired injection gains 2--4 per evaluation on capture. Without the current removed it gains at most 1.5 \tagP.
+\end{itemize}
+Refuted if same-direction, small-$\Delta u$ pairs meet less than half the time: then even the most favorable continuous pairs do not couple, and cancellation must stay at the level of mixtures.
+\end{verdict}

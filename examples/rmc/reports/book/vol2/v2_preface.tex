@@ -1,0 +1,20 @@
+\chapter*{Preface: why a second volume, and what changed}
+\addcontentsline{toc}{chapter}{Preface}
+
+Volume~I built the theory: the variance law, the weak--strong norm gap, cancellation as coupling. It ended with a program of tests. Most of those tests have now run, on production and on the laboratories, and several did not go the way Volume~I said they would. This volume starts from those results.
+
+\paragraph{The central claim of this volume.} In production's graphite pincell, the largest part of the residual is a missing \emph{radial current}. In the epithermal moderator, which holds three quarters of the injected mass, 71\% of the residual's signal power is first-order angular structure, and 99\% of that points along the radius \tagM. An isotropic field cannot hold it; a field that carries a current can. Production already builds such a field (the current-carrying field of patch 0089, used for water). Chapter~\ref{ch:v2-angular} works out why the residual has this shape, what each angular order of the field buys, and what a production test should find.
+
+\paragraph{What the record changed since Volume~I.}
+\begin{itemize}
+\item \textbf{B2, the same-direction share, failed as predicted.} Volume~I predicted that more than 80\% of the pairable epithermal residual pairs within one direction. Production measured 26\%, and 92\% within one energy \tagM. The prediction compared different resolutions: the laboratory's 0.97 was taken over 2400 energy bins per group, production's over 12 energy points. Seen through production's design, the laboratory gives 0.35--0.51 (\cref{sec:v2-b2}). Both statements are correct, but only production's answers the question that matters for a pair drawn from production's evaluation design.
+\item \textbf{Four times the bank buys nothing at production length.} The d12N4 FOM of 0.129 at 120 generations was a lucky draw. At 480 generations d12N4L gives 0.088 against about 0.10 for d12L \tagM. Volume~I's \S10.3 fit, which put the optimal population factor at 4.5, is withdrawn (\cref{sec:v2-pop}).
+\item \textbf{The control's mean shift is a shared error, not a bias.} All replicas of one configuration share one control table, so its estimation error is a common offset (\cref{sec:v2-frozen}) \tagM.
+\item \textbf{The evaluator noise is not line noise.} Removing the lattice control raises it from 0.37 to 0.54; removing the CE correction or the cone barely changes it \tagM. Its source is still open; the line scan of round 6 is designed to find it.
+\item \textbf{Laboratory A2 cannot test the continuous-space obstruction.} Its positions are flat-source cells, so two pair members in one cell coalesce in space for free. Its gains (3.5 on graphite capture, 2.9 on water capture, 1.5--1.8 on rim capture, per evaluation) did not fall as the energy grid was refined, contrary to Volume~I's prediction \tagL. The prediction was mis-specified: position, not energy, is the dimension in which continuous space differs (\cref{ch:v2-continuous}).
+\item \textbf{Laboratory A1 confirms the convergence exponents.} The strong-norm exponent of the residual against group count is 0.5--0.65 in water, 0.3--0.4 in graphite and about 0.05 in the fast lattice. On a coarse spatial mesh, more groups do nothing (water stays at 0.68): space sets that floor \tagL.
+\end{itemize}
+
+\paragraph{Corrections carried into Volume~I.} Section 6.5's same-direction statement, Section 8.5's coupled-first-flight statement, Section 10.3's population-scaling fit and Chapter 16's items A2 and B2 are corrected in place, with a pointer here.
+
+\paragraph{What this volume does not yet contain.} The interactive companions promised in Volume~I (an angular residual viewer, an animation of annihilating pairs, sliders on the variance law) are still to come. So are the results of round~6 and of the continuous-space laboratory designed in \cref{ch:v2-continuous}. Where a chapter waits for a run, it states its prediction first.

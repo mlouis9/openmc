@@ -1,0 +1,25 @@
+\chapter{Reproducing this volume's numbers}\label{app:v2-repro}
+
+All paths are relative to \texttt{examples/rmc/} in the \texttt{openmc-cf} worktree.
+
+\begin{description}[leftmargin=0pt]
+\item[Production angular orders (\cref{tab:v2-prod-orders}).] From the round-4 snapshots (\texttt{pod\_*.npz} and \texttt{hd\_*\_001.npz} of the 256-line pack):
+\begin{verbatim}
+OUT=prod_angular_moments.json python3 gates/angular_moments.py \
+    ~/projects/openmc/rmc/hpc_out3/pod256
+\end{verbatim}
+About a minute and 2\,GB.
+\item[Laboratory on production's design (\cref{sec:v2-b2}).] After \texttt{run\_angular.py} has written its cache:
+\begin{verbatim}
+cd theory_lab
+PYTHONPATH=. python3 run_angular.py g30slab _cache/angular_g30slab.json
+PYTHONPATH=. python3 lab_design.py
+\end{verbatim}
+\item[Angular floors (\cref{tab:v2-floors-exact,tab:v2-floors-prod}).]
+\begin{verbatim}
+cd theory_lab
+PYTHONPATH=. python3 run_angular_pl.py g30slab _cache/angular_pl_g30slab.json
+\end{verbatim}
+About a minute on one core.
+\item[Figures.] \texttt{reports/book/vol2/make\_figs\_v2book.py}, run in \texttt{reports/book/vol2/} after copying the three JSON files into \texttt{figs/}.
+\end{description}

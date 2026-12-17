@@ -113,7 +113,8 @@ same-point mass gain, moderator epi & 4.8 & 2.6 & 9.7 & 1.1 \\
 same-point mass gain, moderator cold & 1.05 & 1.02 & 3.1 & 1.00 \\
 one-signed (DC) share, moderator epi & 0.009 & 0.041 & 0.004 & 0.27 \\
 one-signed (DC) share, moderator cold & 0.23 & 0.44 & 0.06 & 0.51 \\
-same-direction share of pairable mass, moderator epi & not measured & 0.97 & 0.80 & 0.97 \\
+same-direction share of pairable mass, moderator epi, full energy resolution & -- & 0.97 & 0.80 & 0.97 \\
+same-direction share, moderator epi, production's 12-energy design$^{b}$ & 0.26 & 0.51 & 0.35 & -- \\
 injection share, moderator cold, coarse / exact & 0.66 / -- & 0.38 / 0.28 & 0.29 / 0.19 & 0.44 / 0.38 \\
 injection share, moderator thermal, coarse / exact & $\ge0.66$ / -- & 0.57 / 0.42 & 0.51 / 0.33 & 0.66 / 0.57 \\
 injection share, moderator epi, coarse / exact & 0.28 / -- & 0.15 / 0.22 & 0.27 / 0.37 & 0.11 / 0.13 \\
@@ -126,6 +127,7 @@ transport share of the unpaired variance & -- & 0.77 & 0.77 & 0.76 \\
 collided ratio $|Br|/|r|$ at the same states & 0.29 & 0.16 & 0.19 & 0.39 \\
 \bottomrule
 \end{tabularx}
+\par\smallskip\raggedright\footnotesize $^{b}$Added after gate B2 (Volume~II, \S1.1): 12 log-uniform energies across the group and the 12 direction bins, as production evaluates its snapshots.
 \end{table}
 
 \paragraph{What the laboratory reproduces.} The sign structure. A production-like field leaves an epithermal moderator residual that is nearly zero-sum at a point, and a cold-moderator residual that is one-signed at a point. The production gate's capture-weighted split (thermal moderator dominant with the coarse importance) and its total pairing ceiling (1.33 against 1.35) come out close to production's \tagL. The cold-moderator residual is one-signed \emph{only} when the field has a region-level error. With the exact isotropic field it is purely directional and pairs well (gain 3.1). Production's one-signed cold residual is therefore an isotropic, region-level field error \tagI, consistent with POD removing it.
@@ -137,14 +139,14 @@ collided ratio $|Br|/|r|$ at the same states & 0.29 & 0.16 & 0.19 & 0.39 \\
 \item \textbf{The thermal share is a normalization effect.} With the plain capture importance (capture per source neutron), the thermal moderator carries 1.5\% of the injection term. With capture per neutron produced, which is how production reports and normalizes it, it carries 42\% \tagL. A thermal neutron in the moderator rarely ends in U-238 capture, but it usually causes fission, so it lowers capture per production: its ratio-form importance $(g_C-R\,g_P)/P$ is large and negative \tagD. A thermal-group field error therefore costs every power-normalized depletion rate at once, which makes the thermal field the most general lever.
 \item \textbf{The coarse importance overweights the thermal moderator.} Averaging the importance over production's coarse cells raises the thermal share from 0.42 to 0.57 (the cold group's from 0.28 to 0.38), and lowers the fuel-epithermal share from 0.26 to 0.16, because the coarse average discards the importance's variation within a cell, which is largest at resonance energies \tagL. Production's 66\% is probably an overestimate in the same direction \tagI.
 \item \textbf{Pairing needs the field first.} Same-point pairing cancels only the zero-sum part. With the production-like field, perfect pairing \emph{and} annihilation of matched members improves the full estimator by at most 1.48. With the exact isotropic field, whose residual is all angular, the same bound is 7.0 \tagL. The levers multiply only in that order: remove the one-signed, region-level error first, then pair the remaining angular structure.
-\item \textbf{The epithermal pairs share directions.} In the epithermal moderator, 97\% of the pairable mass pairs \emph{within} a direction bin, because the sign alternates across the resonance structure at fixed direction (\cref{fig:ang}b). Coupled first flights, which need a common direction, are therefore available for nearly all epithermal pairs. Above 0.82\,MeV and below 0.625\,eV the exact isotropic field's residual pairs only across directions (same-direction share 0.00--0.01), so coupling there must be by collision, not by flight \tagL.
+\item \textbf{The epithermal pairs share directions only at fine energy resolution.} Over the laboratory's 2400 fine bins, 97\% of the pairable epithermal-moderator mass pairs \emph{within} a direction bin, because the sign alternates across the resonance structure at fixed direction (\cref{fig:ang}b). This edition predicted that production would show the same (gate B2, \tagP). Production measured 0.26 within a direction and 0.92 within an energy, on its design of 12 energies per group \tagM. On that design the laboratory gives 0.35--0.51, so the prediction compared different resolutions. At coarse energy resolution the residual's sign changes across direction: it is a radial current, which Volume~II, Chapter~1, analyzes. Above 0.82\,MeV and below 0.625\,eV the exact isotropic field's residual pairs only across directions at any resolution (same-direction share 0.00--0.01) \tagL.
 \end{enumerate}
 One more number puts the injection gate in proportion. For capture per production, the transport term (the analog continuation's own randomness, \cref{eq:div-split-var}) is 77\% of the unpaired variance in every laboratory field. An injection-only ceiling of $10\times$ is worth at most $1/(0.77+0.023)\approx1.26$ on the total, unless the continuations are coupled too \tagL. Production's own split differs (there the bank is reweighted and the injection drives about a third of capture's replica variance, Living Synthesis \S0.5), so the transport fraction must be measured there before the ceiling is quoted as a variance gain \tagI.
 
 \begin{verdict}[What the reactor physics says about the residual]
 A good consistent isotropic field leaves three kinds of residual.
 \begin{itemize}
-\item \textbf{Angular structure.} The anisotropy of elastic emission near material interfaces, tied to energy by the scattering kinematics and to the resonance shadow of the fuel. No isotropic field can hold it; it is zero-sum at a point and pairs within a direction.
+\item \textbf{Angular structure.} The anisotropy of elastic emission near material interfaces, tied to energy by the scattering kinematics and to the resonance shadow of the fuel. No isotropic field can hold it; it is zero-sum at a point. In production it is mostly a radial current, which a current-carrying field can hold (Volume~II, Chapter~1).
 \item \textbf{Region-level isotropic error.} Flat sources, isotropic collapse, and whatever the low-order solver gets wrong. It is one-signed at a point and reproducible, so a better field removes it. Through the normalization it is what power-normalized rates see most.
 \item \textbf{Space--energy self-shielding at the rim.} Real, but a few per cent of production's residual.
 \end{itemize}

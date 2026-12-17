@@ -1,0 +1,87 @@
+\chapter{Evaluated residuals, frozen tables and production length}\label{ch:v2-evaluated}
+
+Volume~I's variance law was written for the residual itself. Production injects an estimate of it, made by a nested Monte Carlo at every state, and corrects its answer with tables built once and frozen. Both add error terms with their own accounting. This chapter collects them, with the round-5 results, and corrects Volume~I's population-scaling fit.
+
+\section{What round 5 found about the evaluator noise}
+
+Round 5 evaluated the same production states with one component of the add-back removed at a time, and measured the evaluation-to-evaluation difference in the epithermal moderator as a fraction of the residual \tagM.
+
+\begin{table}[h]\centering\small
+\caption{Evaluator noise in the moderator, 4\,eV--5.53\,keV, as a fraction of the residual (round 5). The inner-energy and roulette settings are never reached in production's add-back, so that variant equals the base. Quantities are rows, variants are columns. \tagM}\label{tab:v2-noise}
+\begin{tabular}{lccccc}
+\toprule
+quantity & base & no CE correction & no cone & no lattice control & 256 inner draws, no roulette \\
+\midrule
+noise / residual & 0.37 & 0.37 & 0.34 & 0.54 & = base \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The lattice control variate reduces the noise rather than causing it, and neither the CE correction nor the cone is its source. Together with the round-4 finding that 64 and 256 lines give the same noise, this narrows the possibilities to two.
+
+\section{Line noise or state noise: what the line scan will show}\label{sec:v2-linescan}
+
+Write the evaluation of the residual at a state $z$ with $M$ lines as
+\begin{equation}
+\hat r_M(z)=r(z)+\eta_s(z)+\frac1M\sum_{i=1}^M\eta_i(z),\qquad \Var\big(\hat r_M(z)\mid z\big)=\sigma_s^2(z)+\frac{\sigma_\ell^2(z)}{M}, \label{eq:v2-nested}
+\end{equation}
+where $\eta_s$ is randomness shared by all lines of one evaluation (a common energy offset, a common rotation of the line set, a shared roulette or table draw) and $\eta_i$ is each line's own randomness \tagD. The classical optimal number of lines (Volume~I, eq.~10.1) assumes $\sigma_s=0$. The round-4 observation that the noise is the same at 64 and 256 lines says $\sigma_\ell^2/64\ll\sigma_s^2$, or that the lines are not independent.
+
+The other agent's leading hypothesis is different: rare lines that cross the fuel at a resonance peak and carry outsized values. That mechanism has a definite signature. Suppose a line's value is proportional to the fuel cross section at an incoming energy $E'$ drawn smoothly across a window $\Delta E$ that contains a resonance of width $\Gamma$. With a Lorentzian peak, $P(X>t)\propto t^{-1/2}$ up to the peak value. The variance is finite but dominated by the fraction $\Gamma/\Delta E$ of lines near the peak, with $\Var X/(\E X)^2\sim\Delta E/\Gamma$ \tagD. Such lines are still independent across $i$, so their noise must fall as $M^{-1/2}$. For $M\ll\Delta E/\Gamma$ most evaluations contain no peak line, so the sample variance between two evaluations is itself heavy-tailed and can look flat over a short range of $M$.
+
+\begin{verdict}[Predictions for the line scan (16, 64, 256, 1024 lines at fixed states)]
+\begin{itemize}
+\item \textbf{If the noise is shared per state:} the difference between two evaluations stays near 0.35 from 64 to 1024 lines and rises only at 16. The per-line part $\sigma_\ell^2/M$ is below a tenth of the total at 64 lines. The logged line values are light-tailed. \textbf{This is my prediction} \tagP.
+\item \textbf{If rare heavy lines dominate:} the noise falls between 256 and 1024 lines, roughly as $M^{-1/2}$ once $M$ exceeds a few hundred. The line values have a power-law tail (Hill index near $1/2$--1). The largest lines come from moderator states whose backward lines cross the fuel at resonance energies.
+\end{itemize}
+Either outcome decides the next step. Shared noise points to the evaluator's construction: find the shared draw, then remove or condition it. Heavy lines point to importance sampling of the incoming energy near resonances, or to stratifying lines by whether they cross the fuel.
+\end{verdict}
+
+Whichever it is, two facts from \cref{ch:v2-angular} bound its importance. The noise is a quarter of the signal in amplitude, and same-point pairs cancel its zero-sum part (Volume~I, \S5.3). It becomes the floor only after the field has removed the current. The noise does not shrink when the field improves, because the lines estimate the field's collided emission whatever the field's error is. A P1 field that removes 70\% of the epithermal signal power raises the noise-to-signal power ratio there from 0.06 to about 0.2 \tagI.
+
+\section{Frozen tables: shared errors, not biases}\label{sec:v2-frozen}
+
+The exact injection control subtracts $Z=\sum_{n,j}g_{nj}\,e_{nj}$, where $e_{nj}=\mathrm{inj}_{nj}-\hat\ell_j(a_n,k_n)$ is the injection in cell $j$ at generation $n$ about a law $\hat\ell$ fitted once from other runs. If $\hat\ell=\ell+\delta$, then $\E[Z\mid\hat\ell]=-\sum g\,\delta$. The controlled estimate has mean $R+\sum g\,\delta$ given the table and mean $R$ over tables \tagD. Every run that uses the same table carries the same offset, so
+\begin{equation}
+\Var\Big(\frac1K\sum_{k=1}^K\hat R_k\Big)=\frac{\Var_{\mathrm{run}}}{K}+g^{\mathsf T}\Cov(\delta)\,g,\qquad g^{\mathsf T}\Cov(\delta)\,g\propto\frac{1}{n_T}, \label{eq:v2-offset}
+\end{equation}
+with $n_T$ the generations used to fit the table \tagD. The replica spread sees only the first term. A pooled mean over $K$ replicas sharing one table therefore understates its uncertainty, and the more replicas are pooled, the worse the understatement. The second term does not fall with $K$.
+
+This is the shared-error term of Volume~I (\S5.3) in a new place. It reconciles the round-5 mean shift:
+\begin{itemize}
+\item the controlled d12N4L mean moved $-2.34$ standard deviations of the pooled mean, from 36 replicas sharing a table fitted from 4.5 times fewer generations, where the table term alone was expected at about 1.6 \tagM;
+\item refitting the table on subsets moves a single run's result by about 1\% of one run's variance, so a single production run keeps the full control gain, and pooled $\pm$ are understated by 10--25\% \tagM.
+\end{itemize}
+The shift is still a 2.3$\sigma$ event after the table term; the 72 fresh iidL2 replicas of round~6 decide it.
+
+\paragraph{The accounting rule.} Quote every controlled mean with $\Var_{\mathrm{run}}/K$ plus the table term, estimated by refitting on disjoint subsets or by bootstrap over the table's own runs. Charge the table's generations to the FOM of the runs that use it, divided among them. A table worth one run of generations, used by one run, halves that run's FOM gain. Used by many runs (a depletion sequence, a parametric study), it is amortized like the field \tagD.
+
+\section{Production length: the population fit is withdrawn}\label{sec:v2-pop}
+
+Volume~I's \S10.3 fitted a two-component model $V(N)=a/N+b$, $T(N)=T_0+cN$ to the 120-generation population runs. It concluded that with designed rays 82\% of the per-generation variance falls with the draws and that four times the draws is near optimal. Round~5 repeated d12N4 at production length \tagM:
+
+\begin{table}[h]\centering\small
+\caption{Four times the bank at production length (480 active generations, 36 replicas each). Quantities are rows, configurations are columns. \tagM}\label{tab:v2-pop}
+\begin{tabular}{lcc}
+\toprule
+quantity & d12L & d12N4L \\
+\midrule
+FOM against analog & $\approx0.10$ & 0.088 \\
+FOM with the exact injection control & 0.17 & $\approx0.16$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+If the time ratio of 1.53 holds at length, the variance ratio is $(0.10/0.088)/1.53\approx0.74$. The drawn share is then about 0.34, not 0.82, the optimal population factor is about 1.5, and its gain over $N=1$ is a few per cent \tagI. The d12N4 value of 0.129 at 120 generations was a favorable draw.
+
+\begin{verdict}[A rule the record has now taught three times]
+Macrosteps, the m16+d12 combination and four times the bank each looked better at 120 generations than at production length or with more replicas. Configuration decisions need production-length replicas, enough of them for a tail-robust interval, and a prediction written before the run.
+\end{verdict}
+
+\paragraph{Prediction for round 6's larger add-back (12\,000 and 24\,000 states, production length).} The half-state run (nz3k) gave 1.60 times the variance at 0.87 times the time. A model $V=a/N_s+b$ fitted to it puts 60\% of the variance in the add-back's sampling, at a time cost of about 26\% per doubling. Doubling the states then gives variance $\times0.70$ at time $\times1.26$, so FOM $\times1.13$; quadrupling gives FOM $\times1.0$ \tagP. The nz3k point itself came from 120-generation runs, and by the rule above that model may be optimistic. Refuted if 12\,000 states gain more than 1.3.
+
+\section{Where capture's variance enters: what B1 could and could not see}
+
+Gate B1 regressed capture's per-replica deviation on the coarse 84-cell model's injection and flight innovations \tagM. The injection correlates $+0.68$ (iid) and $+0.61$ (designed rays) with capture, and the later flights $+0.25$ and $+0.14$. Together they account for about half the variance. The other half is invisible to a linear model on coarse cells.
+
+That is what the theory expects of the transport term \tagI. The continuation's variance $\ip{Q_{\mathrm{abs}}}{\Gamma_j}$ is a sum of local conditional variances: a flight that does or does not reach the rim, a scattering that does or does not land in a resonance. These are nonlinear in coarse cell weights and average out of coarse innovations. The laboratory's 77\% continuation share (Volume~I, Table 6.1) can be tested directly only by lineage. Score each injected particle's descendants separately by age, as patch 0104's lineage split did for the pin shape (first flight 30\%, ages $\ge1$ 27\% in g30), and do the same for capture (test T7 of \cref{ch:v2-program}).

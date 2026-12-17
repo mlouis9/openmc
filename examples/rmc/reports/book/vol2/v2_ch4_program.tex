@@ -1,0 +1,34 @@
+\chapter{Program: tests, builds and what waits}\label{ch:v2-program}
+
+\section{Tests on production (HPC), in order of value}
+
+Each test has its prediction, written before the run. The first two are new with this volume; the others are already queued or carried over.
+
+\begin{description}[leftmargin=0pt]
+\item[T1. The current-carrying field on g30 (new, highest value).] Build g30's field with \texttt{--p1 --p2} (stage E$'$). Run the round-4 snapshot design with the first moment only, then with both moments, and decompose with \texttt{gates/angular\_moments.py}. Then 36 replicas of capture at production length (d12L with the injection control) for the better variant. Predictions in \cref{sec:v2-prod}: epithermal moderator mass to 0.6--0.75 (first moment) and 0.4--0.55 (both), total injected weight to 0.7--0.8 and 0.55--0.7, capture variance $\times$1.3--2. If the add-back's field evaluation does not use the first and second moments for scattering-tag states, wiring them in is the build that precedes the test.
+\item[T2. Snapshots at finer energy resolution (new, cheap).] The round-4 design with 48 energies per group instead of 12 (same 12 directions), at the same states. Prediction: in the epithermal moderator the same-direction share rises from 0.25 toward 0.5--0.7, and the $l=1$ share falls as resonance-scale alternation becomes visible \tagP. It decides what a production pair can be drawn from.
+\item[T3. Line scan (queued in round 6).] Predictions in \cref{sec:v2-linescan}: flat noise from 64 to 1024 lines if the noise is shared per state (my prediction), a fall as $M^{-1/2}$ if rare heavy lines dominate.
+\item[T4. 12\,000 and 24\,000 add-back states (queued).] Prediction: FOM $\times\approx1.13$ at 12\,000 and $\times\approx1.0$ at 24\,000; refuted if 12\,000 gains more than 1.3 (\cref{sec:v2-pop}).
+\item[T5. iidL2 and the control table (queued).] Prediction: with an independent table, the controlled mean lies within the run spread plus the table term of \cref{eq:v2-offset}, and the variance ratio stays 0.55--0.65 \tagP.
+\item[T6. B3, importance resolution (carried over).] The same-point gate with \texttt{RMC\_CELLS=fine}. Prediction: the cold moderator's share of capture's injection term falls from 66\% toward 50\% (Volume~I).
+\item[T7. Lineage split for capture (new, cheap if the 0104 tooling still runs).] Score each injected particle's descendants by age for capture, as patch 0104 did for the pin shape. Prediction: ages $\ge1$ carry at least half of capture's per-generation variance \tagP. It measures the transport fraction that B1 could not see.
+\end{description}
+
+\section{Builds}
+
+\begin{enumerate}
+\item \textbf{Current-carrying field in the g30 add-back} (if T1 shows it is not already used): the scattering tag's field evaluation with the first and second moments.
+\item \textbf{Thermal-group reduced basis} inside the consistent field (Volume~I, C3), for the cold moderator's isotropic error.
+\item \textbf{Same-point pairs}, after 1 and 2, for the evaluator noise and the higher-order remainder.
+\item \textbf{Frozen injection table}, with the accounting of \cref{sec:v2-frozen}.
+\item \textbf{Lab v3} (\cref{sec:v2-lab3}), continuous three-dimensional pairing with two-step maximal coupling.
+\end{enumerate}
+
+\section{What the next chapters of this volume will hold}
+
+\begin{itemize}
+\item The results of T1--T7 against their predictions, and a revised lever ranking.
+\item Lab v3 and the continuous-space meeting probabilities.
+\item The outer iteration at assembly scale: deflation, dominance ratio and per-pin rates in a weakly coupled graphite system (Volume~I, \S9.7).
+\item The companions promised in Volume~I: an angular residual viewer built on lab v2's arrays (signed $r(x,E,\mu)$ with its angular moments), an animation of pairs meeting under two-step coupling, and sliders on the variance law with the cost split of \cref{sec:v2-pop}.
+\end{itemize}

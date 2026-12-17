@@ -1,0 +1,152 @@
+\chapter{The epithermal residual is a current}\label{ch:v2-angular}
+
+Volume~I closed with a split. The cold moderator's residual is one-signed at a point and reproducible, so a better field should remove it. The epithermal moderator's residual is zero-sum at a point, so pairing should cancel it. The second half of that split assumed that a zero-sum structure is one a field cannot hold. This chapter shows that in production most of it is a field defect of the simplest kind: an isotropic field next to a strong absorber is missing the current.
+
+\section{The B2 test, and why the prediction failed}\label{sec:v2-b2}
+
+Gate B2 asked how much of the pairable residual at a point pairs within one direction, the condition for a pair to share its first flight. Volume~I predicted more than 0.8 in the epithermal moderator, from the angular laboratory's 0.97. Production measured 0.26 within a direction and 0.92 within an energy \tagM.
+
+The prediction compared different things. Production evaluates the residual at 12 energies spread log-uniformly over the 4\,eV--5.53\,keV group, 0.6 lethargy units apart, and 12 directions. The laboratory's 0.97 was computed over its 2400 fine bins in that group. At fine resolution the residual at a fixed direction alternates in sign from one resonance to the next, so it pairs within a direction. At 12 energies that alternation is not sampled, and what remains is the sign change across direction. Evaluated on production's design (12 energies with random offsets $\times$ its 12 direction bins), the laboratory gives a same-direction share of 0.51 on the production-like field and 0.35 on the exact isotropic field, with same-energy shares of 0.87 and 0.91 \tagL. That is close to production.
+
+The lesson is general. A statement about how a residual pairs is a statement about the set of points the pair is drawn from. Production's pairs would be drawn from its own evaluation design, so production's 0.26 is the number that matters for a pair built today. A pair drawn from a finer energy design would see more same-direction structure; gate T4 of \cref{ch:v2-program} measures how much.
+
+\section{The angular orders of production's residual}\label{sec:v2-orders}
+
+The round-4 snapshots hold the residual at 12 local-frame directions (radial, tangential, axial components of a Fibonacci set) for each position and energy, evaluated twice with independent seeds. Splitting the 12 values into nested real-harmonic subspaces separates the isotropic part ($l=0$), the current ($l=1$, three components), the five quadratic components ($l=2$) and a three-dimensional remainder. The product of the two independent evaluations gives each subspace's signal power without noise bias, and their difference gives the noise (\texttt{gates/angular\_moments.py}). \Cref{tab:v2-prod-orders} and \cref{fig:v2-orders} show the result over 9600 snapshots \tagM.
+
+\begin{table}[h]\centering\footnotesize
+\caption{Production's residual by angular order, round-4 snapshots (256 lines, 9600 snapshots, weighted by the proposal factor). Power shares are of the noise-free signal power; \enquote{left} is the absolute residual remaining after removing all orders up to $L$ from the mean of the two evaluations, at each position and energy. Quantities are rows, material classes and CASMO-8 groups are columns. \tagM}\label{tab:v2-prod-orders}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}Xccccc}
+\toprule
+quantity & mod.\ 4\,eV--5.53\,keV & mod.\ $<0.058$\,eV & fuel 4\,eV--5.53\,keV & mod.\ 5.5--821\,keV & mod.\ $>0.82$\,MeV \\
+\midrule
+share of absolute mass & 0.748 & 0.129 & 0.059 & 0.026 & 0.014 \\
+signal power, $l=0$ & 0.06 & 0.98 & 0.98 & 0.74$^a$ & 0.45 \\
+signal power, $l=1$ & 0.71 & 0.02 & 0.01 & 0.31$^a$ & 0.28 \\
+signal power, $l=2$ & 0.14 & 0.00 & 0.02 & $-0.12^a$ & 0.24 \\
+signal power, remainder & 0.09 & 0.00 & 0.00 & 0.07$^a$ & 0.04 \\
+radial share of the $l=1$ power & 0.99 & -- & 0.94 & 0.80 & -- \\
+noise power / signal power & 0.06 & 0.004 & 0.09 & 39$^a$ & 0.52 \\
+pairable share within one direction & 0.25 & 0.70 & 0.99 & 0.56 & 0.50 \\
+pairable share within one energy & 0.91 & 0.43 & 0.07 & 0.69 & 0.68 \\
+absolute residual left after $l\le0$ & 0.94 & 0.20 & 0.18 & 0.85 & 0.81 \\
+absolute residual left after $l\le1$ & 0.61 & 0.05 & 0.15 & 0.70 & 0.62 \\
+absolute residual left after $l\le2$ & 0.35 & 0.03 & 0.08 & 0.43 & 0.31 \\
+\bottomrule
+\end{tabularx}
+\par\smallskip\raggedright\footnotesize $^a$Noise dominates this class (power ratio 39), so its split is not resolved.
+\end{table}
+
+\begin{figure}[t]\centering
+\includegraphics[width=\textwidth]{\figdir/fig_v2_angular_orders}
+\caption{(a) Production's residual by angular order and class, with each class's share of the absolute mass above its bar; negative noise-corrected estimates are clipped to zero. The 5.5--821\,keV moderator bar is noise-dominated. (b) Absolute residual left in the epithermal moderator after removing angular orders up to $L$ at each position and energy: production, and the angular laboratory on production's 12-energy design. \tagM\tagL}
+\label{fig:v2-orders}
+\end{figure}
+
+Three facts stand out.
+\begin{enumerate}
+\item \textbf{The epithermal moderator's residual is a radial current.} Its isotropic power is 6\%, its first-order power 71\%, and 99\% of that first-order power is radial. The field gets the isotropic emission right in this band, to the precision of its fine-energy lifts, and misses the emission's dependence on whether a neutron moves toward or away from the fuel.
+\item \textbf{The cold moderator and the fuel are isotropic.} There the residual is 98\% $l=0$. That is the one-signed, region-level error that a reduced basis already removes (Volume~I, \S6.5).
+\item \textbf{The noise is small in power.} In the epithermal moderator the noise power is 6\% of the signal power. The evaluation-to-evaluation difference of 0.35 quoted in absolute (L1) terms corresponds to a noise amplitude of about a quarter of the signal's, which is consistent.
+\end{enumerate}
+
+\section{Why an isotropic field leaves a current}\label{sec:v2-why}
+
+Write the elastic emission density from the flux in moments. For scattering off stationary nuclei, isotropic in the centre of mass, the lab cosine $\mu_0$ is fixed by the energy ratio, so the transfer kernel is $\Sigma_s(E')\,p(E'\to E)\,\delta(\Om\cdot\Om'-\mu_0(E',E))/2\pi$. The addition theorem gives, for each angular order $l$,
+\begin{equation}
+q_l(\x,E)=\int dE'\;K_l(E'\to E)\,\phi_l(\x,E'),\qquad K_l(E'\to E)=\Sigma_s(E')\,p(E'\to E)\,P_l\big(\mu_0(E',E)\big), \label{eq:v2-moments}
+\end{equation}
+with $\phi_0$ the scalar flux and $\phi_1$ the current \tagD. An isotropic field keeps $q_0$ and drops the rest. If its isotropic part is exact, the residual is
+\begin{equation}
+r=(I-B)\,(Q-Q_0)=(I-B)\,Q_{\ge1},\qquad Q_1(\x,E)=\int dE'\,K_1(E'\to E)\,\bm J(\x,E'), \label{eq:v2-resid-current}
+\end{equation}
+so its leading term is the collided current \tagD.
+
+Three properties of \cref{eq:v2-resid-current} explain the measurements.
+\begin{itemize}
+\item \textbf{It is large only where the current is.} Away from interfaces and resonances $|\bm J|\ll\phi$, and $Q_1$ is small. In the moderator next to the fuel, at a U-238 resonance, neutrons leaving the fuel are missing, so the current points into the fuel with $|\bm J|/\phi$ of order one half (a half-range deficit). The current is radial by the pin's symmetry \tagI.
+\item \textbf{Its kernel changes sign across energy.} For carbon $P_1(\mu_0)$ is near $+1$ for a small lethargy loss (forward scattering) and near $-1$ for a loss near $\ln(1/\alpha)=0.34$ (backward). $K_1$ therefore feeds the resonance's current into the energies just below it with one sign and into energies a third of a lethargy unit lower with the opposite sign. At a fixed direction the residual alternates across energy; at a fixed energy it is proportional to $\mu$ and changes sign across direction \tagD. This is exactly the pattern of \cref{sec:v2-b2}: same-energy pairs dominate at coarse energy resolution, and same-direction pairs appear at fine resolution.
+\item \textbf{Its size is set by the kernel's absolute weight, not its mean.} Carbon's mean lab cosine is only $2/(3A)=0.056$, which suggests negligible anisotropy. But $\int|K_1|/\int K_0$, the mean \emph{absolute} cosine, is about one half. The current's cancellation in $K_1$ happens across energy, not at a point, so a pointwise sampler sees $\int|K_1|$ \tagD. This is the weak--strong gap of Volume~I in angle: the P1 moment is small in the weak norm (it integrates to nearly zero over a group) and large in the strong norm.
+\end{itemize}
+
+\section{What each angular order of the field buys}\label{sec:v2-floors}
+
+The angular laboratory can build fields with any angular content exactly (script \texttt{run\_angular\_pl.py} in the laboratory). Projecting the exact emission onto Legendre orders $0,\dots,L$ in each cell and fine energy bin gives the floor of every $P_L$ field. Adding the region-averaged first and second moments on the fine energy grid to the production-like isotropic field gives what production's current-carrying field would store (per region and sub-bin) \tagL. \Cref{tab:v2-floors-exact,tab:v2-floors-prod} and \cref{fig:v2-floors} give capture per neutron produced, whose analog relative variance per history is 2.58.
+
+\begin{table}[h]\centering\small
+\caption{Angular floors on the g30 slab: fields exact in angular orders $0..L$, per cell and fine energy bin. FOM at zero evaluation cost. Quantities are rows, fields are columns. \tagL}\label{tab:v2-floors-exact}
+\begin{tabular}{lcccc}
+\toprule
+quantity & $P_0$ exact & $P_1$ exact & $P_2$ exact & $P_3$ exact \\
+\midrule
+$\rr$ per source neutron & 0.224 & 0.048 & 0.015 & 0.009 \\
+relative variance per state, capture per production & 0.124 & 0.0058 & 0.0006 & 0.0002 \\
+FOM against analog at zero cost & 41 & 1190 & 12\,400 & 30\,500 \\
+share of $\rr$ in the epithermal moderator & 0.41 & 0.76 & 0.76 & 0.77 \\
+same-point pairing bound, annihilating members & 7.0 & 32 & 58 & 104 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[h]\centering\footnotesize
+\caption{Adding angular moments to imperfect isotropic fields (region-averaged moments on the fine energy grid, flat within each region, as production's current-carrying field stores them). Quantities are rows, fields are columns. \tagL}\label{tab:v2-floors-prod}
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}Xcccccc}
+\toprule
+quantity & production-like & + $P_1$ & + $P_1$, $P_2$ & consistent, merged & + $P_1$ & exact $P_0$ + region $P_1$ \\
+\midrule
+$\rr$ per source neutron & 0.404 & 0.327 & 0.312 & 0.393 & 0.315 & 0.065 \\
+relative variance per state & 0.401 & 0.263 & 0.239 & 0.381 & 0.242 & 0.011 \\
+FOM against analog at zero cost & 11.6 & 17.1 & 18.5 & 12.2 & 18.5 & 594 \\
+same-point pairing bound, annihilating & 1.48 & 1.14 & 1.06 & 1.45 & 1.10 & 31 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[t]\centering
+\includegraphics[width=\textwidth]{\figdir/fig_v2_angular_floors}
+\caption{Angular floors on the g30 slab. (a) Residual mass of exact $P_L$ fields (line) and of imperfect isotropic fields with region-averaged moments added (markers). (b) Relative variance per residual state for capture per neutron produced; analog's per history is 2.58 (dotted). \tagL}
+\label{fig:v2-floors}
+\end{figure}
+
+\begin{keyresult}[Angular convergence of the strong norm \tagL]
+When the isotropic part is exact, each additional angular order cuts the residual mass two- to fivefold (0.224, 0.048, 0.015, 0.009), and the first two orders cut the variance per state twenty- and tenfold. A region-averaged first moment, flat within regions of two cells, keeps most of that gain (0.065 against 0.048). But when the isotropic part itself is wrong (flat sources over merged regions, or an isotropic collapse of the collision probabilities), adding the current buys only a factor of 1.5 in variance. The two errors do not separate: the current is worth its full factor only once the isotropic part is resolved.
+\end{keyresult}
+
+The strategic number is the last column of \cref{tab:v2-floors-prod}. A field with an exact isotropic part and a region-averaged current gives capture per production a FOM of 594 at zero cost \tagL. With the residual state costing $\cres$ analog histories and continuation $c_R/c_A=0.40$, the FOM is $594\times0.40/(\cres+0.40)$: about 8 at $\cres=30$ and 25 at 9. In the laboratory, the field lever alone carries capture far past analog parity at today's cost. No sampling device in Volume~I comes close. Pairing is worth 1.1--1.5 on the imperfect fields and 30 on the near-exact ones, but on a near-exact field there is almost nothing left to pair.
+
+\section{What this means for production}\label{sec:v2-prod}
+
+Production is closer to the favorable column than the laboratory's production-like field is, in the band that matters. Its epithermal moderator's isotropic power is 6\% (\cref{tab:v2-prod-orders}), so its isotropic part is already good there. The laboratory's production-like field merges cells into coarse moderator regions and leaves 21\% isotropic power at the same design. In the cold moderator the situation reverses: production's error there is isotropic and the current is irrelevant. So the two field levers act on disjoint parts of production's residual:
+\begin{itemize}
+\item a current (and second moment) in the epithermal moderator, which holds 75\% of the mass;
+\item the reduced-basis correction in the cold moderator, which holds most of capture's importance-weighted injection.
+\end{itemize}
+
+Production already builds the first. The current-carrying field (stage E$'$ of the precompute, \texttt{resolve\_cc.py --p1 --p2}) writes the control's current \texttt{control\_J}, its traceless second moment \texttt{control\_M}, and the first- and second-moment emission on 6000 bins per region (\texttt{q1\_sub}, \texttt{q2}) \tagM. In water it raised the pin FOM from 0.31--0.33 to 0.43--0.47 (patch 0089) \tagM. On g30 it has not been measured, as far as the record shows.
+
+\begin{verdict}[Predictions for the current-carrying field on g30 (test T1)]
+Snapshots on the round-4 design, and 36 replicas of capture at production length with designed rays and the injection control. Stated before the run.
+\begin{itemize}
+\item The epithermal moderator's absolute residual falls to 0.6--0.75 of today's with the first moment, and to 0.4--0.55 with the second moment added. The measured per-point removal (0.61 and 0.35) is the floor, and region averaging costs a little \tagP.
+\item The total injected absolute weight falls to 0.7--0.8 (first moment) or 0.55--0.7 (both) \tagP.
+\item Capture's replica variance falls by 1.3--2 \tagP.
+\item The angular power of what remains in the epithermal moderator is mostly $l\ge2$ and noise; its isotropic share stays near 6\% of today's signal \tagP.
+\end{itemize}
+Refuted if the epithermal mass falls by less than 15\% with the first moment. That would mean the region-averaged current misses the pointwise structure, for example because the current varies strongly within production's flat-source regions near the fuel surface.
+\end{verdict}
+
+\section{Pairing and the current compete for the same structure}
+
+Volume~I treated the field and pairing as levers on disjoint parts of the residual. In the epithermal moderator they are not disjoint. At production's design, 92\% of the pairable mass pairs within one energy, across directions (\cref{tab:v2-prod-orders}). That is precisely the $\mu$-proportional current that a P1 field removes. A same-point pair drawn there would put a $+$ neutron moving one way and a $-$ neutron moving the other way, and the field would make both unnecessary.
+
+The field is the better tool for that part, for three reasons \tagI:
+\begin{itemize}
+\item it removes the structure deterministically, at no cost per state;
+\item it removes it from the transport term as well, whereas pairs whose members fly in opposite directions cannot share a flight and must be coupled by collisions;
+\item it helps every response at once.
+\end{itemize}
+Pairing keeps two roles. It cancels the zero-sum part of the evaluator noise, which no field can remove, and it handles whatever $l\ge2$ structure the field does not carry. On the near-exact laboratory field, the pairing bound is large (31) but applies to a residual already twentyfold smaller in variance, so its absolute value is small.
+
+\begin{verdict}[Revised lever order for graphite capture]
+First the field: the current (and second moment) in the epithermal moderator, and the reduced basis in the cold moderator. These act on disjoint 75\% and most-of-the-importance parts of the residual. Then pairing, for the evaluator noise and the higher-order remainder. The injection control and designed rays are kept throughout. The order of builds in \cref{ch:v2-program} follows from this.
+\end{verdict}

@@ -1,0 +1,117 @@
+\documentclass[10pt,openany]{book}
+\usepackage[letterpaper,margin=1.05in,headheight=14pt]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{mathpazo}
+\usepackage[scaled=0.88]{helvet}
+\usepackage{courier}
+\usepackage[expansion=false]{microtype}
+\usepackage[autostyle]{csquotes}
+\usepackage{amsmath,amssymb,amsthm,mathtools,bm}
+\usepackage{graphicx,xcolor,booktabs,tabularx,multirow,array}
+\usepackage[most]{tcolorbox}
+\usepackage[ruled,vlined,linesnumbered]{algorithm2e}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc,shapes.geometric,decorations.pathmorphing,fit,backgrounds}
+\usepackage{enumitem}
+\usepackage{fancyhdr}
+\usepackage{caption,subcaption}
+\usepackage[hidelinks]{hyperref}
+\usepackage{cleveref}
+\setlist{itemsep=1pt,topsep=3pt}
+\captionsetup{font=small,labelfont=bf}
+
+\definecolor{ink}{HTML}{191919}
+\definecolor{ink2}{HTML}{666666}
+\definecolor{blu}{HTML}{257de0}
+\definecolor{org}{HTML}{f47230}
+\definecolor{aqu}{HTML}{00b894}
+\definecolor{vio}{HTML}{6a4ce2}
+\definecolor{boxbg}{HTML}{f4f8fd}
+\definecolor{warnbg}{HTML}{fff4ec}
+
+\hypersetup{colorlinks=true,linkcolor=blu,citecolor=blu,urlcolor=blu}
+
+\newtcolorbox{keyresult}[1][]{colback=boxbg,colframe=blu,boxrule=0.6pt,arc=2pt,left=6pt,right=6pt,top=4pt,bottom=4pt,fonttitle=\bfseries\small,title={#1}}
+\newtcolorbox{physics}[1][]{colback=white,colframe=aqu,boxrule=0.6pt,arc=2pt,left=6pt,right=6pt,top=4pt,bottom=4pt,fonttitle=\bfseries\small,title={Physics: #1}}
+\newtcolorbox{verdict}[1][]{colback=warnbg,colframe=org,boxrule=0.6pt,arc=2pt,left=6pt,right=6pt,top=4pt,bottom=4pt,fonttitle=\bfseries\small,title={#1}}
+\newtcolorbox{readmore}[1][]{colback=white,colframe=vio,boxrule=0.5pt,arc=2pt,left=6pt,right=6pt,top=3pt,bottom=3pt,fonttitle=\bfseries\small,title={Further reading: #1}}
+
+\theoremstyle{plain}
+\newtheorem{proposition}{Proposition}[chapter]
+\newtheorem{theorem}[proposition]{Theorem}
+\newtheorem{lemma}[proposition]{Lemma}
+\theoremstyle{definition}
+\newtheorem{definition}[proposition]{Definition}
+\theoremstyle{remark}
+\newtheorem{remark}[proposition]{Remark}
+\newtheorem{example}[proposition]{Example}
+
+% status tags
+\newcommand{\tagD}{\textsf{\scriptsize[D]}}
+\newcommand{\tagM}{\textsf{\scriptsize[M]}}
+\newcommand{\tagI}{\textsf{\scriptsize[I]}}
+\newcommand{\tagP}{\textsf{\scriptsize[P]}}
+\newcommand{\tagL}{\textsf{\scriptsize[L]}}
+
+% notation
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\Var}{\operatorname{Var}}
+\newcommand{\Cov}{\operatorname{Cov}}
+\newcommand{\ip}[2]{\langle #1,\,#2\rangle}
+\newcommand{\norm}[1]{\lVert #1\rVert}
+\newcommand{\Om}{\bm{\Omega}}
+\newcommand{\x}{\bm{x}}
+\newcommand{\FOM}{\mathrm{FOM}}
+\newcommand{\rr}{|r|_1}
+\newcommand{\Nem}{N_{\mathrm{em}}}
+\newcommand{\cres}{c_{\mathrm{res}}}
+\newcommand{\figdir}{figs}
+\newcommand{\volone}[1]{Vol.~I, #1}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[LE]{\small\thepage\quad\leftmark}
+\fancyhead[RO]{\small\rightmark\quad\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+
+\setcounter{tocdepth}{1}
+\setlength{\emergencystretch}{2.5em}
+
+\begin{document}
+\frontmatter
+\begin{titlepage}
+\centering
+\vspace*{2.2cm}
+{\Huge\bfseries Residual Monte Carlo\\[4pt] for Reactor Physics\par}
+\vspace{0.8cm}
+{\Large A physical theory of correcting low-order transport\\ with signed particles\par}
+\vspace{1.4cm}
+{\large Volume II: The residual's angular structure, evaluated residuals,\\ and pairing in continuous space\par}
+\vspace{2.2cm}
+{\large Written for Matthew Louis (MIT CRPG)\par}
+\vspace{0.4cm}
+{\normalsize First chapters, 17 December 2026\par}
+\vfill
+\begin{minipage}{0.82\textwidth}
+\small\itshape
+The tags of Volume I are kept: \tagD\ derived, \tagL\ computed on a laboratory, \tagM\ measured in production (with its source), \tagI\ an interpretation not tested on its own, \tagP\ a prediction with what would refute it. Predictions are written before the run that tests them, and a failed prediction is reported where it was made.
+\end{minipage}
+\end{titlepage}
+
+\input{v2_preface}
+\tableofcontents
+
+\mainmatter
+\part{What the field is missing}
+\input{v2_ch1_angular}
+\part{The residual as it is evaluated}
+\input{v2_ch2_evaluated}
+\part{Pairing where positions are continuous}
+\input{v2_ch3_continuous}
+\part{Program}
+\input{v2_ch4_program}
+\appendix
+\input{v2_appA}
+\backmatter
+\input{v2_bib}
+\end{document}
