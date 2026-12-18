@@ -491,3 +491,24 @@ grep -h FAILED logs/t1_*.out logs/mg_*.out logs/rmc_d12mg*.out logs/rmc_d12P1L_*
 
 Hand-off: `rsync -av bitterroot:/scratch/louimatt3/rmc/hpc_out5/ ~/projects/openmc/rmc/hpc_out5/` (and the lab
 directory, section 13).
+
+## 15. Round 8 (18 December): the two round-7 fixes together, with matching control tables
+
+```bash
+unset $(env | grep -o '^SLURM_[A-Z_]*'); source $HPC_ENV
+cd $RMCDIR/openmc-cf && git pull && cd examples/rmc/campaign/hpc && bash overnight6_slurm.sh
+```
+
+| part | question | resources |
+|---|---|---|
+| `d12P1mgL` | designed rays + current-carrying field + 2048 control directions, 36 × 480 | 3 nodes, ≈ 4 h |
+| `iidP1mgL`, `iidP1L` | 72 × 480 each: control tables from the same field as `d12P1mgL` and round 7's `d12P1L` | 12 nodes, ≈ 4 h |
+| `d12mg2048L2` | 36 fresh replicas of `d12mg2048L`, to confirm its controlled ratio 0.377 | 3 nodes, ≈ 4 h |
+
+A control table must come from runs with the same field: round 7's `d12P1L` with the table of the
+production field (`iidL2`) shifted the controlled mean by −15.5 sd. The summary also applies the 2048-direction
+P1 table to the 128-direction P1 runs, as a check that the lattice control's directions leave the injection's
+mean unchanged (a shift near zero).
+
+Failure check: `grep -h FAILED logs/rmc_d12P1mgL_*.out logs/rmc_iidP1*.out logs/rmc_d12mg2048L2_*.out`.
+Hand-off: `rsync -av bitterroot:/scratch/louimatt3/rmc/hpc_out6/ ~/projects/openmc/rmc/hpc_out6/`.
