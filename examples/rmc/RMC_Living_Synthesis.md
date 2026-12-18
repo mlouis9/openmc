@@ -708,4 +708,5 @@ $$\delta Q_A=\big(r_A+B_{AQ}(I-B_{QQ})^{-1}r_Q\big)+\big(B_{AA}+B_{AQ}(I-B_{QQ})
 - 2026-12-17: B2 reconciled (energy resolution); production epithermal residual is a radial current (l = 1 power 0.71, 99% radial); lab angular floors (exact P1 field FOM0 1190; production-like + P1 x1.5); theory book Vol. II chapters 1-4; Vol. I errata.
 - 2026-12-18: round 6 (evaluator noise floor = the lattice control mean at 128 directions; add-back state scaling; control with a large table) and round 7 scripts (T1 current-carrying field, control directions).
 - 2026-12-18: round 7 (T1: the first moment removes the radial current, mass 0.77; 2048 control directions remove the noise floor, controlled capture FOM 0.215; a control table must match the field) and round 8 scripts.
-\n- 2026-12-18: production-measure injected weight (class shares from the snapshot design withdrawn), region-level basis test, round 9 scripts (analog regional capture, clean snapshots).\n
+
+- 2026-12-18: production-measure injected weight (class shares from the snapshot design withdrawn), region-level basis test, round 9 scripts (analog regional capture, clean snapshots).
