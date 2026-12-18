@@ -512,3 +512,21 @@ mean unchanged (a shift near zero).
 
 Failure check: `grep -h FAILED logs/rmc_d12P1mgL_*.out logs/rmc_iidP1*.out logs/rmc_d12mg2048L2_*.out`.
 Hand-off: `rsync -av bitterroot:/scratch/louimatt3/rmc/hpc_out6/ ~/projects/openmc/rmc/hpc_out6/`.
+
+## 16. Round 9 (18 December): regional FOM against analog, clean residual snapshots
+
+```bash
+unset $(env | grep -o '^SLURM_[A-Z_]*'); source $HPC_ENV
+cd $RMCDIR/openmc-cf && git pull && cd examples/rmc/campaign/hpc && bash overnight7_slurm.sh
+```
+
+| part | question | resources |
+|---|---|---|
+| analog pincell, U-238 capture by fuel region (`an_n1m_*`, 96 replicas) | is analog's per-region noise independent between regions (variance ≈ 56× the whole), so that RMC's common-mode noise is a regional advantage | 1 node, ≈ 1 h |
+| clean snapshots (`clean`, 48 × 100 states) | current-carrying field + 2048 control directions + 256 lines: the basis and pairing tests without the evaluator noise floor | 2 nodes, a few hours |
+
+The summary compares every production-length configuration region by region with analog. Round 8's
+packs are included if `hpc_out6` exists when it runs; otherwise rerun `bash round9_summary.sh` after round 8.
+
+Failure check: `cat logs/anreg_*.out | tail -3; grep -h FAILED logs/clean*_*.out`.
+Hand-off: `rsync -av bitterroot:/scratch/louimatt3/rmc/hpc_out7/ ~/projects/openmc/rmc/hpc_out7/`.

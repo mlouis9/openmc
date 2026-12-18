@@ -7,7 +7,11 @@ of pins (20 000 per pin), so the work per pin is constant and the per-pin replic
 n measures how analog's pin-wise rates scale with the system (source correlation between pins and
 between generations included, since every replica is an independent eigenvalue run).
 
-    python analog_supercell.py N SEED OUT.json [--batches 120 --inactive 30 --per-pin 20000]
+    python analog_supercell.py N SEED OUT.json [--batches 120 --inactive 30 --per-pin 20000] [--mesh]
+
+--mesh (n = 1 only) adds U-238 (n,gamma) on the fuel cell by bin of the source-region mesh
+(problems.source_region_mesh(MESH_N), RMC_MESH_N = 28 for g30): the same fuel regions as production's
+per-region capture, for gates/region_compare.py.
 """
 import argparse
 import json
@@ -29,9 +33,11 @@ ap.add_argument('out')
 ap.add_argument('--batches', type=int, default=120)
 ap.add_argument('--inactive', type=int, default=30)
 ap.add_argument('--per-pin', type=int, default=20000)
+ap.add_argument('--mesh', action='store_true')
 a = ap.parse_args()
 
 P, H, n = problems.PITCH, problems.HEIGHT, a.n
+mesh = problems.source_region_mesh(problems.MESH_N) if (a.mesh and a.n == 1) else None
 fuel, mod = problems.materials()
 box = problems.box_region(n * P / 2, n * P / 2, H / 2)     # resets the automatic ids: build it first
 pin = openmc.ZCylinder(r=problems.R_FUEL)
@@ -60,8 +66,15 @@ t2.nuclides = ['U238']
 t2.scores = ['(n,gamma)']
 t3 = openmc.Tally(name='all')
 t3.scores = ['nu-fission']
+tl = [t1, t2, t3]
+if mesh is not None:
+    t4 = openmc.Tally(name='u238_mesh')
+    t4.filters = [openmc.CellFilter([c_f]), openmc.MeshFilter(mesh)]
+    t4.nuclides = ['U238']
+    t4.scores = ['(n,gamma)']
+    tl.append(t4)
 m = openmc.Model(geometry=geom, materials=openmc.Materials([fuel, mod]), settings=s,
-                 tallies=openmc.Tallies([t1, t2, t3]))
+                 tallies=openmc.Tallies(tl))
 wd = Path(a.out).parent / f'run_n{n}_s{a.seed}'
 t0 = time.perf_counter()
 sp_path = m.run(cwd=wd, output=False, threads=1)
@@ -72,9 +85,12 @@ with openmc.StatePoint(sp_path) as sp:
     ug = sp.get_tally(name='u238').mean.ravel()
     Pt = float(sp.get_tally(name='all').mean.ravel()[0])
     ta = float(sp.runtime['active batches'])
+    um = sp.get_tally(name='u238_mesh').mean.ravel() if mesh is not None else None
 res = dict(n=n, seed=a.seed, k=k.n, k_sd=k.s, production=Pt, capture=((pm[:, 0] - pm[:, 1]) / Pt).tolist(),
            u238_ng=(ug / Pt).tolist(), fission=(pm[:, 1] / Pt).tolist(), time=dt, time_active=ta,
            particles=s.particles, batches=a.batches, inactive=a.inactive)
+if um is not None:
+    res['u238_ng_mesh'] = (um / Pt).tolist()
 Path(a.out).write_text(json.dumps(res))
 for f in wd.glob('*.h5'):
     f.unlink()

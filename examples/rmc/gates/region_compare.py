@@ -1,0 +1,64 @@
+"""Per-region U-238 capture FOM of production RMC against analog (round 9).
+
+Analog: replicas an_n1m_s*.json from campaign/hpc/analog_supercells.sh 1 ... --mesh (U-238 (n,gamma)
+per neutron produced, by fuel bin of the 28 x 28 source-region mesh; production's fuel regions are
+the same bins). RMC: HPC packs hpc_<CONFIG>.npz (summarize.py), regional R_r = sum_n F_n (B+L+D)_{n,r}
+/ sum_n F_n per replica.
+
+For each set, per region: relative variance per generation (replica variance x active generations /
+mean^2), seconds per generation, FOM = 1 / (relvar x t). Reported: the whole-fuel values, the median
+per-region relvar and its ratio to the whole (56 = independent regions at the median capture share),
+the mean inter-region correlation, and the per-region FOM of each RMC set against analog, pairing
+regions by rank of capture share (regions of similar share sit at similar radii) and also by median.
+
+    python gates/region_compare.py ANALOG_DIR PACK.npz [PACK.npz ...]
+"""
+import glob
+import json
+import os
+import sys
+
+import numpy as np
+
+
+def summary(name, Rr, Rw, T, t):
+    keep = Rr.mean(0) > 1e-3 * Rr.mean(0).max()
+    Rr = Rr[:, keep]
+    rv = Rr.var(0, ddof=1) / Rr.mean(0) ** 2 * T
+    rvt = Rw.var(ddof=1) / Rw.mean() ** 2 * T
+    share = Rr.mean(0) / Rr.mean(0).sum()
+    c = np.corrcoef(Rr.T)
+    off = c[~np.eye(len(c), dtype=bool)].mean()
+    print(f'{name:14s} n {len(Rw):3d}  regions {keep.sum():3d}  whole relvar/gen {rvt:.3e}  t/gen {t:7.2f} s  '
+          f'per-region median {np.median(rv):.3e} (x{np.median(rv) / rvt:5.1f} the whole)  corr {off:+.2f}')
+    return dict(share=share, rv=rv, rvt=rvt, t=t)
+
+
+A = sorted(glob.glob(os.path.join(sys.argv[1], 'an_n1m_s*.json')))
+rows = [json.load(open(p)) for p in A]
+Ta = rows[0]['batches'] - rows[0]['inactive']
+Rr = np.array([r['u238_ng_mesh'] for r in rows])
+Rw = np.array([sum(r['u238_ng']) for r in rows])
+ta = np.mean([r['time_active'] for r in rows]) / Ta
+sets = {'analog': summary('analog', Rr, Rw, Ta, ta)}
+for p in sys.argv[2:]:
+    d = np.load(p, allow_pickle=True)
+    F = d['F_gen']
+    X = d['B_gen'] + d['Ll_gen'] + d['Dl_gen']
+    T = F.shape[1]
+    t = float(np.nanmean(d['t_gen'][:, -T:]))
+    nm = os.path.basename(p)[4:-4]
+    sets[nm] = summary(nm, (X * F[:, :, None]).sum(1) / F.sum(1)[:, None], d['R'], T, t)
+an = sets['analog']
+fa = 1 / (an['rv'] * an['t'])
+oa = np.argsort(an['share'])
+print(f"\nFOM against analog            whole fuel   per region: median   by share rank: median  [10%, 90%]")
+for nm, s in sets.items():
+    if nm == 'analog':
+        continue
+    fr = 1 / (s['rv'] * s['t'])
+    k = min(len(fr), len(fa))
+    os_ = np.argsort(s['share'])
+    ratio = fr[os_][-k:] / fa[oa][-k:]
+    print(f"{nm:28s} {(an['rvt'] * an['t']) / (s['rvt'] * s['t']):10.3f} {np.median(fr) / np.median(fa):18.3f} "
+          f"{np.median(ratio):20.3f}  [{np.quantile(ratio, 0.1):.2f}, {np.quantile(ratio, 0.9):.2f}]")
