@@ -530,3 +530,17 @@ packs are included if `hpc_out6` exists when it runs; otherwise rerun `bash roun
 
 Failure check: `cat logs/anreg_*.out | tail -3; grep -h FAILED logs/clean*_*.out`.
 Hand-off: `rsync -av bitterroot:/scratch/louimatt3/rmc/hpc_out7/ ~/projects/openmc/rmc/hpc_out7/`.
+
+## 17. Round 10 (18 December): a like-for-like analog reference
+
+```bash
+unset $(env | grep -o '^SLURM_[A-Z_]*'); source $HPC_ENV
+cd $RMCDIR/openmc-cf && git pull && cd examples/rmc/campaign/hpc && bash overnight8_slurm.sh
+```
+
+One node, about an hour: 48 analog replicas with capture by fuel region at 12 runs per node (RMC's load), with
+round 9's seeds, then `report_round10.txt` with every production-length configuration's whole-fuel and
+per-region U-238 (n,γ) FOM against analog at both loads, each family with its own control table.
+`summarize.py`'s "FOM/analog" column still uses the old reference (all-nuclide fuel capture, 6.13×10⁻⁷ at 160 s,
+about 3.4× too favorable to analog for U-238 (n,γ)); use round 10's figures instead.
+Hand-off: `rsync -av bitterroot:/scratch/louimatt3/rmc/hpc_out8/ ~/projects/openmc/rmc/hpc_out8/`.

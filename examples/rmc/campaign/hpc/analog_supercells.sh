@@ -3,6 +3,7 @@
 #   bash analog_supercells.sh N FIRST LAST NPAR [--mesh]   (--mesh: per-region capture, n = 1; files an_n1m_*)
 source "$(cd "$(dirname "$0")/.." && pwd)/local_env.sh"
 n=$1; first=$2; last=$3; npar=$4; mflag=$5; tag=""; [ "$mflag" = --mesh ] && tag=m
+tag="$tag${AN_TAG:-}"   # AN_TAG: a separate set of files (e.g. another load per node)
 export RMC_PITCH=3.0 RMC_MESH_N=28 RMC_CUTOFF=1e-5 OMP_NUM_THREADS=1 OPENMC_CROSS_SECTIONS=$XS HDF5_USE_FILE_LOCKING=FALSE
 export PATH=$WT/build/bin:$PATH   # this build's openmc executable, not another install
 OUTD=$RMCDIR/hpc_out3/analog; mkdir -p $OUTD
