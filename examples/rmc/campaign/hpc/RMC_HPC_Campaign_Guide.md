@@ -544,3 +544,16 @@ per-region U-238 (n,γ) FOM against analog at both loads, each family with its o
 `summarize.py`'s "FOM/analog" column still uses the old reference (all-nuclide fuel capture, 6.13×10⁻⁷ at 160 s,
 about 3.4× too favorable to analog for U-238 (n,γ)); use round 10's figures instead.
 Hand-off: `rsync -av bitterroot:/scratch/louimatt3/rmc/hpc_out8/ ~/projects/openmc/rmc/hpc_out8/`.
+
+## 18. Round 11 (18 December): long rays and per-region capture
+
+```bash
+unset $(env | grep -o '^SLURM_[A-Z_]*'); source $HPC_ENV
+cd $RMCDIR/openmc-cf && git pull && cd examples/rmc/campaign/hpc && bash overnight9_slurm.sh
+```
+
+Nine nodes, about 1–3 h: d12 with 500, 1000 and 2000 long rays per generation (production 250), 36 replicas ×
+120 generations each. The lane term (the field's lane flux from the long rays) carries about 45% of every fuel
+region's capture variance; the summary splits each configuration's per-region variance into its bank, lane and
+add-back parts (`gates/region_parts.py`) and compares regions with analog (round 10's 12-per-node set, so run
+round 10 first). Hand-off: `rsync -av bitterroot:/scratch/louimatt3/rmc/hpc_out9/ ~/projects/openmc/rmc/hpc_out9/`.

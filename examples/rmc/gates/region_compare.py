@@ -11,10 +11,9 @@ per-region relvar and its ratio to the whole (56 = independent regions at the me
 the mean inter-region correlation, and the per-region FOM of each RMC set against analog, pairing
 regions by rank of capture share (regions of similar share sit at similar radii) and also by median.
 
-With --law LAW.npz (an iid pack of the same field as all the PACKs) each region is also controlled with the
-whole-fuel exact injection control Z (gates/hpc_control.py): per region, the optimal coefficient on Z fitted
-across replicas, controlled relvar = relvar (1 - corr(R_r, Z)^2) (a diagnostic: the coefficient's fit is not
-held out). ANALOG_GLOB selects the analog files (default an_n1m_s*.json).
+With --law LAW.npz (an iid pack of the same field as all the PACKs) every region is also controlled with its
+own exact injection control (gates/region_control.py: R_j - Z_j, coefficient 1, unbiased), and the whole fuel
+with the sum of the regions' controls. ANALOG_GLOB selects the analog files (default an_n1m_s*.json).
 
     python gates/region_compare.py ANALOG_DIR PACK.npz [PACK.npz ...] [--law LAW.npz]
 """
@@ -45,10 +44,7 @@ if '--law' in args:
     i = args.index('--law'); law = args[i + 1]; del args[i:i + 2]
 if law:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    import hpc_control as hc  # noqa: E402
-    import impulse_control as ic  # noqa: E402
-    import openloop_model as om  # noqa: E402
-    MODEL = om.fit(hc.runs_of(law)[0])
+    import region_control as rc  # noqa: E402
 A = sorted(glob.glob(os.path.join(args[0], os.environ.get('ANALOG_GLOB', 'an_n1m_s*.json'))))
 rows = [json.load(open(p)) for p in A]
 Ta = rows[0]['batches'] - rows[0]['inactive']
@@ -66,16 +62,14 @@ for p in args[1:]:
     Rr_ = (X * F[:, :, None]).sum(1) / F.sum(1)[:, None]
     sets[nm] = summary(nm, Rr_, d['R'], T, t)
     if law:
-        runs = hc.runs_of(p)[0]
-        g = ic.impulse(MODEL, T=len(runs[0]['B']))
-        Z = np.array([(g * ic.innovations(r, MODEL)['inj']).sum() for r in runs])
-        keep = Rr_.mean(0) > 1e-3 * Rr_.mean(0).max()
-        c = np.array([np.corrcoef(Rr_[:, j], Z)[0, 1] for j in np.where(keep)[0]])
-        cw = np.corrcoef(d['R'], Z)[0, 1]
-        s_ = dict(sets[nm]); s_['rv'] = s_['rv'] * (1 - c ** 2); s_['rvt'] = s_['rvt'] * (1 - cw ** 2)
+        Z, Rj = rc.regional_Z(law, p)
+        keep = Rj.mean(0) > 1e-3 * Rj.mean(0).max()
+        Rc = Rj - Z
+        s_ = summary(nm + '+ctl', Rc, Rc.sum(1), T, t)
+        r = Rc[:, keep].var(0, ddof=1) / Rj[:, keep].var(0, ddof=1)
+        print(f'{"":14s} regional controls: per-region variance ratio median {np.median(r):.3f} '
+              f'[{np.quantile(r, 0.1):.2f}, {np.quantile(r, 0.9):.2f}], whole {Rc.sum(1).var(ddof=1) / Rj.sum(1).var(ddof=1):.3f}')
         sets[nm + '+ctl'] = s_
-        print(f'{"":14s} with the whole-fuel control: whole ratio {1 - cw ** 2:.3f}, per-region ratio median '
-              f'{np.median(1 - c ** 2):.3f} [{np.quantile(1 - c ** 2, 0.1):.2f}, {np.quantile(1 - c ** 2, 0.9):.2f}]')
 an = sets['analog']
 fa = 1 / (an['rv'] * an['t'])
 oa = np.argsort(an['share'])
