@@ -30,7 +30,7 @@ if sw:
             G, rr = np.array(pts).T
             beta = -np.polyfit(np.log(G), np.log(rr), 1)[0]
             lines.append(f"  {k}: beta = {beta:.2f}")
-mcs = [json.load(open(f)) for f in sorted(glob.glob(os.path.join(out, "mc_*.json")))]
+mcs = [json.load(open(f)) for f in sorted(f for f in glob.glob(os.path.join(out, "mc_*.json")) if not f.endswith("mc_summary.json"))]
 if mcs:
     summ = {}
     for d in mcs:

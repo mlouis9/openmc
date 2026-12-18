@@ -463,3 +463,31 @@ ls $RMCDIR/hpc_out4/lines_*/pod_*.npz | wc -l        # 48 when the scan is done
 
 Hand-off: `rsync -av bitterroot:/scratch/louimatt3/rmc/hpc_out4/ ~/projects/openmc/rmc/hpc_out4/` and the
 lab directory as in section 12 (`report_round6.txt` and the three `hpc_*.npz` packs are what I need).
+
+## 14. Round 7 (18 December): the current-carrying field (book T1) and the lattice control's mean
+
+```bash
+unset $(env | grep -o '^SLURM_[A-Z_]*'); source $HPC_ENV
+cd $RMCDIR/openmc-cf && git pull && cd examples/rmc/campaign/hpc && bash overnight5_slurm.sh
+```
+
+| part | question | resources |
+|---|---|---|
+| `cc_p1` build | g30's current-carrying field (`resolve_cc.py --p1 --p2`, about 2.2 GB in `$ROOT/g30/cc_p1`) | 1 node, ≈ 15 min |
+| T1 snapshots (`t1_base`, `t1_p1`, `t1_p1p2`) | does the field's first (and second) angular moment remove the epithermal moderator's radial current from the residual | 1 node, after the build |
+| `mg512_M16` … `mg2048_M64` | does the 0.36 noise floor fall with more directions for the lattice control's mean (production 128) | 1 node |
+| `d12mg512L`, `d12mg2048L`, `d12P1L` | production-length capture variance and cost of each change (36 replicas × 480 generations) | 9 nodes |
+
+`d12P1L` waits for the build. Its capture mean is compared with d12L's in the summary: the first-moment part's own
+first-flight capture is not booked in the capture tally (only its fission and absorption constants are), so a
+shift of the mean is the test of that.
+
+Failure checks:
+
+```bash
+cat logs/ccp1_*.out
+grep -h FAILED logs/t1_*.out logs/mg_*.out logs/rmc_d12mg*.out logs/rmc_d12P1L_*.out
+```
+
+Hand-off: `rsync -av bitterroot:/scratch/louimatt3/rmc/hpc_out5/ ~/projects/openmc/rmc/hpc_out5/` (and the lab
+directory, section 13).
