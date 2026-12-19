@@ -16,8 +16,11 @@ One place for the current answer to "how does RMC compare with analog Monte Carl
 | + designed long rays (`--lr-lhs 12`) | 0.43 | 0.78 | d12L, round 2 |
 | + exact injection control (table from independent iid runs of the same field) | 0.63 | 0.78 | rounds 6, 10 |
 | + current-carrying field (replacing the production field) | **0.89** | **0.85** | d12P1L, rounds 7–8, 10 |
+| + frozen lane flux file, file counted free (a measurement of the ceiling, not a method) | 1.25 | **1.58** | d12P1F{A,B}L, round 13 |
+| same, file cost shared by 36 runs | 1.15 | 1.45 | round 13 |
+| same, a file per run (its own build) | 0.30 | 0.38 | round 13 |
 
-**No speedup over analog yet**: every factor in the table reduces RMC's own deficit. Round 12 (19 Dec) refuted the fewer-rays route: with the current-carrying field and control, 120 rays give whole 0.75 and regions 0.71, 60 rays 0.87 and 0.47 (production 250 rays: 0.89, 0.85). Ray count sits near an interior optimum at production's 250 (round 11 showed more rays lose too), so it is not a lever.
+**First regional speedup (round 13), conditional on a shared lane file**: removing the run-level lane error takes the median region to 1.6× analog at 250 rays and 1.8× at 90 rays; with its own lane flux a single run is still below analog (0.89 / 0.85). Round 12 (19 Dec) refuted the fewer-rays route: with the current-carrying field and control, 120 rays give whole 0.75 and regions 0.71, 60 rays 0.87 and 0.47 (production 250 rays: 0.89, 0.85). Ray count sits near an interior optimum at production's 250 (round 11 showed more rays lose too), so it is not a lever.
 
 **Corrections that moved these numbers** (all in §0.5): (1) 18 Dec, the analog reference had been all-nuclide fuel capture timed elsewhere (FOM 10 196), so every earlier "FOM against analog" (0.05–0.2) was ≈ 3.4× too low; (2) the predicted regional advantage of ≈ 3× assumed independent analog regions, but analog's per-region variance is 9× its whole-fuel variance, not 56×; (3) residual class shares from the POD design measure (74% epithermal moderator, 66% thermal moderator) were withdrawn for production's own measure.
 
@@ -296,6 +299,18 @@ Numbers 0104–0106 mean different things on the two branches. Always write cf-N
 
 Model A predicted whole fuel 1.04 at 120 rays with the current-carrying field and was to be refuted below 0.85: measured 0.75. The cut in time (−22% at 120 rays) is eaten by the bank term B rising 33%, as well as the lane term L, which scales as 1/rays as expected (×1.85 at 120, ×4.0 at 60). That is model B: the rays also drive the injection, through the lane-flux constants the add-back sees, so the long rays are not a separable cost. The regional prediction (0.66, refuted outside 0.5–0.8) holds at 120 rays (0.71, and 0.64 with the production field). With round 11, the ray count has an interior optimum near production's 250, and the best configuration stays d12P1L + control. Volume III's routing for model B (include the rays in A1, the factorial) applies.
 - **Round 13 queued (19 Dec): Volume III test L1, the regional ceiling with a frozen lane flux [P].** Two independent files (A, B; about 6 runs' lane rays each) of the current-carrying field; d12P1L with each file at 250 and 90 rays, 18 replicas per cell, paired with the same runs' accumulated lane flux. Volume III's predictions with the file counted free: regional FOM 1.6–2.1 at 250 rays and 2.4–3.0 at 90; whole fuel at 90 rays 0.75 under model B (round 12 measured model B). Refuted if the regional FOM at 250 rays stays below 1.2. Our files carry about 0.6 of the 10× rays Volume III assumed, so the file term is about 1/6 of one run's lane term rather than 1/10. If L1 holds, the production route is a cheaper lane estimator (track lattice, L0/L2), since a file is a measurement of the accounting, not a method.
+- **Round 13: frozen lane flux files A and B (19 Dec, hpc_out11, 18 replicas per cell, Volume III test L1) [M]. Confirmed: the regional deficit is the lane term.** Each file is 3000 lane-only blocks of 250 rays (≈ 6 runs' lane rays) and cost 7.13 process-hours (8.6 s per 250-ray block, about 1.2 in-generation rays per lane-only ray). Results, controlled, against round 10's analog (A / B / pooled):
+
+| | 250 rays | 90 rays |
+|---|---|---|
+| whole fuel | 0.99 / 1.70 / 1.25 | 0.89 / 1.15 / 1.00 |
+| median region | 1.52 / 1.64 / 1.58 | 1.92 / 1.78 / 1.84 |
+| per-region lane term L (×10⁻⁴) | 0.002 / 0.001 (from 1.64) | 0.002 / 0.004 |
+| per-region bank term B (×10⁻⁴) | 1.67 / 1.15 (from 1.16) | 1.70 / 2.02 |
+| accumulated / frozen variance, same runs (paired) | whole 1.09, regions 2.01 | whole 1.45, regions 3.23 |
+| file term / one replica's within-file variance | whole 0.05, regions 0.03 | whole 0.0005, regions 0.03 |
+
+Against Volume III: regional FOM at 250 rays 1.58 inside the predicted 1.6–2.1 at its lower edge (refutation threshold 1.2 cleared); at 90 rays 1.84, below the predicted 2.4–3.0, because the bank term rises as the rays fall (model B again). Whole fuel at 90 rays 1.00, between model B's 0.75 and model A's 1.35. A and B differ by 1.7× in whole-fuel FOM, inside the χ² spread of 18 replicas (mean A − B −1.4 sd, file term 5%), so the pooled numbers are the ones to quote. Costs: shared by 36 runs the file adds 1.4 s per generation (×0.92); a file per run costs ≈ 3 runs and loses (×0.2). **Reading:** with the lane error removed, RMC beats analog per region for the first time, and the bank term is now the whole remaining regional variance. A frozen file is worth it wherever many runs share one field (replicas, branches, sensitivities on a fixed state). For single runs and depletion steps (a new field each step), the lane flux needs an estimator ≈ 10× cheaper at equal variance: the track lattice (L0, then L2) is next, and Volume III's L0 prediction (regional exponent −1.5 or steeper) is the gate.
 
 ## 1. Quick answers (13 December 2026)
 
@@ -767,3 +782,4 @@ $$\delta Q_A=\big(r_A+B_{AQ}(I-B_{QQ})^{-1}r_Q\big)+\big(B_{AA}+B_{AQ}(I-B_{QQ})
 - 2026-12-19: Volume III tests G1 (gradient share, refuted) and Z1 (zero-sum noise, premise refuted).
 - 2026-12-19: Round 12 (fewer long rays; model A refuted, model B) and ledger update.
 - 2026-12-19: Round 13 queued (frozen lane flux files A/B, test L1).
+- 2026-12-19: Round 13 results (L1 confirmed; first regional FOM above analog with a shared lane file) and ledger update.
