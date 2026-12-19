@@ -23,7 +23,7 @@ import sys
 import numpy as np
 from scipy import stats
 
-AN_RELVAR, AN_T = 6.13e-7, 160.0   # analog reference: relative variance per generation, s per generation
+AN_RELVAR, AN_T = 1.747e-4, 2.33   # analog reference: U-238 (n,gamma), 12 per node, round 10 (was all-nuclide capture, 6.13e-7 at 160 s, retired 18 Dec)
 
 
 def load(path):
