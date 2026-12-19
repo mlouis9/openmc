@@ -1,0 +1,17 @@
+iid    N250: fuel 2.15e-03 mod 2.37e-03 N1000: fuel 5.84e-04 mod 5.57e-04 N4000: fuel 1.39e-04 mod 1.63e-04 N8000: fuel 8.20e-05 mod 9.21e-05 | slope fuel -0.96 mod -0.94
+strat  N250: fuel 1.51e-03 mod 9.26e-04 N1000: fuel 3.55e-04 mod 2.47e-04 N4000: fuel 1.02e-04 mod 5.67e-05 N8000: fuel 4.85e-05 mod 3.11e-05 | slope fuel -0.98 mod -0.99
+lat8   N250: fuel 1.74e-03 mod 2.47e-03 N1000: fuel 2.99e-04 mod 2.92e-04 N4000: fuel 9.92e-05 mod 7.68e-05 N8000: fuel 5.50e-05 mod 3.66e-05 | slope fuel -0.98 mod -1.19
+lat34  N250: fuel 9.98e-03 mod 3.31e-02 N1000: fuel 1.18e-03 mod 2.21e-03 N4000: fuel 1.45e-04 mod 2.10e-04 N8000: fuel 9.98e-05 mod 7.55e-05 | slope fuel -1.37 mod -1.76
+lat89  N1000: fuel 4.45e-03 mod 1.53e-02 N4000: fuel 5.79e-04 mod 9.53e-04 N8000: fuel 2.24e-04 mod 2.45e-04 | slope fuel -1.44 mod -1.99
+gain over iid at N=250 (fuel, mod): {'iid': (np.float64(1.0), np.float64(1.0)), 'strat': (np.float64(1.43), np.float64(2.56)), 'lat8': (np.float64(1.23), np.float64(0.96)), 'lat34': (np.float64(0.22), np.float64(0.07))}
+iid L200             N   250 cost    250 ray-eq  fuel 2.05e-03 mod 2.34e-03  FOM gain vs iid@250 (equal cost): fuel 1.00 mod 1.00
+strat L200           N   250 cost    250 ray-eq  fuel 1.30e-03 mod 9.20e-04  FOM gain vs iid@250 (equal cost): fuel 1.57 mod 2.55
+strat L100           N   393 cost    250 ray-eq  fuel 1.60e-03 mod 1.16e-03  FOM gain vs iid@250 (equal cost): fuel 1.28 mod 2.02
+strat L50            N   550 cost    250 ray-eq  fuel 1.96e-03 mod 1.66e-03  FOM gain vs iid@250 (equal cost): fuel 1.04 mod 1.41
+strat L200 dead25    N   305 cost    250 ray-eq  fuel 1.10e-03 mod 7.36e-04  FOM gain vs iid@250 (equal cost): fuel 1.87 mod 3.19
+polar2 L200          N   250 cost    250 ray-eq  fuel 1.47e-03 mod 1.36e-03  FOM gain vs iid@250 (equal cost): fuel 1.39 mod 1.73
+polar4 L200          N   248 cost    248 ray-eq  fuel 2.33e-03 mod 2.29e-03  FOM gain vs iid@250 (equal cost): fuel 0.89 mod 1.03
+polar8 L200          N   248 cost    248 ray-eq  fuel 2.44e-03 mod 4.40e-03  FOM gain vs iid@250 (equal cost): fuel 0.85 mod 0.54
+strat L200 N1000     N  1000 cost   1000 ray-eq  fuel 3.35e-04 mod 2.35e-04  FOM gain vs iid@250 (equal cost): fuel 1.53 mod 2.49
+polar4 N1000         N  1000 cost   1000 ray-eq  fuel 4.73e-04 mod 5.70e-04  FOM gain vs iid@250 (equal cost): fuel 1.08 mod 1.03
+strat L50 N2200      N  2200 cost   1000 ray-eq  fuel 6.88e-04 mod 4.23e-04  FOM gain vs iid@250 (equal cost): fuel 0.74 mod 1.39

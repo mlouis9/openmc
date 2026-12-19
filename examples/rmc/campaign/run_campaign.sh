@@ -5,6 +5,8 @@
 #   CONFIG m4, m8, m16, m32 : history macrosteps --macrostep m (normalization, k and amplitudes every m generations)
 #   CONFIG m16d12 : macrostep 16 with designed rays 12
 #   CONFIG nz3k, n10k : cheaper residual (add-back states 3000, or residual samples 10 000 per tag)
+#   CONFIG facR<R>s<s>K<K>Z<Z>: round 14 factorial on d12P1L with file A's frozen lane flux: R long rays, s collision
+#          sites per energy (--lr-sites), K incident energies per ray (--lr-K), Z thousand add-back states
 #   CONFIG d12P1FAL, d12P1FBL, d12P1r90FAL, d12P1r90FBL: d12P1L at 250 / 90 long rays with the frozen lane flux
 #          of file A or B ($ROOT/g30/cc_p1/ql_{A,B}.npz, two independent builds; round 13, Volume III test L1)
 #   CONFIG d12P1r120L, d12P1r60L, d12r120L: fewer long rays (120, 60; production 250), production length
@@ -67,6 +69,11 @@ case $cfg in
   iidL2) extra="--active 480"; base=15000000 ;;
   d12N4L) extra="--lr-lhs 12 --N-B 400000 --N-delta 400000 --active 480"; base=12000000 ;;
   m16N4) extra="--macrostep 16 --N-B 400000 --N-delta 400000"; base=6000000 ;;
+  facR*) # round 14 factorial (Volume III A1 with the lane frozen): facR<rays>s<sites>K<energies>Z<add-back states, thousands>
+    [[ $cfg =~ ^facR([0-9]+)s([0-9]+)K([0-9]+)Z([0-9]+)$ ]] || { echo "bad factorial CONFIG $cfg"; exit 1; }
+    fR=${BASH_REMATCH[1]}; fs=${BASH_REMATCH[2]}; fK=${BASH_REMATCH[3]}; fZ=${BASH_REMATCH[4]}
+    extra="--lr-lhs 12 --lr-rays $fR --lr-sites $fs --lr-K $fK --hybrid 16 1 ${fZ}000 16 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --ql-frozen $ROOT/g30/cc_p1/ql_A.npz"
+    base=$(( 40000000 + 1000000 * ( $(echo "$fR $fs $fK $fZ" | cksum | cut -d" " -f1) % 900 ) )) ;;
   *) echo "unknown CONFIG $cfg"; exit 1 ;;
 esac
 export cfg extra base

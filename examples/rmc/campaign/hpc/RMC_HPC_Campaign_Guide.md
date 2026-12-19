@@ -588,3 +588,18 @@ shared lane error is. The summary (`gates/frozen_file.py`, `gates/region_compare
 (file counted free), the file's own term from the A–B difference, and the 90-ray whole fuel (model B predicts
 ≈ 0.75). Rerunning skips the build when both files exist. Hand-off:
 `rsync -av bitterroot:/scratch/louimatt3/rmc/hpc_out11/ ~/projects/openmc/rmc/hpc_out11/`.
+
+## 21. Round 14 (19 December): the injection sampler's factorial (Volume III A1, lane frozen)
+
+```bash
+unset $(env | grep -o '^SLURM_[A-Z_]*'); source $HPC_ENV
+cd $RMCDIR/openmc-cf && git pull && cd examples/rmc/campaign/hpc && bash overnight12_slurm.sh
+```
+
+Sixteen nodes, one per cell: d12P1L with round 13's file A, long rays 120/250 × collision sites per energy 8/32 ×
+incident energies per ray 4/16 × add-back states 6000/24 000 (`facR<R>s<s>K<K>Z<Z>`), 12 replicas × 480
+generations each. Cells with 250 × 16 × 32 sites per generation may take several times production's 2.3 h; the
+limit is 24 h. With the lane frozen, the bank term is the whole regional variance and the factorial separates its
+sampling stages; `gates/factorial.py` fits the nested-sampling variance and cost models and gives the allocation
+(theory: `RMC_Amortization_Theory.md` §2). Needs file A from round 13. Hand-off:
+`rsync -av bitterroot:/scratch/louimatt3/rmc/hpc_out12/ ~/projects/openmc/rmc/hpc_out12/`.
