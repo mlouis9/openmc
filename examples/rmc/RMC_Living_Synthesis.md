@@ -4,6 +4,25 @@ This document is the maintained overview of the residual Monte Carlo (RMC) proje
 
 ---
 
+## Standing against analog (maintained ledger; updated 19 December 2026)
+
+One place for the current answer to "how does RMC compare with analog Monte Carlo". Update it after every round, and keep corrections here explicit.
+
+**Problem and reference.** g30 graphite pincell, U-238 (n,γ) per neutron produced (0.3511), whole fuel and the 60 fuel regions of the 28 × 28 source-region mesh. Analog reference: OpenMC eigenvalue on Bitterroot at the same load as RMC (12 runs per node), relvar 1.747×10⁻⁴ per generation at 2.33 s, FOM 2457 (round 10). RMC: 36 replicas × 480 active generations, 12 per node. FOM = 1/(relvar per generation × seconds per generation); the ratio RMC/analog below.
+
+| step (cumulative) | whole fuel | per region (median) | source |
+|---|---|---|---|
+| baseline (iid long rays, production field, no control) | 0.22 | ≈ 0.6 | iidL, round 2 |
+| + designed long rays (`--lr-lhs 12`) | 0.43 | 0.78 | d12L, round 2 |
+| + exact injection control (table from independent iid runs of the same field) | 0.63 | 0.78 | rounds 6, 10 |
+| + current-carrying field (replacing the production field) | **0.89** | **0.85** | d12P1L, rounds 7–8, 10 |
+
+**No speedup over analog yet**: every factor in the table reduces RMC's own deficit. Pending: round 12 (fewer long rays; predicted whole fuel ≈ 1.1, regions ≈ 0.6).
+
+**Corrections that moved these numbers** (all in §0.5): (1) 18 Dec, the analog reference had been all-nuclide fuel capture timed elsewhere (FOM 10 196), so every earlier "FOM against analog" (0.05–0.2) was ≈ 3.4× too low; (2) the predicted regional advantage of ≈ 3× assumed independent analog regions, but analog's per-region variance is 9× its whole-fuel variance, not 56×; (3) residual class shares from the POD design measure (74% epithermal moderator, 66% thermal moderator) were withdrawn for production's own measure.
+
+**Levers tried and their measured worth** (whole-fuel unless stated): designed rays ×1.9; exact control ×1.45 (none per region); current-carrying field ×1.4; 2048 lattice-control directions ×1.0–1.4 (two replicates); 4× add-back states ×1.1 (regions ×0.9); 4× bank ×1.0; more long rays < 1 (≈ 30 ms per ray per generation); macrosteps 0 (and biased). Not yet built: a basis stored in the field (≈ 0.28 of the remaining injected weight, round 9), same-point pairing with coupled continuations (ceiling ×1.2–1.35 on the injection term in production's present field), multi-pin supercells.
+
 ## 0. How to use and maintain this document
 
 **Status tags.** Every claim has an identifier (C1, C2, …) and one tag.
@@ -727,3 +746,4 @@ $$\delta Q_A=\big(r_A+B_{AQ}(I-B_{QQ})^{-1}r_Q\big)+\big(B_{AA}+B_{AQ}(I-B_{QQ})
 - 2026-12-18: analog reference corrected (U-238 (n,γ), FOM/analog × 3.36); rounds 8 and 9 results; round 10 scripts (analog at RMC's load, regional comparison with matching tables).
 - 2026-12-18: regional exact controls (no regional gain), per-region variance split (lane term ≈ 45%), round 11 (long-ray scan).
 - 2026-12-19: rounds 10–11 (analog at RMC's load: best whole-fuel 0.89, per-region 0.85 of analog; long rays cost ~30 ms each and do not pay); round 12 replaced by fewer rays.
+- 2026-12-19: standing-against-analog ledger added at the top.
