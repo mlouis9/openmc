@@ -2499,6 +2499,38 @@ def ql_frozen(backend, path, gens, k, n_check=8, rays=None, block0=0):
     print(f'  ql-frozen: lane flux from {int(d["gens"])} generations ({p})', flush=True)
 
 
+GCL_SIGMA = ((0.25, 0.35), (0.40, 0.80), (0.38, 8.0), (0.38, 50.0))   # (moderator, fuel) Sigma_t, 1/cm
+GCL_RINGS = (('fuel', 0.0, 0.25), ('fuel', 0.25, 1e9), ('mod', 0.0, 0.8), ('mod', 0.8, 1.3), ('mod', 1.3, 1e9))
+
+
+def gcl_setup(rmc, backend, files):
+    """Geometric control lanes (round 15, RMC_Amortization_Theory.md section 4): one-group proxy
+    channels swept on the long rays' segments, len(GCL_SIGMA) cross-section levels times
+    len(GCL_RINGS) unit sources on radial rings of fuel and moderator (by the mesh cell's centre).
+    Their region fluxes are a property of the geometry and of these fixed proxies alone; the run
+    logs their per-generation integrals (gcl_I_gen) for an offline control of the lane flux."""
+    with h5py.File(files['field']) as f:
+        mat = f['regions/material_id'][()]
+        mb = f['regions/mesh_bin'][()]
+    n = int(os.environ.get('RMC_MESH_N', '28'))
+    h = problems.PITCH / n
+    ix, iy = mb % n, (mb // n) % n
+    rho = np.hypot(-problems.PITCH / 2 + (ix + 0.5) * h, -problems.PITCH / 2 + (iy + 0.5) * h)
+    fuel = mat == problems.MAT_FUEL
+    R = len(backend.lr.V)
+    assert len(mat) == R, f'gcl: {len(mat)} field regions in the file, {R} on the rays'
+    sig, q = [], []
+    for sm, sf in GCL_SIGMA:
+        for m_, lo, hi in GCL_RINGS:
+            sig.append(np.where(fuel, sf, sm))
+            q.append((((m_ == 'fuel') == fuel) & (rho >= lo) & (rho < hi)).astype(float))
+    sig, q = np.array(sig), np.array(q)
+    rmc.long_ray_set_gcl(sig, q)
+    backend.lr.gcl_on, backend.lr.gcl_NC, backend.lr.gcl_log_I = True, len(sig), []
+    print(f'  gcl: {len(sig)} geometric control lanes on {R} field regions '
+          f'(rings with sources: {[int(x.sum()) for x in q[:len(GCL_RINGS)]]})', flush=True)
+
+
 def qoi_lanes_setup(rmc, backend, resolve_dir, lanes_npz, primary=False):
     """The ray QOI's low part on the RESOLVE lanes (patch 0099): load the lanes with
     their basis U into slot 2, project the frozen field's emission onto them per tag,
@@ -2646,6 +2678,9 @@ def main():
     ap.add_argument('--qoi-lanes', nargs=2, default=None, metavar=('RESOLVE_DIR', 'LANES_NPZ'),
                     help='the ray QOI\'s low part on the RESOLVE lanes carried by the long rays (patch 0099), '
                          'alongside the multigroup one')
+    ap.add_argument('--gcl', action='store_true',
+                    help='geometric control lanes: one-group proxy channels on the long rays, logged per generation '
+                         '(gcl_I_gen; needs --qoi-lanes; round 15)')
     ap.add_argument('--ql-frozen', default=None, metavar='NPZ',
                     help='take the QOI-lane low part from a lane flux estimated once per field (program S1); '
                          'written from --ql-frozen-gens long-ray generations if missing, after which the process exits')
@@ -3563,6 +3598,8 @@ def main():
                     backend.lr.ql_S = np.asarray(backend.ray_qoi.ql['S'], float)
                     backend.lr.ql_reg = np.asarray(backend.ray_qoi.regions).reshape(-1)
                     backend.lr.ql_log_I, backend.lr.ql_log_len = [], []
+                    if args.gcl:
+                        gcl_setup(rmc, backend, files)
                     if args.ql_frozen:
                         ql_frozen(backend, args.ql_frozen, args.ql_frozen_gens, backend.k_mg_field, args.ql_frozen_checks,
                                   args.ql_frozen_rays, args.ql_frozen_block0)

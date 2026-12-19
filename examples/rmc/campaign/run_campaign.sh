@@ -5,6 +5,9 @@
 #   CONFIG m4, m8, m16, m32 : history macrosteps --macrostep m (normalization, k and amplitudes every m generations)
 #   CONFIG m16d12 : macrostep 16 with designed rays 12
 #   CONFIG nz3k, n10k : cheaper residual (add-back states 3000, or residual samples 10 000 per tag)
+#   CONFIG d12P1GL, d12P1r120GL: d12P1L (250 / 120 rays) with the geometric control lanes logged (--gcl; needs the
+#          round-15 build, run from the openmc-gcl worktree); d12P1t10L, d12P1t20L: d12P1L with a dead zone of 10 / 20
+#          optical depths (production 30)
 #   CONFIG facR<R>s<s>K<K>Z<Z>: round 14 factorial on d12P1L with file A's frozen lane flux: R long rays, s collision
 #          sites per energy (--lr-sites), K incident energies per ray (--lr-K), Z thousand add-back states
 #   CONFIG d12P1FAL, d12P1FBL, d12P1r90FAL, d12P1r90FBL: d12P1L at 250 / 90 long rays with the frozen lane flux
@@ -44,6 +47,10 @@ case $cfg in
   d12L) extra="--lr-lhs 12 --active 480"; base=10000000 ;;
   iidN4) extra="--N-B 400000 --N-delta 400000"; base=5000000 ;;
   d12N4) extra="--lr-lhs 12 --N-B 400000 --N-delta 400000"; base=11000000 ;;
+  d12P1GL) extra="--lr-lhs 12 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl"; base=960000000 ;;
+  d12P1r120GL) extra="--lr-lhs 12 --lr-rays 120 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl"; base=961000000 ;;
+  d12P1t10L) extra="--lr-lhs 12 --lr-tau 10 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy"; base=962000000 ;;
+  d12P1t20L) extra="--lr-lhs 12 --lr-tau 20 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy"; base=963000000 ;;
   d12P1FAL) extra="--lr-lhs 12 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --ql-frozen $ROOT/g30/cc_p1/ql_A.npz"; base=32000000 ;;
   d12P1FBL) extra="--lr-lhs 12 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --ql-frozen $ROOT/g30/cc_p1/ql_B.npz"; base=33000000 ;;
   d12P1r90FAL) extra="--lr-lhs 12 --lr-rays 90 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --ql-frozen $ROOT/g30/cc_p1/ql_A.npz"; base=34000000 ;;

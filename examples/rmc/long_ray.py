@@ -1083,6 +1083,10 @@ class LongRayResidual:
                         rg = self.ql_reg
                         self.ql_log_I.append((self.ql_S[None] * self._ql_last[0]).sum(-1)[:, rg])
                         self.ql_log_len.append(self._ql_last[1][rg])
+                        if getattr(self, 'gcl_on', False):
+                            # geometric control lanes of this generation [NC, QOI regions] (round 15)
+                            G_ = rmc.long_ray_get_gcl()
+                            self.gcl_log_I.append(G_.reshape(self.gcl_NC, -1)[:, rg].astype(np.float32))
                 self._ql_rec = (m0_, m1_)
             self.XLt['X'] += m['X']
             self.XLt['L'] += m['L']

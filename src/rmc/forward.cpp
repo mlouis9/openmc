@@ -467,6 +467,12 @@ QoiLanes& qoi_lanes()
   return v;
 }
 
+GeomControl& geom_control()
+{
+  static GeomControl v;
+  return v;
+}
+
 double& lr_qoi_seconds()
 {
   static double v = 0.0;
@@ -3087,6 +3093,7 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
   vector<double> seg_mg;   // per scored segment: MG track integrals [seg][tag][group]
   vector<double> seg_ql;   // per scored segment: QOI lane track integrals [seg][tag][lane]
   vector<double> ql_psi, ql_tmp;
+  vector<double> gc_psi;   // geometric control lanes: one angular flux per proxy channel
   // Latin hypercube over the rays (lr_lhs): energy strata (kk, n) of the
   // proposal's CDF, polar and azimuthal strata of the direction, each with an
   // independent random permutation of the rays, so that every ray's
@@ -3404,6 +3411,35 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
               }
               p_ = sg > 0.0 ? qs + (p_ - qs) * e_ : p_ + qv * q.l;
             }
+          }
+        }
+      }
+    }
+    // geometric control lanes (round 15): fixed one-group proxies on the same segments, scored
+    // past the dead zone exactly as the QOI lanes; flat source and Sigma_t per region
+    {
+      const auto& gcc = geom_control();
+      if (gcc.on && mg_ray && gcc.R == R) {
+        const int NC = gcc.NC;
+        if (out.gc_I.empty())
+          out.gc_I.assign(static_cast<size_t>(NC) * R, 0.0);
+        gc_psi.assign(NC, 0.0);
+        for (size_t j = 0; j < NS; ++j) {
+          const Seg& q = segs[j];
+          if (q.r < 0)
+            continue;
+          const double lo_t = std::max(0.0, dead - seg_start[j]);
+          for (int c = 0; c < NC; ++c) {
+            const size_t ix = static_cast<size_t>(c) * R + q.r;
+            const double sg = gcc.sig[ix], qv = gcc.q[ix];
+            double& p_ = gc_psi[c];
+            const double qs = sg > 0.0 ? qv / sg : 0.0;
+            auto I0 = [&](double t) {
+              return sg > 0.0 ? qs * t + (p_ - qs) * (-std::expm1(-sg * t)) / sg : p_ * t + 0.5 * qv * t * t;
+            };
+            if (lo_t < q.l)
+              out.gc_I[ix] += I0(q.l) - (lo_t > 0.0 ? I0(lo_t) : 0.0);
+            p_ = sg > 0.0 ? qs + (p_ - qs) * std::exp(-sg * q.l) : p_ + qv * q.l;
           }
         }
       }

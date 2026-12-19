@@ -1681,6 +1681,30 @@ extern "C" int openmc_rmc_long_ray_get_qoi_lanes(double* I, double* ml0, double*
   return 0;
 }
 
+extern "C" int openmc_rmc_long_ray_set_gcl(int nc, int64_t R, const double* sig, const double* q)
+{
+  auto& v = openmc::rmc::geom_control();
+  if (nc <= 0 || R <= 0) {
+    v.on = false;
+    return 0;
+  }
+  v.NC = nc;
+  v.R = R;
+  v.sig.assign(sig, sig + static_cast<size_t>(nc) * R);
+  v.q.assign(q, q + static_cast<size_t>(nc) * R);
+  v.on = true;
+  return 0;
+}
+
+extern "C" int openmc_rmc_long_ray_get_gcl(double* I, int64_t* dims)
+{
+  auto& p = long_ray_store();
+  dims[0] = static_cast<int64_t>(p.gc_I.size());
+  if (I)
+    std::copy(p.gc_I.begin(), p.gc_I.end(), I);
+  return 0;
+}
+
 extern "C" int openmc_rmc_prof_get(double* out)
 {
   for (int i = 0; i < 16; ++i) {

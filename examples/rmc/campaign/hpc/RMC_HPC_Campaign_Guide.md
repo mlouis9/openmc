@@ -603,3 +603,21 @@ limit is 24 h. With the lane frozen, the bank term is the whole regional varianc
 sampling stages; `gates/factorial.py` fits the nested-sampling variance and cost models and gives the allocation
 (theory: `RMC_Amortization_Theory.md` §2). Needs file A from round 13. Hand-off:
 `rsync -av bitterroot:/scratch/louimatt3/rmc/hpc_out12/ ~/projects/openmc/rmc/hpc_out12/`.
+
+## 22. Round 15 (19 December): geometric control lanes (C++ change) and the dead zone
+
+```bash
+unset $(env | grep -o '^SLURM_[A-Z_]*'); source $HPC_ENV
+cd $RMCDIR/openmc-cf && git pull && cd examples/rmc/campaign/hpc && bash overnight13_slurm.sh
+```
+
+This round changes C++ (`forward.cpp`: proxy channels on the long rays' segments; `correction_capi.cpp`: their C API),
+so it builds a **second, detached worktree** `$RMCDIR/openmc-gcl` at the pulled commit on a compute node and runs
+from there; `openmc-cf`'s library, which round 14 is using, is never rebuilt. The build job ends with a 7-generation
+smoke run that must log `gcl_I_gen`; the GCL runs depend on it (`afterok`), so a failed build cancels them (look in
+`logs/rmc_gclbuild.out` and `$ROOT/g30/tq/gclsmoke.log`). Runs: `d12P1GL` (72 replicas) and `d12P1r120GL` (36),
+d12P1L at 250 / 120 rays with 20 proxy channels (4 cross-section levels × 5 radial source rings) logged per
+generation; `d12P1t10L`, `d12P1t20L` (36 each, from openmc-cf) with a dead zone of 10 / 20 optical depths. The
+summary applies the control offline (`gates/gcl_control.py`, writing `hpc_*GC.npz`) and compares everything with
+analog. Eleven nodes for the runs plus one for the build. Hand-off:
+`rsync -av --exclude '*.json' bitterroot:/scratch/louimatt3/rmc/hpc_out13/ ~/projects/openmc/rmc/hpc_out13/`.

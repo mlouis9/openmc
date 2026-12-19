@@ -2499,6 +2499,29 @@ def long_ray_get_qoi_lanes():
     return I, m0, m1
 
 
+def long_ray_set_gcl(sig, q):
+    """Geometric control lanes (round 15): sig, q [NC, R] one-group Sigma_t and isotropic source
+    per unit solid angle per field region of NC proxy channels swept on the long rays' segments.
+    None switches them off."""
+    if sig is None:
+        _dll.openmc_rmc_long_ray_set_gcl(c_int(0), c_int64(0), None, None)
+        return
+    sig = np.ascontiguousarray(sig, float)
+    q = np.ascontiguousarray(q, float)
+    assert sig.shape == q.shape and sig.ndim == 2
+    _dll.openmc_rmc_long_ray_set_gcl(c_int(sig.shape[0]), c_int64(sig.shape[1]), _dp(sig), _dp(q))
+
+
+def long_ray_get_gcl():
+    """Scored track integrals [NC * R] of the geometric control lanes in the last long-ray call."""
+    dims = (c_int64 * 1)()
+    _dll.openmc_rmc_long_ray_get_gcl(None, dims)
+    I = np.zeros(dims[0])
+    if dims[0]:
+        _dll.openmc_rmc_long_ray_get_gcl(_dp(I), dims)
+    return I
+
+
 def atlas_set(names, kinds, rr_tau=2.0, rr_p=0.5):
     """Response atlas (patch 0101): history-mode propagations (propagate_aux with
     history=True) also score, along every flight, the expected-value reaction rate of
