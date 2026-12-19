@@ -571,3 +571,20 @@ long ray at ≈ 30 ms per generation, half of each generation's time at 250 rays
 the whole-fuel variance with designed rays; fewer rays should raise the whole-fuel FOM and lower the regional one.
 The summary gives both, controlled, against round 10's 12-per-node analog.
 Hand-off: `rsync -av bitterroot:/scratch/louimatt3/rmc/hpc_out10/ ~/projects/openmc/rmc/hpc_out10/`.
+
+## 20. Round 13 (19 December): the regional ceiling with a frozen lane flux file (Volume III test L1)
+
+```bash
+unset $(env | grep -o '^SLURM_[A-Z_]*'); source $HPC_ENV
+cd $RMCDIR/openmc-cf && git pull && cd examples/rmc/campaign/hpc && bash overnight11_slurm.sh
+```
+
+One node builds 12 independent parts of the current-carrying field's frozen lane flux (500 lane-only blocks of 250
+rays each, seeds offset by `--ql-frozen-block0`, ≈ 1–3 h), merged into files A (parts 0–5) and B (6–11) under
+`$ROOT/g30/cc_p1/`. Then eight nodes run d12P1L with file A or B at 250 and 90 long rays (18 replicas each, 480
+generations); every run also logs its own accumulated lane flux, so frozen and accumulated are compared on the
+same particles. Round 12 showed the rays cannot simply be cut; this measures how much of the regional deficit the
+shared lane error is. The summary (`gates/frozen_file.py`, `gates/region_compare.py`) gives the within-file FOM
+(file counted free), the file's own term from the A–B difference, and the 90-ray whole fuel (model B predicts
+≈ 0.75). Rerunning skips the build when both files exist. Hand-off:
+`rsync -av bitterroot:/scratch/louimatt3/rmc/hpc_out11/ ~/projects/openmc/rmc/hpc_out11/`.

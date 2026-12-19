@@ -295,6 +295,7 @@ Numbers 0104–0106 mean different things on the two branches. Always write cf-N
 | per-region B / L / D (×10⁻⁴ relvar per generation) | 1.16 / 1.64 / 0.30 | 1.54 / 3.03 / 0.30 | 1.45 / 6.59 / 0.30 | 1.98 / 2.69 / 0.27 |
 
 Model A predicted whole fuel 1.04 at 120 rays with the current-carrying field and was to be refuted below 0.85: measured 0.75. The cut in time (−22% at 120 rays) is eaten by the bank term B rising 33%, as well as the lane term L, which scales as 1/rays as expected (×1.85 at 120, ×4.0 at 60). That is model B: the rays also drive the injection, through the lane-flux constants the add-back sees, so the long rays are not a separable cost. The regional prediction (0.66, refuted outside 0.5–0.8) holds at 120 rays (0.71, and 0.64 with the production field). With round 11, the ray count has an interior optimum near production's 250, and the best configuration stays d12P1L + control. Volume III's routing for model B (include the rays in A1, the factorial) applies.
+- **Round 13 queued (19 Dec): Volume III test L1, the regional ceiling with a frozen lane flux [P].** Two independent files (A, B; about 6 runs' lane rays each) of the current-carrying field; d12P1L with each file at 250 and 90 rays, 18 replicas per cell, paired with the same runs' accumulated lane flux. Volume III's predictions with the file counted free: regional FOM 1.6–2.1 at 250 rays and 2.4–3.0 at 90; whole fuel at 90 rays 0.75 under model B (round 12 measured model B). Refuted if the regional FOM at 250 rays stays below 1.2. Our files carry about 0.6 of the 10× rays Volume III assumed, so the file term is about 1/6 of one run's lane term rather than 1/10. If L1 holds, the production route is a cheaper lane estimator (track lattice, L0/L2), since a file is a measurement of the accounting, not a method.
 
 ## 1. Quick answers (13 December 2026)
 
@@ -765,3 +766,4 @@ $$\delta Q_A=\big(r_A+B_{AQ}(I-B_{QQ})^{-1}r_Q\big)+\big(B_{AA}+B_{AQ}(I-B_{QQ})
 - 2026-12-19: Volume III test V1 (analog per-region variance against region size; RMC slope comparison).
 - 2026-12-19: Volume III tests G1 (gradient share, refuted) and Z1 (zero-sum noise, premise refuted).
 - 2026-12-19: Round 12 (fewer long rays; model A refuted, model B) and ledger update.
+- 2026-12-19: Round 13 queued (frozen lane flux files A/B, test L1).

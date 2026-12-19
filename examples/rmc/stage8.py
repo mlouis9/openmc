@@ -2419,7 +2419,7 @@ def reference(model, mesh, files, workdir, particles, batches, inactive, replica
                 batches=batches, inactive=inactive)
 
 
-def ql_frozen(backend, path, gens, k, n_check=8, rays=None):
+def ql_frozen(backend, path, gens, k, n_check=8, rays=None, block0=0):
     """The QOI-lane flux of the frozen field estimated once (program S1).
 
     The rays' lane integrals at unit amplitude [2, R, NL] and their realized
@@ -2431,7 +2431,9 @@ def ql_frozen(backend, path, gens, k, n_check=8, rays=None):
     run on the field takes its lane low part from the file, so the run's
     estimate stays exact and the lane flux's error becomes common to the runs
     that share the file. Building leaves the long-ray state advanced, so the
-    process exits after writing; the run is then started again."""
+    process exits after writing; the run is then started again. block0 offsets the
+    block (and check) seeds, so several processes build independent parts of one
+    file (gates/ql_merge.py sums them)."""
     import pathlib
     p = pathlib.Path(path)
     lr = backend.lr
@@ -2452,7 +2454,7 @@ def ql_frozen(backend, path, gens, k, n_check=8, rays=None):
         chk = list(z['check_full']) if z is not None else []
         for i in range(len(chk), n_check):
             lr._ql_last = None
-            lr.generation((1.0, 1.0), (1.0, 1.0), k, 810_000_000 + 7919 * i)
+            lr.generation((1.0, 1.0), (1.0, 1.0), k, 810_000_000 + 7919 * (block0 + i))
             assert lr._ql_last is not None, 'ql-frozen: the generation returned no lane integrals'
             chk.append(lane_L(*lr._ql_last))
             if z is None:
@@ -2468,7 +2470,7 @@ def ql_frozen(backend, path, gens, k, n_check=8, rays=None):
         for i in range(len(SI_gen), gens):
             rmc_ = backend.rmc
             rmc_.long_ray_residual(rays_gen, 1, 0, lr.e_edges, lr.e_cdf, phi_cv=None, a=(1.0, 1.0), k=1.0,
-                                   tau_dead=lr.tau_dead, active=lr.active, seed=800_000_000 + 7919 * i)
+                                   tau_dead=lr.tau_dead, active=lr.active, seed=800_000_000 + 7919 * (block0 + i))
             m_ = rmc_.long_ray_get_mg()
             I_, _, _ = rmc_.long_ray_get_qoi_lanes()
             I_ = np.asarray(I_, float).reshape(2, len(lr.V), -1)
@@ -2486,7 +2488,7 @@ def ql_frozen(backend, path, gens, k, n_check=8, rays=None):
         direct = [lane_L(I_sum, L_sum)]
         print(f'  ql-frozen: check, lane low part per unit amplitude: full generations {np.mean(chk):.6g} '
               f'+- {np.std(chk, ddof=1) / np.sqrt(len(chk)):.2g} ({len(chk)}), lane-only rays {direct[0]:.6g}', flush=True)
-        np.savez_compressed(p, I=I_sum, len=L_sum, gens=gens, rays_gen=rays_gen, k=k, time=time.perf_counter() - t0,
+        np.savez_compressed(p, I=I_sum, len=L_sum, gens=gens, block0=block0, rays_gen=rays_gen, k=k, time=time.perf_counter() - t0,
                             SI_gen=np.array(SI_gen), len_gen=np.array(L_gen), V=np.asarray(lr.V, float),
                             regions=np.asarray(backend.ray_qoi.regions), check_full=np.array(chk))
         part.unlink(missing_ok=True)
@@ -2651,6 +2653,9 @@ def main():
                     help='--ql-frozen: long-ray generations of the frozen lane flux when the file is written')
     ap.add_argument('--ql-frozen-rays', type=int, default=None,
                     help='--ql-frozen: lane-only rays per block (default: the production --lr-rays)')
+    ap.add_argument('--ql-frozen-block0', type=int, default=0,
+                    help='--ql-frozen: first block index of the seeds when the file is written (independent parts '
+                         'of one file from several processes, merged with gates/ql_merge.py)')
     ap.add_argument('--ql-frozen-checks', type=int, default=8,
                     help='--ql-frozen: full production generations swept as a check before the lane-only blocks (at least 1)')
     ap.add_argument('--qoi-lanes-primary', action='store_true',
@@ -3560,7 +3565,7 @@ def main():
                     backend.lr.ql_log_I, backend.lr.ql_log_len = [], []
                     if args.ql_frozen:
                         ql_frozen(backend, args.ql_frozen, args.ql_frozen_gens, backend.k_mg_field, args.ql_frozen_checks,
-                                  args.ql_frozen_rays)
+                                  args.ql_frozen_rays, args.ql_frozen_block0)
             if args.qoi_active and args.tally_points > 0:
                 import balance_ctl as bctl
                 backend.qoi = bctl.QoiAccumulator(args.balance_reset, fuel_regions(files)[0])

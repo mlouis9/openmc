@@ -50,7 +50,7 @@ def one(path):
                Dl_gen=D.astype(np.float32), k=col('k'), k_next=col('k_next'), f=col('f'),
                a_s=col('a_s'), a_f=col('a_f'), netw=col('sum_s') + col('sum_f'), W_abs=col('W_abs'),
                t_gen=col('time'))
-    for k in ('lane_I_gen', 'lane_length_gen'):
+    for k in ('lane_I_gen', 'lane_length_gen', 'Ll_acc_gen'):
         if k in q:
             out[k] = np.array(q[k], np.float32)
     cpath = path[:-5] + '.cells.npz'
