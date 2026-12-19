@@ -1,11 +1,12 @@
 #!/bin/bash
-# Round 12 (Slurm): whole-fuel and per-region capture together, production length. Results in $RMCDIR/hpc_out10.
-#   (a) d12r1kL: designed rays with 1000 long rays per generation (production 250)
-#   (b) d12P1r1kL: + the current-carrying field (best whole-fuel setting, round 8)
-#   (c) d12P1S24kr1kL: + 24 000 add-back states (the bank part of per-region variance follows the injected
-#       weight; four times the states lowered per-region variance 19%)
-#   36 replicas x 480 generations each, 12 per node (9 nodes); controls with round 8's tables (iidL2 for (a),
-#   iidP1L for (b) and (c): long rays and the add-back state count leave the injection's mean unchanged)
+# Round 12 (Slurm): fewer long rays, production length. Results in $RMCDIR/hpc_out10.
+#   Round 11: each long ray costs ~30 ms per generation, so production's 250 are about half of each
+#   generation's time, while with designed rays the lane term is ~5% of the whole-fuel variance.
+#   (a) d12P1r120L, d12P1r60L: the best whole-fuel setting (designed rays + current-carrying field) with 120
+#       and 60 long rays per generation
+#   (b) d12r120L: the production field with 120 rays
+#   36 replicas x 480 generations each, 12 per node (9 nodes); controls with round 8's tables (iidP1L, iidL2:
+#   the ray count leaves the injection's mean unchanged)
 #   (d) summary: report_round12.txt
 #   bash overnight10_slurm.sh
 set -e
@@ -16,7 +17,7 @@ mkdir -p $here/logs $RMCDIR/hpc_out10
 [ -f $RMCDIR/rmc_local_campaign/vwork/g30/cc_p1/q1_sub.npz ] || { echo "no cc_p1: run round 7's field build first"; exit 1; }
 common="--nodes 1 --exclusive --mem 0 --wckey $HPC_PROJECT $part"
 ids=""
-for c in d12r1kL d12P1r1kL d12P1S24kr1kL; do
+for c in d12P1r120L d12P1r60L d12r120L; do
   for a in 101 113 125; do
     b=$((a + 11))
     j=$(sbatch --parsable $common --time 16:00:00 --job-name rmc_${c}_$a --output $here/logs/rmc_${c}_$a.out \

@@ -558,15 +558,16 @@ region's capture variance; the summary splits each configuration's per-region va
 add-back parts (`gates/region_parts.py`) and compares regions with analog (round 10's 12-per-node set, so run
 round 10 first). Hand-off: `rsync -av bitterroot:/scratch/louimatt3/rmc/hpc_out9/ ~/projects/openmc/rmc/hpc_out9/`.
 
-## 19. Round 12 (18 December): whole-fuel and per-region capture together
+## 19. Round 12 (19 December): fewer long rays
 
 ```bash
 unset $(env | grep -o '^SLURM_[A-Z_]*'); source $HPC_ENV
 cd $RMCDIR/openmc-cf && git pull && cd examples/rmc/campaign/hpc && bash overnight10_slurm.sh
 ```
 
-Nine nodes, 36 × 480 each (≈ 4–10 h, depending on what 1000 long rays cost): `d12r1kL` (1000 long rays),
-`d12P1r1kL` (+ the current-carrying field), `d12P1S24kr1kL` (+ 24 000 add-back states). The summary gives the
-whole-fuel controlled FOM, the per-region split and the regional FOM against round 10's 12-per-node analog.
-Run it alongside round 11 (round 11 prices the rays at 120 generations; round 12 is the production-length check).
+Nine nodes, 36 × 480 each (≈ 2–3 h): `d12P1r120L`, `d12P1r60L` (designed rays + current-carrying field with 120
+and 60 long rays per generation; production 250) and `d12r120L` (production field, 120 rays). Round 11 priced a
+long ray at ≈ 30 ms per generation, half of each generation's time at 250 rays, while the lane term is ≈ 5% of
+the whole-fuel variance with designed rays; fewer rays should raise the whole-fuel FOM and lower the regional one.
+The summary gives both, controlled, against round 10's 12-per-node analog.
 Hand-off: `rsync -av bitterroot:/scratch/louimatt3/rmc/hpc_out10/ ~/projects/openmc/rmc/hpc_out10/`.
