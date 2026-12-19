@@ -5,6 +5,8 @@
 #   CONFIG m4, m8, m16, m32 : history macrosteps --macrostep m (normalization, k and amplitudes every m generations)
 #   CONFIG m16d12 : macrostep 16 with designed rays 12
 #   CONFIG nz3k, n10k : cheaper residual (add-back states 3000, or residual samples 10 000 per tag)
+#   CONFIG d12r1kL, d12P1r1kL, d12P1S24kr1kL: production length with 1000 long rays, with the current-carrying
+#          field, and with 24 000 add-back states (round 12: whole-fuel and per-region capture together)
 #   CONFIG d12r500, d12r1k, d12r2k: d12 with 500 / 1000 / 2000 long rays per generation (production 250), 120 active
 #          generations (round 11: the lane term's share of per-region variance)
 #   CONFIG d12P1mgL: d12 with the current-carrying field and 2048 control directions; iidP1mgL, iidP1L: iid
@@ -36,6 +38,9 @@ case $cfg in
   d12L) extra="--lr-lhs 12 --active 480"; base=10000000 ;;
   iidN4) extra="--N-B 400000 --N-delta 400000"; base=5000000 ;;
   d12N4) extra="--lr-lhs 12 --N-B 400000 --N-delta 400000"; base=11000000 ;;
+  d12r1kL) extra="--lr-lhs 12 --lr-rays 1000 --active 480"; base=26000000 ;;
+  d12P1r1kL) extra="--lr-lhs 12 --lr-rays 1000 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy"; base=27000000 ;;
+  d12P1S24kr1kL) extra="--lr-lhs 12 --lr-rays 1000 --hybrid 16 1 24000 16 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy"; base=28000000 ;;
   d12r500) extra="--lr-lhs 12 --lr-rays 500"; base=23000000 ;;
   d12r1k) extra="--lr-lhs 12 --lr-rays 1000"; base=24000000 ;;
   d12r2k) extra="--lr-lhs 12 --lr-rays 2000"; base=25000000 ;;

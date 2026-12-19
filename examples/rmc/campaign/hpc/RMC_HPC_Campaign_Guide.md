@@ -557,3 +557,16 @@ Nine nodes, about 1–3 h: d12 with 500, 1000 and 2000 long rays per generation 
 region's capture variance; the summary splits each configuration's per-region variance into its bank, lane and
 add-back parts (`gates/region_parts.py`) and compares regions with analog (round 10's 12-per-node set, so run
 round 10 first). Hand-off: `rsync -av bitterroot:/scratch/louimatt3/rmc/hpc_out9/ ~/projects/openmc/rmc/hpc_out9/`.
+
+## 19. Round 12 (18 December): whole-fuel and per-region capture together
+
+```bash
+unset $(env | grep -o '^SLURM_[A-Z_]*'); source $HPC_ENV
+cd $RMCDIR/openmc-cf && git pull && cd examples/rmc/campaign/hpc && bash overnight10_slurm.sh
+```
+
+Nine nodes, 36 × 480 each (≈ 4–10 h, depending on what 1000 long rays cost): `d12r1kL` (1000 long rays),
+`d12P1r1kL` (+ the current-carrying field), `d12P1S24kr1kL` (+ 24 000 add-back states). The summary gives the
+whole-fuel controlled FOM, the per-region split and the regional FOM against round 10's 12-per-node analog.
+Run it alongside round 11 (round 11 prices the rays at 120 generations; round 12 is the production-length check).
+Hand-off: `rsync -av bitterroot:/scratch/louimatt3/rmc/hpc_out10/ ~/projects/openmc/rmc/hpc_out10/`.
