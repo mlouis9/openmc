@@ -8,7 +8,7 @@
 #       generation; gates/gcl_control.py applies the control offline (proxy means from the other replicas)
 #   (c) d12P1t10L, d12P1t20L (36 each, from openmc-cf, no rebuild): dead zone of 10 / 20 optical depths (production
 #       30); the cloud lab predicts x1.2 on the lane at an e^-10 start-up bias
-#   bash overnight13_slurm.sh
+#   bash overnight13_slurm.sh            (ONLY_GCL=1 resubmits the build and the GCL runs only)
 set -e
 : "${HPC_PROJECT:?}"; : "${HPC_ENV:?}"; : "${RMCDIR:?}"
 here=$(cd "$(dirname "$0")" && pwd)
@@ -18,11 +18,15 @@ CF=$RMCDIR/openmc-cf; GW=$RMCDIR/openmc-gcl
 sha=$(git -C $CF rev-parse HEAD)
 if [ -d $GW ]; then git -C $GW checkout -q --detach $sha; else git -C $CF worktree add --detach $GW $sha; fi
 echo "openmc-gcl at $(git -C $GW log --oneline -1)"
+# compute nodes have no git: CMake then versions from .git_archival.txt, which must hold the commit (round 15 fix)
+ver=$(git -C $CF describe --tags --abbrev=0 2>/dev/null || python -c "import importlib.metadata as m, re; print('v' + re.match(r'[0-9]+\.[0-9]+\.[0-9]+', m.version('openmc')).group(0))" 2>/dev/null || echo v0.15.0)
+printf 'commit: %s\nnode: %s\ndescribe-name: %s\n' $sha $sha $ver > $GW/.git_archival.txt
+gitexe=$(command -v git)
 common="--nodes 1 --exclusive --mem 0 --wckey $HPC_PROJECT $part"
 jb=$(sbatch --parsable $common --time 02:00:00 --job-name rmc_gclbuild --output $here/logs/rmc_gclbuild.out --wrap "
   set -e; source $HPC_ENV; export OMP_NUM_THREADS=1; cd $GW
   cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DOPENMC_USE_OPENMP=off -DOPENMC_USE_MPI=off \
-        -DHDF5_ROOT=\$CONDA_PREFIX -DCMAKE_PREFIX_PATH=\$CONDA_PREFIX -DCMAKE_CXX_COMPILER=\${CXX:-g++} -DCMAKE_C_COMPILER=\${CC:-gcc}
+        -DHDF5_ROOT=\$CONDA_PREFIX -DCMAKE_PREFIX_PATH=\$CONDA_PREFIX -DCMAKE_CXX_COMPILER=\${CXX:-g++} -DCMAKE_C_COMPILER=\${CC:-gcc} -DGIT_EXECUTABLE=$gitexe
   cmake --build build -j24
   test -f openmc/lib/libopenmc.so
   source examples/rmc/campaign/local_env.sh; cd examples/rmc
@@ -55,7 +59,8 @@ for spec in "d12P1GL 101 112" "d12P1GL 113 124" "d12P1GL 125 136" "d12P1GL 137 1
       --wrap "source $HPC_ENV; export OMP_NUM_THREADS=1; bash $GW/examples/rmc/campaign/run_campaign.sh $1 $2 $3 12")
   echo "$1 $2-$3: job $j"; ids="$ids:$j"
 done
-for spec in "d12P1t10L 101 112" "d12P1t10L 113 124" "d12P1t10L 125 136" "d12P1t20L 101 112" "d12P1t20L 113 124" "d12P1t20L 125 136"; do
+if [ "$ONLY_GCL" = 1 ]; then echo "ONLY_GCL=1: dead-zone runs not resubmitted (restart-safe anyway)"; fi
+[ "$ONLY_GCL" = 1 ] || for spec in "d12P1t10L 101 112" "d12P1t10L 113 124" "d12P1t10L 125 136" "d12P1t20L 101 112" "d12P1t20L 113 124" "d12P1t20L 125 136"; do
   set -- $spec
   j=$(sbatch --parsable $common --time 16:00:00 --job-name rmc_$1_$2 --output $here/logs/rmc_$1_$2.out \
       --wrap "source $HPC_ENV; export OMP_NUM_THREADS=1; bash $CF/examples/rmc/campaign/run_campaign.sh $1 $2 $3 12")
