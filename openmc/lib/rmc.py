@@ -2512,6 +2512,22 @@ def long_ray_set_gcl(sig, q):
     _dll.openmc_rmc_long_ray_set_gcl(c_int(sig.shape[0]), c_int64(sig.shape[1]), _dp(sig), _dp(q))
 
 
+def long_ray_gcl_only(only):
+    """Proxy-only long rays (the geometry file of the geometric control lanes): the
+    field's MG and QOI lanes are skipped and the scored length per region is kept."""
+    _dll.openmc_rmc_long_ray_gcl_only(c_int(1 if only else 0))
+
+
+def long_ray_get_gcl_len():
+    """Scored track length per field region of the last proxy-only long-ray call."""
+    dims = (c_int64 * 1)()
+    _dll.openmc_rmc_long_ray_get_gcl_len(None, dims)
+    L = np.zeros(dims[0])
+    if dims[0]:
+        _dll.openmc_rmc_long_ray_get_gcl_len(_dp(L), dims)
+    return L
+
+
 def long_ray_get_gcl():
     """Scored track integrals [NC * R] of the geometric control lanes in the last long-ray call."""
     dims = (c_int64 * 1)()

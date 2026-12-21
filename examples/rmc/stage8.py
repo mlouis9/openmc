@@ -2531,6 +2531,49 @@ def gcl_setup(rmc, backend, files):
           f'(rings with sources: {[int(x.sum()) for x in q[:len(GCL_RINGS)]]})', flush=True)
 
 
+def gcl_file_build(rmc, backend, path, blocks, rays, block0=0):
+    """The geometry file of the geometric control lanes: the proxies' track integrals and scored
+    lengths from proxy-only long rays (no field lanes, no residual sites; seeds 3e9 + 7919 b, which no
+    run uses), so their region means K = sum J / sum len are known to the file's precision. The proxies
+    are fixed one-group channels on the field's region map, so the file serves every field, composition
+    and depletion step on this lattice's mesh. Restart-safe (PATH.part.npz); parts with distinct
+    block0 merge with gates/gcl_file.py merge. The process exits after writing."""
+    import pathlib
+    lr = backend.lr
+    p = pathlib.Path(path)
+    part = pathlib.Path(str(p) + '.part.npz')
+    t0 = time.perf_counter()
+    rg = np.asarray(lr.ql_reg)
+    z = np.load(part) if part.exists() else None
+    if z is not None:
+        J_sum, L_sum, J_b, L_b, t_prev = z['J'], z['len'], list(z['J_b']), list(z['len_b']), float(z['time'])
+        print(f'  gcl-file: resuming after {len(J_b)} blocks', flush=True)
+    else:
+        J_sum, L_sum, J_b, L_b, t_prev = None, None, [], [], 0.0
+    rmc.long_ray_gcl_only(True)
+    NC = lr.gcl_NC
+    for i in range(len(J_b), blocks):
+        rmc.long_ray_residual(int(rays), 1, 0, lr.e_edges, lr.e_cdf, phi_cv=None, a=(1.0, 1.0), k=1.0,
+                              tau_dead=lr.tau_dead, active=lr.active, seed=3_000_000_000 + 7919 * (block0 + i))
+        J_ = rmc.long_ray_get_gcl().reshape(NC, -1)
+        L_ = rmc.long_ray_get_gcl_len()
+        assert L_.size == J_.shape[1] and L_.sum() > 0, 'gcl-file: the proxy-only rays returned nothing'
+        J_sum = J_.copy() if J_sum is None else J_sum + J_
+        L_sum = L_.copy() if L_sum is None else L_sum + L_
+        J_b.append(J_[:, rg].astype(np.float32)); L_b.append(L_[rg].astype(np.float32))
+        if (i + 1) % 50 == 0:
+            np.savez(part, J=J_sum, len=L_sum, J_b=np.array(J_b), len_b=np.array(L_b),
+                     time=t_prev + time.perf_counter() - t0)
+            print(f'  gcl-file: {i + 1}/{blocks} blocks of {rays} rays, {t_prev + time.perf_counter() - t0:.0f} s', flush=True)
+    rmc.long_ray_gcl_only(False)
+    np.savez_compressed(p, J=J_sum, len=L_sum, J_b=np.array(J_b), len_b=np.array(L_b), ql_reg=rg, blocks=blocks,
+                        block0=block0, rays_gen=int(rays), time=t_prev + time.perf_counter() - t0,
+                        sigma=np.array(GCL_SIGMA), rings=np.array([[0 if m == 'fuel' else 1, lo, hi] for m, lo, hi in GCL_RINGS]))
+    part.unlink(missing_ok=True)
+    print(f'  gcl-file: wrote {p} ({t_prev + time.perf_counter() - t0:.0f} s)', flush=True)
+    sys.exit(0)
+
+
 def qoi_lanes_setup(rmc, backend, resolve_dir, lanes_npz, primary=False):
     """The ray QOI's low part on the RESOLVE lanes (patch 0099): load the lanes with
     their basis U into slot 2, project the frozen field's emission onto them per tag,
@@ -2681,6 +2724,11 @@ def main():
     ap.add_argument('--gcl', action='store_true',
                     help='geometric control lanes: one-group proxy channels on the long rays, logged per generation '
                          '(gcl_I_gen; needs --qoi-lanes; round 15)')
+    ap.add_argument('--gcl-file-build', default=None, metavar='NPZ',
+                    help='with --gcl: build the geometry file of the proxies (proxy-only long rays) and exit')
+    ap.add_argument('--gcl-file-blocks', type=int, default=500, help='--gcl-file-build: blocks of rays')
+    ap.add_argument('--gcl-file-rays', type=int, default=0, help='--gcl-file-build: rays per block (default --lr-rays)')
+    ap.add_argument('--gcl-file-block0', type=int, default=0, help='--gcl-file-build: first block index of the seeds')
     ap.add_argument('--ql-frozen', default=None, metavar='NPZ',
                     help='take the QOI-lane low part from a lane flux estimated once per field (program S1); '
                          'written from --ql-frozen-gens long-ray generations if missing, after which the process exits')
@@ -3600,6 +3648,9 @@ def main():
                     backend.lr.ql_log_I, backend.lr.ql_log_len = [], []
                     if args.gcl:
                         gcl_setup(rmc, backend, files)
+                        if args.gcl_file_build:
+                            gcl_file_build(rmc, backend, args.gcl_file_build, args.gcl_file_blocks,
+                                           args.gcl_file_rays or backend.lr.n_rays, args.gcl_file_block0)
                     if args.ql_frozen:
                         ql_frozen(backend, args.ql_frozen, args.ql_frozen_gens, backend.k_mg_field, args.ql_frozen_checks,
                                   args.ql_frozen_rays, args.ql_frozen_block0)

@@ -621,3 +621,20 @@ generation; `d12P1t10L`, `d12P1t20L` (36 each, from openmc-cf) with a dead zone 
 summary applies the control offline (`gates/gcl_control.py`, writing `hpc_*GC.npz`) and compares everything with
 analog. Eleven nodes for the runs plus one for the build. Hand-off:
 `rsync -av --exclude '*.json' bitterroot:/scratch/louimatt3/rmc/hpc_out13/ ~/projects/openmc/rmc/hpc_out13/`.
+
+## 23. Round 16 (21 December): the geometry file and combined candidates
+
+```bash
+unset $(env | grep -o '^SLURM_[A-Z_]*'); source $HPC_ENV
+cd $RMCDIR/openmc-cf && git pull && cd examples/rmc/campaign/hpc && bash overnight14_slurm.sh
+```
+
+Moves the `openmc-gcl` worktree to the pulled commit (C++: a proxy-only sweep mode), configures it on the submit node
+(compute nodes have no internet) and compiles it on a node, with two smoke runs (7 generations with `--gcl`; a
+2-block geometry file). Then one node builds the **geometry file** of the 20 proxies, 12 parts × 2000 blocks × 250
+proxy-only rays (restart-safe; `logs/r16_gfile_part.sh J` reruns one part), merged into
+`$ROOT/g30/cc_p1/gcl_geom.npz`; it depends only on the lattice's mesh and the fixed proxies, so it serves every field,
+composition and depletion step. Twelve nodes run the candidates `c16a`–`c16d` (36 replicas each). The summary applies
+the control with the file's means (`gates/gcl_control.py --kbar`, packs `*GF.npz`) to round 15's runs and to the
+candidates and reports the file's own error term. Hand-off:
+`rsync -av --exclude '*.json' bitterroot:/scratch/louimatt3/rmc/hpc_out14/ ~/projects/openmc/rmc/hpc_out14/`.

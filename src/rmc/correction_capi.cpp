@@ -1696,6 +1696,21 @@ extern "C" int openmc_rmc_long_ray_set_gcl(int nc, int64_t R, const double* sig,
   return 0;
 }
 
+extern "C" int openmc_rmc_long_ray_gcl_only(int only)
+{
+  openmc::rmc::geom_control().only = only != 0;
+  return 0;
+}
+
+extern "C" int openmc_rmc_long_ray_get_gcl_len(double* L, int64_t* dims)
+{
+  auto& p = long_ray_store();
+  dims[0] = static_cast<int64_t>(p.gc_len.size());
+  if (L)
+    std::copy(p.gc_len.begin(), p.gc_len.end(), L);
+  return 0;
+}
+
 extern "C" int openmc_rmc_long_ray_get_gcl(double* I, int64_t* dims)
 {
   auto& p = long_ray_store();

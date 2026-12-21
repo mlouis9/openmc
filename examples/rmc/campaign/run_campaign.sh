@@ -5,6 +5,8 @@
 #   CONFIG m4, m8, m16, m32 : history macrosteps --macrostep m (normalization, k and amplitudes every m generations)
 #   CONFIG m16d12 : macrostep 16 with designed rays 12
 #   CONFIG nz3k, n10k : cheaper residual (add-back states 3000, or residual samples 10 000 per tag)
+#   CONFIG c16a-d (round 16, --gcl, openmc-gcl worktree): a R120 K16 s8 Z24k; b = a + line allocation; c R60 K12 s24 Z12k
+#          (round 14's model optimum); d R120 K4 s8 Z24k
 #   CONFIG d12P1GL, d12P1r120GL: d12P1L (250 / 120 rays) with the geometric control lanes logged (--gcl; needs the
 #          round-15 build, run from the openmc-gcl worktree); d12P1t10L, d12P1t20L: d12P1L with a dead zone of 10 / 20
 #          optical depths (production 30)
@@ -47,6 +49,10 @@ case $cfg in
   d12L) extra="--lr-lhs 12 --active 480"; base=10000000 ;;
   iidN4) extra="--N-B 400000 --N-delta 400000"; base=5000000 ;;
   d12N4) extra="--lr-lhs 12 --N-B 400000 --N-delta 400000"; base=11000000 ;;
+  c16a) extra="--lr-lhs 12 --lr-rays 120 --lr-K 16 --hybrid 16 1 24000 16 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl"; base=964000000 ;;
+  c16b) extra="--lr-lhs 12 --lr-rays 120 --lr-K 16 --hybrid 16 1 24000 16 --hybrid-lines 1 4 64 4 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl"; base=965000000 ;;
+  c16c) extra="--lr-lhs 12 --lr-rays 60 --lr-K 12 --lr-sites 24 --hybrid 16 1 12000 16 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl"; base=966000000 ;;
+  c16d) extra="--lr-lhs 12 --lr-rays 120 --hybrid 16 1 24000 16 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl"; base=967000000 ;;
   d12P1GL) extra="--lr-lhs 12 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl"; base=960000000 ;;
   d12P1r120GL) extra="--lr-lhs 12 --lr-rays 120 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl"; base=961000000 ;;
   d12P1t10L) extra="--lr-lhs 12 --lr-tau 10 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy"; base=962000000 ;;

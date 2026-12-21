@@ -5,21 +5,39 @@ length len[g, j] and the integrals J[g, c, j] of NC fixed one-group proxy channe
 (stage8.py --gcl). The run's lane flux per tag is Phi = sum x / sum len and the proxies' K = sum J / sum len.
 Per region and tag, the coefficient beta is the least-squares fit over the run's generations of
 u_g = x_g - Phi len_g on w_g = J_g - K len_g (the delta-method errors of the two ratios), and the controlled flux
-is Phi~ = Phi - beta . (K - Kbar). Here Kbar, the proxies' exact means, are taken as the leave-one-out mean of K over
-every replica of every pack given (in production they come from a geometry file); their error adds about
-1/(n - 1) of the proxies' own variance.
+is Phi~ = Phi - beta . (K - Kbar). Kbar, the proxies' means, come from the geometry file given with --kbar FILE
+(stage8.py --gcl --gcl-file-build; the production setting), whose error is common to every run that uses it and is
+reported as a share of the controlled variance; without --kbar they are the leave-one-out mean of K over every
+replica of every pack given, which adds about 1/(n - 1) of the proxies' own variance.
 
 The run's lane term is L_j = sum_n (a_s,n W_s + a_f,n W_f) / sum F with W_tag = 4 pi V_j Phi_tag; the script checks
 that this reconstruction matches the pack's Ll_gen, replaces Phi by Phi~ in every generation's Ll_gen, and writes
 OUT/hpc_<cfg>GC.npz, which gates/region_compare.py, region_parts.py and hpc_control.py read unchanged.
-    python gates/gcl_control.py OUTDIR PACK.npz [PACK.npz ...]
+    python gates/gcl_control.py OUTDIR PACK.npz [PACK.npz ...] [--kbar GEOMETRY_FILE.npz] [--tag SUFFIX]
 """
 import os
 import sys
 
 import numpy as np
 
-out_dir, paths = sys.argv[1], sys.argv[2:]
+args = sys.argv[1:]
+kfile = args.pop(args.index('--kbar') + 1) if '--kbar' in args else None
+if '--kbar' in args:
+    args.remove('--kbar')
+tag = args.pop(args.index('--tag') + 1) if '--tag' in args else ('GF' if kfile else 'GC')
+if '--tag' in args:
+    args.remove('--tag')
+out_dir, paths = args[0], args[1:]
+KF = None
+if kfile:
+    zf = np.load(kfile)
+    rgf = np.asarray(zf['ql_reg'])
+    KF = zf['J'][:, rgf] / zf['len'][rgf][None]                     # [NC, J]
+    Jbf, Lbf = zf['J_b'].astype(float), zf['len_b'].astype(float)   # [b, NC, J], [b, J]
+    wf = Jbf - KF[None] * Lbf[:, None, :]
+    CovF = np.einsum('bcj,bdj->jcd', wf, wf) / (Lbf.sum(0) ** 2)[:, None, None]   # [J, NC, NC]
+    print(f'geometry file {kfile}: {int(zf["blocks"])} blocks x {int(zf["rays_gen"])} rays, '
+          f'{float(zf["time"]) / 3600:.2f} process-hours')
 packs = [dict(np.load(p)) for p in paths]
 for p, d in zip(paths, packs):
     assert 'gcl_I_gen' in d, f'{p}: no gcl_I_gen (run without --gcl?)'
@@ -42,7 +60,8 @@ Ksum = Kall.sum(0)
 off = 0
 for p, d, (x, ln, Jc, Phi, K) in zip(paths, packs, R_):
     n, G, NC, J = Jc.shape
-    Kbar = (Ksum[None] - K) / (N - 1)              # leave-one-out
+    Kbar = (Ksum[None] - K) / (N - 1) if KF is None else np.broadcast_to(KF[None], K.shape)
+    bsum = np.zeros((2, NC, J))
     Phit = Phi.copy()
     r2 = np.zeros((n, 2, J))
     for i in range(n):
@@ -54,6 +73,7 @@ for p, d, (x, ln, Jc, Phi, K) in zip(paths, packs, R_):
                     continue
                 b = np.linalg.lstsq(w, u, rcond=1e-6)[0]     # truncated SVD: nearly collinear proxies
                 Phit[i, t, j] = Phi[i, t, j] - b @ (K[i, :, j] - Kbar[i, :, j])
+                bsum[t, :, j] += b / n
                 r2[i, t, j] = 1 - ((u - w @ b) ** 2).sum() / (u ** 2).sum()
     # reconstruct the lane term per generation from the amplitudes
     F = d['F_gen'].astype(float)
@@ -90,6 +110,14 @@ for p, d, (x, ln, Jc, Phi, K) in zip(paths, packs, R_):
           f'{np.median(t1.var(0, ddof=1) / t0.var(0, ddof=1)):.3f}; relvar/gen total {np.median(t0.var(0, ddof=1) / m ** 2 * T):.3e}'
           f' -> {np.median(t1.var(0, ddof=1) / m ** 2 * T):.3e}; mean shift of the total '
           f'{np.median((t1.mean(0) - t0.mean(0)) / np.sqrt(t0.var(0, ddof=1) / n)):+.2f} sd (median over regions)')
+    if KF is not None:
+        # the file's error, common to every run: dL_j = sum_tag c_tag,j beta_tag . dKbar_j
+        c = (a.sum(2) / F.sum(1)[:, None]).mean(0)[:, None] * 4 * np.pi * V.mean(0)[None, :]      # [2, J]
+        g = (c[:, None, :] * bsum).sum(0)                                                        # [NC, J]
+        vf = np.einsum('cj,jcd,dj->j', g, CovF, g)
+        print(f'  geometry-file term / controlled per-replica variance of the total: median '
+              f'{np.median(vf[keep] / t1.var(0, ddof=1)):.3f} [90% {np.quantile(vf[keep] / t1.var(0, ddof=1), 0.9):.3f}]'
+              )
     W0, W1 = t0.sum(1), t1.sum(1)
     print(f'  whole fuel: variance controlled / own {W1.var(ddof=1) / W0.var(ddof=1):.3f}')
     q = dict(d)
@@ -97,6 +125,6 @@ for p, d, (x, ln, Jc, Phi, K) in zip(paths, packs, R_):
     q['R'] = ((Llt + d['B_gen'] + d['Dl_gen']) * F[:, :, None]).sum((1, 2)) / F.sum(1)
     for k in ('gcl_I_gen',):
         q.pop(k, None)
-    name = os.path.basename(p)[:-4] + 'GC.npz'
+    name = os.path.basename(p)[:-4] + tag + '.npz'
     np.savez_compressed(os.path.join(out_dir, name), **q)
     print(f'  wrote {name}')

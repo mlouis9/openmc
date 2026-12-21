@@ -3094,6 +3094,7 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
   vector<double> seg_ql;   // per scored segment: QOI lane track integrals [seg][tag][lane]
   vector<double> ql_psi, ql_tmp;
   vector<double> gc_psi;   // geometric control lanes: one angular flux per proxy channel
+  const bool gco = geom_control().on && geom_control().only;   // proxy-only sweep (geometry file)
   // Latin hypercube over the rays (lr_lhs): energy strata (kk, n) of the
   // proposal's CDF, polar and azimuthal strata of the direction, each with an
   // independent random permutation of the rays, so that every ray's
@@ -3309,7 +3310,7 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
     for (size_t j = 0; j < NS; ++j)
       seg_start[j + 1] = seg_start[j] + segs[j].l;
     seg_mg.clear();
-    if (mg_ray) {
+    if (mg_ray && !gco) {
       // multigroup lanes of the frozen field (unit amplitude per tag) on the
       // same segments: scored track integrals per (tag, region, group) and
       // the realized scored length per region
@@ -3353,7 +3354,7 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
     const auto& qln = qoi_lanes();
     const bool ql_on = qln.on && Kq > 0 && mg_ray;
     seg_ql.clear();
-    if (ql_on) {
+    if (ql_on && !gco) {
       const auto& qlib = resolve_library(qln.slot);
       const int NL = qln.NL, G = static_cast<int>(qln.off.size()) - 1;
       if (out.ql_I.empty())
@@ -3423,12 +3424,16 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
         const int NC = gcc.NC;
         if (out.gc_I.empty())
           out.gc_I.assign(static_cast<size_t>(NC) * R, 0.0);
+        if (gcc.only && out.gc_len.empty())
+          out.gc_len.assign(R, 0.0);
         gc_psi.assign(NC, 0.0);
         for (size_t j = 0; j < NS; ++j) {
           const Seg& q = segs[j];
           if (q.r < 0)
             continue;
           const double lo_t = std::max(0.0, dead - seg_start[j]);
+          if (gcc.only && lo_t < q.l)
+            out.gc_len[q.r] += q.l - lo_t;
           for (int c = 0; c < NC; ++c) {
             const size_t ix = static_cast<size_t>(c) * R + q.r;
             const double sg = gcc.sig[ix], qv = gcc.q[ix];

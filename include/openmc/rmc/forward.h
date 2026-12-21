@@ -218,6 +218,9 @@ QoiLanes& qoi_lanes();
 //! whose means are a property of the geometry and of these fixed proxies alone
 struct GeomControl {
   bool on {false};
+  //! proxy-only sweep (the geometry file): skip the field's MG and QOI lanes and
+  //! accumulate the scored length per region in gc_len
+  bool only {false};
   int NC {0};
   int64_t R {0};
   vector<double> sig, q;
@@ -381,7 +384,7 @@ struct LongRayPoints {
   //! per tally-only record, the lanes' flux per unit energy at E (tags s, f)
   vector<double> ql_I, tl_ml0, tl_ml1;
   //! geometric control lanes: [NC x R] int psi_c ds on the scored parts
-  vector<double> gc_I;
+  vector<double> gc_I, gc_len;
   vector<double> lane_E, lane_M;   //!< per lane: energy and total site mass M
   double stats[16] {};     //!< [tag][term]: sum w, sum |w| (tags s, f; terms 1, 2)
   double dead_mean {0.0};
@@ -390,7 +393,7 @@ struct LongRayPoints {
     r.clear(); u.clear(); E.clear(); w.clear(); w1.clear(); w2.clear();
     tag.clear(); term.clear(); ray.clear(); region.clear();
     nuc.clear(); kind.clear(); chunk.clear(); pb.clear(); rf.clear(); lane.clear(); ui.clear();
-    X = L = 0.0; Xt[0] = Xt[1] = Lt[0] = Lt[1] = 0.0; t1lin[0] = t1lin[1] = t1lin[2] = t1lin[3] = 0.0; mg_I.clear(); mg_len.clear(); lane_E.clear(); lane_M.clear(); tl_lane.clear(); tl_region.clear(); tl_value.clear(); tl_pE.clear(); tl_fce.clear(); tl_fb.clear(); tl_fr.clear(); tl_ck.clear(); sites_drawn = 0.0; tl_E.clear(); tl_m0.clear(); tl_m1.clear(); tl_pf.clear(); ql_I.clear(); tl_ml0.clear(); tl_ml1.clear(); gc_I.clear();
+    X = L = 0.0; Xt[0] = Xt[1] = Lt[0] = Lt[1] = 0.0; t1lin[0] = t1lin[1] = t1lin[2] = t1lin[3] = 0.0; mg_I.clear(); mg_len.clear(); lane_E.clear(); lane_M.clear(); tl_lane.clear(); tl_region.clear(); tl_value.clear(); tl_pE.clear(); tl_fce.clear(); tl_fb.clear(); tl_fr.clear(); tl_ck.clear(); sites_drawn = 0.0; tl_E.clear(); tl_m0.clear(); tl_m1.clear(); tl_pf.clear(); ql_I.clear(); tl_ml0.clear(); tl_ml1.clear(); gc_I.clear(); gc_len.clear();
     std::fill(std::begin(stats), std::end(stats), 0.0);
     dead_mean = 0.0;
   }
