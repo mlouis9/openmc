@@ -23,10 +23,14 @@ ver=$(git -C $CF describe --tags --abbrev=0 2>/dev/null || python -c "import imp
 printf 'commit: %s\nnode: %s\ndescribe-name: %s\n' $sha $sha $ver > $GW/.git_archival.txt
 gitexe=$(command -v git)
 common="--nodes 1 --exclusive --mem 0 --wckey $HPC_PROJECT $part"
+# compute nodes have no internet: configure here (FetchContent downloads pugixml etc.), compile on the node
+( source $HPC_ENV; cd $GW && cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DOPENMC_USE_OPENMP=off -DOPENMC_USE_MPI=off \
+    -DHDF5_ROOT=$CONDA_PREFIX -DCMAKE_PREFIX_PATH=$CONDA_PREFIX -DCMAKE_CXX_COMPILER=${CXX:-g++} -DCMAKE_C_COMPILER=${CC:-gcc} \
+    -DGIT_EXECUTABLE=$gitexe > $here/logs/rmc_gclconfigure.out 2>&1 ) \
+  || { echo "configure failed: see $here/logs/rmc_gclconfigure.out"; exit 1; }
+echo "configured openmc-gcl/build (log: logs/rmc_gclconfigure.out)"
 jb=$(sbatch --parsable $common --time 02:00:00 --job-name rmc_gclbuild --output $here/logs/rmc_gclbuild.out --wrap "
   set -e; source $HPC_ENV; export OMP_NUM_THREADS=1; cd $GW
-  cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DOPENMC_USE_OPENMP=off -DOPENMC_USE_MPI=off \
-        -DHDF5_ROOT=\$CONDA_PREFIX -DCMAKE_PREFIX_PATH=\$CONDA_PREFIX -DCMAKE_CXX_COMPILER=\${CXX:-g++} -DCMAKE_C_COMPILER=\${CC:-gcc} -DGIT_EXECUTABLE=$gitexe
   cmake --build build -j24
   test -f openmc/lib/libopenmc.so
   source examples/rmc/campaign/local_env.sh; cd examples/rmc
