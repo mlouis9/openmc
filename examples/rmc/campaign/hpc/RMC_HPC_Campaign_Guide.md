@@ -638,3 +638,21 @@ composition and depletion step. Twelve nodes run the candidates `c16a`–`c16d` 
 the control with the file's means (`gates/gcl_control.py --kbar`, packs `*GF.npz`) to round 15's runs and to the
 candidates and reports the file's own error term. Hand-off:
 `rsync -av --exclude '*.json' bitterroot:/scratch/louimatt3/rmc/hpc_out14/ ~/projects/openmc/rmc/hpc_out14/`.
+
+## 24. Round 17 (24 December): the best candidate, the field's cost, a burned state
+
+```bash
+unset $(env | grep -o '^SLURM_[A-Z_]*'); source $HPC_ENV
+cd $RMCDIR/openmc-cf && git pull && cd examples/rmc/campaign/hpc && bash overnight15_slurm.sh   # PARTS=1, 2, 3 or any subset
+```
+
+Python-only changes since round 16, so the `openmc-gcl` worktree is moved to the pulled commit and keeps its library.
+**Part 1** (24 nodes): c16c to 108 replicas and six allocations around it (`gR<R>K<K>s<s>Z<Z>` configurations).
+**Part 2** (2 nodes): the whole g30 precompute rebuilt from nothing in `$RMCDIR/fieldcost_boc` with each stage timed
+(`r17_field_build.sh`: CE work directory, MG lifts, region relift, RESOLVE, cc, cc_p1, shadow, QOI lanes, then a
+7-generation run that builds the constants and the state importance), followed by 12 replicas of c16c on the rebuilt
+field. **Part 3** (9 nodes): `depletion/burn.py g30` (analog depletion to 10 MWd/kgHM with the 23-nuclide chain;
+nuclides without data in the library are reported and dropped from `node_lib.json`), the field rebuilt and timed at that
+composition in `$RMCDIR/fieldnode_g30`, 36 replicas of c16c there (`RMC_ROOT`, `RMC_FUEL_COMP`) and 48 analog replicas
+at that composition (`an_n1md10l12_*`). `local_env.sh` now honours `RMC_ROOT` (another work area). Hand-off:
+`rsync -av --exclude '*.json' bitterroot:/scratch/louimatt3/rmc/hpc_out15/ ~/projects/openmc/rmc/hpc_out15/`.

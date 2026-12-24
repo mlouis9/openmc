@@ -329,6 +329,7 @@ Against Volume III: regional FOM at 250 rays 1.58 inside the predicted 1.6–2.1
 | c16d R120 K4 s8 Z24k | 22.6 s | 0.94 | 1.66 | 2.02 [1.19, 3.27] |
 
 Against the predictions: c16a regions 1.85 below the predicted 2.2–2.8 (24 000 states cost more time than they save once the lane is controlled); the line allocation gains nothing per region (refuted, ×1.1–1.3 predicted); round 14's model optimum c16c is the best on both measures, beyond "within 20% of c16a"; K 16 against K 4 at fixed states gains ×1.1 per region and ×1.2 whole. With 36 replicas a whole-fuel FOM carries about ±24% (1 sd) from the replica count. Not yet counted: the field build (RESOLVE, consistency, tables), which a statepoint claim must include or amortize over many runs on one field.
+- **Round 17 queued (24 Dec) [P].** (1) c16c to 108 replicas (whole-fuel FOM to about ±14%) and six allocations around it (rays 40/90, add-back states 8k/16k, 16 energies, 48 sites); prediction: c16c stays within 15% of the best, whole fuel 1.8–2.6, regions 2.2–2.6. (2) The field's cost: the whole precompute rebuilt from nothing and timed per stage, plus the run-built tables; listed with the geometry file (2.7 h, per mesh) and the whole-fuel control's table (field-specific, about 72 runs); 12 replicas of c16c on the rebuilt field must agree with the production field's mean within 2 sd (exactness of the rebuild) and use the same geometry file (field independence). (3) A burned state: analog depletion to 10 MWd/kgHM, the field rebuilt at that composition (the supported route; a stale BOC field needs the composition's kernel tables and data term, which the plain run cannot take yet, so the fixed-base-field idea of the amortization theory waits for that plumbing), c16c with control lanes there against 48 analog replicas at the same composition: FOM within 30% of the fresh-fuel value and the mean within 2 sd of analog.
 
 ## 1. Quick answers (13 December 2026)
 
@@ -808,3 +809,4 @@ $$\delta Q_A=\big(r_A+B_{AQ}(I-B_{QQ})^{-1}r_Q\big)+\big(B_{AA}+B_{AQ}(I-B_{QQ})
 - 2026-12-21: Round 15 results (geometric control lanes: lane variance x0.004; single run 1.17 / 1.91 at 120 rays) and ledger.
 - 2026-12-21: Round 16 queued (geometry file, proxy-only sweep, combined candidates).
 - 2026-12-24: Round 16 results (geometry file removes the caveat; c16c 2.20 whole / 2.34 regions) and ledger.
+- 2026-12-24: Round 17 queued (best candidate, field cost, burned state).

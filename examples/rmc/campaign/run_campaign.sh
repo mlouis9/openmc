@@ -82,6 +82,11 @@ case $cfg in
   iidL2) extra="--active 480"; base=15000000 ;;
   d12N4L) extra="--lr-lhs 12 --N-B 400000 --N-delta 400000 --active 480"; base=12000000 ;;
   m16N4) extra="--macrostep 16 --N-B 400000 --N-delta 400000"; base=6000000 ;;
+  gR*) # round 17: d12P1L with the geometric control lanes at allocation gR<rays>K<energies>s<sites>Z<add-back states, thousands>
+    [[ $cfg =~ ^gR([0-9]+)K([0-9]+)s([0-9]+)Z([0-9]+)$ ]] || { echo "bad CONFIG $cfg"; exit 1; }
+    gRr=${BASH_REMATCH[1]}; gK=${BASH_REMATCH[2]}; gs=${BASH_REMATCH[3]}; gZ=${BASH_REMATCH[4]}
+    extra="--lr-lhs 12 --lr-rays $gRr --lr-K $gK --lr-sites $gs --hybrid 16 1 ${gZ}000 16 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl"
+    base=$(( 970000000 + 1000000 * ( $(echo "g $gRr $gK $gs $gZ" | cksum | cut -d" " -f1) % 900 ) )) ;;
   facR*) # round 14 factorial (Volume III A1 with the lane frozen): facR<rays>s<sites>K<energies>Z<add-back states, thousands>
     [[ $cfg =~ ^facR([0-9]+)s([0-9]+)K([0-9]+)Z([0-9]+)$ ]] || { echo "bad factorial CONFIG $cfg"; exit 1; }
     fR=${BASH_REMATCH[1]}; fs=${BASH_REMATCH[2]}; fK=${BASH_REMATCH[3]}; fZ=${BASH_REMATCH[4]}

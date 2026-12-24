@@ -2,7 +2,7 @@
 the node: python burn.py LATTICE OUTDIR NODE_STEPS(MWd/kg, comma) STEP(MWd/kg)
 [particles batches]. Writes OUTDIR/node.json and OUTDIR/step.json (fuel atom
 densities in atoms/b-cm, nuclides below 1e-14 dropped) and the depletion results.
-LATTICE: water | g126 | fast | gd (gd: water moderator, UO2 with 5 wt% Gd2O3)."""
+LATTICE: water | g126 | g30 | fast | gd (gd: water moderator, UO2 with 5 wt% Gd2O3; g30: graphite, 3.0 cm pitch)."""
 import json
 import os
 import sys
@@ -13,12 +13,14 @@ node_steps = [float(x) for x in sys.argv[3].split(',')]
 step = float(sys.argv[4])
 npart = int(sys.argv[5]) if len(sys.argv) > 5 else 10000
 nbat = int(sys.argv[6]) if len(sys.argv) > 6 else 60
-os.environ['RMC_MODERATOR'] = {'water': 'water', 'gd': 'water', 'fast': 'fast', 'g126': 'graphite'}[lat]
+os.environ['RMC_MODERATOR'] = {'water': 'water', 'gd': 'water', 'fast': 'fast', 'g126': 'graphite', 'g30': 'graphite'}[lat]
+if lat == 'g30':
+    os.environ['RMC_PITCH'] = '3.0'
 out.mkdir(parents=True, exist_ok=True)
 
 import openmc
 import openmc.deplete as od
-sys.path.insert(0, '/home/claude/ommc/examples/rmc')
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import problems as P
 
 HERE = Path(__file__).resolve().parent
