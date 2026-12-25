@@ -12,6 +12,11 @@ between generations included, since every replica is an independent eigenvalue r
 --mesh (n = 1 only) adds U-238 (n,gamma) on the fuel cell by bin of the source-region mesh
 (problems.source_region_mesh(MESH_N), RMC_MESH_N = 28 for g30): the same fuel regions as production's
 per-region capture, for gates/region_compare.py.
+
+--collisions adds the total collision rate of the whole problem, split by energy band (thermal below
+0.625 eV, epithermal to 100 keV, fast above), and writes L = collisions per neutron produced. L sets
+how slowly the one-collision RMC iteration moves its slow spatial modes: a mode of dominance ratio DR
+decays per RMC generation by about 1 - (1 - DR)/L (reports/RMC_Twenty_Report.tex).
 """
 import argparse
 import json
@@ -34,6 +39,7 @@ ap.add_argument('--batches', type=int, default=120)
 ap.add_argument('--inactive', type=int, default=30)
 ap.add_argument('--per-pin', type=int, default=20000)
 ap.add_argument('--mesh', action='store_true')
+ap.add_argument('--collisions', action='store_true')
 a = ap.parse_args()
 
 P, H, n = problems.PITCH, problems.HEIGHT, a.n
@@ -67,6 +73,11 @@ t2.scores = ['(n,gamma)']
 t3 = openmc.Tally(name='all')
 t3.scores = ['nu-fission']
 tl = [t1, t2, t3]
+if a.collisions:
+    t5 = openmc.Tally(name='collisions')
+    t5.filters = [openmc.EnergyFilter([1e-5, 0.625, 1.0e5, 2.0e7])]
+    t5.scores = ['total']
+    tl.append(t5)
 if mesh is not None:
     t4 = openmc.Tally(name='u238_mesh')
     t4.filters = [openmc.CellFilter([c_f]), openmc.MeshFilter(mesh)]
@@ -86,11 +97,16 @@ with openmc.StatePoint(sp_path) as sp:
     Pt = float(sp.get_tally(name='all').mean.ravel()[0])
     ta = float(sp.runtime['active batches'])
     um = sp.get_tally(name='u238_mesh').mean.ravel() if mesh is not None else None
+    cl = sp.get_tally(name='collisions').mean.ravel() if a.collisions else None
 res = dict(n=n, seed=a.seed, k=k.n, k_sd=k.s, production=Pt, capture=((pm[:, 0] - pm[:, 1]) / Pt).tolist(),
            u238_ng=(ug / Pt).tolist(), fission=(pm[:, 1] / Pt).tolist(), time=dt, time_active=ta,
            particles=s.particles, batches=a.batches, inactive=a.inactive)
 if um is not None:
     res['u238_ng_mesh'] = (um / Pt).tolist()
+if cl is not None:
+    # per neutron produced: the tallies are per source neutron, whose production is Pt (about k)
+    res['collisions_by_band'] = (cl / Pt).tolist()
+    res['L'] = float(cl.sum() / Pt)
 Path(a.out).write_text(json.dumps(res))
 for f in wd.glob('*.h5'):
     f.unlink()

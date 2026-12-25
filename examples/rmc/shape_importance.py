@@ -17,6 +17,24 @@ histories' noise does not inflate it.
 The table enters only the add-back's proposal, which keeps the iteration
 exact for any table (every proposal fixed before a generation's draws is
 exact), so its own noise and resolution affect the efficiency only.
+
+response='capture' (round 18) builds the same table for one nuclide's regional
+capture per neutron produced, the ledger's response, instead of the fission
+shape. With c_i the expected capture of the nuclide in fuel region i over the
+state's history (the response atlas's expected-value score along every flight,
+rmc.atlas_set) and p the history's expected nu-fission production,
+
+    d_i(z) = c_i(z) / R_i - p(z),      m(z)^2 = mean_i d_i(z)^2,
+
+the relative sensitivity of R_i = C_i / P (per unit production) to a unit
+particle at z. R_i are the regional captures per neutron produced (capture_R;
+default: the total capture_total spread over the fuel regions by volume).
+Capture's importance sits in the moderator's resonance range and at the fuel
+rim, where the fission-shape table is 30-100 times smaller than at thermal
+states near the fuel (theory_lab/lab20: the fission-shape table costs about
+4-7x in capture's add-back injection variance); smooth the capture table with
+pool_above above the resonance range, since its position dependence there is
+the point.
 """
 import time
 
@@ -34,8 +52,9 @@ def radial_class(rad):
 
 
 def build(rmc, rep, Y_fuel, fuel_regions, region_mat, per_decade=4, n_states=48, n_hist=8, k=0.711,
-          seed=1, E_lo=1e-5, E_hi=2e7, verbose=True):
-    """Returns dict(table [n_rad, n_E], e_edges, r_edges)."""
+          seed=1, E_lo=1e-5, E_hi=2e7, verbose=True, response='shape', capture_nuclide='U238',
+          capture_R=None, capture_total=0.3511):
+    """Returns dict(table [n_rad, n_E], e_edges, r_edges, response)."""
     t0 = time.perf_counter()
     rng = np.random.default_rng(seed)
     R = len(region_mat)
@@ -50,6 +69,15 @@ def build(rmc, rep, Y_fuel, fuel_regions, region_mat, per_decade=4, n_states=48,
     Y = np.asarray(Y_fuel, float)
     S = Y / Y.sum()
     fu = np.asarray(fuel_regions)
+    if response == 'capture':
+        if capture_R is None:
+            vf = vol[fu]
+            capture_R = capture_total * vf / vf.sum()
+        Rcap = np.asarray(capture_R, float)
+        rmc.atlas_set([capture_nuclide], [1])
+        rmc.atlas_get(reset=True)
+    elif response != 'shape':
+        raise ValueError(response)
     table = np.zeros((n_rad, nE))
     for c in range(n_rad):
         regs = np.flatnonzero(cls_reg == c)
@@ -78,13 +106,21 @@ def build(rmc, rep, Y_fuel, fuel_regions, region_mat, per_decade=4, n_states=48,
                                                   history=True)
                     o.free()
                     b.free()
-                    v = np.asarray(aux['region_nu_fission'], float)[fu]
-                    d.append((v - S * v.sum()) / Y)
+                    if response == 'capture':
+                        c_ = rmc.atlas_get(reset=True)[0][fu]
+                        p_ = float(np.asarray(aux['region_nu_fission'], float).sum())
+                        d.append(c_ / Rcap - p_)
+                    else:
+                        v = np.asarray(aux['region_nu_fission'], float)[fu]
+                        d.append((v - S * v.sum()) / Y)
                 acc += float(np.mean(d[0] * d[1]))
             table[c, e] = max(acc / n_states, 0.0)
         if verbose:
             print(f'  shape importance: radial class {c} done, {time.perf_counter() - t0:.0f} s', flush=True)
-    return dict(table=table, e_edges=e_edges, r_edges=R_EDGES, time=time.perf_counter() - t0)
+    if response == 'capture':
+        rmc.atlas_set([], [])
+    return dict(table=table, e_edges=e_edges, r_edges=R_EDGES, time=time.perf_counter() - t0,
+                response=np.array(response))
 
 
 def cell_importance(info, rep, region_mat, edges):

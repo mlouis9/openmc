@@ -7,6 +7,9 @@
 #   CONFIG nz3k, n10k : cheaper residual (add-back states 3000, or residual samples 10 000 per tag)
 #   CONFIG c16a-d (round 16, --gcl, openmc-gcl worktree): a R120 K16 s8 Z24k; b = a + line allocation; c R60 K12 s24 Z12k
 #          (round 14's model optimum); d R120 K4 s8 Z24k
+#   CONFIG c18<imp>[Z<k>][B<k>] (round 18): c16c with the add-back importance table cap (regional capture per neutron
+#          produced), mix (50/50 with the fission shape) or none, at Z thousand add-back states and B thousand bank
+#          particles (defaults 12 and 100: c16c's)
 #   CONFIG d12P1GL, d12P1r120GL: d12P1L (250 / 120 rays) with the geometric control lanes logged (--gcl; needs the
 #          round-15 build, run from the openmc-gcl worktree); d12P1t10L, d12P1t20L: d12P1L with a dead zone of 10 / 20
 #          optical depths (production 30)
@@ -82,6 +85,18 @@ case $cfg in
   iidL2) extra="--active 480"; base=15000000 ;;
   d12N4L) extra="--lr-lhs 12 --N-B 400000 --N-delta 400000 --active 480"; base=12000000 ;;
   m16N4) extra="--macrostep 16 --N-B 400000 --N-delta 400000"; base=6000000 ;;
+  c18*) # round 18: c16c with the add-back's importance table matched to the response (and allocation variants):
+         #   c18<imp>[Z<thousand add-back states>][B<thousand bank particles>], imp = cap (regional capture per neutron
+         #   produced, shi_g30_capr.npz), mix (50/50 with the fission shape, shi_g30_mix.npz), none (no importance)
+    [[ $cfg =~ ^c18(cap|mix|none)(Z([0-9]+))?(B([0-9]+))?$ ]] || { echo "bad CONFIG $cfg"; exit 1; }
+    ci=${BASH_REMATCH[1]}; cZ=${BASH_REMATCH[3]:-12}; cB=${BASH_REMATCH[5]:-100}
+    case $ci in
+      cap)  imp="--state-importance $ROOT/g30/shi_g30_capr.npz" ;;
+      mix)  imp="--state-importance $ROOT/g30/shi_g30_mix.npz" ;;
+      none) imp="--state-imp-gamma 0" ;;
+    esac
+    extra="--lr-lhs 12 --lr-rays 60 --lr-K 12 --lr-sites 24 --hybrid 16 1 ${cZ}000 16 --N-B ${cB}000 --N-delta ${cB}000 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl $imp"
+    base=$(( 980000000 + 1000000 * ( $(echo "c18 $ci $cZ $cB" | cksum | cut -d" " -f1) % 900 ) )) ;;
   gR*) # round 17: d12P1L with the geometric control lanes at allocation gR<rays>K<energies>s<sites>Z<add-back states, thousands>
     [[ $cfg =~ ^gR([0-9]+)K([0-9]+)s([0-9]+)Z([0-9]+)$ ]] || { echo "bad CONFIG $cfg"; exit 1; }
     gRr=${BASH_REMATCH[1]}; gK=${BASH_REMATCH[2]}; gs=${BASH_REMATCH[3]}; gZ=${BASH_REMATCH[4]}

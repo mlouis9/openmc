@@ -1,0 +1,392 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{graphicx}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: twenty on a pincell, and a core}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+\newtcolorbox{correction}[1][Correction]{colback=red!3,colframe=red!45,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=red!10}
+\newtcolorbox{prediction}[1][Prediction]{colback=blue!3,colframe=blue!40,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=blue!8}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo toward twenty}\\[4pt]
+{\Large A response-matched add-back, the one-collision slow mode, and coarse rebalance}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, round 18 and laboratory \texttt{theory\_lab/lab20}}\\[2pt]
+{\normalsize December 2026}
+\end{center}
+
+\begin{abstract}
+\noindent This round asked what configuration could bring the regional U-238 capture of the g30 graphite pincell near twenty times analog's figure of merit in a single run, and whether such a configuration would keep its gain in a core. Three results answer it. The first is a mismatch in the production add-back. Its states are drawn from the residual's magnitude times the importance of the pin \emph{fission shape}, which is 30 to 100 times larger at thermal states near the fuel than in the moderator's resonance range where capture's injection lives. In the angular slab laboratory, with a proposal built like production's, an importance built for regional capture lowers capture's add-back injection variance to 0.14--0.24 of the fission-shape table, and through the round-14 variance model this raises the regional figure of merit by 1.6--2.0, from 2.3 to about 3.7--4.7. The table is built by Monte Carlo with the existing machinery, and round 18 tests it in six configurations. The second result is a limit on the pincell. After that lever the floor's own variance term, times the generation's fixed time, is already above the twenty-fold budget, so twenty requires the injected weight to fall to about 0.35--0.45 of its present value at no more than 1.5 times the cost. The field defect report attributes 90\% of the add-back floor to the stored field's representation error, which an evaluated, continuous low order would remove. The third result concerns the core. Production iterates one collision per generation, so a spatial mode of fission dominance ratio DR keeps $1-(1-{\rm DR})/L$ of its amplitude per generation, $L$ being the collisions per neutron produced. A new rod-lattice laboratory with one-collision generations confirms this: a field whose emission carries a 2\% error along the first harmonic keeps 0.73 of it after 40--340 generations at DR 0.972 and $L=20.7$ (predicted 0.78) and loses it only after about 2000. For graphite, with $L$ near 120, the memory at DR 0.99 is about 12\,000 generations, so a production-like core run would return the low order's slow-mode error as bias, and its slow-mode noise would accumulate as a random walk. A coarse rebalance in the manner of CMFD removes both. The laboratory tallies the total emission's first-flight flux and net pin-edge currents (the field's part exactly, the bank's by expected value along its flights) over a window of 32 generations and solves a pin-cell, three-group coarse eigenproblem with nonlinear current corrections; on a converged field's own tallies it reproduces the field to all digits. Rescaling each group of each pin is unstable at one collision per generation. Moving only the fission source of each pin to the coarse shape, by a zero-net pair of fission-shaped bank particles and with the field untouched, is stable every generation, removes the tilted field's error ($c_1=0.0000\pm0.0002$ against $0.0147$), agrees with analog's means within $0.3\sigma$, and at DR 0.972 gives a per-pin figure of merit 111 times plain analog's and twelve times that of analog with CMFD, rising to 192 and nineteen at DR 0.993. The same laboratory found that setting the net per region and group of the injection and of the bank's children to their expectations, exactly, raises the one-pin figure of merit tenfold where a four times larger bank does nothing, a device whose value in production is untested because production's floor has been placed within cells. For the development of the method this means that the pincell's next factor of two is available now from the add-back's importance; that the step from about five to twenty is a step in the field, toward an evaluated rather than stored low order, which is the direction of the meshless random-ray work; and that a core needs the RMC iteration to carry a CMFD-like coarse rebalance of its fission source, with a bias of the kind already accepted for CMFD, before any pincell gain can transfer, and with it the laboratory's advantage over accelerated analog grows rather than shrinks with the dominance ratio.
+\end{abstract}
+
+\begin{keypoints}
+\begin{itemize}
+\item The add-back samples U-238 capture's injection with the importance of the pin fission shape. A capture-specific table, built by Monte Carlo, is predicted to raise the regional figure of merit from 2.3 to about 3.7--4.7; round 18 tests it.
+\item After that lever the pincell is limited by the bank floor and the field's difference term. Twenty needs the injected weight at about 0.4 of today's for at most 1.5 times the cost, which only removing the stored field's representation defect can provide.
+\item One collision per generation slows every spatial slow mode by $L$: its memory is $L/(1-{\rm DR})$ generations, about 12\,000 for a graphite core at DR 0.99. Without a remedy a core run returns the low order's slow-mode error.
+\item A CMFD-like rebalance of each pin's fission source, carried by bank particles with the field unchanged, removes that error in the laboratory and gives 12 to 19 times analog with CMFD per pin at DR 0.66--0.993 (111--192 times plain analog at DR 0.97--0.99). Rescaling the emission group by group is unstable.
+\item In the laboratory, setting the injection's and the bank children's net per region and group to their expectations, exactly, raises the one-pin figure of merit 10.6-fold, where four times the bank does nothing. Production's floor may sit inside cells instead (martingale regression), so this is a round-19 test, not a prediction.
+\item The rod-lattice gains of 19--20 at DR 0.97--0.99 without rebalance came from the exact field's slow modes in short runs, not from the iteration, and are withdrawn as evidence of scalability.
+\end{itemize}
+\end{keypoints}
+
+%======================================================================
+\section{The question and the budget}\label{sec:budget}
+
+The quantity of interest is U-238 (n,$\gamma$) per neutron produced in the 60 fuel regions of the g30 pincell, and the figure of merit is $1/(\sigma^2_{\rm gen}\,t_{\rm gen})$, the inverse of the per-generation relative variance times the seconds per generation. The ledger's analog reference has a median regional $\sigma^2_{\rm gen}=1.597\times10^{-3}$ at $t=2.33$\,s, so $V_At_A=3.72\times10^{-3}$, and the production configuration c16c (60 long rays, 12 energies, 24 sites, 12\,000 add-back states, control lanes, geometry file) reaches 2.34 times that for the median region.
+
+Round 14's factorial gave a variance and time model of the c16c family,
+\begin{equation}\label{eq:model}
+V=v_0+\frac{c_R}{R}+\frac{c_{RK}}{RK}+\frac{c_{RKs}}{RKs}+\frac{z}{N_Z},\qquad
+T=t_0+t_RR+t_{RK}RK+t_{RKs}RKs+t_ZN_Z,
+\end{equation}
+with $v_0=4.1\times10^{-5}$, $c_R=7.7\times10^{-4}$, $c_{RK}=3.6\times10^{-3}$, $c_{RKs}=6.3\times10^{-2}$, $z=0.83$, and $t_0=5.5$\,s, $t_R=0.0236$\,s, $t_{RK}=8.2\times10^{-4}$\,s, $t_{RKs}=3.3\times10^{-5}$\,s, $t_Z=5.7\times10^{-4}$\,s. Here $R$ is the number of long rays, $K$ the energies per ray, $s$ the sites per energy and $N_Z$ the add-back states. Since the add-back is the only term that a different $N_Z$ trades against its own cost, the product is bounded below by
+\begin{equation}\label{eq:vt}
+\min_{N_Z}VT=\Big(\sqrt{v_{\rm r}T_{\rm r}}+\sqrt{z\,t_Z}\Big)^2 ,
+\end{equation}
+where $v_{\rm r}$ and $T_{\rm r}$ are the variance and time of everything else. Table~\ref{tab:budget} lists the parts at c16c.
+
+\begin{table}[!htbp]\centering\small
+\caption{The regional budget at c16c ($R=60$, $K=12$, $s=24$, $N_Z=12\,000$) from the round-14 model, and what twenty times analog requires.}\label{tab:budget}
+\begin{tabularx}{0.92\textwidth}{@{}L C C C@{}}
+\toprule
+quantity & c16c & with lever A ($z/3$ to $z/6$) & twenty times analog\\
+\midrule
+add-back variance $z/N_Z$ at $N_Z=12\,000$ & $6.9\times10^{-5}$ & $1.2$--$2.3\times10^{-5}$ & --\\
+the rest $v_{\rm r}$ (floor, rays) & $6.3\times10^{-5}$ & $6.3\times10^{-5}$ & --\\
+time of the rest $T_{\rm r}$ [s] & 8.1 & 8.1 & --\\
+$\sqrt{v_{\rm r}T_{\rm r}}$ & 0.0226 & 0.0226 & --\\
+$\sqrt{z\,t_Z}$ & 0.0217 & 0.0089--0.0126 & --\\
+$\min VT$ & $1.96\times10^{-3}$ & $0.99$--$1.24\times10^{-3}$ & $1.86\times10^{-4}$\\
+regional FOM / analog (model) & 1.9 & 3.0--3.8 & 20\\
+regional FOM / analog (scaled to the measured 2.34) & 2.34 & 3.7--4.7 & 20\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Two things follow from the table. The add-back term and the rest are of equal weight today, so a large cut of the add-back alone is worth at most a factor of about four in $VT$. And the floor term with the generation's fixed time, $v_0t_0=2.3\times10^{-4}$, is already above the twenty-fold budget of $1.86\times10^{-4}$, so twenty needs the floor itself to fall, not only the sampled terms.
+
+%======================================================================
+\section{Lever A: the add-back's importance matched to the response}\label{sec:leverA}
+
+\paragraph{The mismatch.} Production draws add-back states with density proportional to $|F_s|$ mixed with the t34 and shadow proposals, times an importance $m^\gamma$ from \texttt{shi\_g30c.npz} (long\_ray.py, about lines 1240--1320). That table is the importance of the pin \emph{fission shape} by radial class and lethargy (shape\_importance.py), pooled over radial classes above 1\,eV. Its values are 10--38 at thermal states near the fuel and 0.3--0.4 in the epithermal moderator. U-238 capture's injection, however, sits mostly in 4--100\,eV moderator states (the atlas, AT~\S4). The record tested only one alternative, the low-order RESOLVE adjoint $|u|$ (\texttt{--vr-addback-imp}), which made the bank term worse (15.4 against about 2.7). A Monte Carlo importance for capture per neutron produced was never built.
+
+\paragraph{The laboratory.} The angular slab laboratory (\texttt{theory\_lab/rmc\_lab}, preset g30slab) was used with a production-like proposal, $\tfrac12|Q_0|m+\tfrac12|r|m$, and coarse defensive tables. Table~\ref{tab:leverA} gives the regional injection variance of the add-back relative to the fission-shape table, for two fields: a production-like field and an isotropic exact field.
+
+\begin{table}[!htbp]\centering\small
+\caption{Add-back injection variance relative to the fission-shape importance (laboratory, production-like proposal). Columns are tables, rows the response and field.}\label{tab:leverA}
+\begin{tabularx}{0.9\textwidth}{@{}L C C C@{}}
+\toprule
+response, field & capture table & 50/50 mix & no importance\\
+\midrule
+regional capture, production-like field & 0.138 & 0.143 & 0.265\\
+regional capture, isotropic exact field & 0.239 & 0.242 & 0.396\\
+pin fission shape, production-like field & 8.4 & 4.2 & --\\
+pin fission shape, isotropic exact field & 4.9 & 3.5 & --\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+A table built for capture costs the fission shape a factor of 4--8, and the 50/50 mixture keeps nearly all of capture's gain while halving that cost, which is why both are in round 18. Through \eqref{eq:vt}, $z\to z/3$ to $z/6$ moves the optimal $N_Z$ from 13\,700 to about 5\,600--7\,900 and gives the factor 1.6--2.0 of Table~\ref{tab:budget}.
+
+\paragraph{The build.} shape\_importance.build has a new response, \texttt{capture}: each importance sample now scores the capture in the fuel regions per unit production, $c_j/R_j-p$, with $R_j$ the regional capture per neutron produced (from the whole-fuel value 0.3511 split by volume unless given), instead of the pin fission shape. stage8.py exposes it as \texttt{--state-imp-response capture}, pools the table above $10^5$\,eV by default (1\,eV for the shape), and \texttt{--state-imp-build-only} exits after writing the table. gates/imp\_mix.py builds the mixture, gates/imp\_compare.py prints where the tables differ, and gates/time\_breakdown.py splits the generation's time from the replica rows.
+
+\begin{prediction}[Predictions for round 18 (36 replicas per configuration)]
+\begin{itemize}
+\item c18cap against c16c: median regional FOM ratio 1.6--2.0, so 3.7--4.7 times analog; whole fuel 1.3--1.7 times c16c.
+\item c18none lies between: 1.2--1.5 times c16c on the regions (the shape table is worse than none for capture).
+\item c18mix within 10\% of c18cap on capture.
+\item Of the add-back sizes, Z6 is best or tied with c18cap at Z12, and Z24 is worse by 10--25\%.
+\item B50 (half bank): within $\pm10\%$ of c18cap (the record found the bank's size does not move B).
+\item Every mean within $2\sigma$ of c16c; the importance only shapes the proposal.
+\end{itemize}
+\end{prediction}
+
+%======================================================================
+\section{After lever A: what twenty requires on the pincell}\label{sec:after}
+
+With the add-back term at a third or less, the floor and the rays carry 75--85\% of the variance. Their parts were measured before: the record's per-region split gives the bank's part (including the add-back's injection, which enters the bank) as $8.1\times10^{-5}$, the field's difference term on the rays as $1.85\times10^{-5}$ and the lane term as $1.5\times10^{-6}$. The unit-cost report showed that the dominant part of the pin variance scales as the square of the bank's absolute weight, $W=I(2-f)/f$, in terms of the fresh injection $I\approx0.5$--$0.6$ and the removed fraction $f$ of the two-collision reweighting, and the field defect report showed that about 90\% of the add-back's floor (0.317 of 0.357 per unit scattering source, with 512 backward lines per state) is the stored field's defect $D=K\tilde\psi[Q_F]-Q_F$ with respect to its own continuous low-order operator, while the CE-versus-RESOLVE physics part is 0.04.
+
+If the bank-weight part of $V$ scales as $I^2$ and the rest is unchanged, twenty with lever A in place needs $VT$ to fall by about 4.8. At equal time that is $I'/I\approx0.46$; if the change costs half a generation more, $I'/I\approx0.37$. In terms of the defect report's split, removing three quarters of the storage defect brings the injection to $(0.04+0.08)/0.357=0.34$ of its present size. So the requirement is concrete:
+\begin{prediction}[Requirement for twenty on the pincell]
+An exact control that removes at least three quarters of the stored field's representation defect at the add-back's states, for at most 1.5 times the generation's present time, together with lever A. Neither more samples nor a better proposal can reach twenty, because the floor's own term $v_0t_0$ is above the budget.
+\end{prediction}
+
+The angular slab laboratory supports the size of that gain. With the production-like field and P1 regional emission its capture figure of merit was 17.1; with the isotropic exact field and the same P1 regional emission, 594, a factor of 35, and the gain is in the moderator (exact far moderator alone: 60; all moderator: 170; fuel alone: 22.7). The question is how to evaluate such a control. The defect report's final section lists the options. The one that fits this project is the evaluated low order of the meshless random-ray proposal: the subtracted emission at an add-back state computed from the same backward lines as the CE production, $K_{\rm LO}\tilde\psi(\mathbf r)$, instead of the stored $Q_F(\mathbf r)$. The identity it must keep is that the field advanced by the iteration is then the swept field $K_{\rm LO}G\,Q_F$, which is evaluable but whose own transport requires a second level of lines. Whether a fixed point of the evaluated sweep can be carried at a cost below 1.5 generations is the open design question for the pincell, and it is shared with the random-ray proposal's tandem field (its Section~4.3).
+
+%======================================================================
+\section{The one-collision slow mode}\label{sec:slow}
+
+\subsection{Theory}
+Production advances the emission by one collision per generation, $Q_{n+1}=\mathcal B(k_n)Q_n/f_n$. In a lattice, spatial modes of the fission-generation operator with dominance ratio DR are also modes of $\mathcal B$, with an eigenvalue $\lambda$ per collision. In one group, a mode with non-leakage probability $1-\epsilon$ per flight has $\lambda=(c_s+c_f/k)(1-\epsilon)=1-\epsilon$ at criticality, with $c_s$ and $c_f$ the scattering and neutron-production yields per collision, while its fission-generation ratio is
+\begin{equation}
+{\rm DR}=\frac{(c_f/k)(1-\epsilon)}{1-c_s(1-\epsilon)}\approx1-\frac{\epsilon}{c_f/k}=1-L\,\epsilon ,
+\end{equation}
+where $L=k/c_f$ is the number of collisions per neutron produced. Hence
+\begin{equation}\label{eq:lambda}
+\boxed{\;1-\lambda\approx\frac{1-{\rm DR}}{L},\qquad \tau_s=\frac{L}{1-{\rm DR}}\ \text{generations}.\;}
+\end{equation}
+The same holds with energy groups, $L$ being the total collision rate over the fission production. Two consequences follow.
+
+\begin{enumerate}
+\item \textbf{Convergence.} The total emission follows the CE power iteration exactly in expectation, whatever the split between field and bank and whatever the amplitude rule (the random-ray proposal's Section~18.4). The field's slow-mode error therefore decays as $\lambda^n$, and a run of $n\ll\tau_s$ generations returns most of it. No exact choice of amplitudes $b_n$ changes this, since it changes only the split.
+\item \textbf{Noise.} Each generation adds the net emission of its fresh injection and of the bank's children along the slow mode, and the mode keeps it for $\tau_s$ generations. In the stationary regime the slow-mode part of a pin rate has a figure-of-merit ratio against analog of
+\begin{equation}\label{eq:eta}
+\eta_\infty=\frac{s_A^2\,t_A}{s_R^2\,\tau_R\,t_R\,L^2},
+\end{equation}
+with $s_A^2=c/N_A$ the analog per-pin source innovation for $N_A$ histories per pin per generation ($c=1$--$1.5$) at $t_A$, and $s_R$ the RMC pin net per generation, of autocorrelation $\tau_R$, at $t_R$. In runs shorter than $\tau_s$ the slow-mode content is instead a random walk from the field's own values, quiet but carrying the field's error.
+\end{enumerate}
+
+\subsection{The laboratory}
+The rod-lattice laboratory (\texttt{theory\_lab/lab20/sizelab*.c}) has $N$ pin cells of pitch 4\,cm with a 0.5\,cm fuel slab, three groups, graphite-like moderator, reflective ends and a forward-scattering fraction of 0.7, so that the residual is angular. The field is the exact flat-source collision-probability eigen-solution on three regions per pin. RMC iterates one collision per generation, with 500 bank particles and 100 residual samples per pin, mixture reweighting in groups of 16 along the unfolded line, a systematic comb, $a_{n+1}=a_n/f_n$ and a cumulative balance eigenvalue. Analog is power iteration with 1000 histories per pin. The field gives $L=20.7$, and the low-order fission matrix gives DR 0.044, 0.664, 0.972 and 0.993 at 4, 16, 64 and 128 pins.
+
+\paragraph{Retention of a slow-mode error.} The field's emission was tilted by $1+\varepsilon\cos(\pi x/H)$ with $\varepsilon=0.02$ and its collisions recomputed from the tilted emission, so that it remains a valid frozen field whose residual carries the error. The first-harmonic content $c_1$ of the per-pin capture ratio, against the analog mean, measures what the run kept (Table~\ref{tab:tilt}).
+
+\begin{table}[!htbp]\centering\small
+\caption{Slow-mode retention at 64 pins (DR 0.972, $L=20.7$, predicted $\tau_s=740$). $c_1$ is the first-harmonic content of the pin profile; retention is $(c_1-c_1^{\varepsilon=0})/\varepsilon$.}\label{tab:tilt}
+\begin{tabularx}{0.95\textwidth}{@{}L C C C C@{}}
+\toprule
+quantity & $\varepsilon=0$ & $\varepsilon=0.02$, gens 40--340 & $\varepsilon=0.02$, gens 2000--2300 & $\varepsilon=0.02$, coarse rebalance (fission source)\\
+\midrule
+replicas & 8 & 8 & 6 & 8\\
+$c_1$ & $+0.0002\pm0.0010$ & $+0.0147\pm0.0007$ & $-0.0000\pm0.0012$ & $+0.0000\pm0.0002$\\
+retention, measured & -- & $0.73\pm0.04$ & $-0.01\pm0.08$ & $-0.01\pm0.05$\\
+retention, predicted by \eqref{eq:lambda} & -- & 0.78 & 0.06 & --\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The measured retention fixes $\tau_s\approx590$ (470--720) generations against the predicted 740: the one-collision iteration keeps a field's slow-mode error for $L/(1-{\rm DR})$ generations, as \eqref{eq:lambda} says.
+
+\begin{correction}[Correction: the rod-lattice gains at high dominance ratio without rebalance]
+The size scan of this round, with the exact field, gave per-pin figures of merit against analog of 4.0, 5.6, 3.8, 20.0 and 18.9 at 1, 4, 16, 64 and 128 pins (means within $0.9\sigma$), and these were first read as RMC's advantage growing with the dominance ratio. At 64 and 128 pins the runs (40 inactive and 300 active generations) are shorter than $\tau_s$ (740 and about 3000). The pin profile's slow part was the exact field's, and the iteration had not moved it. The numbers measure a perfect low order in short runs, not the method's behavior in a core, and are withdrawn as evidence of scalability. The earlier estimate of a production ratio $\eta\approx0.2$--$0.3$ from the fission-tag net noise omitted the factor $L^2$ of \eqref{eq:eta}; it is replaced by Section~\ref{sec:net}.
+\end{correction}
+
+\subsection{Production}
+For graphite, slowing down from 2\,MeV to 1\,eV in carbon takes about $\ln(2\times10^6)/\xi=92$ collisions, and the thermal collisions before absorption in a fuelled lattice add some tens, so $L\approx110$--$140$ (water: 30--40). Round 18 measures it with a collision tally (Section~\ref{sec:hpc}). With $L=120$, $\tau_s$ is 4000, 12\,000 and 24\,000 generations at DR 0.97, 0.99 and 0.995, at 15\,s per generation and pin-equivalent. A production-like RMC in a core would return the low order's slow-mode error, which in LWR cores is typically a radial tilt of 0.5--2\%, as bias.
+
+%======================================================================
+\section{Coarse rebalance}\label{sec:cmfd}
+
+\subsection{Construction}
+The remedy follows CMFD-accelerated Monte Carlo: a coarse eigenproblem built from the run's own tallies moves the slow modes at the rate of a direct solve, and its solution reweights the source. In RMC the source is the total emission $Q_n=\sum_jA_{j}Q_{F,j}+\delta Q_n$, with $Q_{F,j}$ the field restricted to pin cell $j$, $A_j$ a coarse amplitude (one at the start) and $\delta Q_n$ the bank.
+
+\begin{enumerate}
+\item \textbf{Tallies.} Each generation tallies the first-flight flux of $Q_n$ per region and group and the net current per group through every pin-cell edge, divided by $f_n$. The field's part is exact and deterministic: collisions $\sum_iA_{j(i)}Q_{F,i}P_{i\to r}$ from the collision probabilities and currents from precomputed first-flight transmission through each boundary. The bank's part is the expected value along each flight: the attenuated track length per region and $w\,e^{-\tau}$ at each crossing. A window of $W=32$ generations is kept.
+\item \textbf{Coarse problem.} The pin-cell, three-group balance
+\begin{equation*}
+J_{j+1,g}-J_{j,g}+(\sigma_{t,jg}-\sigma_{s,j,g\to g})\phi_{jg}-\sum_{h\ne g}\sigma_{s,j,h\to g}\phi_{jh}=\frac{\chi_g}{k}\sum_h\nu\sigma_{f,jh}\phi_{jh},
+\end{equation*}
+with every coefficient the window's ratio of rate to flux and the currents closed by $J_e=-\tilde D_e(\phi_j-\phi_{j-1})-\hat D_e(\phi_j+\phi_{j-1})$, $\hat D_e$ chosen to reproduce the tallied current. It is solved by Wielandt-shifted inverse iteration.
+\item \textbf{Rebalance.} The coarse solution's emission in pin $j$ (scattering into every group plus fission over $k_c$), normalized to the current total, is compared with the current emission of pin $j$, $a\,A_j\langle Q_{F,j}\rangle+\sum_{i\in j}w_i$. The ratio $\rho_j$ multiplies the field amplitude $A_j$ and the weight of every bank particle in pin $j$, after the comb. The residual is then the residual of the amplitude-weighted field, evaluated exactly pointwise.
+\end{enumerate}
+
+Between rebalances the iteration is the exact one with a field $\sum_jA_jQ_{F,j}$. The rebalance is a deterministic function of past tallies applied to the whole emission, so it changes the source and is biased by the correlation of its noise with the source, as CMFD is. The bias falls with the window.
+
+\paragraph{Consistency.} With the window holding the field's own tallies only (generation 0, $W=1$), the coarse eigenvalue equals the field's to all digits ($k_c=1.005045$) and the rebalance factors computed from the flux are one to $10^{-15}$. The coarse problem therefore adds no error of its own on a converged field, and after a tilt it returns the untilted shape.
+
+\paragraph{Stability and frequency.} Rebalancing each group of each pin separately was unstable: $\max|\rho-1|$ grew from 2\% to 10--17\% within 100--200 generations at 16 and 64 pins, and longer windows made it worse, the signature of a lagged feedback acting on the energy dynamics that the one-collision iteration resolves by itself in a few collisions. One factor per pin, applied to every group, kept $\max|\rho-1|$ at 0.3--0.8\%, and so did under-relaxation. Even the stable per-pin rule, applied every generation, costs variance: each rebalance turns the bank's current net in the pin, which sits in particular groups, into a change of the field amplitude with the field's spectrum, a small spectral error that the next generations must remove. Applied every tenth generation it lowered the per-pin variance sevenfold, and every twentieth, about the $L=20.7$ collisions of one fission generation, ninefold, which is the natural period: the rebalance then acts once per fission generation, as CMFD does in analog Monte Carlo, while the slow modes it moves change by only $L/\tau_s=1-{\rm DR}$ in between.
+
+A second form leaves the field and its spectrum alone and moves only the fission source, which is what CMFD reweights in analog Monte Carlo. The generation's fission source per pin, the field's part $a_nX_j/k_n$ plus the bank's expected-value production, is compared with the coarse solution's fission source normalized to the same total, and the difference $\Delta_j$ is banked as a zero-net pair of fission-shaped particles in the pin's fuel (group 0, isotropic). The added absolute weight is $\sum_j|\Delta_j|$, about 0.1 per generation here. It is stable every generation, needs no change of the field, and is the form proposed for production (Section~\ref{sec:impl}).
+
+\subsection{Results}
+Table~\ref{tab:cmfd} compares the variants against plain analog power iteration at the same size, and analog with standard CMFD (fission sites of each pin reweighted to the coarse fission source every generation) as the stronger comparator. All runs have 40 (RMC) or 20 (analog) inactive and 300 active generations; the coarse solve's time is counted.
+
+\begin{table}[!htbp]\centering\small
+\caption{Rod-lattice laboratory, per-pin capture ratio at 64 pins (DR 0.972). FOM ratios against plain analog (median pin, quartiles in brackets). ``Tilted'' runs use a field with a 2\% first-harmonic error. Columns are methods.}\label{tab:cmfd}
+\begin{tabularx}{\textwidth}{@{}L C C C C C C@{}}
+\toprule
+quantity & RMC, no rebalance & RMC, emission per pin, every gen. & RMC, emission per pin, every 10th & RMC, emission per pin, every 20th & RMC, fission source by particles & analog, CMFD\\
+\midrule
+replicas & 16 & 16 & 16 & 16 & 8 (tilted) & 16\\
+per-pin relvar per generation & $8.9\times10^{-4}$ & $6.5\times10^{-4}$ & $8.8\times10^{-5}$ & $7.2\times10^{-5}$ & $7.9\times10^{-5}$ & $1.5\times10^{-3}$\\
+seconds per generation & 0.122 & 0.186 & 0.205 & 0.142 & 0.230 & 0.151\\
+per-pin FOM / analog & 20.0 (short run) & 17.3 [9.2, 22] & 112 [59, 162] & 212 [108, 364] & 111 [58, 183] & 9.3 [4.1, 11.6]\\
+whole-lattice FOM / analog & 5.9 & 0.91 & 3.7 & 7.5 & 2.9 & 0.93\\
+$z$ of the pooled mean & $+0.29$ & $-0.21$ & $+0.39$ & $+0.06$ & $+0.21$ & $+0.60$\\
+tilted field: $c_1$ ($\varepsilon=0.02$; untilted RMC $0.0002\pm0.0010$) & $0.0147\pm0.0007$ & $0.0005\pm0.0005$ & $0.0001\pm0.0001$ & -- & $0.0000\pm0.0002$ & --\\
+bank absolute weight & 0.47 & 1.09 & 0.55 & 0.51 & 0.60 & --\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Three readings. Coarse rebalance removes the slow-mode error in every stable form, at no detectable bias in these runs. It also removes the slow-mode noise that the plain iteration was accumulating as a random walk even with the exact field, so the per-pin variance falls tenfold. And it keeps the method's advantage over analog when analog has the same acceleration: at DR 0.972 the particle form is about twelve times analog with CMFD per pin, and three times on the whole-lattice average. The size dependence is in Table~\ref{tab:size} and Figure~\ref{fig:fom}.
+
+\begin{table}[!htbp]\centering\small
+\caption{FOM against plain analog by size, per pin (median) and for the whole-lattice average. RMC with rebalance moves the fission source by particles every generation (the 64-pin runs use the tilted field). Columns are methods.}\label{tab:size}
+\begin{tabularx}{\textwidth}{@{}L C C C C@{}}
+\toprule
+pins (DR) & RMC, no rebalance (exact field) & RMC, rebalance & analog, CMFD & RMC rebalance / analog CMFD\\
+\midrule
+\multicolumn{5}{@{}l}{\emph{per pin}}\\
+16 (0.664) & 3.8 & 15.6 [11.5, 19.7] & 1.29 [0.96, 1.63] & 12\\
+64 (0.972) & 20.0 & 111 [58, 183] & 9.3 [4.1, 11.6] & 12\\
+128 (0.993) & 18.9 & 192 [132, 262] & 9.9 [8.0, 11.8] & 19\\
+\multicolumn{5}{@{}l}{\emph{whole lattice}}\\
+16 (0.664) & 7.6 & 7.4 & 0.57 & 13\\
+64 (0.972) & 5.9 & 2.9 & 0.93 & 3.1\\
+128 (0.993) & 2.0 & 6.2 & 0.84 & 7.3\\
+\multicolumn{5}{@{}l}{\emph{$z$ of the pooled pin mean against plain analog}}\\
+16 & $+0.87$ & $+1.56$ & $+1.65$ & --\\
+64 & $+0.29$ & $+0.21$ & $+0.60$ & --\\
+128 & $+0.09$ & $+0.17$ & $+0.30$ & --\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+At 16 pins both accelerated methods sit 1.6$\sigma$ above the plain analog reference, by the same amount, which points to the reference's own draw rather than to either method. With acceleration on both sides the per-pin advantage does not shrink as the dominance ratio approaches one; it stays at twelve and reaches nineteen at DR 0.993. The likely reason is that analog's slow-mode noise is set by its fission-source sampling, which CMFD reweights but does not quiet, while RMC's is set by the coarse coefficients of a quiet correction.
+
+\begin{figure}[!htbp]\centering
+\includegraphics[width=0.49\textwidth]{figs_twenty/twenty_retention.pdf}\hfill
+\includegraphics[width=0.49\textwidth]{figs_twenty/twenty_fom.pdf}
+\caption{Left: fraction of a 2\% first-harmonic field error kept by plain RMC at 64 pins, against the prediction $\lambda^n$ averaged over the 300 active generations (Table~\ref{tab:tilt}), and with coarse rebalance. Right: per-pin FOM against plain analog by size.}\label{fig:fom}
+\end{figure}
+
+%======================================================================
+\section{The net emission per generation}\label{sec:net}
+
+In a single pincell the normalization absorbs the net of every generation's emission, which is why the martingale-control report found no variance explained by the add-back's net per material and group. In a core each pin's net is an innovation of the slow modes. gates/fission\_net.py reads it from the coarse-cell log of a pack. For c16c (36 replicas, 480 generations):
+
+\begin{table}[!htbp]\centering\small
+\caption{Net emission per generation of c16c, relative to the generation's production, summed over the pincell.}\label{tab:net}
+\begin{tabularx}{0.75\textwidth}{@{}L C C@{}}
+\toprule
+net per generation & standard deviation & autocorrelation time\\
+\midrule
+fission tag, injection & $6.8\times10^{-3}$ & 0.9\\
+fission tag, the bank's children & $2.1\times10^{-3}$ & 0.6\\
+fission tag, sum & $6.9\times10^{-3}$ & 0.9\\
+scattering tag, injection & $0.118$ & 0.1\\
+scattering tag, the bank's children & $0.137$ & 11\\
+scattering tag, sum & $0.137$ & 11\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+With the fission tag alone, \eqref{eq:eta} gives $\eta_\infty\approx1$--$2\times10^{-5}$ at $L=120$: without coarse rebalance, a stationary production run in a core would have a slow-mode noise rate some $10^5$ times analog's, and a short one would keep the field's slow modes. The scattering tag's net is twenty times larger and persistent, and it reaches the fission source within $L$ collisions, so the conclusion does not depend on the fission tag. Coarse rebalance replaces this innovation by the noise of the windowed coarse coefficients, which is the regime of Table~\ref{tab:cmfd}.
+
+\subsection{Exact balancing of the nets in the laboratory}
+The rod lattice also tested devices that remove a cell net's sampling noise without bias. After the generation's injection, the net per (region, group) of the residual particles is replaced by its exact integral (\texttt{bal 1}); after the flights, the net per (region, group) of the bank's children is replaced by its expectation given the bank, computed along every flight like the expected-value tallies (\texttt{bal 3}, which includes \texttt{bal 1}; \texttt{bal 2} does this for the fission births of each pin only). In each case the difference is banked as a zero-mean pair of particles placed uniformly in the region, in both directions, independently of the weight, so the conditional expectation of every source is unchanged and the iteration stays exact. Table~\ref{tab:bal} gives the per-pin variance relative to the plain iteration under the same load.
+
+\begin{table}[!htbp]\centering\small
+\caption{Exact balancing in the rod laboratory: per-pin relative variance per generation, and the figure of merit relative to the plain iteration at the same size and load. Columns are devices.}\label{tab:bal}
+\begin{tabularx}{\textwidth}{@{}L C C C C C@{}}
+\toprule
+quantity & plain & injection net (bal 1) & + fission births per pin (bal 2) & all births per region and group (bal 3) & bal 3, bank $\times4$\\
+\midrule
+1 pin: relvar per generation & $1.75\times10^{-4}$ & $2.86\times10^{-5}$ & $3.18\times10^{-5}$ & $1.39\times10^{-5}$ & $4.9\times10^{-6}$\\
+1 pin: FOM / plain & 1 & 3.8 & 3.6 & 10.6 & 6.8\\
+16 pins: relvar per generation & $1.53\times10^{-4}$ & -- & -- & $1.42\times10^{-5}$ & --\\
+64 pins: relvar per generation & $8.9\times10^{-4}$ & -- & -- & $7.0\times10^{-5}$ & --\\
+64 pins: FOM / plain & 1 & -- & -- & 9.2 & --\\
+64 pins, 10 residual samples per pin: relvar & $7.3\times10^{-3}$ & $1.7\times10^{-4}$ & -- & -- & --\\
+$z$ of the pooled mean (all runs) & \multicolumn{5}{c}{between $+0.2$ and $+0.9$}\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+For comparison, four times the bank alone left the one-pin variance unchanged ($2.8\times10^{-4}$) and four times the residual samples lowered it only to $1.2\times10^{-4}$: in the laboratory, as in production, the pincell's floor does not respond to more particles. It responds to balancing. The injection's cell nets carry about five sixths of the one-pin variance, the children's cell nets half of the rest, and only once both are balanced does the bank's size matter. At 64 pins the same device gives a per-pin figure of merit of 201 against plain analog without any coarse rebalance, and its whole-lattice figure of merit rises from 5.9 to 107.
+
+\paragraph{Will it carry to production?} Not necessarily. The martingale-control report regressed the capture and the pin shape on the add-back's net per material and field group and found no explained variance: production's floor lives in the sign structure \emph{within} cells, the stored field's defect, while the laboratory's lives in the cell nets because its exact flat-source field has no defect and its residual sampler is crude. Two things are untested in production: nets at the resolution of the source regions and energy bins (172 regions by 60 bins, where the coherent part of the injection is 0.11 of its absolute weight, kernel floor report) rather than per material, and the children's nets, which no production estimator has touched. Balancing is exact, cheap, and fits the existing \texttt{control\_particles}; Section~\ref{sec:hpc} lists the test. The prediction is honest only as a range, from no gain (if the regression's conclusion extends to fine cells) to the laboratory's factor of several.
+
+%======================================================================
+\section{A configuration, and what each part is predicted to give}\label{sec:config}
+
+\begin{table}[!htbp]\centering\small
+\caption{The proposed configuration, cumulative. Regional U-238 capture, single run, production setting (geometry file per lattice).}\label{tab:config}
+\begin{tabularx}{\textwidth}{@{}l L C L@{}}
+\toprule
+step & what & pincell regional FOM / analog & in a core\\
+\midrule
+c16c & today's production & 2.34 (measured) & slow modes not moved; the low order's slow-mode error returned\\
+c18cap & capture importance in the add-back, $N_Z$ 6--8k (round 18) & 3.7--4.7 (predicted) & as c16c\\
++ coarse rebalance & the fission source of each pin moved to a pin-cell, few-group coarse solution every generation, by bank particles; the field unchanged & unchanged (one cell) & slow modes converge in about $L$ generations; per pin 12--19 times analog with CMFD at DR 0.66--0.993 in the laboratory\\
++ exact balancing & the injection's and the children's nets per source region and energy bin set to their expectations by zero-mean pairs (Section~\ref{sec:net}) & 1 to several (laboratory 10.6; production untested) & also quiets the slow-mode innovations\\
++ evaluated low order & at least three quarters of the stored field's defect removed for at most 1.5 times the generation & about 20 (requirement of Section~\ref{sec:after}) & the pincell's regional gain per pin, carried by the rebalance\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The order matters for what can be built and tested now. The first step needs only round 18. The second needs a lattice field and two additions to the code (Section~\ref{sec:impl}); its laboratory evidence is the strongest of this round. The third is cheap and exact but its production value is open, and the fourth is a research step whose size is set by a measurement that can be made first (Section~\ref{sec:hpc}). If balancing transfers even partly, it and lever A together reach the neighbourhood of ten without any change of the field.
+
+%======================================================================
+\section{Tests for the cluster}\label{sec:hpc}
+
+Round 18 is ready to run on the present code (after the patch of this round). It needs the round-16 build of the \texttt{openmc-gcl} worktree, since every change is in Python.
+
+\begin{verbatim}
+git pull && git apply ../round18/round18.patch
+bash campaign/hpc/overnight16_slurm.sh
+# report: $RMCDIR/hpc_out16/report_round18.txt
+\end{verbatim}
+
+\begin{table}[!htbp]\centering\small
+\caption{Round 18. Jobs, cost and the prediction each tests (36 replicas per RMC configuration, 480 active generations, 12 per node).}\label{tab:hpc}
+\begin{tabularx}{\textwidth}{@{}l L l L@{}}
+\toprule
+job & what & cost & prediction\\
+\midrule
+rmc\_r18imp & build \texttt{shi\_g30\_capr.npz} (capture per neutron produced) and the 50/50 mix & 1 node, 1--3 h & capture's table larger than the shape table by 3--30 in the 4--100\,eV moderator, smaller at thermal near-fuel states\\
+rmc\_r18L & three analog pincell runs with the collision tally & 1 node, 1--2 h & $L=110$--140\\
+c18cap & capture table, $N_Z=12$k & 3 nodes, 24 h & regional FOM 1.6--2.0 times c16c (3.7--4.7 analog)\\
+c18mix & 50/50 table & 3 nodes & within 10\% of c18cap\\
+c18none & no importance & 3 nodes & 1.2--1.5 times c16c\\
+c18capZ6, Z24 & add-back states 6k, 24k & 6 nodes & Z6 best or tied; Z24 10--25\% below\\
+c18capB50 & half bank & 3 nodes & within $\pm10\%$\\
+rmc\_r18sum & summary: controls, regional parts, FOM, time split, net emission per tag & 1 node, 1 h & means within $2\sigma$ of c16c; fission-tag net sd 5--8$\times10^{-3}$ in every configuration\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{After round 18.} If c18cap or c18mix confirms, they become the production setting, and the add-back's size is re-optimized from Z6/Z12/Z24 by \eqref{eq:vt}. The next pincell step is the evaluated low order of Section~\ref{sec:after}. Its ideal size is already measured: with 512 backward lines per state the CE-minus-low-order part of the add-back residual is 0.04 of 0.357 (field defect report). What is not measured is the same quantity at production's 16 lines per state, where line noise may take the defect's place. That is a one-generation measurement with existing functions (the add-back's lines with \texttt{rmc.mg\_control} supplying the low-order production on the same paths), and it decides whether the evaluated control can reach $I'/I\le0.45$ at an affordable line count before any iteration is built. The scalability tests need coarse rebalance in production (Section~\ref{sec:impl}) and an RMC field for a lattice; they are listed there.
+
+\paragraph{Exact balancing (round 19 candidate).} Two steps, each exact. (i) Injection: write the residual's bin sums per representation bin (tag, zone, group, direction bin) from injection-only generations at seeds no run uses, regressed on $(a_s,a_f/k,b_s,b_f)$, into a frozen file like const\_fixed; in the run, after the residual is drawn, bank $\Delta_b=$ expectation $-$ realized per bin with \texttt{control\_particles}. (ii) Children: add the expected scattering emission per field region to the flights' expected-value path tally (production and absorption are already there) and balance the children's net per region and tag, summed over energy, the same way. Prediction: if the laboratory's mechanism holds at the field's resolution, regional FOM $\times$2--4 on top of c18cap; if the martingale regression's conclusion extends to fine cells, $\times$1.0--1.2. Either outcome decides whether the pincell's floor is reachable without a new field.
+
+
+%======================================================================
+\section{Implementing coarse rebalance in production}\label{sec:impl}
+
+The laboratory's particle form (Section~\ref{sec:cmfd}) leaves the field unchanged and carries the rebalance in the bank, which fits production because every frozen-field constant (const\_fixed, the lane flux, the geometry file, the P1 tables) stays valid. It needs the following.
+
+\begin{enumerate}
+\item \textbf{A lattice problem and its field.} An $n\times n$ supercell of g30 in problems.py and a RESOLVE field for it (resolve\_build.py with the supercell's source-region mesh). A graphite supercell is strongly coupled below about 15 pins across (DR about 0.9 needs a width near 45\,cm for a migration length near 20\,cm), so the first test of the slow mode should be a water row, where 100 pins of 1.26\,cm reach DR near 0.97.
+\item \textbf{Coarse tallies of the bank.} In flight.cpp, the expected-value path tally already integrates each flight's attenuated track per field region; it gains a coarse-cell flux per group and, at each crossing of a coarse-cell surface, $w\,e^{-\tau}$ with the crossing's sign, per group. Returned with the other per-generation tallies.
+\item \textbf{Coarse tallies of the field.} With the field unchanged its part is $a_n$ times a constant: the field's first-flight flux per coarse cell and group and its net surface currents per group, estimated once per field from backward traces at seeds no run uses, like const\_fixed, together with the field's fission production per coarse cell, $X_c$.
+\item \textbf{Coarse solve.} In Python: a window of $W$ generations of the summed tallies, the coarse balance with $\hat D$ currents, and the dominant eigenvector by shifted inverse iteration on a sparse matrix (scipy), each generation or every few.
+\item \textbf{Rebalance.} The generation's fission source per pin, $a_nX_c/k_n$ plus the bank's expected-value production per pin (already tallied per field region), is compared with the coarse solution's, and the difference $\Delta_c$ is banked with the field's fission emission shape in pin $c$ by \texttt{cancellation.control\_particles}, which already places zero-mean bin amplitudes with the field's shape.
+\item \textbf{Gates.} (i) With the field's own constants and an empty bank, $\Delta_c=0$ and $k_c$ equals the field's eigenvalue. (ii) A supercell field tilted along its first harmonic is corrected within a few windows. (iii) Means against analog (with and without CMFD) within $2\sigma$; the bias of the rebalance against the window (16, 32, 64).
+\end{enumerate}
+
+\begin{prediction}[Predictions for the production coarse rebalance]
+\begin{itemize}
+\item On the single pincell, no measurable change: one coarse cell has no spatial slow mode.
+\item On a lattice with DR near 0.97, without rebalance a 2\% first-harmonic error of the field is retained at 0.6 or more over the first 500 generations (water row, $L\approx35$, $\tau_s\approx1200$; graphite, $L\approx120$, $\tau_s\approx4000$, 0.9 or more); with it, below 0.05.
+\item The per-pin FOM against analog with CMFD equals, within a factor of two, the single-pin regional FOM of the same configuration, as in the laboratory.
+\end{itemize}
+\end{prediction}
+
+
+\end{document}

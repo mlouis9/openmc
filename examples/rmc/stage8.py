@@ -2910,6 +2910,20 @@ def main():
     ap.add_argument('--state-imp-build', type=int, nargs=2, default=(192, 16), metavar=('STATES', 'HISTORIES'),
                     help='states per cell and histories per half-batch when the importance table is built '
                          '(the built table is smoothed, shape_importance.smooth)')
+    ap.add_argument('--state-imp-response', choices=['shape', 'capture'], default='shape',
+                    help='response of the add-back importance table when it is built (--state-importance FILE '
+                         'missing): shape = the pin fission shape (shape_importance.py, default); capture = the '
+                         '--qoi-capture nuclide\'s regional capture per neutron produced (round 18)')
+    ap.add_argument('--state-imp-pool-above', type=float, default=None,
+                    help='energy (eV) above which the built table is pooled over radial classes '
+                         '(default 1 eV for shape, 1e5 eV for capture, whose position dependence in the '
+                         'resonance range is the point)')
+    ap.add_argument('--state-imp-build-only', action='store_true',
+                    help='build the --state-importance table if it is missing and exit (campaigns build it once, '
+                         'before the replicas, so that parallel runs do not race to write it)')
+    ap.add_argument('--state-imp-capture-total', type=float, default=0.3511,
+                    help='--state-imp-response capture: the response per neutron produced, spread over the fuel '
+                         'regions by volume for the relative sensitivities (any value keeps the run exact)')
     ap.add_argument('--state-imp-mix', type=float, default=1.0,
                     help='weight of the importance-weighted proposal in a mixture with the unweighted '
                          'one (1: importance only)')
@@ -3418,11 +3432,23 @@ def main():
                             Qf_ = f_['regions/Q_f'][()].reshape(-1, G_).sum(1)
                         fu_ = np.flatnonzero(mat_ == 1)
                         ns_, nh_ = args.state_imp_build
+                        resp_ = args.state_imp_response
+                        if resp_ == 'capture' and not args.qoi_capture:
+                            raise SystemExit('--state-imp-response capture needs --qoi-capture NUC')
+                        pool_ = args.state_imp_pool_above
+                        if pool_ is None:
+                            pool_ = 1.0e5 if resp_ == 'capture' else 1.0
                         info_ = shi.smooth(shi.build(rmc, backend.lr.rep, Qf_[fu_] * vol_[fu_], fu_,
-                                                     backend.lr.region_mat, n_states=ns_, n_hist=nh_))
+                                                     backend.lr.region_mat, n_states=ns_, n_hist=nh_,
+                                                     response=resp_, capture_nuclide=args.qoi_capture or 'U238',
+                                                     capture_total=args.state_imp_capture_total),
+                                           pool_above=pool_)
                         np.savez(sip, **{k_: v_ for k_, v_ in info_.items() if k_ != 'time'})
                         backend.lr.state_imp = info_
-                        print(f'  shape importance table built in {info_["time"]:.0f} s', flush=True)
+                        print(f'  {args.state_imp_response} importance table built in {info_["time"]:.0f} s', flush=True)
+                    if args.state_imp_build_only:
+                        print(f'  --state-imp-build-only: table at {sip}, exiting', flush=True)
+                        raise SystemExit(0)
                 backend.lr.combine_t34 = args.lr_combine_t34
                 backend.x1_placed = args.x1_placed
                 backend.x1_births = args.x1_births
