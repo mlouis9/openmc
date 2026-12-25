@@ -32,7 +32,8 @@ st D_resolve
 st E_cc
 [ -f $L/cc_p1/q1_sub.npz ] || $PYTHON resolve_cc.py --work $W --resolve $L/r2 --out $L/cc_p1 --data-term 1_2_8 --p1 --p2 > $L/E_ccp1.log 2>&1
 st E_ccp1
-[ -f $ROOT/res/shadow_fuel.npz ] || { mkdir -p $ROOT/res; $PYTHON gates/make_shadow.py $ROOT/res/shadow_fuel.npz > $L/S_shadow.log 2>&1; }
+XSD=$(dirname $XS); [ -d $XSD/neutron ] && XSD=$XSD/neutron     # the library's nuclide files (make_shadow.py's default is the cloud's)
+[ -f $ROOT/res/shadow_fuel.npz ] || { mkdir -p $ROOT/res; $PYTHON gates/make_shadow.py $ROOT/res/shadow_fuel.npz $XSD > $L/S_shadow.log 2>&1; }
 st S_shadow
 [ -f $L/vr2/u_resolve_lanes.npz ] || { mkdir -p $L/vr2; $PYTHON vr_resolve.py --work $W --mg-lifts $L/relift/lifts_sweep10.h5 --resolve $L/r2 --out $L/vr2/u_resolve.npz > $L/V_lanes.log 2>&1; }
 st V_lanes
