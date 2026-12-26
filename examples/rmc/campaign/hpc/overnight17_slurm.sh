@@ -7,7 +7,7 @@
 #       absorption of U-235, U-238, Pu-239, Pu-240, Pu-241, Xe-135 and Sm-149, and the flux, per fuel region), the
 #       multigroup lane integrals logged per generation for the control lanes (36 replicas, 3 nodes), and 48 analog
 #       replicas at the same composition with the same responses (4 nodes)
-#   bash overnight17_slurm.sh            (PARTS=a or PARTS=b for one part)
+#   bash overnight17_slurm.sh            (PARTS=a or PARTS=b for one part; AFTER="jobids" adds jobs the summary waits for)
 set -e
 : "${HPC_PROJECT:?}"; : "${HPC_ENV:?}"; : "${RMCDIR:?}"
 here=$(cd "$(dirname "$0")" && pwd)
@@ -26,7 +26,7 @@ RESP="U235:f,U235:a,U238:f,U238:a,Pu239:f,Pu239:a,Pu240:a,Pu241:f,Pu241:a,Xe135:
 [ -f $FN/vwork/g30/cc_p1/q1_sub.npz ] || { [[ $PARTS == *b* ]] && { echo "no node field: run round 17 part 3 first"; exit 1; }; }
 sub() { local d=""; [ -n "$3" ] && d="--dependency $3"
   sbatch --parsable $d $common --time $2 --job-name $1 --output $here/logs/$1.out --wrap "$4"; }
-ids=""
+ids=""; for w in ${AFTER:-}; do ids="$ids:$w"; done   # AFTER="id id ...": other jobs the summary waits for
 if [[ $PARTS == *a* ]]; then
   for c in c18shapeB200 c18shapeB400 c18mixB200 c18mixB400; do
     for r in "101 112" "113 124" "125 136"; do set -- $r
@@ -36,8 +36,12 @@ if [[ $PARTS == *a* ]]; then
   done
 fi
 if [[ $PARTS == *b* ]]; then
+  # the node's frozen-field constants with the cone response rates (const_fixed_u238_resp.json), built once
+  NODE="export RMC_ROOT=$FN/vwork RMC_FUEL_COMP=$DEP/node_lib.json RMC_RESPONSES=$RESP OMP_NUM_THREADS=1"
+  jc=$(sub rmc_c19cf 06:00:00 "" "source $HPC_ENV; $CLEAN; $NODE CONST_ONLY=1; bash $GW/examples/rmc/campaign/run_campaign.sh c19r 0 0 1")
+  echo "c19r constants: job $jc"
   for r in "101 112" "113 124" "125 136"; do set -- $r
-    j=$(sub rmc_c19r_$1 36:00:00 "" "source $HPC_ENV; $CLEAN; export RMC_ROOT=$FN/vwork RMC_FUEL_COMP=$DEP/node_lib.json RMC_RESPONSES=$RESP OMP_NUM_THREADS=1; bash $GW/examples/rmc/campaign/run_campaign.sh c19r $1 $2 12")
+    j=$(sub rmc_c19r_$1 36:00:00 "afterok:$jc" "source $HPC_ENV; $CLEAN; $NODE; bash $GW/examples/rmc/campaign/run_campaign.sh c19r $1 $2 12")
     echo "c19r $1-$2: job $j"; ids="$ids:$j"
   done
   for r in "1 12" "13 24" "25 36" "37 48"; do set -- $r

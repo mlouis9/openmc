@@ -113,10 +113,24 @@ case $cfg in
 esac
 export cfg extra base
 cd $WT/examples/rmc
+# The frozen-field constants. With RMC_RESPONSES they must also hold the cone correction's response rates, so
+# those runs use their own file (_resp). A missing file is built once here by a short run, before the replicas,
+# which would otherwise all build it at once; CONST_ONLY=1 builds it and stops (a job the replicas depend on).
+CF=$ROOT/g30/const_fixed_u238${RMC_RESPONSES:+_resp}.json; export CF
+if [ ! -f $CF ]; then
+  echo "$(date +%F\ %T) building $CF"
+  rm -f $ROOT/g30/tq/${cfg}cf.json
+  bash production/run_g30.sh ${cfg}cf --seed-base 997 --qoi-capture U238 --qoi-alloc 8 256 \
+    --const-fixed $CF --qoi-lanes $ROOT/g30/r2 $LN --qoi-lanes-primary --run-name ${cfg}cf $extra \
+    --inactive 3 --active 4 --balance-reset 2 || true
+  [ -f $CF ] || { echo "FAILED to build $CF (see $ROOT/g30/tq/${cfg}cf.log)"; exit 1; }
+  echo "$(date +%F\ %T) built $CF"
+fi
+[ -n "$CONST_ONLY" ] && exit 0
 seq $first $last | xargs -P $npar -I{} bash -c '
   n=${cfg}c{}; s=$((base + 1000 * {}))
   export RMC_CELL_LOG=$ROOT/g30/tq/$n.cells.npz   # bank signed/absolute weight per tag x energy x radial cell, every generation
   bash production/job.sh $n $ROOT/g30/tq 1000000 \
     bash production/run_g30.sh $n --seed-base $s --qoi-capture U238 --qoi-alloc 8 256 \
-      --const-fixed $ROOT/g30/const_fixed_u238.json --qoi-lanes $ROOT/g30/r2 $LN --qoi-lanes-primary --run-name $n $extra
+      --const-fixed $CF --qoi-lanes $ROOT/g30/r2 $LN --qoi-lanes-primary --run-name $n $extra
   if [ -f $ROOT/g30/tq/$n.json ]; then echo "$(date +%F\ %T) done $n"; else echo "$(date +%F\ %T) FAILED $n (see $ROOT/g30/tq/$n.log)"; fi'
