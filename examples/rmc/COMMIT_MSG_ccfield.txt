@@ -1,0 +1,34 @@
+rmc: collision-consistent base field (2D pincell lab, production-measure snapshots, ceiling gate)
+
+A base field built for the residual: store a flux per radial shell, fine bin and cylindrically
+symmetric harmonic, define the emission as its exact CE collision, q_s = K psi_s with psi_s the shell
+average of the field's own transported flux, so that r = K(I - Pi) psi~; the table doubles as an
+exact-mean control for the add-back evaluator.
+
+Production record, re-read in production's measure (round 9 clean snapshots weighted by the add-back
+dump's |w| and production's energy distribution): evaluator noise 0.27 of the injected weight at 256
+lines / 2048 directions; nine local harmonics per region and design energy leave 0.43, a radial-shell
+table 0.51; the residual changes sign between design energies 0.6 lethargy apart; cylindrically
+symmetric harmonics beat P2. Round 9's G1 regressed on the state position instead of the design
+positions: within-region structure removes 0.68 of the thermal moderator's residual.
+
+New laboratory theory_lab/lab2d (rmc_lab v2 physics in the 2D g30 pincell, production's evaluator):
+the collision-consistent shell field injects 0.20 (importance-weighted 0.17) of a production-like
+field's weight noise-free; harmonics beyond degree two add nothing; the sweep's direction quadrature
+decides the level; a 4x coarser grid costs 1.4x with a narrow-resonance in-bin flux and a flat in-bin
+flux diverges. At 16 kernel samples the evaluator decides: plain 0.74, table control 0.43, line model
+with a table-controlled 256-direction mean 0.18 of the production-like plain weight (0.31 / 0.27 of
+the production-like field with the same line model); round-14 model: regional FOM about 10.
+The same ratio (0.18-0.26) at graphite pitches 2.0 and 4.5 cm and with a Pu-240 resonance; a sodium
+fast pin, whose residual is already 7x smaller, gains only a quarter.
+
+Added:
+  reports/RMC_Collision_Consistent_Field_Report.tex/.pdf
+  gates/cc_shell_gate.py, gates/cc_shell_analyze.py   (production ceiling, prediction 0.2-0.45)
+  gates/basis_measure.py, gates/snapmeasure.py         (production-measure snapshot ceilings)
+  theory_lab/lab2d/ (lab2d.c [git add -f], lab2d.py, run_marches.py, eval_fields.py, variant.py,
+                     energy_shape.py, noise_study.py, nested_study.py, importance.py, geom_study.py,
+                     fom_model.py)
+  theory_lab/lab21/field_lab.py                        (slab field-representation lab)
+Changed:
+  RMC_Living_Synthesis.md (entry after round 19; changelog)

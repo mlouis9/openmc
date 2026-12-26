@@ -1,0 +1,324 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{graphicx}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: a base field built for the residual}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+\newtcolorbox{correction}[1][Correction]{colback=red!3,colframe=red!45,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=red!10}
+\newtcolorbox{prediction}[1][Prediction]{colback=blue!3,colframe=blue!40,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=blue!8}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo: a base field built for the residual}\\[4pt]
+{\Large The collision-consistent cell field, its evaluator, and the production residual in production's measure}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, after round 19; laboratory \texttt{theory\_lab/lab2d}}\\[2pt]
+{\normalsize December 2026}
+\end{center}
+
+\begin{abstract}
+\noindent This report looks for a base field whose residual is small by construction, in the spirit of the goal-oriented field, and tests it in a sequence of settings that ends in production's own residual. It starts from the production record. Round 9's 4800 clean residual snapshots are re-read in production's measure, each state weighted by its injected weight $|w|=|D|/{\rm dens}$ from the add-back dump of the same call and by production's energy distribution within its class. In that measure the add-back evaluator's own noise is 0.27 of the injected weight even at 256 lines and 2048 control directions. A correction per field region and per design energy with nine local harmonics leaves 0.43 of it, and a correction shared by every region in a radial shell leaves 0.51. Three properties of the residual follow. It changes sign between design energies 0.6 lethargy apart, so a coefficient shared by two of them makes it worse than none. It is symmetric about the pin's radial direction, so that nine harmonics even in $\Omega\cdot\mathbf e_t$ and $\Omega\cdot\mathbf e_z$ do better than the nine of P2, and the moderator's resonance range needs degrees three and four. And in the thermal moderator it varies within a region, which the round-9 test G1 missed because it regressed on the state's position instead of the design positions. These are the signatures of a stored emission that must reproduce, region by region, structure that the continuous-energy collision operator generates by itself: resonance shapes in energy and, through the energy-angle correlation of elastic scattering, angular structure that follows them. The base field proposed here therefore stores a flux and defines its emission as the exact continuous-energy collision of that flux, $\tilde q_s=K\psi_s$, with $\psi_s$ the shell average of the field's own transported flux, found by a single sweep down in energy with backward lines in the true geometry. Its residual is $r=K(I-\Pi_U)\tilde\psi$, the collision of the part of the field's own flux that the shell table cannot hold, and the table doubles as a control with an exactly known mean for the evaluator. A new laboratory places the rmc\_lab physics in the 2D g30 pincell with production's evaluator. There the collision-consistent shell field injects 0.20 of the weight of a production-like field (multigroup emission with material lifts), and 0.17 of its importance-weighted weight for U-238 capture, provided the sweep's direction quadrature is fine enough; harmonics beyond degree two add nothing; a field grid four times coarser than the physics costs a factor of 1.4 with a narrow-resonance flux inside each bin, while a flat in-bin flux makes the sweep diverge. Once the field is this good the evaluator decides the injected weight. With 16 kernel samples the plain estimator keeps 0.74 of a production-like field's injected weight, the table control 0.43, and a line-level model of the kind production's lattice control already uses, with its own mean estimated over 256 directions controlled by the table, 0.18. Against a production-like field with the same line model this is 0.31 of the injected weight and 0.27 of its importance-weighted weight, which through the round-14 variance model moves the regional figure of merit from 2.3 to about 10; removing the evaluator's noise entirely would give about 15, and the ray terms cap the model at 26. The same ratio, 0.18--0.26, holds for graphite lattices of pitch 2.0 and 4.5\,cm and for fuel with a Pu-240 resonance; a sodium-cooled fast pin, whose residual is already seven times smaller, gains only a quarter (Section~\ref{sec:general}). For the development of the method this means that the field question of the twenty-fold budget has a concrete answer, a cell field that is evaluated rather than fitted, that it cannot be separated from the evaluator, and that its production ceiling can be measured now with the existing API (\texttt{gates/cc\_shell\_gate.py}) before any C++ is written.
+\end{abstract}
+
+\begin{keypoints}
+\begin{itemize}
+\item In production's measure the clean snapshots' evaluator noise is 0.27 of the injected weight; nine local harmonics per region and design energy leave 0.43, a radial-shell table 0.51; the residual changes sign between design energies 0.6 lethargy apart; nine cylindrically symmetric harmonics beat P2.
+\item Collision-consistent field: $\tilde q_s=K\psi_s$, $\psi_s=\Pi_U\tilde\psi$, so $r=K(I-\Pi_U)\tilde\psi$. The emission's resonance and energy-angle structure comes from $K$ exactly; only the flux is represented, and the table is an exact-mean control.
+\item 2D g30 pincell laboratory: injected weight 0.20 (importance-weighted 0.17) of a production-like field, noise-free; degree two suffices; the sweep's direction quadrature decides the level; a 4$\times$ coarser energy grid costs 1.4$\times$ with a narrow-resonance in-bin flux, and a flat in-bin flux diverges.
+\item Other lattices: 0.19 and 0.26 at graphite pitches 2.0 and 4.5\,cm, 0.18 with a Pu-240 resonance; a sodium fast pin, whose residual is already seven times smaller, only 0.75.
+\item The evaluator then dominates. At 16 kernel samples: plain 0.74, table control 0.43, line model plus table-controlled 256-direction mean 0.18 of a production-like field's plain injected weight; 0.31 (importance-weighted 0.27) against the production-like field with the same line model.
+\item Round-14 model: regional figure of merit about 10 (15 without evaluator noise, 26 at zero injected weight); twenty also needs the ray terms reduced.
+\item Corrections: round 18's capture importance (predicted 3.7--4.7, measured 2.08) and G1's coordinate (Section~\ref{sec:corr}).
+\item Production ceiling now, with the existing API: \texttt{gates/cc\_shell\_gate.py}, predicted 0.2--0.45 of production's injected weight.
+\end{itemize}
+\end{keypoints}
+
+%======================================================================
+\section{Corrections}\label{sec:corr}
+
+\begin{correction}[Correction 1: round 18's lever A]
+The Twenty report predicted that a capture-specific add-back importance would raise c16c's median regional figure of merit from 2.3 to 3.7--4.7. Round 18 measured 2.08 for that table; the 50/50 mixture ties c16c (2.49 regional, 1.33 whole fuel). The prediction assumed that the add-back term $z/N_Z$ was the lever; round 18 also showed that halving the bank doubles the bank term, so the bank floor $v_0\propto W\hat W/N_B$ was the limiter and a better proposal of the same injected weight could not move it. The budget section of this report therefore works with the injected weight itself, through $v_0\propto W\hat W$ and $z\propto\hat W^2$.
+\end{correction}
+
+\begin{correction}[Correction 2: the round-9 test G1 regressed on the wrong coordinate]
+\texttt{gates/region\_gradient.py} centred each region's snapshots and regressed their residual on the radial offset of the state's position $\mathbf x$. A snapshot's residual is not evaluated at $\mathbf x$: \texttt{gates/pod\_defect\_g30.py} draws its two design positions uniformly in the state's field region, independently of $\mathbf x$. The regression coordinate was therefore unrelated to where the residual lives, and ``at chance'' was the expected outcome whatever the truth. With the design positions (Section~\ref{sec:snap}, Table~\ref{tab:snap}), a separate value at each position removes 0.68 of the thermal moderator's residual in production's measure (0.579 to 0.186) and less than 0.05 elsewhere. ``A linear-source field is not the next term at this mesh'' stands for the epithermal and fast classes and fails for the thermal moderator, which carries 0.09 of the injected weight and 0.30 of capture's importance-weighted second moment.
+\end{correction}
+
+A smaller point of emphasis also changes. The Twenty report quoted the field defect report's 90\% for the stored field's share of the floor. That share was measured with 512 lines per state and without production's weights. In production's measure at 256 lines the evaluator noise alone is 0.27 of the injected weight, and at production's 16 lines more, so a better field alone cannot cut the injected weight by more than about two unless the evaluator improves with it. Section~\ref{sec:noise} quantifies this in the laboratory.
+
+%======================================================================
+\section{What the production residual needs, in production's measure}\label{sec:snap}
+
+\paragraph{Measure.} Each round-9 clean snapshot (current-carrying field, 2048 control directions, 256 lines) belongs to a state drawn uniformly from the add-back call's 5935 states, whose injected weight $|w_s|=|D_s|/{\rm dens}_s$ is in the call's dump (\texttt{hd\_k\_001.npz}). Within a snapshot the 12 design energies are log-uniform across the field group, which is not where production's weight sits: the thermal group's $10^{-5}$\,eV tail dominates the design's $|r|$ and carries almost none of production's. Each design energy $e$ of a class $c$ (material $\times$ field group) is therefore reweighted by $\omega_c(e)=h_c(e)/d_c(e)$, with $h_c$ production's $\sum|w|$ over the states of $c$ nearest in energy to $e$ and $d_c$ the class's design profile. A representation is fitted on one evaluation $R_1$ and scored on the independent $R_2$, so that fitting noise is penalized; the score is $\sum\omega|R_2-{\rm fit}(R_1)|/\sum\omega|R_2|$ (\texttt{gates/snapmeasure.py}, \texttt{gates/basis\_measure.py}).
+
+\paragraph{Representations.} ``Region'' fits share coefficients between a snapshot's two positions, ``position'' fits do not. Local harmonics are real spherical harmonics in the frame $(\mathbf e_r,\mathbf e_t,\mathbf e_z)$ of the position; CYL$L$ keeps those up to degree $L$ that are even in $\Omega\cdot\mathbf e_t$ and $\Omega\cdot\mathbf e_z$, which are the only ones a cylindrically symmetric flux has (1, 2, 4, 6 and 9 functions for $L=0,\dots,4$). ``Block $k$'' shares a coefficient between $k$ consecutive design energies. ``Shell'' shares one coefficient per radial shell and design energy among all snapshots, which are the degrees of freedom of a cylindrical cell calculation.
+
+\begin{table}[!htbp]\centering\scriptsize
+\caption{Fraction of production's injected weight left by a correction of the present field, per class (rows) and representation (columns), round 9 clean snapshots in production's measure. ``noise'' is the evaluation-to-evaluation difference (it cannot be removed by any representation). F/M fuel/moderator; th $<0.058$\,eV, epi 4\,eV--5.53\,keV, mid 5.53--821\,keV, fast $>821$\,keV.}\label{tab:snap}
+\setlength{\tabcolsep}{3pt}
+\begin{tabularx}{\textwidth}{@{}l*{12}{C}@{}}
+\toprule
+class & share $|w|$ & noise & region P0 & region CYL1 & region P2 & region CYL2 & region CYL4 & position P0 & position CYL3 & block 2 CYL3 & shell 64 P0 & shell 64 CYL4\\
+\midrule
+F th   & 0.011 & 0.047 & 0.632 & 0.612 & 0.615 & 0.613 & 0.614 & 0.160 & 0.058 & 0.674 & 0.499 & 0.473\\
+M th   & 0.088 & 0.167 & 0.579 & 0.579 & 0.591 & 0.582 & 0.592 & 0.186 & 0.208 & 0.706 & 0.839 & 0.840\\
+F epi  & 0.181 & 0.301 & 0.429 & 0.402 & 0.402 & 0.381 & 0.390 & 0.410 & 0.377 & 3.169 & 0.480 & 0.410\\
+M epi  & 0.327 & 0.392 & 0.850 & 0.841 & 0.647 & 0.689 & 0.540 & 0.840 & 0.612 & 1.061 & 0.864 & 0.581\\
+F mid  & 0.021 & 0.279 & 0.728 & 0.475 & 0.434 & 0.420 & 0.416 & 0.699 & 0.350 & 0.970 & 0.780 & 0.502\\
+M mid  & 0.114 & 0.239 & 0.667 & 0.393 & 0.378 & 0.383 & 0.372 & 0.635 & 0.325 & 0.894 & 0.718 & 0.430\\
+F fast & 0.069 & 0.042 & 0.892 & 0.543 & 0.234 & 0.241 & 0.117 & 0.890 & 0.128 & 0.321 & 0.939 & 0.320\\
+M fast & 0.143 & 0.132 & 0.821 & 0.634 & 0.361 & 0.404 & 0.248 & 0.811 & 0.252 & 0.853 & 0.864 & 0.375\\
+\midrule
+all    & 1.000 & 0.265 & 0.715 & 0.619 & 0.492 & 0.508 & 0.428 & 0.653 & 0.393 & 1.286 & 0.768 & 0.506\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Table~\ref{tab:snap} gives five readings.
+\begin{enumerate}
+\item \emph{The noise.} The evaluator's evaluation-to-evaluation difference is 0.27 of the injected weight overall and 0.39 in the moderator's resonance range, at 256 lines and 2048 directions. Production runs 16 lines and 128 directions, where the noise is larger still (the line scan, at 128 directions: 0.51 of $|r|$ in the moderator's resonance range at 16 lines against 0.36 at 1024). No representation can remove it.
+\item \emph{Energy.} Every fit is per design energy. Sharing a coefficient between two neighbours, 0.6 lethargy apart in the resonance group, makes the residual 1.3 times larger than doing nothing (3.2 times in the fuel's resonance range): it changes sign on that scale. The present field already has 4000 fine lift bins in that group, so the missing structure is not resolution but the region-to-region variation of the in-group shape, which a material lift cannot carry. In the fuel's resonance range an isotropic correction per design energy removes all but the noise (0.43 against 0.30).
+\item \emph{Angle.} The residual is symmetric about the pin's radial direction at each region: CYL2 (four functions) matches P2 (nine) in six classes of eight, and CYL4 (nine) beats P2 in the moderator's resonance, intermediate and fast ranges. The moderator's resonance range needs degrees three and four (0.69 at CYL2, 0.54 at CYL4); the fast ranges need degree two (0.89 to 0.23 in the fast fuel). This is the stationary-target energy-angle correlation acting on resonance structure at the incident energies.
+\item \emph{Space.} Within-region structure matters only in the thermal moderator and fuel (position fits 0.19 and 0.16 against 0.58 and 0.63), Correction~2.
+\item \emph{Cell calculation.} A table shared by all regions in a radial shell leaves 0.51 against 0.43 per region, so a cylindrical cell field carries most of what a per-region one can, except in the thermal moderator.
+\end{enumerate}
+
+These are ceilings for a correction of the present field fitted to its own residual, not for a different self-consistent field; the laboratory below builds the latter. They also say what kind of object the field must be: one that reproduces, region by region and at every energy, structure that the continuous-energy collision generates on its own.
+
+%======================================================================
+\section{Theory: emission-stored and collision-consistent fields}\label{sec:theory}
+
+\paragraph{The residual.} With the fission emission exact (production's exact fission), a field is a scattering emission $\tilde q_s$, its flux is $\tilde\psi=T(q_f+\tilde q_s)$ with $T$ the exact transport, and the add-back injects
+\begin{equation}\label{eq:r}
+r=K\tilde\psi-\tilde q_s ,
+\end{equation}
+$K$ being the continuous-energy scattering operator. The injected weight is $W=\int|r|$ and the bank floor and the add-back term scale as $W\hat W$ and $\hat W^2$, with $\hat W=\int|r|\,\psi^\dagger$ weighted by the response's importance.
+
+\paragraph{Emission-stored fields.} Production stores $\tilde q_s$ in a space $V$ (regions $\times$ groups with lifts, optionally a current). The best self-consistent choice is $\tilde q_s=\Pi_VK\tilde\psi$ and leaves
+\begin{equation}\label{eq:rE}
+r_E=(I-\Pi_V)K\tilde\psi ,
+\end{equation}
+the part of the field's own collided emission that $V$ cannot hold. $K\tilde\psi$ contains, at each point, $\Sigma_s(E')$'s resonance shapes integrated over the narrow heavy-nuclide window, and in the moderator an angular dependence at each outgoing energy $E$ that follows the incident flux at the energies $E'=E\,{\rm e}^{\Delta u}$ through the lab cosine $\mu_0(\Delta u)$. Section~\ref{sec:snap} found exactly these two structures in production's residual.
+
+\paragraph{Collision-consistent fields.} Store instead a flux $\psi_s$ in a space $U$ (radial shell or region $\times$ fine energy $\times$ local harmonics) and define the emission as its exact collision,
+\begin{equation}\label{eq:cc}
+\tilde q_s=K\psi_s,\qquad \psi_s=\Pi_U\tilde\psi\quad\Longrightarrow\quad r_C=K(I-\Pi_U)\tilde\psi .
+\end{equation}
+The kinematics are no longer represented: $K$ generates the emission's resonance shapes and its energy-angle structure from $\psi_s$ exactly. What must be represented is the flux, and $K$ is applied after the projection error. Two consequences follow. In angle, the Funk--Hecke theorem gives $(K\psi)_{lm}=\lambda_l(E'\!\to\!E)\,\psi_{lm}$ per nuclide, so a harmonic of degree $l$ missing from $\psi_s$ costs only through $\lambda_l$, which averaged over the scattering window is of order $2/(3A)$ for $l=1$ and smaller beyond. In space, $K$ is local and gives no such protection: within-shell variation of $\tilde\psi$ passes into $r_C$ undamped. In energy, $K$ for the heavy nuclides averages $\tilde\psi$ over a window of 0.017 lethargy, but the flux itself has the resonance dips that the emission does not: $\Sigma_s\phi\approx\Sigma_s/\Sigma_t\times$smooth, while $\phi\approx$smooth$/\Sigma_t$. A collision-consistent field therefore needs the flux's in-bin shape. Taking $\psi_s\propto1/(\Sigma_t(E)+\Sigma_e)$ inside each bin (the narrow-resonance shape, $\Sigma_e$ an escape cross section) does this and keeps the field conservative where it matters: at a resonance peak the scattering it implies no longer exceeds the collisions. A flat in-bin flux is not, and the laboratory's sweep diverges with it.
+
+The defining condition $\psi_s=\Pi_U\tilde\psi$ is solved by one sweep down in energy (no upscatter): at each fine bin, the shell moments of the lines' flux of the field itself are computed with the emission of that bin, which depends on them only through self-scatter (two or three sweeps per bin), and then emitted to lower bins with the exact kernel moments. Every line is a backward characteristic in the true geometry, so the transport is exact; only the shell averaging and the harmonic truncation approximate.
+
+\paragraph{The table is a control with an exact mean.} Production estimates $K\tilde\psi$ at a state $z$ by sampling incident directions and energies from the kernel and evaluating $\tilde\psi$ on a backward line for each. Since $K\psi_s$ is known exactly at every point, the controlled estimator
+\begin{equation}\label{eq:ctrl}
+\hat r(z)=\frac1M\sum_{j=1}^M k_j\big[\tilde\psi(z'_j)-\psi_s(z'_j)\big]+\big[K\psi_s(z)-\tilde q_s(z)\big]
+\end{equation}
+is unbiased, and for the collision-consistent field the bracket vanishes. Both the mean, $r_C$, and the variance, ${\rm Var}_k[\tilde\psi-\psi_s]/M$, then scale with the flux's representation error. Production's lattice control is a line-level model $\psi_m$ evaluated on the same line, whose mean it estimates with $M_g$ stratified directions. The two combine:
+\begin{equation}\label{eq:nested}
+\hat r(z)=\frac1M\sum_j k_j\big[\tilde\psi-\psi_m\big](z'_j)+\frac1{M_g}\sum_i k_i\big[\psi_m-\psi_s\big](z''_i)+\big[K\psi_s(z)-\tilde q_s(z)\big].
+\end{equation}
+The first term has the line model's small variance, the second the variance of the difference of two smooth approximations, which is what the table removes from production's control mean.
+
+\paragraph{Scalability.} In a core the table factorizes into a coarse amplitude per pin, group and harmonic, from the core-level low order, times a fine in-group shape per pin type and state, from the sweep on that pin type's lattice. This is the structure of lattice physics; the residual carries the spectral interaction between neighbours that the shape does not. The sweep's cost per pin type is that of a pointwise-energy cell calculation with production's own tracer (Section~\ref{sec:impl}).
+
+%======================================================================
+\section{The 2D pincell laboratory}\label{sec:lab}
+
+\paragraph{Construction.} \texttt{theory\_lab/lab2d} places the rmc\_lab v2 physics in the 2D g30 pincell: pitch 3.0\,cm, fuel radius 0.4096\,cm, reflective boundaries (unfolded periodic lattice), axially invariant, 3D directions; 1223 lethargy bins with bin-mean cross sections (SLBW U-238 at 900\,K, U-235, O-16, graphite), stationary-target elastic scattering with the exact energy-angle correlation at every energy down to the $10^{-5}$\,eV cutoff, a flat fission source with the Watt spectrum. A field is an emission table per radial shell (8 fuel shells refined toward the rim to 0.005\,cm, 16 moderator shells to the cell corner), bin and CYL harmonic. Backward lines are exact for that table (exponential attenuation per segment, source at the segment midpoint, segments cut at shells, cell edges and every 0.4\,cm). The residual estimator is production's: kernel samples with the incident direction on the exact cone. The total scattering emission is 102 per fission neutron (production: 80.7). Injected weights are quoted per unit scattering emission and estimated from two independent evaluations, $\int\sqrt{\max(\hat r_1\hat r_2,0)}$, at 2000 states; the pair's noise floor is quoted with each.
+
+\paragraph{Fields.} The production-like field is the isotropic emission of the $L=0$ collision-consistent sweep, collapsed to the eight production groups per shell and spread over each group by the material's lift (the material-averaged fine shape), optionally with the first moment per shell and group (production's current-carrying field). This is an optimistic stand-in: its group amplitudes and lifts come from the converged fine solution, not from a low-order solve. The collision-consistent fields are the sweeps of Section~\ref{sec:theory} with harmonics up to $L=0,1,2,4$.
+
+\begin{table}[!htbp]\centering\small
+\caption{Injected weight per unit scattering emission on the 2D g30 pincell, noise-free (paired estimate with 4096 stratified kernel samples, the $L=4$ table as control, pair floor 0.00015). Rows: class shares of the production-like total for the class split at the sweep's coarse quadrature (3000 states, 2048 samples).}\label{tab:lab}
+\begin{tabularx}{\textwidth}{@{}l*{6}{C}@{}}
+\toprule
+quantity & production-like & + current per shell & CC $L=0$ & CC $L=1$ & CC $L=2$ & CC $L=4$\\
+\midrule
+total, sweep quadrature $6\times12$ (relative) & 1.000 & 0.992 & 0.585 & 0.505 & 0.494 & 0.486\\
+\quad fuel 4\,eV--5.5\,keV & 0.222 & 0.222 & 0.043 & 0.014 & 0.015 & 0.015\\
+\quad moderator 4\,eV--5.5\,keV & 0.239 & 0.240 & 0.162 & 0.130 & 0.118 & 0.111\\
+\quad moderator 5.5--821\,keV & 0.154 & 0.153 & 0.056 & 0.056 & 0.056 & 0.056\\
+\quad moderator $>821$\,keV & 0.205 & 0.199 & 0.169 & 0.153 & 0.153 & 0.153\\
+\quad moderator $<0.058$\,eV & 0.091 & 0.090 & 0.079 & 0.077 & 0.077 & 0.077\\
+total, sweep quadrature $16\times32$ (absolute) & 0.00643 & -- & -- & -- & 0.00127 & --\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Table~\ref{tab:lab} and the quadrature study (Table~\ref{tab:quad}) give the laboratory's main result. With a fine enough sweep, the collision-consistent shell field injects 0.20 of the production-like field's weight. A current per shell and group on top of the production-like field changes nothing (0.99), as production found with its current-carrying field ($-5$\%). The fuel's resonance-range residual, a fifth of the production-like total, falls to 0.04 of it with the isotropic sweep and to 0.015 with a current, because the fuel's in-group shape varies with radius (the rim effect) and the shell field resolves it; harmonics beyond degree two add nothing.
+
+\begin{table}[!htbp]\centering\small
+\caption{The collision-consistent $L=2$ field against the sweep's quadrature: radial and azimuthal points per shell, polar (half range) and azimuthal directions per point. 1024 kernel samples, paired; pair floor 0.0004 (so the last rows agree within it).}\label{tab:quad}
+\begin{tabularx}{\textwidth}{@{}l*{7}{C}@{}}
+\toprule
+quantity & $2\times2$, $3\times12$ & $3\times4$, $4\times16$ & $4\times6$, $4\times16$ & $3\times4$, $6\times24$ & $2\times3$, $6\times48$ & $2\times3$, $12\times24$ & $2\times3$, $8\times32$\\
+\midrule
+injected weight & 0.00445 & 0.00189 & 0.00197 & 0.00107 & 0.00102 & 0.00125 & 0.00125\\
+sweep time [s] & 24 & 119 & 245 & 262 & 263 & 276 & 239\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The quadrature that matters is in direction, not position (Table~\ref{tab:quad}): twice the points changes nothing, while $6\times24$ directions instead of $4\times16$ halves the residual, and finer moderator shells (32 instead of 16) change nothing at the coarse quadrature (0.00431 against 0.00445). The flux moments are integrals over sharp angular features (the fuel's shadow at resonance energies), so the sweep needs about 150 directions per point; beyond that the values scatter between 0.0010 and 0.0013, a few times the pair's floor of 0.0004.
+
+\begin{table}[!htbp]\centering\small
+\caption{Energy resolution: the collision-consistent field's flux stored on a grid four times coarser than the physics below 100\,keV, with six in-bin shapes. Narrow resonance: $1/(\Sigma_t(E)+\Sigma_e)$ with $\Sigma_e=1/(2R_f)$; collision density: $\Sigma_e=0$; radial escape: $\Sigma_e$ from the mean distance to the fuel surface at each shell. Injected weight per unit scattering emission (1024 samples, paired).}\label{tab:energy}
+\setlength{\tabcolsep}{3pt}
+\begin{tabularx}{\textwidth}{@{}l*{7}{C}@{}}
+\toprule
+quantity & full resolution & flat in bin & narrow resonance & collision density & radial escape & material lift & exact shape per shell\\
+\midrule
+total & 0.00124 & diverges & 0.00177 & 0.00197 & 0.00175 & 0.00194 & 0.00142\\
+fuel 4\,eV--5.5\,keV & 0.00011 & diverges & 0.00054 & 0.00082 & 0.00056 & 0.00079 & 0.00028\\
+moderator 4\,eV--5.5\,keV & 0.00046 & diverges & 0.00049 & 0.00043 & 0.00045 & 0.00048 & 0.00047\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Table~\ref{tab:energy} answers how fine the field's energy grid must be relative to the physics. With the narrow-resonance shape inside each field bin ($\Sigma_e=1/(2R_f)$), four laboratory bins per field bin cost a factor of 1.4, almost all in the fuel's resonance range; the material lift costs 1.6, the collision density without an escape term 1.6, and a radius-dependent escape term gains nothing over the constant one. The exact shape per shell (from a full-resolution sweep) costs 1.15, so most of the loss is the shape, not the coarser amplitude. A flat in-bin flux makes the sweep diverge: at a resonance peak $K\psi_s$ scatters more than collides, and the iteration over the block amplifies it. In production this is the requirement that the field's flux inside each of its fine bins follow the narrow-resonance shape, or better a shape per shell taken from a finer sweep.
+
+%======================================================================
+\section{The evaluator decides}\label{sec:noise}
+
+\begin{table}[!htbp]\centering\small
+\caption{Injected weight $\int|\hat r|$ per unit scattering emission with $M$ kernel samples, for the production-like and the collision-consistent $L=2$ fields, i.i.d.\ and stratified (Latin hypercube in lethargy gain and azimuth) sampling. Noise-free values: 0.00643 and 0.00127.}\label{tab:noise}
+\begin{tabularx}{\textwidth}{@{}l*{4}{C}@{}}
+\toprule
+estimator & production-like, i.i.d. & production-like, stratified & CC $L=2$, i.i.d. & CC $L=2$, stratified\\
+\midrule
+$M=4$, plain & 0.0214 & 0.0188 & 0.0191 & 0.0159\\
+$M=4$, table control $L=4$ & 0.0136 & 0.0137 & 0.0095 & 0.0102\\
+$M=16$, plain & 0.0140 & 0.0114 & 0.0112 & 0.0075\\
+$M=16$, table control $L=0$ & 0.0124 & 0.0106 & 0.0093 & 0.0067\\
+$M=16$, table control $L=2$ & 0.0104 & 0.0098 & 0.0067 & 0.0059\\
+$M=16$, table control $L=4$ & 0.0094 & 0.0094 & 0.0055 & 0.0053\\
+$M=64$, plain & 0.0086 & 0.0077 & 0.0052 & 0.0043\\
+$M=64$, table control $L=4$ & 0.0075 & 0.0074 & 0.0032 & 0.0029\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+At production's 16 samples a field five times better injects only 0.66--0.80 of the weight with the plain estimator (Table~\ref{tab:noise}): the noise, not the field, is then most of the injected weight. The table control removes half (stratified) to three quarters (i.i.d.) of the per-sample noise variance (degree four helps a little, the isotropic table little), which brings the collision-consistent field to 0.0053, still four times its noise-free value.
+
+\begin{table}[!htbp]\centering\small
+\caption{Nested control on the collision-consistent $L=2$ field, $M=16$ stratified kernel samples: line-level model $\psi_m$ (the production-like field's flux on the same line, as production's lattice control), its kernel mean from $M_g$ further directions, plain (production) or controlled by the $L=4$ table, eq.~\eqref{eq:nested}. Noise-free 0.00127; plain 0.0082.}\label{tab:nested}
+\begin{tabularx}{\textwidth}{@{}l*{5}{C}@{}}
+\toprule
+estimator & $M_g=16$ & $M_g=64$ & $M_g=256$ & $M_g=1024$ & $M_g\to\infty$\\
+\midrule
+line model, plain mean (production's form) & 0.0086 & 0.0044 & 0.0027 & 0.0021 & 0.0018\\
+line model, table-controlled mean & 0.0057 & 0.0033 & 0.0022 & 0.0019 & 0.0018\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+A line-level model of the kind production already has removes most of what remains (Table~\ref{tab:nested}): with its mean known exactly the injected weight is 0.0018, within 1.4 of noise-free. Its mean must still be estimated, and there the table helps most at the direction counts production uses: at 256 directions it removes 0.0005 of the 0.0027, the equivalent of four times the directions. Production's model directions are about a hundred times cheaper than a line (2048 directions cost 35--45\% of a generation), so $M_g=256$ to 1024 is affordable.
+
+\begin{table}[!htbp]\centering\small
+\caption{Injected weight $W$ and importance-weighted injected weight $\hat W$ (U-238 capture in the fuel, isotropic adjoint by an upward sweep) relative to the production-like field with 16 plain stratified samples, and the bank floor's factor $W\hat W$.}\label{tab:imp}
+\begin{tabularx}{\textwidth}{@{}l*{3}{C}@{}}
+\toprule
+field and estimator & $W$ & $\hat W$ & $W\hat W$\\
+\midrule
+production-like, noise-free & 0.536 & 0.573 & 0.307\\
+production-like, $M=16$ plain & 1.000 & 1.000 & 1.000\\
+production-like, $M=16$ table control & 0.785 & 0.777 & 0.610\\
+production-like, line model with exact mean ($\approx M=256$ plain) & 0.592 & 0.625 & 0.370\\
+CC $L=2$, noise-free & 0.106 & 0.096 & 0.010\\
+CC $L=2$, $M=16$ plain & 0.741 & 0.704 & 0.522\\
+CC $L=2$, $M=16$ table control & 0.433 & 0.373 & 0.161\\
+CC $L=2$, $M=16$, line model, table-controlled $M_g=256$ & 0.184 & 0.169 & 0.031\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Table~\ref{tab:imp} weights the same estimates by the importance of U-238 capture. The collision-consistent field removes slightly more importance-weighted than plain weight (0.17 against 0.20 noise-free), because what it removes first, the fuel's resonance-range residual, sits where capture's importance is near one. The like-for-like comparison is the last row against the production-like field with the same line model: $\rho_W=0.31$, $\rho_{\hat W}=0.27$.
+
+%======================================================================
+\section{Generality}\label{sec:general}
+
+The same construction was repeated, with the sweep's quadrature at $2\times3$ points and $6\times24$ directions (one step below the converged one) and 2048 paired kernel samples, in three other lattices: graphite at pitches 2.0 and 4.5\,cm (same pin), and the 3.0\,cm cell with 2\% Pu-240 in the uranium, whose 1.06\,eV resonance puts a strong absorber into the moderator's 0.625--4\,eV range. A sodium-cooled fast pin (pitch 1.0\,cm, fuel radius 0.35\,cm, 20\% enrichment) was run with lighter settings (10 sodium shells, lines to $\tau=10$, 512 paired samples at 1000 states) because its long lines through many cells cost ten times more.
+
+\begin{table}[!htbp]\centering\small
+\caption{Injected weight per unit scattering emission, noise-free (paired), in other lattices. The g30 column is Table~\ref{tab:lab}'s converged pair.}\label{tab:general}
+\begin{tabularx}{\textwidth}{@{}l*{5}{C}@{}}
+\toprule
+quantity & g30 (3.0\,cm) & graphite 2.0\,cm & graphite 4.5\,cm & 3.0\,cm, 2\% Pu-240 & sodium fast pin\\
+\midrule
+scattering emission per fission neutron & 102 & 83 & 115 & 91 & 57\\
+production-like & 0.00643 & 0.00591 & 0.00603 & 0.00747 & 0.00092\\
+CC $L=0$ & -- & 0.00229 & 0.00202 & 0.00251 & 0.00073\\
+CC $L=2$ & 0.00127 & 0.00114 & 0.00154 & 0.00137 & 0.00069\\
+ratio CC $L=2$ / production-like & 0.20 & 0.19 & 0.26 & 0.18 & 0.75\\
+pair floor & 0.00015 & 0.00022 & 0.00026 & 0.00027 & 0.00005\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The ratio stays between 0.18 and 0.26 (Table~\ref{tab:general}). The tight lattice moves weight into the fuel's resonance range (half of the production-like total), which the shell field removes; the wide lattice moves it into the outer moderator's fast and intermediate ranges, where the cell is least cylindrical and the ratio is worst (0.26). The Pu-240 resonance adds a moderator 0.625--4\,eV class of 0.12 of the production-like total, which the shell field cuts sevenfold (0.00089 to 0.00013): an absorber resonance in a different energy range behaves like U-238's. The fast pin is the exception. Its production-like residual is already seven times smaller per unit emission than g30's, and the shell field removes only a quarter of it; what remains sits in the fuel's fast and intermediate ranges, where neither the rim effect nor the moderator's energy-angle structure exists. A tighter self-scatter tolerance in the sweep ($10^{-6}$ instead of $2\times10^{-4}$) changes nothing on g30 (0.00128 both); it was not repeated for the fast pin. The collision-consistent field is therefore a remedy for the thermal and epithermal lattices of this project, where the residual is made by resonance self-shielding and the moderator's kinematics, not a general cure.
+
+%======================================================================
+\section{What it is worth, and what twenty still needs}\label{sec:budget}
+
+The round-14 model of c16c (Twenty report, eq.~(1)) gives the regional variance per generation $V=v_0+c_R/R+c_{RK}/(RK)+c_{RKs}/(RKs)+z/N_Z$ and its time. With the injected weight scaled, $v_0\to v_0\rho_W\rho_{\hat W}$ (bank floor, $B\propto W\hat W$) and $z\to z\rho_{\hat W}^2$ (states drawn in proportion to $|w|$ times importance), the ray terms unchanged, the add-back's cost per state $\times1.2$ for the harmonics and the table, and $N_Z$ optimal (\texttt{theory\_lab/lab2d/fom\_model.py}):
+
+\begin{table}[!htbp]\centering\small
+\caption{Regional U-238 capture figure of merit over analog, round-14 model scaled to c16c's measured 2.34.}\label{tab:fom}
+\begin{tabularx}{\textwidth}{@{}l*{5}{C}@{}}
+\toprule
+quantity & c16c & table control only & CC, line model, table mean & CC noise-free & $W=0$\\
+\midrule
+$\rho_W$, $\rho_{\hat W}$ & 1, 1 & 0.43, 0.37 & 0.31, 0.27 & 0.20, 0.17 & 0, 0\\
+regional FOM / analog & 2.34 & 8.0 & 10.8 & 14.8 & 26.4\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Two things follow. The field and the evaluator together are worth about a factor of four to five on the pincell's regional figure of merit if the laboratory's ratios hold in production, which the gate of Section~\ref{sec:hpc} measures. And at $W\to0$ the ray terms ($c_R/R+\dots=2.1\times10^{-5}$ per generation) and the fixed time $t_0=5.5$\,s cap the model at 26: twenty needs $\rho\approx0.1$ together with the present ray terms, or $\rho\approx0.2$ with the ray terms halved, for example by the control lanes' geometric channels on the long rays.
+
+%======================================================================
+\section{Tests for the cluster}\label{sec:hpc}
+
+\paragraph{CC1: the production ceiling of the collision-consistent field} (\texttt{gates/cc\_shell\_gate.py}, analysis \texttt{gates/cc\_shell\_analyze.py}). At the production add-back's own states (first hybrid call of a g30 production run, as \texttt{pod\_defect\_g30.py}), the gate estimates $K\tilde\psi$ and $K\Pi_U\tilde\psi$ with 48 stratified incident directions, every elastic image of the material (\texttt{rmc.elastic\_image}, $\sigma_{el}$ from the library) and $\tilde\psi$ by \texttt{rmc.backward\_psi}; $\Pi_U$ averages over 8 points of the state's radial shell (or field region) at the same local direction. It uses the production field's flux as a stand-in for the new field's. Every quantity is evaluated twice; the production residual at the same states (\texttt{backward\_residual\_s}, 256 lines, twice) is the reference, and the add-back dump of the same run gives the states' weights. Cost: about $5\times10^5$ backward lines, a few minutes on one core.
+
+\begin{prediction}[Prediction for CC1]
+$\sum f|r_{\rm cc,shell}|/\sum f|r_{\rm prod}|=0.2$--$0.45$ overall (laboratory 0.20 against a weaker baseline field); below 0.3 in the fuel's resonance range; the region version at or below the shell version; the shell table's per-direction control variance 0.2--0.5 of the plain one in the moderator (laboratory about 0.25). A value above 0.6 would mean that production's continuous-energy physics, absent from the laboratory, puts most of the residual into structure that a shell flux cannot carry, and the field direction would need regions or sectors instead of shells.
+\end{prediction}
+
+\paragraph{CC0: production-measure snapshot ceilings} (\texttt{gates/basis\_measure.py}, offline on \texttt{hpc\_out7/clean}): reproduces Table~\ref{tab:snap}. No cluster time.
+
+%======================================================================
+\section{Implementing the collision-consistent field in production}\label{sec:impl}
+
+\begin{enumerate}
+\item \emph{Representation.} Per field shell (or region) $s$, fine bin $e$ of the present lift grid (200--4000 per group) and CYL2 harmonic $k$: the flux moments $\psi_{s,e,k}$, spread inside the bin with the narrow-resonance shape $1/(\Sigma_t(E)+\Sigma_e)$ (or a shape per shell from a finer sweep). For g30 with 24 shells, 6000 bins and 4 harmonics: 0.6 million numbers.
+\item \emph{Emission.} $\tilde q_s(s,E,k)=\sum_n\sum_{e'}N_n\int_{e'}\sigma_{el,n}(E')\,\lambda_{l(k),n}(E'\!\to\!E)\,\psi_s(s,E',k)\,dE'$, with the stationary-target kernel moments $\lambda_l$ (and the centre-of-mass anisotropy above about 1\,MeV for C and O) tabulated once per nuclide; evaluated in the lines at the segment's local frame (four harmonics instead of one per segment).
+\item \emph{Builder.} One sweep down the fine grid with production's backward tracer: per bin, $2\times3$ points per shell and $6\times24$ local directions ($2.1\times10^4$ lines for 24 shells), two or three sweeps for self-scatter. Tracing all bins of a block of 16 at once on each line, with the source of the previous iteration (block Jacobi, as \texttt{march\_blocks}), makes the cost per bin the cost of a segment-energy update (a few ns) instead of a line: about $2\times10^4$ lines $\times$ 100 segments $\times$ 6000 bins $\times$ 3 sweeps $\times$ 5\,ns $\approx$ 3 process-minutes plus the geometry, well under the present field rebuild's hour.
+\item \emph{Evaluator.} Keep the lattice control on the lines; replace its mean's quadrature over $M_g$ directions of $k\psi_m$ by the same quadrature of $k(\psi_m-\psi_s)$ plus the table's exact mean, eq.~\eqref{eq:nested}. For the collision-consistent field the subtraction of $\tilde q_s$ cancels the table's mean identically.
+\item \emph{Core.} Shapes per pin type and state, amplitudes per pin from the coarse rebalance of the Twenty report.
+\end{enumerate}
+
+\paragraph{Limitations.} The laboratory's physics is per bin (no within-bin structure beyond Table~\ref{tab:energy}'s coarser grids), has no unresolved range, no inelastic scattering and no thermal kernel (production's benchmarks have none either); its production-like field is optimistic; its importance is isotropic; and its line model is the production-like field's own flux rather than production's lattice model. The production gate measures the shell representation's ceiling with production's physics but uses the present field's flux and unlimited angular and energy resolution.
+
+\end{document}
