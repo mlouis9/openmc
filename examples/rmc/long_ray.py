@@ -1087,6 +1087,10 @@ class LongRayResidual:
                             # geometric control lanes of this generation [NC, QOI regions] (round 15)
                             G_ = rmc.long_ray_get_gcl()
                             self.gcl_log_I.append(G_.reshape(self.gcl_NC, -1)[:, rg].astype(np.float32))
+                            if getattr(self, 'gcl_mg_log', None) is not None:
+                                # this generation's multigroup lane integrals [2, QOI regions, G]: the
+                                # depletion responses' low part (responses.py) is linear in them (round 19)
+                                self.gcl_mg_log.append(np.asarray(m['I'], float)[:, rg, :].astype(np.float32))
                 self._ql_rec = (m0_, m1_)
             self.XLt['X'] += m['X']
             self.XLt['L'] += m['L']

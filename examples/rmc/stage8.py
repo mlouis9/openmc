@@ -2527,6 +2527,8 @@ def gcl_setup(rmc, backend, files):
     sig, q = np.array(sig), np.array(q)
     rmc.long_ray_set_gcl(sig, q)
     backend.lr.gcl_on, backend.lr.gcl_NC, backend.lr.gcl_log_I = True, len(sig), []
+    if os.environ.get('RMC_RESPONSES'):
+        backend.lr.gcl_mg_log = []      # the responses' multigroup lane integrals per generation (round 19)
     print(f'  gcl: {len(sig)} geometric control lanes on {R} field regions '
           f'(rings with sources: {[int(x.sum()) for x in q[:len(GCL_RINGS)]]})', flush=True)
 

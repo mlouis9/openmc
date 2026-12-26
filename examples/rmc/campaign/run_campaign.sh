@@ -52,6 +52,7 @@ case $cfg in
   d12L) extra="--lr-lhs 12 --active 480"; base=10000000 ;;
   iidN4) extra="--N-B 400000 --N-delta 400000"; base=5000000 ;;
   d12N4) extra="--lr-lhs 12 --N-B 400000 --N-delta 400000"; base=11000000 ;;
+  c19r) extra="--lr-lhs 12 --lr-rays 60 --lr-K 12 --lr-sites 24 --hybrid 16 1 12000 16 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl"; base=1950000000 ;;   # c16c, other seeds (round 19: depletion responses at the node, RMC_RESPONSES)
   c16a) extra="--lr-lhs 12 --lr-rays 120 --lr-K 16 --hybrid 16 1 24000 16 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl"; base=964000000 ;;
   c16b) extra="--lr-lhs 12 --lr-rays 120 --lr-K 16 --hybrid 16 1 24000 16 --hybrid-lines 1 4 64 4 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl"; base=965000000 ;;
   c16c) extra="--lr-lhs 12 --lr-rays 60 --lr-K 12 --lr-sites 24 --hybrid 16 1 12000 16 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl"; base=966000000 ;;
@@ -88,12 +89,13 @@ case $cfg in
   c18*) # round 18: c16c with the add-back's importance table matched to the response (and allocation variants):
          #   c18<imp>[Z<thousand add-back states>][B<thousand bank particles>], imp = cap (regional capture per neutron
          #   produced, shi_g30_capr.npz), mix (50/50 with the fission shape, shi_g30_mix.npz), none (no importance)
-    [[ $cfg =~ ^c18(cap|mix|none)(Z([0-9]+))?(B([0-9]+))?$ ]] || { echo "bad CONFIG $cfg"; exit 1; }
+    [[ $cfg =~ ^c18(cap|mix|none|shape)(Z([0-9]+))?(B([0-9]+))?$ ]] || { echo "bad CONFIG $cfg"; exit 1; }
     ci=${BASH_REMATCH[1]}; cZ=${BASH_REMATCH[3]:-12}; cB=${BASH_REMATCH[5]:-100}
     case $ci in
       cap)  imp="--state-importance $ROOT/g30/shi_g30_capr.npz" ;;
       mix)  imp="--state-importance $ROOT/g30/shi_g30_mix.npz" ;;
       none) imp="--state-imp-gamma 0" ;;
+      shape) imp="" ;;   # production's fission-shape table (= c16c at the default bank; round 19's bank scan)
     esac
     extra="--lr-lhs 12 --lr-rays 60 --lr-K 12 --lr-sites 24 --hybrid 16 1 ${cZ}000 16 --N-B ${cB}000 --N-delta ${cB}000 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl $imp"
     base=$(( 980000000 + 1000000 * ( $(echo "c18 $ci $cZ $cB" | cksum | cut -d" " -f1) % 900 ) )) ;;

@@ -174,6 +174,7 @@ class RegionResponses:
         Ln = np.array([self.low(a) for a in A])                   # [n, nreg, NX]
         Dn = np.array(self.D) + A[:, :1, None] * np.array(self.C)
         Bn = np.array(self.B)
-        return dict(labels=self.info['labels'], L_gen=(Ln / F[:, None, None]).tolist(),
+        return dict(labels=self.info['labels'], sig=self.sig[self.regions].tolist(),
+                    regions=np.asarray(self.regions).tolist(), L_gen=(Ln / F[:, None, None]).tolist(),
                     D_gen=(Dn / F[:, None, None]).tolist(), B_gen=(Bn / F[:, None, None]).tolist(),
                     F_gen=F.tolist(), time=self.time, pf_gate=getattr(self, 'pf_gate', None))

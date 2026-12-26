@@ -656,3 +656,19 @@ nuclides without data in the library are reported and dropped from `node_lib.jso
 composition in `$RMCDIR/fieldnode_g30`, 36 replicas of c16c there (`RMC_ROOT`, `RMC_FUEL_COMP`) and 48 analog replicas
 at that composition (`an_n1md10l12_*`). `local_env.sh` now honours `RMC_ROOT` (another work area). Hand-off:
 `rsync -av --exclude '*.json' bitterroot:/scratch/louimatt3/rmc/hpc_out15/ ~/projects/openmc/rmc/hpc_out15/`.
+
+## 25. Round 19 (25 December): the bank scan and the depletion responses
+
+```bash
+unset $(env | grep -o '^SLURM_[A-Z_]*'); source $HPC_ENV
+cd $RMCDIR/openmc-cf && git pull && cd examples/rmc/campaign/hpc && bash overnight17_slurm.sh     # PARTS=a or b
+```
+
+Python only (reuses the `openmc-gcl` build). **(a)** c16c with 2× and 4× the bank and difference samples, with
+production's table and with the 50/50 table (`c18shapeB200`, `c18shapeB400`, `c18mixB200`, `c18mixB400`, 36 replicas
+each, 12 nodes; the 4× cells take longer, limit 36 h). **(b)** At round 17's 10 MWd/kgHM node: `c19r` (c16c with
+`RMC_RESPONSES` = U-235, U-238, Pu-239, Pu-240, Pu-241 fission/absorption, Xe-135, Sm-149, flux) logging the multigroup
+lane integrals for the control lanes, 36 replicas, and 48 analog replicas with the same responses
+(`analog_supercell.py --responses`, files `an_n1md10r12_*`). The summary gives the bank scan's FOMs and, per response,
+the controlled lane variance, the mean against analog and the FOM (`gates/gcl_responses.py`). Hand-off:
+`rsync -av --exclude '*.json' bitterroot:/scratch/louimatt3/rmc/hpc_out17/ ~/projects/openmc/rmc/hpc_out17/`.

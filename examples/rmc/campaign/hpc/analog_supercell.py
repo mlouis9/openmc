@@ -40,6 +40,10 @@ ap.add_argument('--inactive', type=int, default=30)
 ap.add_argument('--per-pin', type=int, default=20000)
 ap.add_argument('--mesh', action='store_true')
 ap.add_argument('--collisions', action='store_true')
+ap.add_argument('--responses', action='store_true',
+                help='with --mesh: the depletion responses of RMC_RESPONSES (nuclide:f fission, nuclide:a absorption, flux) on '
+                     'the fuel by mesh bin, divided by the nuclide\'s atom density (micro rates, as responses.py), per neutron '
+                     'produced (round 19)')
 a = ap.parse_args()
 
 P, H, n = problems.PITCH, problems.HEIGHT, a.n
@@ -84,6 +88,21 @@ if mesh is not None:
     t4.nuclides = ['U238']
     t4.scores = ['(n,gamma)']
     tl.append(t4)
+RESP = []
+if a.responses and mesh is not None:
+    dens = fuel.get_nuclide_atom_densities()
+    for tok in os.environ['RMC_RESPONSES'].split(','):
+        tok = tok.strip()
+        t = openmc.Tally(name='resp_' + tok)
+        t.filters = [openmc.CellFilter([c_f]), openmc.MeshFilter(mesh)]
+        if tok == 'flux':
+            t.scores = ['flux']; nd = 1.0
+        else:
+            nuc, k = tok.split(':')
+            t.nuclides = [nuc]
+            t.scores = [{'f': 'fission', 'a': 'absorption'}[k]]
+            nd = float(dens[nuc])
+        tl.append(t); RESP.append((tok, nd))
 m = openmc.Model(geometry=geom, materials=openmc.Materials([fuel, mod]), settings=s,
                  tallies=openmc.Tallies(tl))
 wd = Path(a.out).parent / f'run_n{n}_s{a.seed}'
@@ -98,6 +117,7 @@ with openmc.StatePoint(sp_path) as sp:
     ta = float(sp.runtime['active batches'])
     um = sp.get_tally(name='u238_mesh').mean.ravel() if mesh is not None else None
     cl = sp.get_tally(name='collisions').mean.ravel() if a.collisions else None
+    rm = {tok: sp.get_tally(name='resp_' + tok).mean.ravel() for tok, _ in RESP}
 res = dict(n=n, seed=a.seed, k=k.n, k_sd=k.s, production=Pt, capture=((pm[:, 0] - pm[:, 1]) / Pt).tolist(),
            u238_ng=(ug / Pt).tolist(), fission=(pm[:, 1] / Pt).tolist(), time=dt, time_active=ta,
            particles=s.particles, batches=a.batches, inactive=a.inactive)
@@ -107,6 +127,8 @@ if cl is not None:
     # per neutron produced: the tallies are per source neutron, whose production is Pt (about k)
     res['collisions_by_band'] = (cl / Pt).tolist()
     res['L'] = float(cl.sum() / Pt)
+if RESP:
+    res['resp_mesh'] = {tok: (rm[tok] / Pt / nd).tolist() for tok, nd in RESP}
 Path(a.out).write_text(json.dumps(res))
 for f in wd.glob('*.h5'):
     f.unlink()

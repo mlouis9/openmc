@@ -728,6 +728,8 @@ class RayQoi:
             out['lane_V'] = np.asarray(self.lr.V, float)[self.lr.ql_reg].tolist()
             if getattr(self.lr, 'gcl_log_I', None):
                 out['gcl_I_gen'] = np.array(self.lr.gcl_log_I, float).tolist()
+            if getattr(self.lr, 'gcl_mg_log', None):
+                out['gcl_mg_I_gen'] = np.array(self.lr.gcl_mg_log, float).tolist()
         if getattr(self, 'Ll_own', None):
             Lo = np.array(self.Ll_own)[-len(Dl):]
             out['Ll_own_gen'] = (Lo / F[-len(Dl):, None]).tolist()

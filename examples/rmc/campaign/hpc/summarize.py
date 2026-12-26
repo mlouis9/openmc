@@ -50,9 +50,17 @@ def one(path):
                Dl_gen=D.astype(np.float32), k=col('k'), k_next=col('k_next'), f=col('f'),
                a_s=col('a_s'), a_f=col('a_f'), netw=col('sum_s') + col('sum_f'), W_abs=col('W_abs'),
                t_gen=col('time'))
-    for k in ('lane_I_gen', 'lane_length_gen', 'Ll_acc_gen', 'gcl_I_gen', 'lane_V'):
+    for k in ('lane_I_gen', 'lane_length_gen', 'Ll_acc_gen', 'gcl_I_gen', 'lane_V', 'gcl_mg_I_gen'):
         if k in q:
             out[k] = np.array(q[k], np.float32)
+    rs = q.get('resp')
+    if rs:
+        # the depletion responses (responses.py): per active generation and fuel region, normalized by F_n
+        for k in ('L_gen', 'D_gen', 'B_gen'):
+            out['resp_' + k] = np.array(rs[k], np.float32)
+        out['resp_sig'] = np.array(rs['sig'], np.float32) if 'sig' in rs else np.zeros(0, np.float32)
+        out['resp_F'] = np.array(rs['F_gen'], float)
+        out['resp_labels'] = np.array([str(x) for x in rs['labels']])
     cpath = path[:-5] + '.cells.npz'
     if os.path.exists(cpath):
         c = np.load(cpath)
