@@ -63,9 +63,20 @@ SHELLS = (np.array([float(v) for v in os.environ['CC_SHELLS'].split(',')]) if os
           else default_shells())
 
 
+def nuclide_file(nuc):
+    """The nuclide's HDF5 file as cross_sections.xml lists it (the library layout differs between machines)."""
+    import xml.etree.ElementTree as ET
+    xml = os.environ['OPENMC_CROSS_SECTIONS']
+    for lib in ET.parse(xml).getroot().findall('library'):
+        if lib.get('materials') == nuc:
+            p = lib.get('path')
+            return p if os.path.isabs(p) else os.path.join(XS, p)
+    raise KeyError(nuc)
+
+
 def sig_el(nuc, E):
     if nuc not in _EL:
-        d = openmc.data.IncidentNeutron.from_hdf5(os.path.join(XS, 'neutron', '%s.h5' % nuc))
+        d = openmc.data.IncidentNeutron.from_hdf5(nuclide_file(nuc))
         _EL[nuc] = d[2].xs['294K']
     return _EL[nuc](E)
 
