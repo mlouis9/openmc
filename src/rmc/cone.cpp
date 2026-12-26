@@ -556,7 +556,9 @@ void p1_first_flight(int64_t n, uint64_t seed, double tau_max, vector<double>& o
     fatal_error("RMC field P1: no first-moment table or no field.");
   const FrozenField& field = *loaded_field;
   const int64_t R = field.n_regions();
-  out.assign(2 + R, 0.0);
+  // with responses set, R * NX regional response rates follow (as cone_first_flight)
+  const int NX = responses().size();
+  out.assign(2 + R + R * NX, 0.0);
   // bin profile: sum over regions of |q1| (region-integrated), with a floor
   const int nb = t.p1_nb;
   vector<double> cdf(nb + 1, 0.0);
@@ -589,7 +591,7 @@ void p1_first_flight(int64_t n, uint64_t seed, double tau_max, vector<double>& o
   CharacteristicTracer tr(field);
   SegmentList chunk;
   const int n_mat = model::materials.size();
-  vector<double> sg(n_mat), nf(n_mat), ls(n_mat), cq(n_mat);
+  vector<double> sg(n_mat), nf(n_mat), ls(n_mat), cq(n_mat), rxv(static_cast<size_t>(n_mat) * NX);
   vector<int64_t> stamp(n_mat, -1);
   auto loss_xs = [&](int32_t m, double dm) {
     // as the field's own first-flight loss (correction.cpp)
@@ -637,13 +639,18 @@ void p1_first_flight(int64_t n, uint64_t seed, double tau_max, vector<double>& o
           nf[m] = probe.particle().macro_xs().nu_fission;
           cq[m] = qoi_capture_macro(probe, m, chunk.density_mult[k]);
           ls[m] = loss_xs(m, chunk.density_mult[k]);
+          if (NX > 0)
+            response_values(probe, m, &rxv[static_cast<size_t>(m) * NX]);
           stamp[m] = j;
         }
         const double fl = w * std::exp(-tau) * (sg[m] > 0.0 ? -std::expm1(-sg[m] * l) / sg[m] : l);
         out[0] += nf[m] * fl;
         out[1] += ls[m] * fl;
-        if (chunk.region[k] >= 0)
+        if (chunk.region[k] >= 0) {
           out[2 + chunk.region[k]] += (lr_qoi_capture_nuclide() >= 0 ? cq[m] : nf[m]) * fl;
+          for (int x = 0; x < NX; ++x)
+            out[2 + R + chunk.region[k] * NX + x] += rxv[static_cast<size_t>(m) * NX + x] * fl;
+        }
         tau += sg[m] * l;
         while (tau >= next && alive) {
           if (prn(&s) < 0.25) {

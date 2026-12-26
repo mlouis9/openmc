@@ -615,9 +615,12 @@ class RayQoi:
             rs_ = getattr(self, 'resp', None)
             if rs_ is not None:
                 ex_ = getattr(self, 'extra', None) or {}
-                c_ = getattr(self, 'cone', None)
-                crx = (np.asarray(c_['Rx'], float) / c_['n']
-                       if c_ is not None and c_.get('n', 0) > 0 and 'Rx' in c_ else None)
+                crx = None
+                for c_ in (getattr(self, 'cone', None), getattr(self, 'p1', None)):
+                    # the cone part and the field's first-moment part, per unit a_s (as R in summary)
+                    if c_ is not None and c_.get('n', 0) > 0 and 'Rx' in c_:
+                        v_ = np.asarray(c_['Rx'], float) / c_['n']
+                        crx = v_ if crx is None else crx + v_
                 rs_.step(a, f, tl, qsel, stride, k_mg, k_n, ex_.get('rx'), crx)
             self._K_hist = getattr(self, '_K_hist', []) + [getattr(self, 'K_cur', 1)]
             self.a.append(np.asarray(a, float))

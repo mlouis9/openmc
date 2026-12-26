@@ -255,6 +255,8 @@ class Stage8Backend(driver.OpenMCBackend):
         p = getattr(self, 'p1', None)
         if p is not None:
             X, L, Rr = self.rmc.p1_first_flight(p['nper'], seed=int(seed) * 11 + 54321)
+            if 'Rx' in p:
+                p['Rx'] = p['Rx'] + self.rmc.p1_first_flight.last_rx
             p['X'] += X
             p['L'] += L
             p['R'] = p['R'] + Rr
@@ -3644,6 +3646,9 @@ def main():
             backend.resp_info = resp_mod.setup(rmc, problems.MAT_FUEL)
             if backend.resp_info is not None and getattr(backend, "cone", None) is not None:
                 backend.cone['Rx'] = np.zeros((rmc.field_n_regions(), len(backend.resp_info['labels'])))
+            if backend.resp_info is not None and getattr(backend, "p1", None) is not None:
+                # the field's first-moment part: its response rates per unit a_s, accumulated as its R
+                backend.p1['Rx'] = np.zeros((rmc.field_n_regions(), len(backend.resp_info['labels'])))
             if args.const_balance:
                 import balance_ctl as bctl
                 backend.cbal = bctl.ConstantBalancer(args.balance_reset)
@@ -3661,7 +3666,6 @@ def main():
                 backend.ray_qoi.cone = getattr(backend, 'cone', None)
                 backend.ray_qoi.p1 = getattr(backend, 'p1', None)
                 if getattr(backend, 'resp_info', None) is not None:
-                    assert backend.ray_qoi.p1 is None, 'responses: the first-moment part has no response tally'
                     t_ = time.perf_counter()
                     backend.ray_qoi.resp = resp_mod.RegionResponses(rmc, backend.lr, backend.ray_qoi,
                                                                     backend.resp_info)

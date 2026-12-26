@@ -2354,10 +2354,15 @@ def p1_fission_births(n, seed=1, k=1.0, tau_max=12.0):
 
 def p1_first_flight(n, seed=1, tau_max=12.0):
     """First-flight CE rates of the first-moment part per unit a_s:
-    (X nu-fission, L net loss, R_r nu-fission by field region)."""
-    out = np.zeros(2 + field_n_regions())
+    (X nu-fission, L net loss, R_r nu-fission by field region). With responses
+    set, the regional response rates [R, NX] are p1_first_flight.last_rx."""
+    R = field_n_regions()
+    NX = int(_dll.openmc_rmc_responses_n())
+    out = np.zeros(2 + R + R * NX)
     _dll.openmc_rmc_p1_first_flight(c_int64(int(n)), c_uint64(int(seed)), c_double(tau_max), _dp(out))
-    return out[0], out[1], out[2:]
+    if NX > 0:
+        p1_first_flight.last_rx = out[2 + R:].reshape(R, NX)
+    return out[0], out[1], out[2:2 + R]
 
 for _nm in ('openmc_rmc_cone_build', 'openmc_rmc_cone_set', 'openmc_rmc_cone_eval', 'openmc_rmc_cone_first_flight',
             'openmc_rmc_cone_p1_set', 'openmc_rmc_p1_first_flight'):
