@@ -146,7 +146,7 @@ class RegionResponses:
                 for x in range(self.NX):
                     D[:, x] = np.bincount(reg[fu], weights=w[:, x], minlength=R)
                 D *= stride * k_mg / k_n
-                # gate: the records' nuSigma_f against the probe's (pf = nuSigma_f / k)
+                # gate: the records' score cross section against the probe's (pf = nuSigma_f / k, or capture / k)
                 pfk = tl['pf'][ok][fu]
                 self.pf_gate = float(np.max(np.abs(pfk / np.maximum(nsf[inv], 1e-300) - pfk[0] / max(nsf[inv][0], 1e-300))))
         self.a.append(np.asarray(a, float))

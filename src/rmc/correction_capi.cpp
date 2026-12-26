@@ -732,7 +732,10 @@ extern "C" int openmc_rmc_response_eval(int32_t mat, int64_t n, const double* E,
   const int NX = rmc::responses().size();
   for (int64_t i = 0; i < n; ++i) {
     probe.total(mat, E[i], sqrtkT, 1.0);
-    nsf[i] = probe.particle().macro_xs().nu_fission;
+    // the tally records' score cross section: the capture QOI's macroscopic capture when it is set
+    // (forward.cpp scores pq = capture / k then), nu-fission otherwise
+    nsf[i] = rmc::lr_qoi_capture_nuclide() >= 0 ? rmc::qoi_capture_macro(probe, mat, 1.0)
+                                                : probe.particle().macro_xs().nu_fission;
     if (NX > 0)
       rmc::response_values(probe, mat, out + i * NX);
   }

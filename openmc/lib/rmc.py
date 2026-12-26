@@ -1472,8 +1472,9 @@ def response_tallies(R):
 
 
 def response_eval(mat_index, E, kT=294.0 * 8.617333262e-5):
-    """Responses [n, NX] and macroscopic nu-fission [n] of material index
-    mat_index at energies E."""
+    """Responses [n, NX] and the tally records' score cross section [n] of material
+    index mat_index at energies E: macroscopic nu-fission, or the capture QOI's
+    macroscopic capture when it is set (--qoi-capture)."""
     E = np.ascontiguousarray(E, dtype=float)
     NX = responses_n()
     out, nsf = np.zeros(E.size * NX), np.zeros(E.size)
