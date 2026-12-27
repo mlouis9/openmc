@@ -36,9 +36,14 @@ rs = pair(KA[0] - KS[0], KA[1] - KS[1])
 rr = pair(KA[0] - KR[0], KA[1] - KR[1])
 ka = pair(KA[0], KA[1])
 fuel = np.hypot(x[:, 0], x[:, 1]) < RF
+# mixed representation (round 21): shells in the fuel, the field's regions in the moderator. The
+# residual at a state is K(I - Pi) psi at the state's own point, so it takes the projection of the
+# state's own material: per state the shell value in the fuel and the region value elsewhere
+KM = np.where(fuel[None, None, :], KS, KR) if KS.ndim == 3 else np.where(fuel[None, :], KS, KR)
+rmix = pair(KA[0] - KM[0], KA[1] - KM[1])
 cls = np.digitize(E, GE) - 1
 print(f'{len(f)} states')
-print(f"{'class':12s} {'share':>6s} {'|r_prod|':>9s} {'shell/prod':>10s} {'region/prod':>11s} {'|Kpsi|/prod':>11s} "
+print(f"{'class':12s} {'share':>6s} {'|r_prod|':>9s} {'shell/prod':>10s} {'region/prod':>11s} {'mixed/prod':>10s} {'|Kpsi|/prod':>11s} "
       f"{'ctrl var shell':>14s} {'ctrl var reg':>12s}")
 tot = (f * rp).sum()
 for nm, s in [(('F' if fu else 'M') + LAB[c], (fuel == fu) & (cls == c)) for fu in (True, False) for c in range(6)] + \
@@ -51,4 +56,5 @@ for nm, s in [(('F' if fu else 'M') + LAB[c], (fuel == fu) & (cls == c)) for fu 
     vS = np.maximum(VS[:, s] - (KA[:, s] - KS[:, s]) ** 2, 0).mean(0)
     vR = np.maximum(VR[:, s] - (KA[:, s] - KR[:, s]) ** 2, 0).mean(0)
     print(f'{nm:12s} {a / tot:6.3f} {a:9.3e} {(ws * rs[s]).sum() / a:10.3f} {(ws * rr[s]).sum() / a:11.3f} '
+          f'{(ws * rmix[s]).sum() / a:10.3f} '
           f'{(ws * ka[s]).sum() / a:11.2f} {(ws * vS).sum() / (ws * vA).sum():14.3f} {(ws * vR).sum() / (ws * vA).sum():12.3f}')

@@ -219,6 +219,160 @@ def run(rmc, lo, V, e0, k0, n_iter, n_rays, n_avg, seed, hc, verbose=True, check
     return out, hist, checks
 
 
+def run_regions(rmc, lo, V, e0, k0, n_iter, n_rays, n_avg, seed, hc, regs, verbose=True):
+    """Gate P1 (round 21): the generalized adjoints u_j of the per-region responses
+    Z_j = C_j - R_j P (C_j the U-238 capture in field region j, P the whole production,
+    R_j = C_j / P of the forward solution), iterated in tandem with the forward RESOLVE
+    iteration exactly as run() does for the whole fuel: one backward pass per response
+    on the same rays, the transposed coarse rebalance per response, deflation by
+    <u_j, E_F> = 0. Returns the averaged u [J, R, nF], u0, EF and the history."""
+    G = lo.G
+    R = len(V)
+    J = len(regs)
+    edges = np.array(rmc.field_groups())
+    gof = bfm.group_of_fine(lo.fine, edges)
+    nF = lo.nF
+    rm = lo.region_mat
+    mats = list(lo.mats)
+    hp = {(mi, g): lo.K_fp[(mi, g)].sum(axis=1) for mi in mats for g in range(G)}
+    NL = lo.off[-1]
+
+    def lanes_of(fun):
+        out = np.zeros((R, NL))
+        for mi in mats:
+            rs = np.flatnonzero(rm == mi)
+            for g in range(G):
+                out[rs, lo.off[g]:lo.off[g + 1]] = fun(mi, g)[None, :]
+        return out
+    HC = lanes_of(lambda mi, g: hc[(mi, g)])
+    HP = lanes_of(lambda mi, g: hp[(mi, g)])
+
+    def adj_lanes(u, k):
+        """(K_s + K_f / k) u per region for a stack u [M, R, nF] -> [M, R, NL]."""
+        M = u.shape[0]
+        out = np.zeros((M, R, NL))
+        for mi in mats:
+            rs = np.flatnonzero(rm == mi)
+            ur = u[:, rs].reshape(M * rs.size, nF)
+            for g in range(G):
+                Ks = lo.K_el[(mi, g)] + lo.K_ne[(mi, g)]
+                v = ur @ Ks.T + (ur @ lo.K_fp[(mi, g)].T) / k
+                out[:, rs, lo.off[g]:lo.off[g + 1]] = v.reshape(M, rs.size, -1)
+        return out
+
+    def emission_importance(psi):
+        """[M, R, NL] -> [M, R, nF]: u[r] = P psi_dag[r] / V_r."""
+        M = psi.shape[0]
+        u = np.zeros((M, R, nF))
+        for mi in mats:
+            rs = np.flatnonzero(rm == mi)
+            for g in range(G):
+                ps = psi[:, rs, lo.off[g]:lo.off[g + 1]].reshape(M * rs.size, -1)
+                u[:, rs] += (ps @ lo.P[(mi, g)].T).reshape(M, rs.size, nF)
+        return u / V[None, :, None]
+
+    e = e0.copy()
+    u = np.zeros((J, R, nF))
+    u0 = np.ones((1, R, nF))
+    acc = dict(u=None, u0=None, EF=None)
+    n_acc, hist = 0, []
+    k = k0
+    Rj = np.full(J, 0.45 / max(J, 1))
+    for it in range(n_iter):
+        t0 = time.time()
+        q = lo.source(e)
+        yG = -Rj[:, None, None] * HP[None] + adj_lanes(u, k)
+        for i, r in enumerate(regs):
+            yG[i, r] += HC[r]
+        y0 = adj_lanes(u0, k)
+        t1 = time.time()
+        Phi, Pa, off = rmc.resolve_sweep_tandem(n_rays, q, np.concatenate([yG, y0]), seed=seed + it, slot=2)
+        t_sw = time.time() - t1
+        uG_new = emission_importance(Pa[:J])
+        u0_new = emission_importance(Pa[J:])[0]
+        S, F, Tg = np.zeros((G, G)), np.zeros((G, G)), np.zeros(G)
+        parts_s, parts_f = [], []
+        for g in range(G):
+            Pg = np.zeros_like(Phi)
+            Pg[:, lo.off[g]:lo.off[g + 1]] = Phi[:, lo.off[g]:lo.off[g + 1]]
+            c = lo.collide(Pg, groups=[g])
+            s_ = c['el'] + c['ne']
+            parts_s.append(s_)
+            parts_f.append(c['fp'])
+            S[g] = np.bincount(gof, weights=s_.sum(axis=0), minlength=G)
+            F[g] = np.bincount(gof, weights=c['fp'].sum(axis=0), minlength=G)
+            Tg[g] = lo.collisions(Phi, g)
+        M_ = np.linalg.solve(np.diag(Tg) - S.T, F.T)
+        wv, vecs = np.linalg.eig(M_)
+        i = int(np.argmax(wv.real))
+        lam = float(wv[i].real)
+        f = np.abs(vecs[:, i].real)
+        f = f / (f @ F.sum(axis=1))
+        Phi_n = Phi.copy()
+        for g in range(G):
+            Phi_n[:, lo.off[g]:lo.off[g + 1]] *= f[g]
+        sN = sum(f[g] * parts_s[g] for g in range(G))
+        fpN = sum(f[g] * parts_f[g] for g in range(G))
+        e_next = (sN + fpN / lam) / V[:, None]
+        Pn = float((Phi_n * HP).sum())
+        Cj = np.array([float((Phi_n[r] * HC[r]).sum()) for r in regs])
+        Rj = Cj / Pn
+        # per response and group: the coarse response of the rebalanced flux
+        Hg = np.zeros((J, G))
+        PHP = np.array([float((Phi_n[:, lo.off[g]:lo.off[g + 1]] * HP[:, lo.off[g]:lo.off[g + 1]]).sum())
+                        for g in range(G)])
+        for i, r in enumerate(regs):
+            for g in range(G):
+                sl = slice(lo.off[g], lo.off[g + 1])
+                Hg[i, g] = float((Phi_n[r, sl] * HC[r, sl]).sum()) - Rj[i] * PHP[g]
+        Sf, Ff, Tf = S * f[:, None], F * f[:, None], Tg * f
+        EN = e_next * V[:, None]
+        Eg = np.bincount(gof, weights=EN.sum(axis=0), minlength=G)
+        A0 = (Sf + Ff / lam) / Tf[:, None]
+        w0, v0 = np.linalg.eig(A0)
+        i0 = int(np.argmax(w0.real))
+        a0 = np.abs(v0[:, i0].real)
+        A = np.eye(G) - A0
+        a = np.linalg.lstsq(A, (Hg / Tf[None, :]).T, rcond=None)[0].T          # [J, G]
+        a -= ((a @ Eg) / (Eg @ a0))[:, None] * a0[None, :]
+
+        def coarse_of(x):                     # x [M, R, nF] -> [M, G]
+            return np.stack([np.bincount(gof, weights=(EN * xi).sum(axis=0), minlength=G) for xi in x]) / \
+                np.maximum(Eg, 1e-300)[None, :]
+        cu = coarse_of(uG_new)
+        uG_new += (a - cu)[:, gof][:, None, :]
+        c0 = coarse_of(u0_new[None])[0]
+        u0_new = u0_new * (a0 / np.maximum(c0, 1e-300))[gof][None, :]
+        u0_new /= float((EN * u0_new).sum())
+        uG_new -= np.einsum('mrf,rf->m', uG_new, EN)[:, None, None] * u0_new[None]
+        e, u, u0, k = e_next, uG_new, u0_new[None], lam
+        if it >= n_iter - n_avg:
+            for key, val in (('u', u), ('u0', u0[0]), ('EF', EN)):
+                acc[key] = val.copy() if acc[key] is None else acc[key] + val
+            n_acc += 1
+        hist.append(dict(k=lam, R=Rj.tolist(), t=time.time() - t0, t_sweep=t_sw))
+        if verbose:
+            print(f'  iteration {it:3d}  k {lam:.5f}  sum R_j {Rj.sum():.6f}  |u| {np.abs(u).mean():.3e}  '
+                  f'sweep {t_sw:.2f} s, total {time.time() - t0:.2f} s', flush=True)
+    out = {kk: v / n_acc for kk, v in acc.items()}
+    return out, hist
+
+
+def coarse_table(u, EF, fine, merge):
+    """Average u [J, R, nF] over runs of merge consecutive fine bins (within a group when the
+    groups' bin counts are multiples of merge), weighted by the field's emission amount EF
+    [R, nF] (plain mean where a bin has none): (uc [J, R, nF / merge] float32, edges)."""
+    J, R, nF = u.shape
+    nb = nF // merge
+    w = EF[:, :nb * merge].reshape(R, nb, merge)
+    wt = w.sum(-1)
+    uw = (u[:, :, :nb * merge].reshape(J, R, nb, merge) * w[None]).sum(-1)
+    um = u[:, :, :nb * merge].reshape(J, R, nb, merge).mean(-1)
+    uc = np.where(wt[None] > 0, uw / np.where(wt[None] > 0, wt[None], 1.0), um)
+    edges = np.asarray(fine, float)[::merge][:nb + 1]
+    return uc.astype(np.float32), edges
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--work', required=True)
@@ -230,6 +384,10 @@ def main():
     ap.add_argument('--rays', type=int, default=100)
     ap.add_argument('--average', type=int, default=20)
     ap.add_argument('--seed', type=int, default=1)
+    ap.add_argument('--regions-block', type=int, nargs=2, default=None, metavar=('I', 'N'),
+                    help='gate P1: the per-region adjoints of block I of N of the fuel regions '
+                         '(written to OUT with the block in the name; merge with gates/p1_tables.py)')
+    ap.add_argument('--merge', type=int, default=8, help='with --regions-block: fine bins per table bin')
     a = ap.parse_args()
     import openmc.lib.rmc as rmc
     import pipeline
@@ -263,6 +421,24 @@ def main():
         t.fine = lo.fine
         e0 = bfm.initial_emission(rmc, files, t, ctx['region_mat'])
         e0 *= 1.0 / np.sum(V[:, None] * e0)
+        if a.regions_block is not None:
+            # gate P1: per-region adjoints of one block of the fuel regions
+            hp_ = {(mi, g): lo.K_fp[(mi, g)].sum(axis=1) for mi in lo.mats for g in range(lo.G)}
+            fuel = sorted({int(r) for mi in lo.mats for r in np.flatnonzero(lo.region_mat == mi)
+                           if any(np.any(hc[(mi, g)] != 0) for g in range(lo.G))})
+            bi, bn = a.regions_block
+            regs = fuel[bi::bn]
+            t1 = time.time()
+            out, hist = run_regions(rmc, lo, V, e0, k_mg, a.iterations, a.rays, a.average, a.seed, hc, regs)
+            uc, ce = coarse_table(out['u'], out['EF'], lo.fine, a.merge)
+            np.savez(a.out, u=uc, edges=ce, regions=np.array(regs), fuel=np.array(fuel), V=V,
+                     u0=coarse_table(out['u0'][None], out['EF'], lo.fine, a.merge)[0][0],
+                     info=json.dumps(dict(t_run=time.time() - t1, t_library=t_lib, block=[bi, bn],
+                                          R_last=hist[-1]['R'], k_last=[h['k'] for h in hist[-5:]],
+                                          t_sweep_mean=float(np.mean([h['t_sweep'] for h in hist])))))
+            print(f'vr_resolve: regions {regs} in {time.time() - t1:.0f} s -> {a.out}', flush=True)
+            rmc.field_free()
+            return
         t1 = time.time()
         out, hist, checks = run(rmc, lo, V, e0, k_mg, a.iterations, a.rays, a.average, a.seed, hc,
                                 check_iter=a.iterations - 1)

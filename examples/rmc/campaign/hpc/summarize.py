@@ -46,11 +46,17 @@ def one(path):
     R = float(((B + L + D).sum(1) * F).sum() / F.sum())
     rows = r['rows']
     col = lambda k: np.array([x.get(k, np.nan) for x in rows], float)
+    if rows and 'p1_inj' in rows[-1]:
+        # gate P1: the injection's importance-table sums per QOI region and generation (round 21)
+        J_ = len(rows[-1]['p1_inj'])
+        p1_ = np.array([x.get('p1_inj') or [np.nan] * J_ for x in rows], float)
     out = dict(R=R, F_gen=F, B_gen=B.astype(np.float32), Ll_gen=L.astype(np.float32),
                Dl_gen=D.astype(np.float32), k=col('k'), k_next=col('k_next'), f=col('f'),
                a_s=col('a_s'), a_f=col('a_f'), netw=col('sum_s') + col('sum_f'), W_abs=col('W_abs'),
                t_gen=col('time'))
-    for k in ('lane_I_gen', 'lane_length_gen', 'Ll_acc_gen', 'gcl_I_gen', 'lane_V', 'gcl_mg_I_gen'):
+    if rows and 'p1_inj' in rows[-1]:
+        out['p1_inj'] = p1_.astype(np.float32)
+    for k in ('lane_I_gen', 'lane_length_gen', 'Ll_acc_gen', 'gcl_I_gen', 'lane_V', 'gcl_mg_I_gen', 'resp_rx_I_gen'):
         if k in q:
             out[k] = np.array(q[k], np.float32)
     rs = q.get('resp')

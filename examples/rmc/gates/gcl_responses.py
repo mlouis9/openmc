@@ -26,11 +26,21 @@ if '--kbar' in args:
 adir, aglob, pack = args[:3]
 d = dict(np.load(pack, allow_pickle=True))
 labels = [str(x) for x in d['resp_labels'][0]]
-x = d['gcl_mg_I_gen'].astype(float)          # [n, G, 2, J, NG]
+if 'resp_rx_I_gen' in d:
+    # lanes mode (round 21): per-response lane integrals [n, G, 2, J, NX]; the low part is then
+    # sum_t a_t 4 pi V Phi_x, i.e. the multigroup formula with an identity 'group' table
+    x = d['resp_rx_I_gen'].astype(float)
+else:
+    x = d['gcl_mg_I_gen'].astype(float)      # [n, G, 2, J, NG]
 ln = d['lane_length_gen'].astype(float)      # [n, G, J]
 Jc = d['gcl_I_gen'].astype(float)            # [n, G, NC, J]
 V = d['lane_V'].astype(float)                # [n, J]
-sig = d['resp_sig'].astype(float)            # [n, J, NG, NX]
+if 'resp_rx_I_gen' in d:
+    NX_ = x.shape[-1]
+    sig = np.broadcast_to(np.eye(NX_)[None, None], (x.shape[0], x.shape[3], NX_, NX_)).copy()
+    print('responses on the QOI lanes (lanes mode)')
+else:
+    sig = d['resp_sig'].astype(float)        # [n, J, NG, NX]
 n, G, _, J, NG = x.shape
 NC = Jc.shape[2]
 S = ln.sum(1)                                # [n, J]

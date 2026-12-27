@@ -289,6 +289,8 @@ def generation(state, backend, cfg):
     bank_in = state.bank
     if abk is not None:
         cand, bank_in = abk.begin(n, cand, state.bank)
+    p1f = getattr(backend, 'p1_score', None)
+    p1_inj = p1f(cand) if p1f is not None else None      # gate P1: sum_s w_s u_j(s) over the injection
     imp = getattr(backend, 'imp_score', None)
     H = {}
     if imp is not None:
@@ -430,6 +432,8 @@ def generation(state, backend, cfg):
                 sum_f=backend.tag_sum(cand, 'f'), size=backend.size(cand),
                 time_residual=t1 - t0, time_flights=t2 - t1, time_cancel=t3 - t2,
                 cancel=cancel_info)
+    if p1_inj is not None:
+        diag['p1_inj'] = p1_inj
     # Correction tally of this generation's flux (field part plus the
     # flights of the incoming bank), if the backend has one
     if hasattr(backend, 'tally'):

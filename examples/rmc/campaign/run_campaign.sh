@@ -7,6 +7,8 @@
 #   CONFIG nz3k, n10k : cheaper residual (add-back states 3000, or residual samples 10 000 per tag)
 #   CONFIG c16a-d (round 16, --gcl, openmc-gcl worktree): a R120 K16 s8 Z24k; b = a + line allocation; c R60 K12 s24 Z12k
 #          (round 14's model optimum); d R120 K4 s8 Z24k
+#   CONFIG c21p (round 21): c16c with gate P1's per-region importance log (--p1-table $ROOT/g30/p1/p1_tables.npz)
+#   CONFIG c21r (round 21): c16c seeds for the depletion responses on the QOI lanes (RMC_RESPONSES, at the node)
 #   CONFIG c18<imp>[Z<k>][B<k>] (round 18): c16c with the add-back importance table cap (regional capture per neutron
 #          produced), mix (50/50 with the fission shape) or none, at Z thousand add-back states and B thousand bank
 #          particles (defaults 12 and 100: c16c's)
@@ -53,6 +55,8 @@ case $cfg in
   iidN4) extra="--N-B 400000 --N-delta 400000"; base=5000000 ;;
   d12N4) extra="--lr-lhs 12 --N-B 400000 --N-delta 400000"; base=11000000 ;;
   c19r) extra="--lr-lhs 12 --lr-rays 60 --lr-K 12 --lr-sites 24 --hybrid 16 1 12000 16 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl"; base=1950000000 ;;   # c16c, other seeds (round 19: depletion responses at the node, RMC_RESPONSES)
+  c21p) extra="--lr-lhs 12 --lr-rays 60 --lr-K 12 --lr-sites 24 --hybrid 16 1 12000 16 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl --p1-table $ROOT/g30/p1/p1_tables.npz"; base=2100000000 ;;   # c16c with gate P1's per-region importance log (round 21)
+  c21r) extra="--lr-lhs 12 --lr-rays 60 --lr-K 12 --lr-sites 24 --hybrid 16 1 12000 16 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl"; base=2150000000 ;;   # c16c, the responses on the QOI lanes at the node (round 21, RMC_RESPONSES)
   c16a) extra="--lr-lhs 12 --lr-rays 120 --lr-K 16 --hybrid 16 1 24000 16 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl"; base=964000000 ;;
   c16b) extra="--lr-lhs 12 --lr-rays 120 --lr-K 16 --hybrid 16 1 24000 16 --hybrid-lines 1 4 64 4 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl"; base=965000000 ;;
   c16c) extra="--lr-lhs 12 --lr-rays 60 --lr-K 12 --lr-sites 24 --hybrid 16 1 12000 16 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl"; base=966000000 ;;

@@ -92,6 +92,39 @@ class RegionResponses:
         self.sig = self._tables() if sig is None else sig
         self.a, self.D, self.B, self.f, self.C = [], [], [], [], []
         self.time = 0.0
+        self.lanes = False
+
+    def use_lanes(self):
+        """Low part on the capture QOI's RESOLVE lanes (round 21): Sx [R, NL, NX] = int
+        sigma_x(E) U_l(E) / E dE per lane on the lanes' grids (3-point log Gauss, the
+        construction of the QOI's S in stage8.qoi_lanes_setup), the difference term from the
+        records' lane flux at their energy (ml0, ml1) instead of the lifted multigroup flux."""
+        ql = self.rq.ql
+        off, rm, mats = np.asarray(ql['off'], int), np.asarray(ql['region_mat'], int), ql['mats']
+        R, NL, NX = rm.size, int(off[-1]), self.NX
+        xg = np.array([-np.sqrt(0.6), 0.0, np.sqrt(0.6)])
+        wg = np.array([5.0, 8.0, 5.0]) / 18.0
+        Sx = np.zeros((R, NL, NX))
+        fid = int(self.info['mat_id'])
+        for mi, mid in mats.items():
+            if int(mid) != fid:
+                continue
+            rs = np.flatnonzero(rm == mi)
+            row = np.zeros((NL, NX))
+            for g in range(off.size - 1):
+                if (mi, g) not in ql['U'] or g not in ql['grids']:
+                    continue
+                e_, U = ql['grids'][g], ql['U'][(mi, g)]
+                a_, b_ = np.log(np.maximum(e_[:-1], 1e-5)), np.log(e_[1:])
+                acc = np.zeros((e_.size - 1, NX))
+                for xx, ww in zip(xg, wg):
+                    Ep = np.exp(0.5 * (a_ + b_) + 0.5 * (b_ - a_) * xx)
+                    vals, _ = self.rmc.response_eval(self.info['mat_index'], Ep)
+                    acc += ww * vals * (b_ - a_)[:, None]
+                row[off[g]:off[g] + U.shape[1]] = U.T @ acc
+            Sx[rs] = row[None]
+        self.Sx = Sx
+        self.lanes = True
 
     def _tables(self):
         """sigma_x,rg [R, G, NX]: exact integrals of the micro responses
@@ -129,14 +162,20 @@ class RegionResponses:
         R = len(self.lr.V)
         D = np.zeros((R, self.NX))
         if tl is not None and len(tl.get('E', [])):
-            ok = np.isfinite(tl['m0']) & np.isfinite(tl['m1'])
+            lanes = self.lanes and 'ml0' in tl
+            m0, m1 = ('ml0', 'ml1') if lanes else ('m0', 'm1')
+            ok = np.isfinite(tl[m0]) & np.isfinite(tl[m1])
             if qsel is not None:
                 ok &= qsel
             reg = tl['region'][ok]
             E = tl['E'][ok]
-            jf = np.clip(np.searchsorted(self.rq.fine, E, side='right') - 1, 0, self.rq.fine.size - 2)
-            h = self.rq.hphi[self.rq.rows[reg], jf]
-            d = tl['fce'][ok] - tl['ck'][ok] * tl['pf'][ok] * h * (a[0] * tl['m0'][ok] + a[1] * tl['m1'][ok])
+            if lanes:
+                # CE less the lanes' flux at the record's energy (as RayQoi's Dl)
+                d = tl['fce'][ok] - tl['ck'][ok] * tl['pf'][ok] * (a[0] * tl[m0][ok] + a[1] * tl[m1][ok])
+            else:
+                jf = np.clip(np.searchsorted(self.rq.fine, E, side='right') - 1, 0, self.rq.fine.size - 2)
+                h = self.rq.hphi[self.rq.rows[reg], jf]
+                d = tl['fce'][ok] - tl['ck'][ok] * tl['pf'][ok] * h * (a[0] * tl[m0][ok] + a[1] * tl[m1][ok])
             fu = np.isin(reg, self.regions)
             if np.any(fu):
                 Eu, inv = np.unique(E[fu], return_inverse=True)
@@ -158,13 +197,14 @@ class RegionResponses:
         self.time += time.perf_counter() - t0
 
     def low_all(self, a):
+        if self.lanes:
+            Phi = self.lr.ql_flux()      # [2, R, NL]
+            return np.einsum('rlx,rl->rx', self.Sx, a[0] * Phi[0] + a[1] * Phi[1])
         Phi = self.lr.mg_flux()
         return np.einsum('rgx,rg->rx', self.sig, a[0] * Phi[0] + a[1] * Phi[1])
 
     def low(self, a):
-        Phi = self.lr.mg_flux()          # [2, R, G]
-        L = np.einsum('rgx,rg->rx', self.sig, a[0] * Phi[0] + a[1] * Phi[1])
-        return L[self.regions]
+        return self.low_all(a)[self.regions]
 
     def summary(self):
         if not self.f:
@@ -174,7 +214,7 @@ class RegionResponses:
         Ln = np.array([self.low(a) for a in A])                   # [n, nreg, NX]
         Dn = np.array(self.D) + A[:, :1, None] * np.array(self.C)
         Bn = np.array(self.B)
-        return dict(labels=self.info['labels'], sig=self.sig[self.regions].tolist(),
+        return dict(labels=self.info['labels'], sig=self.sig[self.regions].tolist(), lanes=bool(self.lanes),
                     regions=np.asarray(self.regions).tolist(), L_gen=(Ln / F[:, None, None]).tolist(),
                     D_gen=(Dn / F[:, None, None]).tolist(), B_gen=(Bn / F[:, None, None]).tolist(),
                     F_gen=F.tolist(), time=self.time, pf_gate=getattr(self, 'pf_gate', None))

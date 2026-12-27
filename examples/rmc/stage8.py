@@ -1163,6 +1163,41 @@ class Stage8Backend(driver.OpenMCBackend):
         self._imp_rebuild()
         self.imp_score = self._imp_score
 
+    def p1_load(self, path):
+        """Gate P1 (round 21): per-region importance tables u [J, R, EB] on the field's regions and
+        an energy grid (gates/p1_tables.py), logged per generation over the injection
+        (driver.generation: diag['p1_inj'], sum_s w_s u_j(s) per QOI region j)."""
+        d = np.load(path)
+        u = np.asarray(d['u'], np.float32)
+        treg = [int(r) for r in np.asarray(d['regions'], int)]
+        rq = getattr(self, 'ray_qoi', None)
+        if rq is not None:
+            # the tables in the order of the ray QOI's regions (the order of every per-region log)
+            qreg = [int(r) for r in np.asarray(rq.regions).reshape(-1)]
+            missing = [r for r in qreg if r not in treg]
+            if missing:
+                raise ValueError(f'--p1-table: no table for QOI regions {missing[:5]}')
+            u = u[[treg.index(r) for r in qreg]]
+            treg = qreg
+        self._p1 = dict(u=u.reshape(u.shape[0], -1), EB=u.shape[2], edges=np.asarray(d['edges'], float),
+                        regions=np.asarray(treg, int))
+        self.p1_score = self._p1_score
+
+    def _p1_score(self, bank):
+        p = self._p1
+        if len(bank['w']) == 0:
+            return [0.0] * p['u'].shape[0]
+        reg = self.rmc.field_locate(bank['r'])
+        b = np.clip(np.searchsorted(p['edges'], bank['E'], side='right') - 1, 0, p['EB'] - 1)
+        ok = reg >= 0
+        idx = (reg[ok].astype(np.int64) * p['EB'] + b[ok])
+        w = np.asarray(bank['w'], float)[ok]
+        Z = np.zeros(p['u'].shape[0])
+        for c0 in range(0, idx.size, 200000):
+            sl = slice(c0, c0 + 200000)
+            Z += p['u'][:, idx[sl]].astype(float) @ w[sl]
+        return Z.tolist()
+
     def _imp_h(self, bank):
         h, e = self._imp['h'], self._imp['edges']
         reg = self.rmc.field_locate(bank['r'])
@@ -2636,7 +2671,10 @@ def qoi_lanes_setup(rmc, backend, resolve_dir, lanes_npz, primary=False):
                 acc += ww * xs * (b_ - a_)
             row[off[g]:off[g] + U.shape[1]] = U.T @ acc
         S[rs] = row[None, :]
-    backend.ray_qoi.ql = dict(S=S)
+    # the lanes' bases and grids, for the depletion responses' own lane tables (responses.py)
+    backend.ray_qoi.ql = dict(S=S, off=off, region_mat=rm, mats=dict(lo.mats),
+                              grids={g: np.asarray(ln[f'grid_{g}'], float) for g in range(G) if f'grid_{g}' in ln},
+                              U={(mi, g): np.asarray(ln[f'U_{mi}_{g}'], float) for (mi, g) in lo.D})
     backend.ray_qoi.ql_primary = bool(primary)
     print(f'  QOI lanes: {NL} lanes, field emission projected per tag (sum q_s {q[0].sum():.4e}, '
           f'q_f {q[1].sum():.4e}), {time.perf_counter() - t0:.1f} s', flush=True)
@@ -2827,6 +2865,9 @@ def main():
                          '(FlightPropagator::expect_multi); recorded in diag[\'sm\'][\'children_exp\']')
     ap.add_argument('--sm-build', type=int, nargs=2, default=[192, 40000], metavar=('N_CELL', 'N_BIRTH'),
                     help='histories per (region, energy bin) cell and fission births for the --sm-importance build')
+    ap.add_argument('--p1-table', default=None,
+                    help='gate P1 (round 21): per-region importance tables (gates/p1_tables.py); logs '
+                         'sum_s w_s u_j(s) over every generation\'s injection (rows p1_inj)')
     ap.add_argument('--importance', default=None,
                     help='MG importance file (mg_adjoint.py) for importance diagnostics')
     ap.add_argument('--imp-expect', action='store_true',
@@ -3678,6 +3719,14 @@ def main():
                     backend.lr.ql_S = np.asarray(backend.ray_qoi.ql['S'], float)
                     backend.lr.ql_reg = np.asarray(backend.ray_qoi.regions).reshape(-1)
                     backend.lr.ql_log_I, backend.lr.ql_log_len = [], []
+                    rs_ = getattr(backend.ray_qoi, 'resp', None)
+                    if rs_ is not None and args.qoi_lanes_primary and os.environ.get('RMC_RESP_LANES', '1') != '0':
+                        # the responses' low part on the QOI's RESOLVE lanes, as the capture QOI's (round 21)
+                        t_ = time.perf_counter()
+                        rs_.use_lanes()
+                        backend.lr.resp_Sx = rs_.Sx
+                        backend.lr.resp_rx_log = []
+                        print(f'  responses on the QOI lanes ({time.perf_counter() - t_:.1f} s for the lane tables)', flush=True)
                     if args.gcl:
                         gcl_setup(rmc, backend, files)
                         if args.gcl_file_build:
@@ -3786,6 +3835,9 @@ def main():
                 backend.sm_load(sm_info_, fu_sm_)
                 if args.sm_control:
                     backend.sm_control(J=args.sm_control)
+            if args.p1_table:
+                backend.p1_load(args.p1_table)
+                print(f'  gate P1: {backend._p1["u"].shape[0]} region tables from {args.p1_table}', flush=True)
             if args.importance:
                 fe_ = None
                 if args.imp_learn:
