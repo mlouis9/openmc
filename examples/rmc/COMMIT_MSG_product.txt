@@ -1,0 +1,25 @@
+rmc: the second moment as a product of small factors; importance control in the collision-consistent field's span (laboratory)
+
+theory_lab/lab2d:
+- labmc.c (force-add: *.c is ignored): analog, correction histories and expected-value first flights with
+  the laboratory physics (bin-reset lethargy, fixed fission source, U-238 capture in 8 equal-area rings);
+  rmc_vs_analog.py builds liblabmc.so on import.
+- rmc_vs_analog.py (bench), rva_prep.py, rva_run.py (depth-first RMC against analog), rva_ff.py,
+  rva_floor.py (first-flight information and floors), ring_adjoints.py (adjoint marches per ring),
+  rva_ceiling.py, rva_ceiling_lib.py (state-sampling ceilings by importance-sampling identities),
+  rva_nested.py (line-level evaluator), rva_dual.py (projected importance tables, the control),
+  rva_true.py, rva_true2.py (true importance from 64 histories per state), rva_practical.py (practical
+  tables and proposals), rva_coarse.py (coarse tables), rva_replica.py (direct replicas), rva_dwr.py,
+  rva_dwr_total.py (the control's mean from the field), rva_lane.py (lane cost of the mean).
+
+reports/RMC_Product_Structure_Report.tex (+ .pdf): the per-state law
+  N Var = int (r^2 + s^2)((G - u)^2 + s_h^2)/p - (delta - <u, r>)^2 with every device of the record in
+  its slot; depth-first without cancellation 0.2-0.3 of analog; state-sampling ceilings (CC field 30x);
+  the importance control: information per state x8-11 in direct replicas (4.1 -> 32 at 16 samples,
+  0.9 -> 10.4 at 4), perfect-lineage FOM 6-11 against analog; its mean is the field's dual-weighted
+  first-order correction (one more lane response); production projection (round-14 model) about 6 on
+  today's field and 15-50 with the CC field, decided by gates P1 (region-resolved control) and P2 (bank
+  floor against injected weight); corrections (field-limited claim, CC projection, lab CC2 consistency,
+  depth-first redesign).
+
+RMC_Living_Synthesis.md: 27 Dec entry, catalog 9.9, ledger's not-yet-built list, changelog.

@@ -1,0 +1,275 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: the second moment as a product of small factors}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+\newtcolorbox{correction}[1][Correction]{colback=red!3,colframe=red!45,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=red!10}
+\newtcolorbox{prediction}[1][Prediction]{colback=blue!3,colframe=blue!40,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=blue!8}
+\newcommand{\E}{\mathbb E}\newcommand{\Var}{\operatorname{Var}}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo: the second moment\\[2pt] as a product of small factors}\\[6pt]
+{\Large An importance control from the collision-consistent field, the ceilings of state sampling,\\ and where a large speedup over analog can come from}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, after round 19 and CC1; laboratory \texttt{theory\_lab/lab2d}}\\[2pt]
+{\normalsize December 2026}
+\end{center}
+
+\begin{abstract}
+\noindent Nineteen rounds of estimator devices took the graphite pincell's U-238 capture from a few hundredths of analog's efficiency to about 2.3 on the median fuel region. This report asks whether a larger speedup is available from a property of the residual correction itself rather than from another device, and answers with a law and a measurement. The law writes the second moment of one injected state as
+$$\int\big(r^2+\sigma^2\big)\big((G_j-u_j)^2+\sigma_h^2\big)/p\;-\;\big(\delta_j-\langle u_j,r\rangle\big)^2,$$
+with the field's residual $r$, the evaluator's noise $\sigma^2$, the response's importance $G_j$, an importance control $u_j$ subtracted at injection, the lineage noise $\sigma_h^2$ and the proposal $p$. A residual method is efficient only where every factor of every term is small: the field makes $r$ small, a table control makes $\sigma^2$ small, cancellation makes $\sigma_h^2$ small, and the factor that no earlier device made small is $G_j$ itself. Every device of the record falls in one slot of this law (Table~\ref{tab:map}), and the measured record follows from it: devices that reduce one factor of a term whose other factor is large gain little. A 2D laboratory with the rmc\_lab physics (2D g30 pincell, 1223 lethargy bins) tests each slot. Without cancellation a correction history per state stays below analog whatever the field (0.2--0.3); the field sets the ceiling of state sampling, which the collision-consistent field raises about thirtyfold; practical proposals reach a few per cent of that ceiling and the evaluator's noise loses another factor of five to eight. The new element is the importance control. A collision-consistent field is a Galerkin projection, so its residual is orthogonal to every function of the field's basis, and any table $u_j$ in that span can be subtracted from a state's score with a mean known from the field alone; one table per response, at no transport cost, with the adjoint march's isotropic importance as $u_j$. Against the true importance (64 independent histories per state) and in direct replicas, the control raises the information carried by one state eightfold to elevenfold with production's kind of evaluator (from 4.1 to 32 analog histories at 16 kernel samples, from 0.9 to 10 at 4), so that with perfect lineage the laboratory goes from about parity to 6--11 times analog. A 20\% amplitude error of the table, or a table averaged over 34 energy groups, costs about a fifth of that information. The control's mean is the field's first-order dual-weighted correction, one more lane response, which costs about one per cent of the field's own response. The control cannot reach the bank's transport noise, so in production the bank floor $v_0$ becomes the limit: on round 14's model, the control alone takes the median region from 2.3 to about 6, and with the collision-consistent field to 15--50, depending on how the bank floor scales with the injected weight. Two caveats are open and decide the production value: the laboratory's responses are eight symmetric rings, coarser than production's 60 regions, for which production's coarse control failed; and the production iteration's routing may make its importance differ from an analog adjoint. The report ends with the gates that settle both.
+\end{abstract}
+
+\begin{keypoints}
+\begin{itemize}
+\item One law for every device: per-state second moment $\int(r^2+\sigma^2)((G_j-u_j)^2+\sigma_h^2)/p-(\delta_j-\langle u_j,r\rangle)^2$, plus a bank floor, lane and ray terms. Efficiency needs every term to be a product of small factors.
+\item Laboratory, 2D g30 pincell: depth-first correction without cancellation stays at 0.2--0.3 of analog for any field; the collision-consistent field raises the state-sampling ceiling 30$\times$ (per-ring floor 18.9 $\to$ 558 analog histories per state); practical proposals reach 4--7\% of it; the evaluator loses 5--8$\times$ more.
+\item Importance control: with a collision-consistent field, $\langle u,r\rangle$ is a field functional for every table $u$ in the field's span. Per response, exact, free in transport.
+\item Against the true importance: information per state 4.8 $\to$ 69 at 16 kernel samples (identities), 4.1 $\to$ 32 and 5.9 $\to$ 57 in direct replicas; 0.9 $\to$ 10.4 at 4 samples. Perfect-lineage FOM against analog 0.5--1 $\to$ 6--11.
+\item The adjoint march's isotropic importance is as good as the projected true importance; a 4-bin or 34-group average, or a 20\% amplitude error, loses about a fifth. A table of 12 numbers per ring already gives most of the gain on the laboratory's symmetric rings, but not on the rim.
+\item Exactness: the mean is $\langle K^+u_j,\tilde\psi\rangle-\langle u_j,\tilde q\rangle$, the field's dual-weighted first-order correction, estimable on the lanes at about 1\% of the cost of the field's own response.
+\item Production, round-14 model: the control removes most of the add-back and ray terms and leaves the bank floor $v_0$; median region about 6 with the production field, 15--50 with the collision-consistent field.
+\item Corrections: production is not ``field-limited'' in the sense claimed earlier; the collision-consistent report's projection kept the ray terms fixed; the laboratory CC2 field is not exactly consistent; the depth-first redesign is refuted (Section~\ref{sec:corr}).
+\end{itemize}
+\end{keypoints}
+
+\tableofcontents
+
+%======================================================================
+\section{Corrections}\label{sec:corr}
+
+\begin{correction}[Correction 1: ``production is field-limited'']
+In the discussion after CC1 it was said that production's 23.5 analog histories of regional information per add-back state sit at the laboratory's ceiling for a production-like field (14--19), so that production is field-limited and estimator devices could not have done better. The comparison does not hold. The laboratory's ceiling assumes that each state carries its own whole importance, while production's bank pools the lineages of all states and cancels them; and the laboratory's analog is far more efficient per history on its eight large rings (relative variance per history 5.2--9.6) than production's analog on 60 small regions (about 32). Ratios between fields transfer from the laboratory, absolute information per state does not. What stands is narrower: the field sets the floor of the injection term, and a better field raises that floor quadratically in its error.
+\end{correction}
+
+\begin{correction}[Correction 2: the collision-consistent report's projection]
+The Collision-Consistent Field report projected a regional figure of merit of about 10 from round 14's model by scaling the bank floor and the add-back term with the injected weight and keeping the ray terms fixed (they then capped the model at 26). Section~\ref{sec:prod} shows that the add-back and ray terms are both injection sampling, which the importance control reduces, while the bank floor is the one term it cannot reach. The projection's structure changes accordingly: how the bank floor scales with the injected weight, which round 13 measured as nearly linear for the current-carrying field, is now the deciding unknown.
+\end{correction}
+
+\begin{correction}[Correction 3: the laboratory CC2 field is not exactly consistent]
+The laboratory's collision-consistent field stores $\psi_s$ from a march with a finite direction quadrature, so $\psi_s\neq\Pi\tilde\psi$ at the level of $4$--$9\times10^{-4}$ of the stored flux (Section~\ref{sec:exact}). Through about eighty collisions per neutron this leaves an in-span residual of 14--21\% of $|r|$ in the moderator below 4\,eV and above 5.5\,keV, and most of the field's response correction (0.2--1.4\% of each ring's capture) comes from it rather than from the out-of-span physics. The CC report's laboratory injected weights (0.20 of a production-like field) include this part. A better-converged march would lower them; the control below makes the estimator insensitive to it.
+\end{correction}
+
+\begin{correction}[Correction 4: the lean depth-first redesign]
+A redesign without the bank (one independent correction history per state, no cancellation, the table as the only control) was considered after CC1. Measured in the laboratory it stays below analog for every field and evaluator (Section~\ref{sec:lineage}). Cancellation, or a continuation that removes the lineage noise as well, is essential.
+\end{correction}
+
+%======================================================================
+\section{The question}\label{sec:q}
+The question put after CC1 was whether a significantly larger speedup over analog is available, in a manner that is general and uses the properties of the residual correction rather than another device, judged at a per-region precision of $10^{-3}$--$3\times10^{-3}$ with inactive generations and the field's construction included. Section~\ref{sec:law} gives the law that organizes every device of the record, Sections~\ref{sec:lab}--\ref{sec:control} test its slots in the laboratory, Section~\ref{sec:exact} the exactness of the new element, Section~\ref{sec:prod} what it means for production, and Section~\ref{sec:core} for a core at the stated precision.
+
+%======================================================================
+\section{The second moment as a product}\label{sec:law}
+\paragraph{One state.} Let a state $z$ be drawn from $p$, its residual evaluated as $\hat r(z)$ with $\E[\hat r\mid z]=r(z)$ and $\Var[\hat r\mid z]=\sigma^2(z)$, and its future contribution to response $j$ scored as $Y_j$ with $\E[Y_j\mid z]=G_j(z)$ and $\Var[Y_j\mid z]=\sigma_h^2(z)$, the lineage noise. Subtract a deterministic table $u_j(z)$ from the score and add back its mean $\langle u_j,r\rangle$. The estimate $\langle u_j,r\rangle+\hat r(Y_j-u_j)/p$ is unbiased for $\delta_j=\langle G_j,r\rangle$ and has
+\begin{equation}
+N\Var=\int\frac{\big(r^2+\sigma^2\big)\big((G_j-u_j)^2+\sigma_h^2\big)}{p}\,dz-\big(\delta_j-\langle u_j,r\rangle\big)^2 .\label{eq:law}
+\end{equation}
+With $u_j=0$, $\sigma=\sigma_h=0$ this is the floor C14 of the synthesis. With $\sigma\neq0$ it is the variance law of theory book Vol.~I. The control $u_j$ is the new term.
+
+\paragraph{A run.} Production adds three terms that do not belong to a single state: the bank's own transport noise, which depends on the bank's absolute weight $W_B$ and population $N_B$ and not on which states were injected (round 14's floor $v_0$, round 19's $p/N_B$); the lane term of the field's response $L_j$; and the ray stages of the injection, which are injection sampling of the same kind as the add-back. Per generation,
+\begin{equation}
+V_j=\frac{1}{N_Z}\Big[\text{(\ref{eq:law}) for the add-back}\Big]+\text{(ray stages, the same law)}+v_{0,j}(W_B,N_B)+v_{L,j} .\label{eq:run}
+\end{equation}
+
+\paragraph{Reading.} Each term of (\ref{eq:law}) is a product of a primal factor ($r^2$ or $\sigma^2$) and a dual factor ($(G_j-u_j)^2$ or $\sigma_h^2$). A residual method beats analog only when all four products are small. Smallness of $r$ alone helps only the product $r^2(G_j-u_j)^2$; the evaluator's $\sigma^2$, which is set by the angular roughness of the field's flux and not by its error, multiplies the full importance; and the lineage noise multiplies the full residual. That is the record in one sentence: a field that cuts $|r|$ by a factor of two while $\sigma^2$ stays (rounds 7--9) or a better evaluator while $G_j^2$ stays (2048 directions) gains less than the factor's own reduction, and the slots move together or not at all. Table~\ref{tab:map} places every device.
+
+\begin{table}[!htbp]\centering\small
+\caption{Every device of the record in its slot of (\ref{eq:law})--(\ref{eq:run}). Gains are those measured in production (synthesis, rounds 1--19) unless marked [lab].}\label{tab:map}
+\begin{tabularx}{\textwidth}{@{}p{3.1cm}Lp{4.9cm}@{}}\toprule
+slot & devices & measured \\\midrule
+field, $r$ & current-carrying field; collision-consistent field (CC1); stored basis (not built) & $|w|\times0.87$, $B\times0.87$; injected weight 0.34--0.56 of production's; $\approx0.28$ of the remaining weight \\
+evaluator, $\sigma^2$ & lines; lattice-control directions 128 $\to$ 2048; table control (CC1) & lines nothing; noise 0.37 $\to$ 0.19, FOM $\times$1.0--1.4; 0.03--0.07 of the per-direction variance left \\
+proposal, $p$ & importance-weighted add-back; capture table; 50/50 table & $\times2$ graphite, $\times6$ water; refuted (2.08 against 2.35); ties \\
+lineage, $\sigma_h^2$ and $v_0$ & two-collision mixture cancellation; EV tallies; bank size; macrostep, open loop, fixed $k$; variational double residual (bank side) & bank weight $\approx1.14\times$ the per-generation injection instead of $\approx57\times$; $\times30$ pins; $B\approx b_f+p/N_B$, no FOM gain; routing, no gain; long-run $\times0.52$, no per-particle gain \\
+importance, $G_j-u_j$ & exact injection control (84 coarse cells, impulse response, table from runs); \emph{this report}: table in the field's span & whole fuel $\times0.55$--0.63, regions $\times0.89$--0.97; [lab] information $\times8$--11 per state \\
+lane $v_L$ & designed rays; frozen file; geometric control lanes; geometry file & $\times1.9$ whole; regions to 1.6; lane variance $\times0.004$; production setting \\
+allocation & round 14 (R 60, K 12, s 24, Z 12\,000) & regions $\times1.5$ \\\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{The missing slot.} Every device before this report acted on $r$, $\sigma^2$, $p$, $\sigma_h^2$ or $v_L$. The only one that acted on $G_j$ was the exact injection control, which used an importance on about 84 coarse cells and a mean fitted from other runs; it took out 37--45\% of the whole fuel's variance and almost nothing per region. A control in the field's span with an exactly known mean is the same idea done at the field's resolution, per response.
+
+\paragraph{Why the collision-consistent field makes the control exact.} The collision-consistent field defines its emission from a stored flux, $\tilde q_s=K\psi_s$ with $\psi_s=\Pi\tilde\psi$, so $r=K(I-\Pi)\tilde\psi$. For any table $u$ (a function of the outgoing state),
+\begin{equation}
+\langle u,r\rangle=\langle K^+u,(I-\Pi)\tilde\psi\rangle .\label{eq:orth}
+\end{equation}
+When $K^+$ maps the field's span onto itself, which holds exactly for a local kernel, an energy variable that the kernel moves between whole bins, and harmonics on which the kernel acts by Funk--Hecke, the right side vanishes: the residual is orthogonal to every table of the field's resolution, and the correction is the second-order quantity $\langle G_j-u_j,r\rangle$ whatever $u_j$ in the span is chosen. Continuous energy breaks the first condition inside a bin, and finite quadrature breaks $\psi_s=\Pi\tilde\psi$, so in practice $\langle u_j,r\rangle$ is small but not zero. It is a functional of the field alone,
+\begin{equation}
+\langle u_j,r\rangle=\langle K^+u_j,\tilde\psi\rangle-\langle u_j,\tilde q\rangle ,\label{eq:mean}
+\end{equation}
+the field's first-order dual-weighted correction, computable on the same lanes that give $L_j$ (Section~\ref{sec:exact}).
+
+\paragraph{Relation to the variational double residual.} The variational double residual (patch 0097) writes the same three terms, $L_j+\langle u_j,r\rangle+\langle G_j-u_j,r\rangle$, but estimated $\langle u_j,r\rangle$ on the injected particles themselves and the remainder through the adjoint residual on every bank flight. Estimated on the same particles, the first-order term cancels the control exactly, so the injection-sampling noise was untouched and the formulation acted only on the bank, where the CE-minus-MG kernel mismatch of an eight-group adjoint, amplified about tenfold by an importance ten times the first flight, made the adjoint residual as large as the first flight. Here the first-order term is taken from the field (\ref{eq:mean}), nothing is scored on the bank, and the table's errors enter (\ref{eq:law}) directly as $G_j-u_j$, without amplification. The control needs no single reduced adjoint for all responses: each response carries its own table at no transport cost.
+
+%======================================================================
+\section{The laboratory}\label{sec:lab}
+\texttt{theory\_lab/lab2d} holds the rmc\_lab v2 physics in the 2D g30 pincell (pitch 3.0\,cm graphite, fuel radius 0.41\,cm, 24 shells): 1223 lethargy bins with bin-mean cross sections, stationary-target elastic kinematics, and a field of shell $\times$ bin $\times$ cylindrically symmetric harmonics. New here is \texttt{labmc.c}, Monte Carlo with the same physics: a fixed fission source flat in the fuel, absorption ending a history, and track-length U-238 capture in eight equal-area fuel rings. After every collision the lethargy is redrawn uniformly within its bin, which is exactly the residual estimator's model, so analog and residual Monte Carlo solve the same equations.
+
+\begin{itemize}
+\item \textbf{Analog} (400\,000 histories): 20.3\,$\mu$s per history; relative variance per history 9.6, 7.2, 6.3, 5.8, 5.4, 5.2, 5.6, 6.2 for the rings (1.71 for the whole fuel); capture 0.413 per source neutron.
+\item \textbf{Fields}: F0, production-like (CASMO-8 isotropic emission per shell with material lifts, injected weight 0.56 per fission neutron); CC2, collision-consistent with harmonics to degree two (0.118); the degree-four table as the evaluator's control.
+\item \textbf{Costs}: a correction history 12.5\,$\mu$s; the evaluator with 4 or 16 kernel samples and the table control 25 or 92\,$\mu$s.
+\item \textbf{Information per state} is the number of analog histories that carry the same information about a ring, $v_A/(N\Var/R^2)$, and the figure of merit against analog is this divided by the state's cost in analog histories.
+\item \textbf{Two methods of measurement.} Importance-sampling identities on one broad sample of 40\,000 states give every proposal, evaluator and score at once (with two independent residual evaluations, so that $r_1r_2$ is an unbiased noise-free $r^2$, and two independent sets of 32 histories per state, so that $(\bar Y_a-u)(\bar Y_b-u)$ is an unbiased $(G-u)^2$ with the true importance). They are unbiased but heavy-tailed, with relative standard errors of 0.2--0.8 on the variance. The headline numbers are therefore confirmed by direct replicas: 30 replicas of 4000 fresh states each, drawn from the proposal, with the residual evaluated at 16 or 4 kernel samples and scored with 64 histories per state.
+\end{itemize}
+
+%======================================================================
+\section{Lineage: cancellation is essential}\label{sec:lineage}
+A residual estimator without the bank draws a state, evaluates its residual, and follows one correction history to its end. Table~\ref{tab:df} gives its figure of merit against analog.
+
+\begin{table}[!htbp]\centering\small
+\caption{Depth-first correction (one history per state, no cancellation), 20\,000 states, against analog. Rows: response; columns: field and evaluator.}\label{tab:df}
+\begin{tabularx}{0.85\textwidth}{@{}LCCC@{}}\toprule
+ & F0, 16 samples & F0, 4 samples & CC2, 16 samples \\\midrule
+median ring & 0.20 & 0.23 & 0.30 \\
+whole fuel & 0.14 & 0.18 & 0.20 \\\bottomrule
+\end{tabularx}
+\end{table}
+
+The collision-consistent field changes almost nothing here, and with 4 or fewer samples its estimates become heavy-tailed. The replicas of Section~\ref{sec:control} show why: with one history per state the lineage noise $\sigma_h^2$ multiplies the full residual and dominates every other term; the depth-first information per state is 0.2--1.0 analog histories, with or without the importance control. This is C39 of the synthesis in the laboratory: depth-first and breadth-first are the same random variable for the flights, and what breaks the equivalence in production's favour is cancellation.
+
+%======================================================================
+\section{The ceilings of state sampling}\label{sec:ceil}
+With perfect lineage ($\sigma_h=0$, the limit of perfect cancellation) and a noise-free evaluator, (\ref{eq:law}) has the floor $(\int|rG_j|)^2-\delta_j^2$ at $p\propto|rG_j|$. Table~\ref{tab:ceil} gives it for the first flight alone ($h_1$, what a fresh state's expected-value first flight carries) and for the whole importance, together with the practical proposals and evaluators.
+
+\begin{table}[!htbp]\centering\small
+\caption{Information per state (analog histories, median over rings), identities on the 40\,000-state sample. Rows: score, proposal and evaluator; columns: field. ``Table'': pilot $|r|$ per shell and bin, direction-blind, with a defensive part; ``own importance'': the state's own multi-ring importance (an oracle); ``optimum'': $p\propto|r|\sqrt{\sum_j(G_j/R_j)^2}$ for all rings at once; ``floor'': $p\propto|rG_j|$ for each ring separately.}\label{tab:ceil}
+\begin{tabularx}{0.9\textwidth}{@{}L>{\centering\arraybackslash}p{2.4cm}>{\centering\arraybackslash}p{2.6cm}@{}}\toprule
+ & F0 & CC2 \\\midrule
+first flight: per-ring floor & 1468 & 52\,000--58\,000 \\
+first flight: multi-ring optimum & 260 & 12\,800 \\
+whole importance: per-ring floor & 18.9 & 558 \\
+whole importance: multi-ring optimum & 14.2 & 465 \\
+whole importance: table, noise-free & 0.2 & 24.5 \\
+whole importance: own importance, noise-free & 0.3 & 36.9 \\
+whole importance: table, 16 samples with table control & 0.1 & 4.2 \\
+whole importance: table, 4 samples with table control & 0.1 & 1.2 \\
+whole importance: table, 16 samples plain & 0.1 & 0.2 \\
+whole importance: table, line model (16 lines, 256-direction mean) & 0.1 & 2.7 \\\bottomrule
+\end{tabularx}
+\end{table}
+
+Four readings.
+\begin{enumerate}
+\item \textbf{The aged importance, not the first flight, sets the floor.} The first-flight floors are 50--100 times higher than the whole-importance floors. A state's first flight is cheap to sample; what it carries after its first collision is what makes it expensive.
+\item \textbf{The field raises the ceiling about thirtyfold} (18.9 $\to$ 558 per ring), against $(0.56/0.118)^2=22.5$ from the injected weight alone: the removed weight carried more than average importance.
+\item \textbf{Practical proposals reach a few per cent of the ceiling} (CC2: 24.5 and 36.9 against 558), because a direction-blind table cannot follow $|rG_j|$, which changes sign and size with direction inside a cell.
+\item \textbf{The evaluator then loses a factor of 5--8} (24.5 $\to$ 4.2 at 16 samples, $\to$ 1.2 at 4). With the field's residual small, the evaluator's noise, set by the angular roughness of the flux and multiplied by the full $G_j^2$, dominates the state. A line-level model of production's lattice-control form does no better here (2.7).
+\end{enumerate}
+At 16 samples the state costs 5.2 analog histories, so with perfect lineage CC2 reaches about $4.2/5.2\approx0.8$ of analog in this laboratory, and F0 far less. The field alone does not make a large speedup: it raises the ceiling, and the evaluator and the proposal keep the estimator far below it.
+
+%======================================================================
+\section{The importance control}\label{sec:control}
+\subsection{The table}
+The control for ring $j$ is the isotropic importance of the adjoint march (\texttt{ring\_adjoints.py}): one sweep up in energy per response, with the importance after scattering taken as the shell and angle average at lower energies, a table of shell $\times$ bin. Its cost per response is that of the forward march (about 25\,s per ring here). It agrees with the cell-wise isotropic projection of the importance computed by quadrature (\texttt{rva\_dual.py}) to 1--3\% in most cells. The true importance $G_j$ is measured with 64 histories per state; the proxy used for the ceilings ($h_1$ plus the forward line integral of the post-collision importance) reproduces its importance-weighted second moment to within 3\%.
+
+\subsection{What it buys}
+Table~\ref{tab:ctl} gives the information per state for the practical proposal ``table $\times$ defect'', which multiplies the pilot $|r|$ table by the cell's remaining importance $\sqrt{\sum_j\langle(G_j-u_j)^2\rangle/R_j^2}$ from the same adjoint tables.
+
+\begin{table}[!htbp]\centering\small
+\caption{Information per state against the true importance (median over rings), CC2 field, perfect lineage, proposal table $\times$ defect. Rows: evaluator and method; columns: control.}\label{tab:ctl}
+\begin{tabularx}{\textwidth}{@{}p{4.6cm}CCCCC@{}}\toprule
+ & none & adjoint march & projection, degree 2 & 34-group average & $0.8\times$ adjoint march\\\midrule
+noise-free, identity & 39.2 & 883 & 1065 & 1011 & 699 \\
+4 samples, identity & 1.3 & 21.0 & 22.2 & 16.7 & 15.8 \\
+16 samples, identity & 4.8 & 69.3 & 75.9 & 54.4 & 55.8 \\
+4 samples, replicas & 0.9 & 10.4 & -- & -- & -- \\
+16 samples, replicas & 4.1 & 32.2 & -- & -- & -- \\
+16 samples, replicas without broad defensive part & 5.9 & 56.8 & -- & -- & -- \\\midrule
+FOM against analog, 16 samples, replicas & 0.8 & 6.2--10.9 & -- & -- & -- \\
+FOM against analog, 4 samples, replicas & 0.5 & 5.6 & -- & -- & -- \\\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{itemize}
+\item \textbf{The gain.} Eight to elevenfold more information per state in direct replicas (4.1 $\to$ 32, 5.9 $\to$ 57, 0.9 $\to$ 10.4), fourteen- to twenty-threefold by the identities, which are heavy-tailed (relative standard error 0.5--0.8 on the controlled variance). With perfect lineage the laboratory goes from below parity to 6--11 times analog.
+\item \textbf{The table.} Degree-two angular content adds about 10\%; the adjoint march's isotropic importance is enough. Averaging it over 4 bins or 34 groups keeps 75--80\% of the gain, as the control is still exact; a 20\% amplitude error keeps about 80\%. Even a table of 12 numbers per ring (material $\times$ six energy bands) keeps most of the gain on the inner rings, but on the rim ring the fine table gives 45 against 26: the more localized the response, the more resolution the table needs.
+\item \textbf{The evaluator is now the leading loss.} Noise-free the controlled state carries about 900 analog histories, at 16 samples 32--70. Every improvement of the evaluator is worth more after the control than before it, because its noise now multiplies $(G_j-u_j)^2$ instead of $G_j^2$.
+\item \textbf{Proposals.} A noise-aware proposal (the cell's mean $r^2+\sigma^2/M$ times the defect) looked better in the identities (166 against 69) and was worse in replicas (13 against 32): the identity's preference was a heavy-tail artifact. Every proposal needs a broad defensive part; without it the replicas are better on average but the support is incomplete.
+\item \textbf{Lineage.} Depth-first, the control changes nothing (0.2--1.0 in every replica set). The control is worth its gain only where the lineage noise is already cancelled.
+\end{itemize}
+
+%======================================================================
+\section{Exactness: the control's mean from the field}\label{sec:exact}
+\paragraph{The laboratory field is not exactly consistent.} The in-span moments of CC2's residual, $\sum r\,Y_k/\sum|r|$ by class on the broad sample, are zero within their errors in the fuel and in the epithermal moderator, $+0.14$ and $+0.18$ in the moderator between 0.058 and 4\,eV, and $-0.17$ and $-0.21$ above 5.5\,keV (4--9 standard errors). The evaluator's kernel agrees with the table's kernel moments to 1.2\% of $|r|$, so the cause is the stored flux: projecting the field's own line flux with two quadratures gives $|\Pi\tilde\psi-\psi_s|/|\psi_s|=9.4\times10^{-4}$ and $4.4\times10^{-4}$. Through the collisions this is a first-order response error: the control's mean $\langle u_j,r\rangle$ is $-0.4$ to $-1.3\%$ of each ring's capture, which is most of the field's correction $\delta_j$ ($-0.2$ to $-1.4\%$).
+
+\paragraph{The mean is a field functional.} By (\ref{eq:mean}) and for an isotropic shell-constant table, $\langle u_j,r\rangle=\sum_{\rm shell,bin}u_j\,[K(\Pi_0\tilde\psi-\psi_{s,0})]_0$, the table-weighted emission of the field's projection error. By deterministic quadrature its value moves with the quadrature as the field's own response does: for the whole fuel the two quadratures give $L=0.41252$ and $0.41366$, $\langle u,r\rangle=-0.0018$ and $-0.0040$, and their sum $0.41070$ and $0.40966$. Neither is converged at $10^{-3}$, which is a statement about the laboratory's quadrature, not about the control: the field's response must be known to the target precision in any case.
+
+\paragraph{On the lanes.} Production computes $L_j$ without bias on the long rays. The mean (\ref{eq:mean}) is one more lane response: score $K^+u_j$ on the lanes' segments against the line flux and subtract $\langle u_j,\tilde q\rangle$, a table contraction; or, equivalently, score $K^+u_j(\tilde\psi-\psi_s)$ with the stored flux as a control of known mean. A random-point lane in the laboratory (one trace per sample, \texttt{rva\_lane.py}) gives 0.73 analog histories of information per trace for the control's mean (0.15--1.8 by ring) against 0.008 for the field's own capture by the same lane: the mean costs about one per cent of what the field's response already costs. The combined estimator is
+\begin{equation}
+R_j=\underbrace{\langle\Sigma_j+K^+u_j,\tilde\psi\rangle-\langle u_j,\tilde q\rangle}_{\text{lanes: the field's dual-weighted response}}+\underbrace{\sum_s w_s\big(Y_j(s)-u_j(s)\big)}_{\text{residual states and bank}} ,\label{eq:est}
+\end{equation}
+exact for any table $u_j$, with the second term's variance (\ref{eq:law}).
+
+%======================================================================
+\section{What it means for production}\label{sec:prod}
+\paragraph{Where production's variance is.} Round 14's nested model at c16c's allocation (R 60, K 12, s 24, $N_Z$ 12\,000), per median region and generation: bank floor $v_0=4.1\times10^{-5}$; ray stages $7.7\times10^{-4}/R+3.6\times10^{-3}/(RK)+6.3\times10^{-2}/(RKs)=2.1\times10^{-5}$; add-back $0.83/N_Z=6.9\times10^{-5}$; total $1.32\times10^{-4}$ against $1.13\times10^{-4}$ measured, at 15.3\,s. The add-back and the ray stages are injection sampling, the first term of (\ref{eq:run}); the bank floor is not.
+
+\paragraph{Projection A: the control on production's field.} The production field is not collision-consistent, so its control's mean must come from the lanes or from independent replicas; nothing else changes. If production's injection terms fall as the laboratory's (factor 8--11), the injection part goes from $9.0\times10^{-5}$ to about $0.9\times10^{-5}$ and $V\approx5.0\times10^{-5}$ at unchanged cost. The add-back can then be cut: at $N_Z=4000$--$6000$, $VT\approx6.8\times10^{-4}$ against $1.73\times10^{-3}$ measured for c16c, a figure-of-merit factor of 2.5 and a median region of about 6 against analog. The bank floor is then 70--80\% of the variance.
+
+\paragraph{Projection B: with the collision-consistent field.} CC1 measured 0.34--0.56 of production's injected weight. If the bank floor scales linearly with the injected weight, as round 13 found for the current-carrying field, $v_0$ falls to $1.4$--$2.3\times10^{-5}$; if as $W\hat W$, to $0.5$--$1.3\times10^{-5}$. With the injection terms controlled, $V\approx0.7$--$2.5\times10^{-5}$ at about 11\,s, a figure-of-merit factor of 6--22 over c16c, and a median region of about 15--50 against analog. The width of that range is the bank floor's scaling, which no laboratory here measures.
+
+\paragraph{The two open caveats.}
+\begin{enumerate}
+\item \textbf{Region size.} The laboratory's responses are eight azimuthally symmetric rings, each an eighth of the fuel. Production's 60 regions are mesh cells of about a sixtieth, and production's coarse control kept 0.89--0.97 of their variance. The laboratory cannot reproduce that failure (its coarse table works on the inner rings), but its rim ring already needs the fine table. Production's control must be resolved at the region's own scale in space, and probably in direction near the rim.
+\item \textbf{Routing.} In production's closed-loop iteration the bank's analog importance did not predict what the iteration later scores (correlation $-0.04$, MT), while the whole-fuel control worked with an importance fitted to the iteration itself. The injection control should use the ratio-form adjoint $u_{C_j}-R_ju_F$; if production's routing still decouples it, the open-loop formulation (C17), which makes the production importance equal the deflated analog one, comes first.
+\end{enumerate}
+
+\begin{prediction}[Gate P1: the region-resolved injection control on production's field]
+Log per generation $Z_{j,n}=\sum_{s}w_s\,u_j(s)$ over the add-back states and the ray sites, with $u_j$ the isotropic ratio-form adjoint of region $j$ (capture minus $R_j$ times production) on the field's regions and groups, from production's multigroup adjoint. Take the control's mean from the other replicas (2-fold cross-fit, coefficient 1), which needs no lane code, on 36 replicas of c16c. Prediction: per-region controlled-to-uncontrolled variance 0.35--0.6 (median), whole fuel 0.3--0.5, means within 1 standard deviation. If the median region stays above 0.85, the analog-type adjoint does not see production's importance (region size or routing), and the next step is a table with sub-region resolution near the rim, then the open loop.
+\end{prediction}
+
+\begin{prediction}[Gate P2: the bank floor against the injected weight]
+On the collision-consistent field in production (after round 20), the per-region bank floor $v_0$ (bank scan at 1$\times$ and 4$\times$) against c16c's: ratio between the injected-weight ratio (linear) and its square. This decides projection B's range; with P1 it decides whether twenty is reached on the pincell.
+\end{prediction}
+
+%======================================================================
+\section{A core at $10^{-3}$--$3\times10^{-3}$ per region}\label{sec:core}
+\paragraph{The pincell cannot show it.} Round 19's end-to-end accounting gives c16c a speedup of 0.24 at a regional relative error of $10^{-3}$ and 1.26 at $3\times10^{-4}$, because the field (1.0 process-hour) and the geometry file (2.7 hours per mesh) are fixed costs and analog reaches $10^{-3}$ on a pincell region in about an hour. A larger figure of merit shrinks the run but not these, so on a single pincell at the target precision no figure of merit makes residual Monte Carlo win; the field's construction would have to cost a few analog minutes.
+
+\paragraph{In a core it can.} Per region, analog's cost to a fixed precision grows with the number of regions it must cover, and its estimates degrade further through inter-cycle correlation at dominance ratios near one and through the inactive generations. Residual Monte Carlo's per-state information is local to first order: the residual, the control and the importance of a region all live within a few migration lengths, so the per-region figure-of-merit ratio of a pincell carries over, and the fixed costs scale with the number of pin types and meshes rather than with the number of regions. The control fits this structure: $u_j$ is computed on a patch around region $j$ (a few pitches), translation-invariant across pins of one type, and the orthogonality (\ref{eq:orth}) is local. Two items are not settled by anything here. The bank's slow scattering mode persists for $L/(1-{\rm DR})\approx8000$ one-collision generations at a dominance ratio of 0.99 (round 18), so a core needs the coarse rebalance planned for the next round; and the field's own cost at core scale has to come from the pin-type shape $\times$ coarse amplitude factorization, whose spectral interaction between neighbouring pin types is unmeasured.
+
+%======================================================================
+\section{Answer and program}\label{sec:answer}
+\paragraph{Answer.} A large speedup is available only where every term of the second moment is a product of two small factors, and the record's devices made at most one factor of each term small. The general step that uses the residual correction's own structure is the pair that makes both factors of the injection term small: a collision-consistent field (primal) and a table control in its span (dual), whose mean the field supplies and whose estimate needs no reduced adjoint compromise between responses. In the laboratory it moves a perfect-lineage residual estimator from parity to 6--11 times analog with production's kind of evaluator. The terms it cannot reach then decide: the evaluator's noise (noise-free the controlled state is worth about 900 analog histories, at 16 samples 32--70) and, in production, the bank floor. Whether the result is about 6 (control on today's field) or 15--50 (with the collision-consistent field) on the pincell's median region depends on gates P1 and P2.
+
+\paragraph{Program, in order.}
+\begin{enumerate}
+\item \textbf{P1} (C++: one log per region at injection; Python: cross-fitted control; tables from the multigroup adjoint). Decides the region-size and routing caveats on today's field.
+\item \textbf{Round 20 with the control}: the collision-consistent field in production with $u_j$ in its span, the mean on the lanes as (\ref{eq:est}), and P2.
+\item \textbf{The evaluator after the control}: with $(G_j-u_j)^2$ small, reweight the evaluator's budget toward the states where the control is weakest (rim, cold moderator), and test a finer angular table control; the laboratory's noise-free gap (about $15\times$ at 16 samples) is the target.
+\item \textbf{Allocation}: with the injection terms controlled, fewer add-back states and a larger bank, re-optimized on (\ref{eq:run}).
+\item \textbf{Core}: the control on a 3$\times$3 supercell patch per region, with the coarse rebalance of the bank's slow mode.
+\end{enumerate}
+Not proposed: scoring an adjoint residual on the bank flights. The bank-side term would make the bank floor dual-small as well, but it needs an adjoint consistent with the continuous-energy kernel, which the variational double residual showed is the hard part and which was set aside.
+
+%======================================================================
+\section*{Code and data}\sloppy
+\texttt{theory\_lab/lab2d}: \texttt{labmc.c} (analog, correction histories and first flights with the laboratory physics; built by \texttt{rmc\_vs\_analog.py} on import), \texttt{rmc\_vs\_analog.py} (bench), \texttt{rva\_prep.py}, \texttt{rva\_run.py} (depth-first), \texttt{rva\_ff.py}, \texttt{rva\_floor.py} (first-flight information and floors), \texttt{ring\_adjoints.py} (adjoint marches per ring), \texttt{rva\_ceiling.py} and \texttt{rva\_ceiling\_lib.py} (ceilings by identities), \texttt{rva\_nested.py} (line model), \texttt{rva\_dual.py} (projected importance tables and the control by identities), \texttt{rva\_true.py}, \texttt{rva\_true2.py} (true importance), \texttt{rva\_practical.py} (practical tables and proposals), \texttt{rva\_coarse.py} (coarse tables), \texttt{rva\_replica.py} (direct replicas), \texttt{rva\_dwr.py}, \texttt{rva\_dwr\_total.py} (the mean from the field), \texttt{rva\_lane.py} (lane cost of the mean). Outputs (\texttt{\_rva\_*.json}, \texttt{\_*.npz}) are not committed.
+
+\end{document}
