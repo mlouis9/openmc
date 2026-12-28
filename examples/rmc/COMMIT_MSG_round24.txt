@@ -1,0 +1,21 @@
+rmc: round 24, the single pin's coarse rebalance to a table, and the known-expectations report
+
+The bank's net signed weight per coarse cell is the residual iteration's slow mode: the flights keep 0.9955 of it
+per collision generation (223 generations of memory). Measured on 144 production replicas
+(gates/coarse_drive.py): the injection's net is 99.3% fixed by the field amplitudes (the normalization loop, which
+restores); the intrinsic injection noise and the flights drive the mode; the bank's coarse content explains
+R^2 0.75 of the whole fuel's bank tally and 0.11 of a region's.
+
+- cellrebal.py: before the comb, each coarse cell's signed weight is moved to a fixed target (positive weights
+  x(1 + alpha), negative x(1 - alpha)); RMC_CELL_REBAL=TABLE.npz, RMC_CELL_REBAL_MODE=cells|tagE; hooked in
+  driver.py after the row rebalance, diagnostics in the row (cell_rebalance) and in summarize.py (cr_*).
+- gates/cell_table.py: the target from independent replicas' scaled cell sums, with a consistency check.
+- gates/cellreb_analyze.py: variance, inflation, FOM, bias (table term included) against production.
+- run_campaign.sh: c24cr (84 cells), c24crE (tag x energy band), c16c's allocation.
+- campaign/hpc/round24_slurm.sh, round24_summary.sh: worktree openmc-cellrb, table + smoke in the build job,
+  48 + 36 replicas, report in hpc_out24/report_round24.txt.
+- reports/RMC_Known_Expectations_Report.tex/.pdf: sample only what is unknown (one principle for the results so
+  far), the measurements, predictions for rounds 23 and 24, the factor budget for 20x.
+- RMC_Living_Synthesis.md: round 22b results, round 23 plan, the coarse-content measurements, round 24, §9.10.
+
+Predictions (before the runs): whole fuel x0.22 (84 cells) and x0.27 (12 cells), median region x0.80 and x0.82.

@@ -1,0 +1,159 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: sample only what is unknown}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title={#1},fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+\newtcolorbox{prediction}[1][Prediction]{colback=blue!3,colframe=blue!40,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title={#1},fonttitle=\bfseries\small,coltitle=black,colbacktitle=blue!8}
+\newtcolorbox{correction}[1][Correction]{colback=red!3,colframe=red!45,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title={#1},fonttitle=\bfseries\small,coltitle=black,colbacktitle=red!10}
+\newcommand{\E}{\mathbb E}\newcommand{\Var}{\operatorname{Var}}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo: sample only what is unknown}\\[6pt]
+{\Large One principle for every result so far, the slow coarse mode measured,\\ and the tests that decide a 20$\times$ speedup}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, after rounds 21 and 22b; round 24 launched}\\[2pt]
+{\normalsize 28 December 2026}
+\end{center}
+
+\begin{keypoints}[Summary]
+\begin{enumerate}[leftmargin=1.3em]
+\item \textbf{Principle.} A run's error is a sum of the surprises of its random steps, each weighted by how long and how strongly the step's output keeps scoring (its importance). Any part of a step's output whose expectation could have been computed adds variance for nothing. The method should sample only what the deterministic side cannot know.
+\item \textbf{The clock.} A residual generation is one collision. The bank's net signed weight is conserved by a collision up to absorption: the flights keep $\lambda=0.9955$ of it per generation, a memory of 223 generations. Noise that reaches this weight scores for that long. Analog's generation is a fission generation, and its slow modes are the fission harmonics, which grow with the core.
+\item \textbf{Measured (144 production replicas).} The bank's coarse content explains $R^2=0.75$ of the whole fuel's bank tally in each generation and $0.11$ of a region's. Its run mean correlates $+0.78$ with the whole-fuel estimate. The injection's net weight is $99.3\%$ fixed by the field amplitudes (the normalization loop), which restores rather than drives. The drives are the injection's intrinsic sampling noise ($\sigma=0.0097$ per generation) and the flights ($0.0038$).
+\item \textbf{Every puzzle} is one instance. Whole fuel loses to regions because the slow mode moves all regions together. The controls that worked removed known expectations, and the levers that failed (macrosteps, the open loop, the double residual) left an unknown one in a sampled step.
+\item \textbf{Round 24} pins the single pin's coarse content to a table before every comb. Prediction: whole-fuel variance $\times0.22$, median region $\times0.80$. The scalable form replaces the table by steps that conserve their own coarse expectation.
+\end{enumerate}
+\end{keypoints}
+
+\section{The principle}
+Write the run's estimate as $R$ and its random steps (residual draws, flights, comb, normalization) in order as $s=1,2,\dots$. With $\mathcal F_s$ the history up to step $s$, the martingale decomposition gives
+\begin{equation}
+R-\E R=\sum_s \Delta_s,\qquad \Delta_s=\E[R\mid\mathcal F_s]-\E[R\mid\mathcal F_{s-1}],\qquad \Var R=\sum_s \E\,\Delta_s^2 .
+\end{equation}
+Each $\Delta_s$ is linear in the step's surprise $\xi_s=X_s-\E[X_s\mid\mathcal F_{s-1}]$, where $X_s$ is the step's output (a population), weighted by the output's importance $h_s$, the expected future score per unit weight: $\Delta_s\approx\langle h_s,\xi_s\rangle$. Split the output into a span $K$ of functionals whose conditional expectation is computable (the coarse cells' signed weight, the field's moments, a proxy's mean) and the rest:
+\begin{equation}
+\Delta_s=\langle h_s,P_K\xi_s\rangle+\langle h_s,(I-P_K)\xi_s\rangle .
+\end{equation}
+A step that reproduces $P_KX_s=\E[P_KX_s\mid\mathcal F_{s-1}]$ exactly (stratification, a control with an exact mean, a rescale to the expectation) removes the first term and changes no expectation. That is the Rao--Blackwell theorem applied step by step. The gain is largest where $h_s$ restricted to $K$ is large, which is where the iteration has slow modes: a component kept with factor $\lambda$ per generation and scoring $c$ per generation has importance $c/(1-\lambda)$.
+
+\textbf{Design rule.} The known span should contain everything the low order represents and every slow mode of the iteration. The Monte Carlo then carries only the complement, which is local and short-lived.
+
+\section{Two clocks}
+\begin{table}[h]\centering\small
+\begin{tabularx}{\textwidth}{@{}lCC@{}}\toprule
+ & analog & residual Monte Carlo \\\midrule
+one generation & a fission generation & one collision \\
+conserved by a generation's transport & neutron number (exactly, in a history) & net signed weight, up to absorption \\
+persistence of the slowest mode & dominance ratio: $\approx0$ (pin), $0.88$ (64 pins), $0.95$ (128) & $\lambda=0.9955$ in every lattice (223 generations) \\
+what drives it & source population noise, once per fission generation & every sampled step that does not conserve the coarse weight \\
+inflation of the per-pin whole-fuel variance, rows of 1 / 16 / 64 pins & $0.69$ / $1.06$ / $2.80$ ($3.39$ at 128) & $5.1$ / $5.6$ / $4.9$ \\
+\bottomrule\end{tabularx}
+\caption{The iterations' clocks. Inflation: true over generations-as-independent variance (round 21 analog rows, round 22b residual rows at 25\,000 bank particles per pin). The residual inflation is flat in the row's length because the slow mode is collision-local; analog's grows with the fission dominance ratio.}
+\end{table}
+
+\section{What drives the slow mode}
+The cell log of every production generation (84 coarse cells: tag $\times$ 6 energy bands $\times$ 7 radial classes) satisfies $\text{bank}_{n+1}=\text{combed}_n$ and $\text{scaled}_n=s_n(\text{children}_n+\text{inj}_n)$ exactly, so the bank's coarse content can be followed step by step. Over 108 c16c and 36 c21p replicas (480 active generations each), with $\text{children}=\lambda\,\text{bank}+e$:
+
+\begin{table}[h]\centering\small
+\begin{tabularx}{\textwidth}{@{}LCC@{}}\toprule
+quantity & c16c (108) & c21p (36) \\\midrule
+bank: absolute weight, net signed weight (sd) & $3.41$, $-0.758$ ($0.143$) & $3.41$, $-0.753$ ($0.141$) \\
+persistence $\lambda$ of the net weight under the flights & $0.99552$ & $0.99558$ \\
+injection net per generation: sd, share fixed by $(a_s,a_f,k)$ & $0.119$, $R^2=0.993$ & $0.120$, $0.993$ \\
+the same per cell (share of the summed variance) & $0.926$ & $0.927$ \\
+intrinsic injection, flights, comb: sd of the net per generation & $0.0097$, $0.0038$, $0.0035$ & $0.0097$, $0.0038$, $0.0036$ \\
+each drive integrated through the bank, correlation with the run's whole-fuel $R$: amplitude, intrinsic, flights & $-0.34$, $+0.39$, $+0.25$ & $-0.19$, $+0.38$, $+0.30$ \\
+run mean of the bank's net weight, correlation with whole-fuel $R$ & $+0.78$ & $+0.76$ \\
+same-generation $R^2$ of the bank tally on the 84-cell content: whole fuel, median region & $0.748$, $0.116$ & $0.743$, $0.108$ \\
+\bottomrule\end{tabularx}
+\caption{The bank's coarse content and its drives (\texttt{gates/coarse\_drive.py}).}
+\end{table}
+
+Three readings follow.
+\begin{itemize}[leftmargin=1.2em]
+\item The injection's large net fluctuation is the normalization loop's field-shaped term $(a_n-b)Q^F$, about 80 units of scattering emission per unit amplitude. Its integrated effect anticorrelates with the response: it restores the loop. This is why the macrosteps and damping 0 moved the noise without removing it.
+\item The drives are the injection's intrinsic sampling noise and the flights, each about $1\%$ and $0.1\%$ of the bank's absolute weight per generation. The persistence of 223 generations turns them into the dominant whole-fuel noise.
+\item The bank's mean net weight, $-0.76$ of $3.41$, is concentrated in tag s at 100 eV--1 MeV. The field over-predicts the epithermal scattering source by about $1\%$ of its 80 units. That coarse mismatch is what the bank carries as a standing correction.
+\end{itemize}
+
+\section{The puzzles, answered}
+\begin{description}[leftmargin=1.2em,style=nextline]
+\item[Why regions beat whole fuel, although both corrections are small.] The variance is not set by the size of the correction but by the noise of its sampled parts times their importance. The slow mode moves every region by its share, so it is common to all regions. With region noise $\ell_j$ (local) and a common part $g$, the run-level correlation between regions is $\rho=g/(\ell+g)$, and the whole fuel's relative variance is about $\rho$ times a region's. Measured: $\rho=0.24$ for the residual method against $0.06$ for analog, and region-to-whole variance ratios of $3.7$ and $9.1$. The whole fuel is where the common mode lives.
+\item[Why a whole-fuel correction that is a small fraction of the response is still noisy.] Its expectation is small, but the gross residual is sampled, and its net per coarse cell is not conserved by the sampling. The slow mode integrates that sampling noise over 223 generations, whatever the net's expectation.
+\item[Why the double residual did not work.] The adjoint residual had large content in the field's span, in a sampled step. The known part was sampled instead of computed.
+\item[Why the same rays should not serve the low order and the residual.] The field's lane error is fixed for the whole run, so its importance horizon is the run. Sharing the rays correlates a run-length error with every generation's residual estimate instead of letting the residual average independently. The geometric control lanes, which give that error a known mean, removed $99.7\%$ of it.
+\item[Why macrosteps, the open loop and damping 0 did not help.] They change the loop's known part (the amplitude term), not the unknown drives.
+\item[Why the controls that worked, worked.] The geometric control lanes ($\times0.004$ on the lane term), the importance control P1 ($\times0.73$), the injection impulse control ($\times0.57$), the designed rays and the current-carrying field each replaced a sampled quantity with known expectation by its expectation. P1 gained less than predicted because the noise it targets (injection) is not where most of the variance is (bank transport, through the slow mode).
+\item[Why full cores favor the method, and what limits that.] The residual's slow mode is collision-local, so its inflation does not grow with the core; analog's does. A pin-wise rebalance (to the known flat mode of identical pins) gives both methods a known coarse expectation; round 23's S6 measures how much of analog's lattice penalty that removes.
+\end{description}
+
+\section{Round 24: pinning the coarse content}
+Before every comb, each coarse cell's signed weight $S_c$ is moved to a target $t_c$ by scaling its positive weights by $1+\alpha_c$ and its negative ones by $1-\alpha_c$, $\alpha_c=(t_c-S_c)/A_c$ with $A_c$ the cell's absolute weight (\texttt{cellrebal.py}, the single pin's version of the row's rebalance). The target is the mean of the scaled population over round 17's 108 c16c replicas (\texttt{gates/cell\_table.py}). It agrees with the 36 c21p replicas to $\chi^2/\text{dof}=0.62$. The test is a mechanism test: a table of independent replicas does not scale to a core, and its own error is a bias of $0.05$--$0.13$ of one run's uncontrolled standard deviation.
+
+\begin{prediction}[{Prediction (before the runs), from the regression of the bank tally on the incoming bank's content in 144 replicas, the remainder's own correlation included}]
+\begin{tabular}{@{}lcc@{}}
+variance ratio against production & whole fuel & median region \\
+84 cells (c24cr, 48 replicas) & $0.22$ & $0.80$ \\
+tag $\times$ energy band, 12 cells (c24crE, 36 replicas) & $0.27$ & $0.82$ \\
+tags only (not run) & $0.60$ & $0.90$ \\
+\end{tabular}
+
+Cost: unchanged. The comb's noise on the cells re-enters at $0.3\%$ of the whole fuel's variance. Refuted if c24cr's whole-fuel ratio exceeds $0.5$. Bias within 2 standard errors of c21p, the table's error included. The energy bands carry the effect (radial classes add nothing).
+\end{prediction}
+
+If the mechanism holds, the scalable form needs no table. Make every step conserve its own coarse expectation: stratify the residual by coarse cell and sign (with a collision-consistent field the cells' expected net is zero to second order), rescale each cell's flight children to the parents' expected transfer (energy-band transfer probabilities are tabulated; the radial classes need one expected-value ray per parent), and comb per cell. The coarse content then has no conditional variance, at an estimated $10$--$20\%$ more time per generation.
+
+\section{Predictions for round 23 and the rows}
+\begin{table}[h]\centering\small
+\begin{tabularx}{\textwidth}{@{}lL@{}}\toprule
+test & prediction from the principle \\\midrule
+S2, null injection $\eta(A-B)$ & The copies sit at their originals' states, so after cancellation the probe is a zero-mean reweighting of the injection: it adds $2\eta^2$ times the injection's per-state importance variance and does not test a larger residual. Fit $V(\eta)=a+b(1+2\eta^2)+c(1+2\eta)^2$ (expect $c\approx0$), not a power law; a power-law exponent below 1 would not mean that a genuinely larger residual costs less than linearly. Central guess: $V(1)/V(0)$ $1.6$--$2.6$ per region, $1.3$--$2.0$ whole fuel. $b/(a+b)$ is the share the collision-consistent field can remove. \\
+S3, cancellation sweeps & They act on the bank's fine content, not on the coarse drives: variance ratios $0.85$--$1.1$ for regions and $0.9$--$1.1$ whole; no configuration's FOM more than $20\%$ above production's. \\
+S4, water (evaluable laws) & A shorter collision clock (net-weight memory of roughly 50--100 generations): whole-fuel inflation below graphite's $2.3$ ($1.3$--$2.0$); regions add-back dominated as in November. \\
+S6, analog rows with the pin rebalance & Analog's inflation at 64 pins falls from $2.80$ to $\le1.2$: its lattice penalty is the coarse mode, which the known flat mode removes. \\
+S6, row16z and row16rz & Inflation unchanged from row16 and row16r ($\approx5$ and $\approx2.6$): the slow mode does not depend on the injection's sample count. The per-pin per-generation variance falls toward the single pin's (within $30\%$). \\
+\bottomrule\end{tabularx}
+\caption{Stated before the results.}
+\end{table}
+
+\section{\texorpdfstring{The road to 20$\times$}{The road to 20x}}
+\begin{table}[h]\centering\small
+\begin{tabularx}{\textwidth}{@{}LCCL@{}}\toprule
+factor (U-238 capture, FOM against analog) & whole pin & median region & status, deciding test \\\midrule
+production today (c16c, geometric control lanes, 108 replicas) & $0.99$ ($1.78$ with the whole-fuel control) & $2.15$ ($2.35$) & measured \\
+coarse content pinned & $\times4.5$ & $\times1.25$ & predicted; round 24 \\
+collision-consistent field (lab: injected weight $\times0.34$) & $\times2$--$4$ & $\times3$--$8$ & lab; S2 gives the share that scales with $W\hat W$, S5 the floor; not built in production \\
+lattice: analog's inflation grows, the residual's does not & $\times4.9$ at 128 pins & smaller & measured in rows; S6 tells how much analog recovers with a known coarse mode \\
+\bottomrule\end{tabularx}
+\caption{The factor budget. The pin-cell factors multiply to $9$--$18$ for the whole pin and $8$--$21$ per region, before any lattice factor. Each entry is a condition, not a result.}
+\end{table}
+
+The large factors share one source: the bank's coarse content. The collision-consistent field removes the coarse mismatch the bank now carries as a standing correction ($-0.76$ of $3.41$). Pinning removes the coarse noise. The lattice factor is the absence of that noise's growth with the core. A 20$\times$ speedup is therefore a statement about whether the coarse content can be made known: by a table (round 24, a test only), by conservative steps (scalable, to be built if round 24 holds), or by the low order itself (the collision-consistent field).
+
+\section*{Reproduction}\sloppy
+Measurements: \texttt{python gates/coarse\_drive.py hpc\_out17/hpc\_c16cGF.npz hpc\_out21/hpc\_c21pGF.npz}. Table: \texttt{gates/cell\_table.py}. Round 24: \texttt{campaign/hpc/round24\_slurm.sh} (worktree \texttt{openmc-cellrb}; configurations c24cr, c24crE in \texttt{run\_campaign.sh}; environment \texttt{RMC\_CELL\_REBAL}, \texttt{RMC\_CELL\_REBAL\_MODE}); summary \texttt{round24\_summary.sh} with \texttt{gates/cellreb\_analyze.py}, report in \texttt{hpc\_out24/report\_round24.txt}.
+\end{document}

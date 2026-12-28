@@ -56,6 +56,10 @@ def one(path):
                t_gen=col('time'))
     if rows and 'p1_inj' in rows[-1]:
         out['p1_inj'] = p1_.astype(np.float32)
+    if rows and 'cell_rebalance' in rows[-1]:
+        # round 24: the coarse rebalance's diagnostics per generation (cellrebal.py)
+        for k_ in ('rel_shift', 'alpha_max', 'resid', 'clipped', 'empty'):
+            out['cr_' + k_] = np.array([(x.get('cell_rebalance') or {}).get(k_, np.nan) for x in rows], float)
     for k in ('lane_I_gen', 'lane_length_gen', 'Ll_acc_gen', 'gcl_I_gen', 'lane_V', 'gcl_mg_I_gen', 'resp_rx_I_gen'):
         if k in q:
             out[k] = np.array(q[k], np.float32)

@@ -451,6 +451,12 @@ def generation(state, backend, cfg):
         cand, rb_ = backend.row_rebalance(cand)
         if row_diag is not None:
             row_diag['rebalance'] = rb_
+    import cellrebal
+    if cellrebal.on():
+        # round 24: the single pin's coarse rebalance of the bank's signed weight to a fixed table
+        cand, cr_ = cellrebal.apply(cand, n)
+        if cr_ is not None:
+            diag['cell_rebalance'] = cr_
     if row_diag is not None:
         diag['row'] = row_diag
     if null_diag is not None:

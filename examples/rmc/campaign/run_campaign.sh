@@ -9,6 +9,7 @@
 #          (round 14's model optimum); d R120 K4 s8 Z24k
 #   CONFIG row<N>[r] (round 22): a row of N pins (lattice scaling), BPP thousand bank particles per pin (default 25),
 #          ACT active generations (default 240); r: with the coarse rebalance (row.py)
+#   CONFIG c24cr, c24crE (round 24): c16c with the coarse rebalance to a table (RMC_CELL_REBAL, cellrebal.py)
 #   CONFIG c21p (round 21): c16c with gate P1's per-region importance log (--p1-table $ROOT/g30/p1/p1_tables.npz)
 #   CONFIG c21r (round 21): c16c seeds for the depletion responses on the QOI lanes (RMC_RESPONSES, at the node)
 #   CONFIG c18<imp>[Z<k>][B<k>] (round 18): c16c with the add-back importance table cap (regional capture per neutron
@@ -117,6 +118,12 @@ case $cfg in
     esac
     extra="--lr-lhs 12 --lr-rays 60 --lr-K 12 --lr-sites 24 --hybrid 16 1 ${cZ}000 16 --N-B ${cB}000 --N-delta ${cB}000 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl $imp"
     base=$(( 980000000 + 1000000 * ( $(echo "c18 $ci $cZ $cB" | cksum | cut -d" " -f1) % 900 ) )) ;;
+  c24cr|c24crE) # round 24: c16c with the single pin's coarse rebalance of the bank to a fixed table (cellrebal.py;
+    # cr: the 84 cells of cells.py, crE: tag x energy band), the table from round 17's 108 c16c replicas
+    extra="--lr-lhs 12 --lr-rays 60 --lr-K 12 --lr-sites 24 --hybrid 16 1 12000 16 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl"
+    export RMC_CELL_REBAL=${RMC_CELL_REBAL:-$ROOT/g30/cellreb/table.npz}
+    [ -f $RMC_CELL_REBAL ] || { echo "missing $RMC_CELL_REBAL (gates/cell_table.py)"; exit 1; }
+    if [ $cfg = c24cr ]; then export RMC_CELL_REBAL_MODE=cells; base=2600000500; else export RMC_CELL_REBAL_MODE=tagE; base=2610000500; fi ;;
   gR*) # round 17: d12P1L with the geometric control lanes at allocation gR<rays>K<energies>s<sites>Z<add-back states, thousands>
     [[ $cfg =~ ^gR([0-9]+)K([0-9]+)s([0-9]+)Z([0-9]+)$ ]] || { echo "bad CONFIG $cfg"; exit 1; }
     gRr=${BASH_REMATCH[1]}; gK=${BASH_REMATCH[2]}; gs=${BASH_REMATCH[3]}; gZ=${BASH_REMATCH[4]}
