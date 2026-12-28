@@ -52,6 +52,11 @@ struct FlightAux {
   //! [R] the expected-value estimate along each site's own direction only
   //! (equal to region_nf_ev unless the conditional directions are on)
   vector<double> region_nf_ev0;
+  //! the row (lattice scaling, see Row): [pin * R + r] the expected-value
+  //! regional QOI per pin, and [(pin * R + r) * NX + x] the responses' (sized
+  //! by the caller to enable; their sums over pins are region_nf_ev and
+  //! region_x_ev)
+  vector<double> pin_nf_ev, pin_x_ev;
   //! [R] collision estimate of the nu-fission of the completion region's
   //! flights (every collision of a flight that starts below the completion
   //! energy, see completion())

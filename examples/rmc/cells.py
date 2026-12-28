@@ -21,7 +21,9 @@ NC = 2 * NE * NR
 def index(r, E, tag):
     """Cell of each site: ((tag * NE) + energy band) * NR + radial class."""
     r = np.asarray(r)
-    rad = np.hypot(r[:, 0], r[:, 1])
+    import row as rowmod
+    x = r[:, 0] - rowmod.pins(r) * rowmod.P if rowmod.on() else r[:, 0]   # the row: local x
+    rad = np.hypot(x, r[:, 1])
     ir = np.clip(np.searchsorted(R_EDGES, rad, side='right') - 1, 0, NR - 1)
     ie = np.clip(np.searchsorted(E_EDGES, np.asarray(E), side='right') - 1, 0, NE - 1)
     t = (np.asarray(tag) == 1).astype(np.int64)

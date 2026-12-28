@@ -33,6 +33,8 @@ bool locate_point(const FrozenField& field, Position r, int64_t& region,
   int32_t& material, double& sqrtkT, double& density_mult)
 {
   GeometryState gs;
+  if (row_on())
+    r = row_fold(r, row_pin(r.x, 0.0));   // a row position: its pin's local position
   gs.init_from_r_u(r, {0.0, 0.0, 1.0});
   if (!exhaustive_find_cell(gs))
     return false;
@@ -1638,6 +1640,13 @@ void trace_path(Position p, Direction u, double E, double L, KernelScratch& tr,
   XsProbe& probe, vector<PathSeg>& out)
 {
   out.clear();
+  // in the row (RowScope): local position and the pin, x faces crossed
+  const bool rw = row_mode();
+  int pin = 0;
+  if (rw) {
+    pin = row_pin(p.x, u.x);
+    p = row_fold(p, pin);
+  }
   Particle& g = tr.scratch();
   g.r() = p;
   g.u() = u;
@@ -1680,18 +1689,22 @@ void trace_path(Position p, Direction u, double E, double L, KernelScratch& tr,
         }
       }
     }
-    out.push_back({g.r(), g.u(), s, len, m, sig, tau});
+    out.push_back({rw ? row_unfold(g.r(), pin) : g.r(), g.u(), s, len, m, sig, tau});
     tau += sig * len;
     s += len;
     if (s >= L)
       break;
     for (int lev = 0; lev < g.n_coord(); ++lev)
       g.coord(lev).r() += len * g.coord(lev).u();
+    const double ux_ = g.u().x;
     g.event_cross_surface();
     if (!g.alive())
       break;
+    if (rw)
+      row_cross(g, ux_, pin);
   }
 }
+
 
 // Analytic path in the fast single-pin cell (reflective box, one z-cylinder)
 // when every piece inside the cylinder has one material state and every
@@ -1749,6 +1762,13 @@ double pin_trace(Position p, Direction u, double E, double L, XsProbe& probe,
     out->clear();
   double sg[2] = {-1.0, -1.0};
   const double R2 = fp.R * fp.R;
+  // in the row (RowScope): local position and the pin, x faces crossed
+  const bool rw = row_mode();
+  int pin = 0;
+  if (rw) {
+    pin = row_pin(p.x, u.x);
+    p = row_fold(p, pin);
+  }
   int in = ((p.x - fp.cx) * (p.x - fp.cx) + (p.y - fp.cy) * (p.y - fp.cy) < R2) ? 1 : 0;
   double s = 0.0, tau = 0.0;
   const double INF = 1e300;
@@ -1789,7 +1809,7 @@ double pin_trace(Position p, Direction u, double E, double L, XsProbe& probe,
     if (sg[in] < 0.0)
       sg[in] = (pp.m[in] != MATERIAL_VOID) ? probe.total(pp.m[in], E, pp.k[in], pp.d[in]) : 0.0;
     if (out)
-      out->push_back({p, u, s, len, pp.m[in], sg[in], tau});
+      out->push_back({rw ? row_unfold(p, pin) : p, u, s, len, pp.m[in], sg[in], tau});
     tau += sg[in] * len;
     s += len;
     if (s >= L)
@@ -1799,8 +1819,15 @@ double pin_trace(Position p, Direction u, double E, double L, XsProbe& probe,
     p.z += dd * u.z;
     const double eps = 1e-12 * (1.0 + dd);
     if (tx - dd <= eps) {
-      p.x = u.x > 0.0 ? fp.x1 : fp.x0;
-      u.x = -u.x;
+      const int np = pin + (u.x > 0.0 ? 1 : -1);
+      if (rw && np >= 0 && np < row().n) {
+        // into the neighbouring pin of the row
+        p.x = u.x > 0.0 ? fp.x0 : fp.x1;
+        pin = np;
+      } else {
+        p.x = u.x > 0.0 ? fp.x1 : fp.x0;
+        u.x = -u.x;
+      }
     }
     if (ty - dd <= eps) {
       p.y = u.y > 0.0 ? fp.y1 : fp.y0;
@@ -1850,6 +1877,40 @@ double elastic_of(int32_t m, int nuc, double E, XsProbe& probe)
 }
 
 } // namespace
+
+bool row_cross(Particle& g, double ux_before, int& pin)
+{
+  // A reflection at one of the cell's x faces (the direction's x component
+  // flipped, the position on the face): in the row's interior it is a
+  // crossing into the neighbouring pin, i.e. the same direction from the
+  // opposite face of the (identical) cell
+  const FastPin& fp = fast_pin();
+  if (!(g.u().x == -ux_before) || ux_before == 0.0)
+    return false;
+  const double x = g.r().x;
+  const double tol = 1e-9 * (1.0 + std::abs(fp.x1 - fp.x0));
+  const bool right = ux_before > 0.0 && std::abs(x - fp.x1) < tol;
+  const bool left = ux_before < 0.0 && std::abs(x - fp.x0) < tol;
+  if (!right && !left)
+    return false;
+  const int np = pin + (right ? 1 : -1);
+  if (np < 0 || np >= row().n)
+    return false;   // the row's end: the reflection stands
+  pin = np;
+  Position r = g.r();
+  r.x = right ? fp.x0 : fp.x1;
+  Direction u = g.u();
+  u.x = ux_before;
+  g.r() = r;
+  g.u() = u;
+  g.r_last() = r;
+  g.u_last() = u;
+  g.surface() = SURFACE_NONE;
+  g.n_coord() = 1;
+  if (!exhaustive_find_cell(g))
+    fatal_error(fmt::format("RMC row: crossing into pin {} at ({}, {}, {}) lost the geometry", pin, r.x, r.y, r.z));
+  return true;
+}
 
 double two_collision_density(const EmissionRecord& rec, Position y, double E2,
   Direction u2, int nuc, int32_t mat_c, double s_max, double d_max,

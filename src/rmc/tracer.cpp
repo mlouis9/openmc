@@ -25,11 +25,32 @@ FastPin& fast_pin()
   return f;
 }
 
+Row& row()
+{
+  static Row r;
+  return r;
+}
+
+bool& row_active()
+{
+  static thread_local bool on = false;
+  return on;
+}
+
 void CharacteristicTracer::begin(Position r, Direction u)
 {
   const FastPin& fp = fast_pin();
   fast_ = fp.on;
+  row_ = false;
+  pin_ = 0;
+  if (!fast_ && row_mode())
+    fatal_error("RMC tracer: the row (lattice scaling) needs the fast pin path.");
   if (fast_) {
+    row_ = row_mode();
+    if (row_) {
+      pin_ = row_pin(r.x, u.x);
+      r = row_fold(r, pin_);
+    }
     fr_ = r;
     fu_ = u;
     // indices of the start, nudged along the direction off any plane
@@ -246,14 +267,23 @@ void CharacteristicTracer::fast_step(SegmentList& dst)
   tc = std::max(tc, 0.0);
   double d = std::min(std::min(tx, ty), std::min(tz, tc));
   const size_t k = fp.at(fix_, fiy_, fin_);
-  dst.push_back(d, fp.material[k], fp.sqrtkT[k], fp.dm[k], fp.region[k], fr_, fu_);
+  dst.push_back(d, fp.material[k], fp.sqrtkT[k], fp.dm[k], fp.region[k],
+    row_ ? row_unfold(fr_, pin_) : fr_, fu_);
   fr_ += d * fu_;
   const double eps = 1e-12 * (1.0 + d);
   if (tx - d <= eps) {
     int nxt = fix_ + (fu_.x > 0.0 ? 1 : -1);
     if (nxt < 0 || nxt >= fp.nx) {
-      fu_.x = -fu_.x;  // reflective face
-      fr_.x = nxt < 0 ? fp.x0 : fp.x1;
+      // the cell's x face: into the neighbouring pin of a row, else reflective
+      const int np = pin_ + (nxt < 0 ? -1 : 1);
+      if (row_ && np >= 0 && np < row().n) {
+        pin_ = np;
+        fix_ = nxt < 0 ? fp.nx - 1 : 0;
+        fr_.x = nxt < 0 ? fp.x1 : fp.x0;
+      } else {
+        fu_.x = -fu_.x;
+        fr_.x = nxt < 0 ? fp.x0 : fp.x1;
+      }
     } else {
       fix_ = nxt;
     }

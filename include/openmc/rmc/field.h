@@ -16,6 +16,7 @@
 #include "openmc/memory.h"
 #include "openmc/particle_data.h"
 #include "openmc/position.h"
+#include "openmc/rmc/row.h"
 #include "openmc/vector.h"
 
 namespace openmc {
@@ -115,8 +116,22 @@ public:
   int64_t region(int32_t cell_id, int32_t instance, int64_t mesh_bin) const;
 
   //! Ray source box of the random ray solve, which contains every region
-  Position box_lower_left() const { return box_lower_left_; }
-  Position box_upper_right() const { return box_upper_right_; }
+  //! The field's box; inside a RowScope (bank positions in the row, see
+  //! row.h) the row's, which reflects only at its two ends
+  Position box_lower_left() const
+  {
+    Position b = box_lower_left_;
+    if (row_mode())
+      b.x = row().x0;
+    return b;
+  }
+  Position box_upper_right() const
+  {
+    Position b = box_upper_right_;
+    if (row_mode())
+      b.x = row().x0 + row().n * row().P;
+    return b;
+  }
 
   //----------------------------------------------------------------------------
   // Group structure, emission, and shapes (Stage 4 proposals and controls)

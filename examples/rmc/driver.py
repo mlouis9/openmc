@@ -268,6 +268,10 @@ def generation(state, backend, cfg):
         r = backend.residual(t, cfg.N[t], state.a, b, k, seed_of(cfg.seed, n, 'res_' + t))
         cand = backend.concat(cand, r)
     residual_f = backend.tag_sum(cand, 'f')
+    row_diag = None
+    if hasattr(backend, 'row_assign'):
+        # the row (row.py): every injected particle to a uniformly drawn pin
+        cand, row_diag = backend.row_assign(cand, seed_of(cfg.seed, n, 'row'))
     if crn.keyed() and 'w' in cand:
         cand['key'] = crn.injection_keys(n, len(cand['w']))
     # response atlas (patch 0101): the injected population and the bank of chosen generations
@@ -438,6 +442,12 @@ def generation(state, backend, cfg):
     # flights of the incoming bank), if the backend has one
     if hasattr(backend, 'tally'):
         diag['tally'] = backend.tally(state.a, f, seed_of(cfg.seed, n, 'tally'))
+    if hasattr(backend, 'row_rebalance'):
+        cand, rb_ = backend.row_rebalance(cand)
+        if row_diag is not None:
+            row_diag['rebalance'] = rb_
+    if row_diag is not None:
+        diag['row'] = row_diag
     if crn.keyed() and 'key' in cand:
         cand = crn.resample(cand, cfg.N_B, n)
     else:

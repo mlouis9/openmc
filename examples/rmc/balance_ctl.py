@@ -641,6 +641,10 @@ class RayQoi:
             if D2 is not None:
                 self.D2.append(D2[self.regions])
             self.B.append(np.asarray(B, float)[self.regions])
+            bp_ = getattr(self, 'bank_pin', None)
+            if bp_ is not None:
+                # the row (row.py): the bank part of every pin's rate
+                self.Bpin = getattr(self, 'Bpin', []) + [np.asarray(bp_, float)[:, self.regions]]
             self.f.append(float(f))
             ml = getattr(self.lr, '_mg_last', None)
             if ml is not None:
@@ -665,6 +669,18 @@ class RayQoi:
                     if key == 'rx':
                         continue
                     self.Bx.setdefault(key, []).append(np.asarray(v, float)[self.regions])
+
+    def _row_summary(self, F):
+        """The row (row.py): every pin's bank part per generation. The JSON
+        holds the whole-fuel series [gen, pin]; the per-region series go to
+        the sidecar row_npz (float32) when it is set."""
+        Bp = np.array(self.Bpin) / F[:, None, None]              # [gen, pin, region]
+        out = dict(B_pin_whole_gen=Bp.sum(2).tolist(), n_pin=int(Bp.shape[1]))
+        path = getattr(self, 'row_npz', None)
+        if path and getattr(self, 'final', False):      # not at the per-generation snapshots
+            np.savez(path, B_pin=Bp.astype(np.float32), F=F, regions=np.asarray(self.regions))
+            out['row_npz'] = str(path)
+        return out
 
     def low_band(self, a):
         """L_b per fuel region at amplitudes a: lane constants times the
@@ -780,6 +796,7 @@ class RayQoi:
                     low_share=float((Ln.sum(0) / (Ln + Dn + Bn).sum(0)).mean()),
                     diff_share=float((Dn.sum(0) / (Ln + Dn + Bn).sum(0)).mean()), n_active=len(F),
                     B_gen=(Bn / F[:, None]).tolist(), D_gen=(Dn / F[:, None]).tolist(),
+                    **(self._row_summary(F) if getattr(self, 'Bpin', None) else {}),
                     capture=RayQoi.capture,
                     K_hist=list(getattr(self, '_K_hist', [])), alloc=getattr(self, 'alloc_hist', []),
                     Dband_gen=(np.array(getattr(self, 'Dband', [])) / F[:len(getattr(self, 'Dband', [])), None]).tolist(),

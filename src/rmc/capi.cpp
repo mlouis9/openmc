@@ -1,4 +1,5 @@
 #include "openmc/rmc/capi.h"
+#include "openmc/rmc/tracer.h"
 
 #include <exception>
 
@@ -87,7 +88,15 @@ extern "C" int openmc_rmc_field_locate(
   if (!rmc::loaded_field)
     return no_field();
   GeometryState p;
+  const bool rw = rmc::row_on();
   for (int64_t i = 0; i < n; ++i) {
+    if (rw) {
+      // a row position: the local position in its pin
+      double q[3] = {xyz[3 * i], xyz[3 * i + 1], xyz[3 * i + 2]};
+      q[0] = rmc::row_fold({q[0], q[1], q[2]}, rmc::row_pin(q[0], 0.0)).x;
+      region[i] = locate_point(q, p) ? rmc::loaded_field->locate(p) : -1;
+      continue;
+    }
     region[i] =
       locate_point(xyz + 3 * i, p) ? rmc::loaded_field->locate(p) : -1;
   }

@@ -7,6 +7,8 @@
 #   CONFIG nz3k, n10k : cheaper residual (add-back states 3000, or residual samples 10 000 per tag)
 #   CONFIG c16a-d (round 16, --gcl, openmc-gcl worktree): a R120 K16 s8 Z24k; b = a + line allocation; c R60 K12 s24 Z12k
 #          (round 14's model optimum); d R120 K4 s8 Z24k
+#   CONFIG row<N>[r] (round 22): a row of N pins (lattice scaling), BPP thousand bank particles per pin (default 25),
+#          ACT active generations (default 240); r: with the coarse rebalance (row.py)
 #   CONFIG c21p (round 21): c16c with gate P1's per-region importance log (--p1-table $ROOT/g30/p1/p1_tables.npz)
 #   CONFIG c21r (round 21): c16c seeds for the depletion responses on the QOI lanes (RMC_RESPONSES, at the node)
 #   CONFIG c18<imp>[Z<k>][B<k>] (round 18): c16c with the add-back importance table cap (regional capture per neutron
@@ -58,6 +60,14 @@ case $cfg in
   c21p) extra="--lr-lhs 12 --lr-rays 60 --lr-K 12 --lr-sites 24 --hybrid 16 1 12000 16 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl --p1-table $ROOT/g30/p1/p1_tables.npz"; base=2100000000 ;;   # c16c with gate P1's per-region importance log (round 21)
   c21r) extra="--lr-lhs 12 --lr-rays 60 --lr-K 12 --lr-sites 24 --hybrid 16 1 12000 16 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl"; base=2150000000 ;;   # c16c, the responses on the QOI lanes at the node (round 21, RMC_RESPONSES)
   c22r) extra="--lr-lhs 12 --lr-rays 60 --lr-K 12 --lr-sites 24 --hybrid 16 1 12000 16 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl"; base=2200000000 ;;   # c21r with the responses' share of the tally-only energies (RMC_RESP_MIX, default 0.25; round 22)
+  row[0-9]*) # round 22: the lattice scaling study, a row of N pins (stage8 --row, row.py), c16c's allocation with
+      # BPP thousand bank particles per pin (default 25) and ACT active generations (default 240); suffix r: with
+      # the coarse rebalance of the bank's pin-wise weight
+      [[ $cfg =~ ^row([0-9]+)(r?)$ ]] || { echo "bad CONFIG $cfg"; exit 1; }
+      rn=${BASH_REMATCH[1]}; rr=${BASH_REMATCH[2]}; bpp=${BPP:-25}; nb=$(( rn * bpp * 1000 ))
+      extra="--lr-lhs 12 --lr-rays 60 --lr-K 12 --lr-sites 24 --hybrid 16 1 12000 16 --active ${ACT:-240} --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl --row $rn --N-B $nb --N-delta $nb"
+      [ -n "$rr" ] && extra="$extra --row-rebalance mean"
+      base=$(( 2300000000 + 1000000 * rn + ( ${#rr} * 500000 ) )) ;;
   c16a) extra="--lr-lhs 12 --lr-rays 120 --lr-K 16 --hybrid 16 1 24000 16 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl"; base=964000000 ;;
   c16b) extra="--lr-lhs 12 --lr-rays 120 --lr-K 16 --hybrid 16 1 24000 16 --hybrid-lines 1 4 64 4 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl"; base=965000000 ;;
   c16c) extra="--lr-lhs 12 --lr-rays 60 --lr-K 12 --lr-sites 24 --hybrid 16 1 12000 16 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl"; base=966000000 ;;

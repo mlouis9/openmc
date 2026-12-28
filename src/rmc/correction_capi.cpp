@@ -27,6 +27,7 @@ using namespace openmc;
 
 namespace {
 
+
 rmc::FlightAux last_aux;
 
 int prepare()
@@ -456,6 +457,7 @@ extern "C" int openmc_rmc_near_kernel(int64_t n, const double* x,
 {
   if (int err = prepare())
     return err;
+  rmc::RowScope row_scope_;   // bank positions are row positions
   const auto& field = *rmc::loaded_field;
   rmc::KernelScratch tracer;
   rmc::XsProbe probe;
@@ -535,6 +537,7 @@ extern "C" int openmc_rmc_grouped_fission_weights(int64_t n_cand,
 {
   if (int err = prepare())
     return err;
+  rmc::RowScope row_scope_;   // bank sites are row positions
   rmc::KernelScratch tracer;
   rmc::XsProbe probe;
   vector<rmc::EmissionRecord> group;
@@ -590,6 +593,7 @@ extern "C" int openmc_rmc_propagate_aux(int32_t in, int64_t n, double k,
     return OPENMC_E_INVALID_ID;
   if (int err = prepare())
     return err;
+  rmc::RowScope row_scope_;   // bank sites are row positions
   last_aux = rmc::FlightAux();
   last_aux.children = children != 0;
   const int64_t R = rmc::loaded_field->n_regions();
@@ -602,6 +606,11 @@ extern "C" int openmc_rmc_propagate_aux(int32_t in, int64_t n, double k,
       last_aux.region_nf_ev0.assign(R, 0.0);
       if (rmc::responses().size() > 0)
         last_aux.region_x_ev.assign(R * rmc::responses().size(), 0.0);
+      if (rmc::row_on()) {
+        last_aux.pin_nf_ev.assign(R * rmc::row().n, 0.0);
+        if (rmc::responses().size() > 0)
+          last_aux.pin_x_ev.assign(R * rmc::row().n * rmc::responses().size(), 0.0);
+      }
     }
     if (rmc::completion().E_c > 0.0) {
       last_aux.region_nf_comp.assign(R, 0.0);
@@ -793,6 +802,7 @@ extern "C" int openmc_rmc_ock_sums(int64_t n_cand, const double* y,
 {
   if (int err = prepare())
     return err;
+  rmc::RowScope row_scope_;   // bank positions are row positions
   const auto& field = *rmc::loaded_field;
   // table laws on the field's fine grid, or on the grid given
   const vector<double> fine = n_grid > 1 ? vector<double>(grid, grid + n_grid)
@@ -858,6 +868,7 @@ extern "C" int openmc_rmc_two_collision_sums_g(int64_t n_cand, const double* y,
   openmc::rmc::ProfScope prof_x2(7);
   if (int err = prepare())
     return err;
+  rmc::RowScope row_scope_;   // bank positions are row positions
   const auto& field = *rmc::loaded_field;
   const int64_t R = field.n_regions();
   std::vector<int32_t> mat(n_cand, -1);
@@ -917,6 +928,7 @@ extern "C" int openmc_rmc_two_collision_sums(int64_t n_cand, const double* y,
 {
   if (int err = prepare())
     return err;
+  rmc::RowScope row_scope_;   // bank positions are row positions
   const auto& field = *rmc::loaded_field;
   rmc::KernelScratch tr;
   rmc::XsProbe probe;
@@ -1323,6 +1335,10 @@ extern "C" int openmc_rmc_lane_sums(int64_t n_cand, const double* y, const doubl
 {
   if (int err = prepare())
     return err;
+  if (rmc::row_on()) {
+    set_errmsg("RMC lane_sums: the lane union is not available in the row.");
+    return OPENMC_E_INVALID_ARGUMENT;
+  }
   const auto& field = *rmc::loaded_field;
   std::vector<int32_t> mat(n_cand);
   for (int64_t c = 0; c < n_cand; ++c)
@@ -2156,5 +2172,31 @@ extern "C" int openmc_rmc_flight_expect_multi(int32_t in, double k, const double
     set_errmsg(e.what());
     return OPENMC_E_UNASSIGNED;
   }
+  return 0;
+}
+
+//! The row (lattice scaling): n pins of pitch P along x from x0 (n = 1: off).
+//! The fast pin path must be on, and P its cell width.
+extern "C" int openmc_rmc_set_row(int n, double P, double x0)
+{
+  const auto& fp = rmc::fast_pin();
+  if (n > 1 && (!fp.on || std::abs(fp.x1 - fp.x0 - P) > 1e-9 * P || std::abs(fp.x0 - x0) > 1e-9 * P)) {
+    set_errmsg("RMC set_row: the row needs the fast pin path with x0 and pitch P equal to its cell.");
+    return OPENMC_E_INVALID_ARGUMENT;
+  }
+  rmc::row() = {n > 1 ? n : 1, P, x0};
+  return 0;
+}
+
+extern "C" int openmc_rmc_row_n() { return rmc::row().n; }
+
+//! The last propagate_aux() call's per-pin expected-value tallies:
+//! ev [n_pin * R], x [n_pin * R * NX] (either may be null)
+extern "C" int openmc_rmc_pin_tallies(double* ev, double* x)
+{
+  if (ev)
+    std::copy(last_aux.pin_nf_ev.begin(), last_aux.pin_nf_ev.end(), ev);
+  if (x)
+    std::copy(last_aux.pin_x_ev.begin(), last_aux.pin_x_ev.end(), x);
   return 0;
 }

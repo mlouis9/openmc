@@ -2598,3 +2598,31 @@ def atlas_get_sites(m, Qf):
     if sz:
         _dll.openmc_rmc_atlas_get_sites(_dp(out))
     return out.reshape(m, -1, Qf)
+
+
+def set_row(n, pitch, x0):
+    """Row of n identical copies of the fast pin cell along x (lattice scaling,
+    rmc::Row): pin p spans [x0 + p pitch, x0 + (p + 1) pitch], pin 0 being the
+    local cell, and only the row's two ends reflect. Bank sites then carry row
+    positions; the bank flights, their expected-value paths and the exact
+    cancellation's paths cross the cell's x faces into the neighbouring pins,
+    and field_locate folds row positions. n = 1 turns the row off. The fast pin
+    path must be on (set_fast_pin) with x0 and pitch equal to its cell."""
+    err = _dll.openmc_rmc_set_row(c_int(int(n)), c_double(float(pitch)), c_double(float(x0)))
+    if err:
+        raise RuntimeError('rmc.set_row: the row needs the fast pin path with x0 and pitch equal to its cell')
+
+
+def row_n():
+    """Pins in the row (1: off)."""
+    return int(_dll.openmc_rmc_row_n())
+
+
+def pin_tallies(R, NX=0):
+    """The last propagate_aux() call's expected-value tallies per pin of the
+    row: ev [n_pin, R] (the QOI) and, with NX responses, x [n_pin, R, NX]."""
+    n = row_n()
+    ev = np.zeros(n * R)
+    x = np.zeros(n * R * NX) if NX > 0 else None
+    _dll.openmc_rmc_pin_tallies(_dp(ev), _dp(x) if x is not None else None)
+    return ev.reshape(n, R), (x.reshape(n, R, NX) if x is not None else None)

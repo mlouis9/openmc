@@ -4,11 +4,13 @@
 #ifndef OPENMC_RMC_TRACER_H
 #define OPENMC_RMC_TRACER_H
 
+#include <cmath>
 #include <cstdint>
 
 #include "openmc/particle.h"
 #include "openmc/position.h"
 #include "openmc/rmc/field.h"
+#include "openmc/rmc/row.h"
 #include "openmc/vector.h"
 
 namespace openmc {
@@ -82,6 +84,11 @@ struct SegmentList {
 //! filled once from the CSG tracer (fast_pin_setup).
 //==============================================================================
 
+//! After g.event_cross_surface() in a RowScope: if the crossing reflected at
+//! one of the cell's x faces inside the row, turn it into a crossing into the
+//! neighbouring pin (pin updated, g relocated). True if it did.
+bool row_cross(Particle& g, double ux_before, int& pin);
+
 struct FastPin {
   bool on {false};
   double x0, x1, y0, y1, z0, z1, cx, cy, R, px, py;
@@ -138,6 +145,8 @@ private:
   Position fr_;              //!< fast path: position, direction, piece
   Direction fu_;
   int fix_ {0}, fiy_ {0}, fin_ {0};
+  bool row_ {false};         //!< the path runs in the row (row_mode() at begin)
+  int pin_ {0};              //!< the row's pin of the fast path's position
 
   const FrozenField& field_;
   Particle p_;               //!< scratch particle, reused between paths

@@ -333,6 +333,15 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
   const int NX = path_tally ? responses().size() : 0;
   const bool rx_on = NX > 0 && aux->region_x_ev.size() == aux->region_nf_ev.size() * NX;
   vector<double> xc_rx;
+  // the row: bank sites carry row positions; flights cross the cell's x
+  // faces into the neighbouring pins (row_cross) and reflect at the row's ends
+  const bool rw = row_mode();
+  const int64_t R_ = path_tally ? static_cast<int64_t>(aux->region_nf_ev.size()) : 0;
+  const bool pin_ev = rw && path_tally &&
+                      static_cast<int64_t>(aux->pin_nf_ev.size()) == R_ * row().n;
+  const bool pin_rx = pin_ev && rx_on && aux->pin_x_ev.size() == aux->pin_nf_ev.size() * NX;
+  if (rw && tw.on)
+    fatal_error("RMC flight: the twin is not available in the row.");
   if (tw_on) {
     aux->f_dt.clear();
     aux->f_pt.clear();
@@ -425,10 +434,16 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
             }
           } else {
             aux->region_nf_ev[reg] += wgt * evc;
+            const int64_t pr = pin_ev ? row_pin(pchunk.start[j].x, pchunk.direction[j].x) * R_ + reg : -1;
+            if (pin_ev)
+              aux->pin_nf_ev[pr] += wgt * evc;
             if (rx_on && rx) {
               const double evr = wgt * wrr * std::exp(-tau) * ex;
               for (int x = 0; x < NX; ++x)
                 aux->region_x_ev[reg * NX + x] += evr * rx[x];
+              if (pin_rx)
+                for (int x = 0; x < NX; ++x)
+                  aux->pin_x_ev[pr * NX + x] += evr * rx[x];
             }
           }
           if (ev0_on && w0 != 0.0)
@@ -529,10 +544,13 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
     }
     double dtau = 0.0;
 
-    // Place the geometry particle
-    g_.r() = par.r;
+    // Place the geometry particle (in the row: at the site's local position
+    // in its pin)
+    int pin = rw ? row_pin(par.r.x, par.u.x) : 0;
+    const Position r_loc = rw ? row_fold(par.r, pin) : par.r;
+    g_.r() = r_loc;
     g_.u() = par.u;
-    g_.r_last() = par.r;
+    g_.r_last() = r_loc;
     g_.u_last() = par.u;
     g_.wgt() = 1.0;
     g_.surface() = SURFACE_NONE;
@@ -570,7 +588,7 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
       continue;
     }
     for (int64_t n_col = 0;; ++n_col) {
-      const Position atl_r0 = g_.r();
+      const Position atl_r0 = rw ? row_unfold(g_.r(), pin) : g_.r();
       const Direction atl_u0 = g_.u();
       if (n_col >= 1'000'000) {
         fatal_error("RMC flight: more than 10^6 collisions in one history.");
@@ -616,9 +634,12 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
           break;
         }
         tau -= sigma * d_b;
+        const double ux_ = g_.u().x;
         g_.event_cross_surface();
         if (!g_.alive())
           break;
+        if (rw)
+          row_cross(g_, ux_, pin);
       }
       if (!collided) {
         ++st.leaked;
@@ -773,7 +794,7 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
         continue;
       }
 
-      out.push_back({g_.r(), col.u, col.E, wgt * col.factor,
+      out.push_back({rw ? row_unfold(g_.r(), pin) : g_.r(), col.u, col.E, wgt * col.factor,
         col.kind == 1 ? Tag::s : Tag::f});
       if (aux && aux->children) {
         aux->parent.push_back(i);

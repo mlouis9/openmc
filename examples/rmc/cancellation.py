@@ -493,7 +493,11 @@ class GroupedFissionCancellation:
         if len(el) == 0:
             return gid, np.zeros(1, dtype=np.int64), np.zeros(0, dtype=np.int64)
         reg = np.maximum(self.rmc.field_locate(bank['r'][el]), 0)
-        zone = self.rep.zone[reg]
+        zone = self.rep.zone[reg].astype(np.int64)
+        import row as rowmod
+        if rowmod.on():
+            # groups within pins of the row
+            zone = zone + (int(self.rep.zone.max()) + 1) * rowmod.pins(bank['r'][el])
         E = np.where(bank['rk'][el] == 1, bank['rE'][el], bank['E'][el])
         dec = np.floor(np.log10(np.maximum(E, 1e-5))).astype(np.int64)
         import crn

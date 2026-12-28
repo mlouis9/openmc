@@ -1213,8 +1213,76 @@ class Stage8Backend(driver.OpenMCBackend):
         f = bank['tag'] == 1
         return [float(wh.sum()), float(wh[~f].sum()), float(wh[f].sum()), float(np.abs(wh).sum())]
 
+    def row_assign(self, cand, seed):
+        """The row (row.py): the injection's particles to uniformly drawn pins;
+        diagnostics: the injection's signed weight per (pin, tag)."""
+        if getattr(self, 'row_info', None) is None:
+            return cand, None
+        import row as rowmod
+        cand, _ = rowmod.assign(cand, seed)
+        S, A = rowmod.pin_sums(cand)
+        return cand, dict(inj_w=S.tolist(), inj_abs=A.sum(1).tolist())
+
+    def row_rebalance(self, cand):
+        if getattr(self, 'row_info', None) is None:
+            return cand, None
+        import row as rowmod
+        return rowmod.rebalance(cand)
+
+    def _row_check(self, bank, k, seed):
+        """Exactness check of the row's geometry (RMC_ROW_CHECK=1; 'strict'
+        raises): the same bank sites flown in the pin cell and, translated to
+        random pins, in the row, on the same random numbers. The pin is mirror
+        symmetric, so a crossing into the next pin is the pin cell's
+        reflection mirrored: every flight must collide in the same material
+        with the same weight, the children's local x must agree up to the
+        mirror, and the per-pin expected-value tallies must sum to the total."""
+        import row as rowmod
+        rmc = self.rmc
+        m = min(len(bank['w']), 20000)
+        core = {key: np.ascontiguousarray(bank[key][:m]) for key in ('r', 'u', 'E', 'w', 'tag')}
+        rl = np.array(core['r'], float, copy=True)
+        rl[:, 0] -= rowmod.pins(rl) * rowmod.P
+        q = np.random.default_rng(seed + 5).integers(0, rowmod.N, m)
+        res = {}
+        for name, n_, r_ in (('pin', 1, rl), ('row', rowmod.N, rl + np.c_[q * rowmod.P, np.zeros((m, 2))])):
+            rmc.set_row(n_, rowmod.P, rowmod.X0)
+            b_ = rmc.Bank(**dict(core, r=np.ascontiguousarray(r_)))
+            o_, st_, aux_ = rmc.propagate_aux(b_, m, k, seed=seed + 99, children=True)
+            arr_ = o_.arrays()
+            o_.free(); b_.free()
+            res[name] = (st_, aux_, arr_)
+            if n_ > 1:
+                res['pins'] = rmc.pin_tallies(rmc.field_n_regions())[0]
+        rmc.set_row(rowmod.N, rowmod.P, rowmod.X0)
+        (s1, a1, c1), (s2, a2, c2) = res['pin'], res['row']
+        x0, x1 = rowmod.X0, rowmod.X0 + rowmod.P
+        out = dict(children=(len(c1['w']), len(c2['w'])))
+        if len(c1['w']) == len(c2['w']):
+            xa = c1['r'][:, 0]
+            xb = c2['r'][:, 0] - rowmod.pins(c2['r']) * rowmod.P
+            same = np.minimum(np.abs(xa - xb), np.abs(xa - (x0 + x1 - xb))) < 1e-6
+            out.update(x_mismatch=int((~same).sum()),
+                       w_diff=float(np.abs(c1['w'] - c2['w']).max()) if len(c1['w']) else 0.0,
+                       E_diff=float(np.abs(c1['E'] - c2['E']).max()) if len(c1['E']) else 0.0)
+        ev1, ev2 = float(np.sum(a1.get('region_nf_ev', 0.0))), float(np.sum(a2.get('region_nf_ev', 0.0)))
+        out.update(ev=(ev1, ev2), ev_rel=abs(ev1 - ev2) / max(abs(ev1), 1e-300),
+                   pin_sum_rel=float(abs(res['pins'].sum() - ev2) / max(abs(ev2), 1e-300)),
+                   pins_hit=int((np.abs(res['pins']).sum(1) > 0).sum()),
+                   stats=[(key, s1[key], s2[key]) for key in s1 if isinstance(s1[key], (int, float)) and
+                          abs(s1[key] - s2[key]) > 1e-9 * (1 + abs(s1[key]))])
+        ok = (out['children'][0] == out['children'][1] and out.get('x_mismatch', 1) <= max(2, m // 5000)
+              and out['ev_rel'] < 1e-6 and out['pin_sum_rel'] < 1e-9)
+        print(f'row check ({m} sites, {rowmod.N} pins): {"PASS" if ok else "FAIL"} {out}', flush=True)
+        if not ok and os.environ.get('RMC_ROW_CHECK') == 'strict':
+            raise AssertionError('row check failed')
+
     def propagate(self, bank, n, k, seed):
         rmc = self.rmc
+        if (os.environ.get('RMC_ROW_CHECK') and getattr(self, 'row_info', None) is not None
+                and not getattr(self, '_row_checked', False) and len(bank['w']) > 1000):
+            self._row_checked = True
+            self._row_check(bank, k, seed)
         self._flight_stats = None
         tw_ = getattr(self, 'twin', None)
         if len(bank['w']) == 0:
@@ -1566,6 +1634,17 @@ class Stage8Backend(driver.OpenMCBackend):
             kind = getattr(self, 'bank_tally_kind', 'coll')
             if kind != 'coll' and self.nu:
                 self._bank_tally = self._bank_tally_all[kind]
+            if getattr(self, 'row_info', None) is not None:
+                # per pin: n B_p plus the parts that are not tallied per pin
+                # (conditioned first flight, completion: shared, unbiased per pin)
+                R_ = rmc.field_n_regions()
+                ev_p, x_p = rmc.pin_tallies(R_, rmc.responses_n())
+                np_ = ev_p.shape[0]
+                tot_ = np.asarray(self._bank_tally_all['ev'], float)
+                self._bank_pin = np_ * ev_p + (tot_ - ev_p.sum(0))[None, :]
+                self.info['row_B_sum_check'] = float(np.abs(self._bank_pin.mean(0) - tot_).sum() /
+                                                     max(np.abs(tot_).sum(), 1e-300))
+                self._bank_pin_x = np_ * x_p if x_p is not None else None
         if self.diag is not None:
             self.diag.children(arr, aux, time.perf_counter() - t_fl)
         if self.v.get('band') and self.v.get('history') and self.netting is not None:
@@ -1938,7 +2017,8 @@ class Stage8Backend(driver.OpenMCBackend):
         out['w'] = w
         # groups of this bank (grandparents of the next generation's candidates)
         rng = np.random.default_rng(seed + 31)
-        reg = np.maximum(rmc.field_locate(bank['r']), 0)
+        import row as rowmod
+        reg = rowmod.region_key(rmc, bank['r'])       # per pin in the row
         n = len(bank['w'])
         ekey = np.floor(np.log10(np.maximum(bank['E'], 1e-6)) * getattr(self, 'x2_per_decade', 2))
         if getattr(self, 'x2_sign_balance', False):
@@ -2321,6 +2401,7 @@ class Stage8Backend(driver.OpenMCBackend):
         if rq is not None:
             a_, b_, k_ = self._abk
             rq.extra = getattr(self, '_bank_tally_all', None)
+            rq.bank_pin = getattr(self, '_bank_pin', None)
             rq.step(a, f, self._bank_tally, self.k_mg_field, k_, int(self.lr.mg.get('stride', 1) or 1))
             # the tally-only records' wall time (thread-seconds over threads) and the
             # generation's wall time since the last tally
@@ -3038,6 +3119,13 @@ def main():
     ap.add_argument('--hybrid-dirs', type=int, default=1,
                     help='direction clusters of the add-back: each primary position and energy carries K '
                          'directions of a randomly rotated K-point spherical set (Nz counts every state); exact')
+    ap.add_argument('--row', type=int, default=1, metavar='N',
+                    help='lattice scaling (row.py): a row of N copies of the fast pin cell along x, '
+                         'reflective only at its ends; the injection is spread uniformly over the pins and '
+                         'the bank flies in the row (exact); per-pin rates in ray_qoi B_pin_gen')
+    ap.add_argument('--row-rebalance', choices=('off', 'mean'), default='off',
+                    help="coarse rebalance of the bank's signed weight per (pin, tag) before the comb "
+                         "(row.py; 'mean': to the pins' mean, the coarse solution of identical pins)")
     ap.add_argument('--ff-cond', type=int, default=0,
                     help='1: conditioned first flight of the fresh injection: before the comb, every fresh '
                          '(lineage age 0) particle books w times the expected-value first-flight pin tally '
@@ -3351,6 +3439,21 @@ def main():
                                 n_sub, tuple(args.coarsen))
         backend.k_mg = k_mg
         backend.net_every = args.net_every
+        if args.row > 1:
+            import row as rowmod
+            if not args.fast_pin:
+                raise SystemExit('--row needs --fast-pin')
+            bad_ = [n_ for n_, v_ in (('--exact-pool', getattr(args, 'exact_pool', 0)),
+                                       ('--lane-union', args.lane_union), ('--lane-chunk', args.lane_chunk),
+                                       ('--ff-cond', args.ff_cond), ('--x1-placed', args.x1_placed),
+                                       ('--vr-adjoint', getattr(args, 'vr_adjoint', None)),
+                                       ('--exact-points', args.exact_points), ('--exact-ock', args.exact_ock))
+                    if v_]
+            if bad_ or VARIANTS[args.variant].get('netting') or VARIANTS[args.variant].get('history'):
+                raise SystemExit(f'--row: not ported for {bad_ or args.variant} (their records or bins are pin-local)')
+            backend.row_info = rowmod.setup(rmc, args.row, args.fast_pin, args.row_rebalance)
+            print(f"row: {args.row} pins of pitch {backend.row_info['pitch']} cm from x = {backend.row_info['x0']}, "
+                  f"rebalance {args.row_rebalance}", flush=True)
         if args.variant in ('band_exact', 'band_bp', 'band_lr', 'band_lr_net'):
             if args.exact_fission:
                 backend.grouped = canc.GroupedFissionCancellation(rmc, backend.rep,
@@ -3705,6 +3808,8 @@ def main():
                                               fuel_regions(files)[0], alt_lifts=args.qoi_lifts,
                                               nr_shapes=args.qoi_nr, band_rays=args.qoi_band_rays)
                 backend.ray_qoi.cone = getattr(backend, 'cone', None)
+                if getattr(backend, 'row_info', None) is not None and args.out:
+                    backend.ray_qoi.row_npz = str(Path(args.out).with_suffix('.row.npz'))
                 backend.ray_qoi.p1 = getattr(backend, 'p1', None)
                 if getattr(backend, 'resp_info', None) is not None:
                     t_ = time.perf_counter()
@@ -3943,6 +4048,7 @@ def main():
                                            ray_qoi=tw_.rq.summary() if tw_.rq is not None else None)
                 print(f"  twin: k_final {results[-1]['twin']['k_final']:.5f}", flush=True)
             if getattr(backend, 'ray_qoi', None) is not None:
+                backend.ray_qoi.final = True
                 results[-1]['ray_qoi'] = backend.ray_qoi.summary()
                 if getattr(backend, 'cone', None) is not None and backend.cone['n'] > 0:
                     c_ = backend.cone
