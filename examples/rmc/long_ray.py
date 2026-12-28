@@ -975,6 +975,36 @@ class LongRayResidual:
         else:
             rmc.set_site_wref(0.0)
         qm = float(getattr(self, 'qoi_mix', 0.0) or 0.0)
+        rmix = float(getattr(self, 'resp_mix', 0.0) or 0.0)
+        if qm <= 0.0 and rmix > 0.0:
+            # the depletion responses' share of the tally-only energies (round 22): per field group, the mean over
+            # the responses of each response's share of its own low-part rate (the multigroup sweep flux of the
+            # past generations times the response's collapsed cross section), uniform in lethargy within the
+            # group, floored at 1e-3 of the rays' own proposal; mixed with the rays' proposal. Records at the
+            # energies where the capture QOI seldom draws (the fast range: U-238 fission, the flux) then carry
+            # bounded weights. Fixed before the draws, so exact.
+            pr_ = np.diff(np.concatenate([[0.0], self.e_cdf]))
+            pr_ = pr_ / pr_.sum()
+            pdr = None
+            try:
+                ph_ = self.mg_flux().sum(0)                       # [R, G]
+                rate = np.einsum('rgx,rg->gx', self.resp_sig_mg, ph_)
+                share = rate / np.maximum(rate.sum(0, keepdims=True), 1e-300)
+                wg = share.mean(1)
+                import band_field as bfm
+                fine_ = self.e_edges
+                gof_ = bfm.group_of_fine(fine_, np.array(self.rmc.field_groups()))
+                du_ = np.diff(np.log(np.maximum(fine_, 1e-300)))
+                dug_ = np.bincount(gof_, weights=du_, minlength=len(wg))
+                pdr = wg[gof_] * du_ / np.maximum(dug_[gof_], 1e-300)
+                pdr = 0.999 * pdr / pdr.sum() + 0.001 * pr_
+            except Exception as e_:
+                pdr = None
+                if not getattr(self, '_resp_mix_warned', False):
+                    print(f'  resp mix: no proposal ({e_!r}); the rays\' own', flush=True)
+                    self._resp_mix_warned = True
+            if pdr is not None and np.isfinite(pdr).all():
+                rmc.long_ray_set_qoi_cdf(np.cumsum((1.0 - rmix) * pr_ + rmix * pdr / pdr.sum()))
         if qm > 0.0:
             # the tally-only energies' own proposal: a defensive mixture of
             # the rays' (adapted to the residual's lanes) with the static

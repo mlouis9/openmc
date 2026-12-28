@@ -115,7 +115,9 @@ for xi, lab in enumerate(labels):
         m = min(len(sa), len(sr))
         ia = sa[np.linspace(0, len(sa) - 1, m).astype(int)]; ir = sr[np.linspace(0, len(sr) - 1, m).astype(int)]
         f0 = np.median((arv[ia] * ta) / (rv0[ir] * t_rmc)); f1 = np.median((arv[ia] * ta) / (rv1[ir] * t_rmc))
-        out += (f' {dm / sd:+14.2f}s {f0:9.2f} {f1:9.2f} {awv * ta / (wv0 * t_rmc):10.2f} {awv * ta / (wv1 * t_rmc):10.2f}')
+        out += (f' {dm / sd:+14.2f}s {f0:9.2f} {f1:9.2f} {awv * ta / (wv0 * t_rmc):10.2f} {awv * ta / (wv1 * t_rmc):10.2f}'
+                f'   whole: RMC {W1.mean():.6g} ({int(keep.sum())} regions), analog {Aw.mean():.6g} ({int(ka.sum())}), '
+                f'{100 * dm / Aw.mean():+.3f}%')
     else:
         out += f' {"no analog":>15s} relvar/gen median region {np.median(rv0):.2e} -> {np.median(rv1):.2e}'
     print(out)

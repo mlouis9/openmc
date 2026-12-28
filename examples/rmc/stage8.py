@@ -3726,6 +3726,9 @@ def main():
                         rs_.use_lanes()
                         backend.lr.resp_Sx = rs_.Sx
                         backend.lr.resp_rx_log = []
+                        # the responses' share of the tally-only energies (round 22; RMC_RESP_MIX, 0 to switch off)
+                        backend.lr.resp_sig_mg = np.asarray(rs_.sig, float)
+                        backend.lr.resp_mix = float(os.environ.get('RMC_RESP_MIX', '0.25'))
                         print(f'  responses on the QOI lanes ({time.perf_counter() - t_:.1f} s for the lane tables)', flush=True)
                     if args.gcl:
                         gcl_setup(rmc, backend, files)
