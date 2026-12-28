@@ -7,10 +7,10 @@
 #      0.5, 1 (injected weight x1, 1.5, 2, 3), 24 replicas each: the exponent p of V ~ W^p
 #   S3 cancellation per cost: two-collision groups 64 and 128, reach 15 cm, every generation, fission groups 32
 #      (12 replicas each; production's base is S2's ETA 0)
-#   S4 physics ladder (needs FULLXS, a standard library with inelastic data and thermal laws, e.g. OpenMC's
-#      ENDF/B-VII.1 HDF5 library): whole precompute and 12 RMC + 12 analog replicas for g30 with all reaction
-#      channels (simplified target physics), g30 with S(alpha,beta), free gas and probability tables, water with the
-#      simplified physics, and water with the real physics
+#   S4 transfer to water under the same evaluable reaction laws as graphite (no inelastic or (n,xn), stationary
+#      targets, no thermal law): whole precompute, 24 RMC + 24 analog replicas. H1 comes from FULLXS (a standard
+#      library, e.g. OpenMC's ENDF/B-VII.1) when the no-inelastic library has none. The realistic physics
+#      (RMC_PHYSICS=real) is left for its own phase.
 #   S5 representation floor: the collision-consistent ceiling at three shell resolutions (fuel,moderator shells
 #      4,8 / 16,32 / 32,64; production's ceiling run used 8,16)
 #   S6 analog rows with the pin-wise rebalance (CMFD feedback with the flat mode), n = 16 and 64, against the RMC rows
@@ -92,22 +92,28 @@ if [[ $PARTS == *3* ]]; then
   echo "S3 cancellation sweep: submitted"
 fi
 if [[ $PARTS == *4* ]]; then
-  if [ -z "$FULLXS" ] || [ ! -f "$FULLXS" ]; then
-    echo "S4 physics ladder: SKIPPED (set FULLXS to a standard library's cross_sections.xml)"
-  else
-    NOINEL=$RMCDIR/rmc_local_campaign/xs_noinel/cross_sections.xml; WXS=$O/xs_water_simple.xml
+  # water under the same evaluable reaction laws as graphite (no inelastic or (n,xn), stationary targets, no thermal
+  # law): the no-inelastic library plus H1 (which has no inelastic channels). FULLXS, a standard library, supplies H1
+  # when the no-inelastic library has no usable copy of it.
+  NOINEL=$RMCDIR/rmc_local_campaign/xs_noinel/cross_sections.xml; WXS=$O/xs_water_simple.xml
+  if [ -n "$FULLXS" ] && [ -f "$FULLXS" ]; then
     ( source $HPC_ENV; python3 $GW/examples/rmc/runs/merge_libs.py $NOINEL $FULLXS $WXS )
-    # name lattice physics library
-    for spec in "g30i g30 simple $FULLXS" "g30r g30 real $FULLXS" "ws water simple $WXS" "wr water real $FULLXS"; do set -- $spec
-      R=$RMCDIR/scope_$1/vwork; mkdir -p $R
-      ENVP="export RMC_ROOT=$R RMC_LAT=$2 RMC_PHYSICS=$3 RMC_XS=$4 OMP_NUM_THREADS=1"
-      jf=$(sub rmc_r23fb_$1 08:00:00 "afterok:$jb" "source $HPC_ENV; $CLEAN; $ENVP; bash $H/field_build.sh $R")
-      j=$(sub rmc_r23s4_$1 16:00:00 "afterok:$jf" "source $HPC_ENV; $CLEAN; $ENVP; bash $H/scope_runs.sh base 1 12 12"); add $j
-      AP="RMC_PITCH=3.0 RMC_MESH_N=28"; [ $2 = water ] && AP="RMC_MODERATOR=water RMC_PITCH=1.26 RMC_MESH_N=12"
-      j=$(sub rmc_r23s4an_$1 12:00:00 "afterok:$jb" "source $HPC_ENV; $CLEAN; export RMC_PHYSICS=$3 RMC_XS=$4 $AP \
-          AN_OUTD=$O/analog_$1 AN_TAG=s4; bash $H/analog_supercells.sh 1 1 12 12 --mesh"); add $j
-      echo "S4 $1 ($2, $3 physics): field build $jf, runs submitted"
-    done
+  else
+    ( source $HPC_ENV; python3 $GW/examples/rmc/runs/merge_libs.py $NOINEL $NOINEL $WXS )
+  fi
+  if ! ( source $HPC_ENV; python3 -c "
+import sys, xml.etree.ElementTree as ET
+ok = any(l.get('materials') == 'H1' for l in ET.parse('$WXS').getroot().findall('library'))
+sys.exit(0 if ok else 1)" ); then
+    echo "S4 water: SKIPPED (no H1 in the no-inelastic library; set FULLXS to a standard library's cross_sections.xml)"
+  else
+    R=$RMCDIR/scope_ws/vwork; mkdir -p $R
+    ENVP="export RMC_ROOT=$R RMC_LAT=water RMC_PHYSICS=simple RMC_XS=$WXS OMP_NUM_THREADS=1"
+    jf=$(sub rmc_r23fb_ws 08:00:00 "afterok:$jb" "source $HPC_ENV; $CLEAN; $ENVP; bash $H/field_build.sh $R")
+    j=$(sub rmc_r23s4_ws 16:00:00 "afterok:$jf" "source $HPC_ENV; $CLEAN; $ENVP; bash $H/scope_runs.sh base 1 24 12"); add $j
+    j=$(sub rmc_r23s4an_ws 12:00:00 "afterok:$jb" "source $HPC_ENV; $CLEAN; export RMC_PHYSICS=simple RMC_XS=$WXS \
+        RMC_MODERATOR=water RMC_PITCH=1.26 RMC_MESH_N=12 AN_OUTD=$O/analog_ws AN_TAG=s4; bash $H/analog_supercells.sh 1 1 24 24 --mesh"); add $j
+    echo "S4 water (simplified physics): field build $jf, runs submitted"
   fi
 fi
 if [[ $PARTS == *5* ]]; then

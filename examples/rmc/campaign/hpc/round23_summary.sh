@@ -15,8 +15,8 @@ $PYTHON campaign/hpc/summarize.py $FN/g30/tq $O/packs g30x_base >> $R 2>&1
 sec "S2 variance law (null injection) and S3 cancellation per cost, g30 fresh, against analog an_n1ml12"
 $PYTHON gates/scope_analyze.py $ROOT/g30/tq g30_base g30_nl25 g30_nl50 g30_nl100 g30_xg64 g30_xg128 g30_xd15 g30_xe g30_fg32 \
   --analog $A --analog-glob 'an_n1ml12_s*.json' --law >> $R 2>&1
-sec "S4 physics ladder (each against its own analog)"
-for spec in "g30i g30" "g30r g30R" "ws water" "wr waterR"; do set -- $spec
+sec "S4 water under the evaluable laws (against its own analog)"
+for spec in "ws water"; do set -- $spec
   T=$RMCDIR/scope_$1/vwork; lat=g30; [[ $2 == water* ]] && lat=water
   echo "-- $1: field build stages (s)"; awk 'NR>1{print $1, $2-p} {p=$2}' $T/$lat/times.txt 2>/dev/null | tr '\n' ' '; echo
   [ -d $O/analog_$1 ] && $PYTHON gates/scope_analyze.py $T/$lat/tq ${2}_base --analog $O/analog_$1 --analog-glob 'an_n1ms4_s*.json'
