@@ -73,12 +73,33 @@ def matched_physics(settings):
     at 3.0 cm pitch: the region below the floor is worth 2400 pcm in k). RMC_CUTOFF overrides
     the cutoff energy (0 restores OpenMC's default of no cutoff).
     """
-    settings.free_gas_threshold = 1e-6
-    settings.ptables = False
+    if real_physics():
+        # RMC_PHYSICS=real (round 23 physics ladder): OpenMC's defaults for target motion (free gas below
+        # 400 kT, S(alpha,beta) where the moderator has it, see materials()) and the unresolved-resonance
+        # probability tables; the energy cutoff stays (with thermal motion it loses almost nothing)
+        settings.ptables = True
+    else:
+        settings.free_gas_threshold = 1e-6
+        settings.ptables = False
     E_cut = float(os.environ.get('RMC_CUTOFF', '1e-5'))
     if E_cut > 0.0:
         settings.cutoff = {'energy_neutron': E_cut}
     settings.temperature = {'default': 294.0, 'method': 'nearest'}
+
+
+def real_physics():
+    """RMC_PHYSICS=real: thermal scattering laws, free-gas target motion and probability tables
+    (with a library that has inelastic scattering, RMC_XS); anything else: the simplified physics of
+    every earlier benchmark."""
+    return os.environ.get('RMC_PHYSICS', 'simple') == 'real'
+
+
+def _library_has(nuc):
+    import xml.etree.ElementTree as ET
+    xml = os.environ.get('OPENMC_CROSS_SECTIONS')
+    if not xml or not os.path.exists(xml):
+        return True
+    return any(lib.get('materials') == nuc for lib in ET.parse(xml).getroot().findall('library'))
 
 
 def materials():
@@ -140,10 +161,17 @@ def materials():
         mod.add_nuclide('H1', 2.0)
         mod.add_nuclide('O16', 1.0)
         mod.set_density('g/cm3', 0.74)
+        if real_physics():
+            mod.add_s_alpha_beta('c_H_in_H2O')
         return fuel, mod
     mod = openmc.Material(material_id=MAT_MOD, name='graphite')
-    mod.add_nuclide('C0', 1.0)  # ENDF/B-VII.1 name; C12/C13 in later libraries
+    if _library_has('C0'):
+        mod.add_nuclide('C0', 1.0)  # ENDF/B-VII.1 name; C12/C13 in later libraries
+    else:
+        mod.add_element('C', 1.0)
     mod.set_density('g/cm3', 1.7)
+    if real_physics():
+        mod.add_s_alpha_beta('c_Graphite')
     return fuel, mod
 
 

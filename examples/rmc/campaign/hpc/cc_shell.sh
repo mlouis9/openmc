@@ -9,7 +9,7 @@ source "$(cd "$(dirname "$0")/.." && pwd)/local_env.sh"
 np=${1:-12}; n0=${2:-100}; sub=${3:-cc}
 OUTD=$RMCDIR/${CC_OUTROOT:-hpc_out_cc1}/$sub; mkdir -p $OUTD $ROOT/g30/tq
 cd $WT/examples/rmc
-export n0 OUTD sub CC_EXTRA CC_M CC_NP CC_MD PYTHON
+export n0 OUTD sub CC_EXTRA CC_M CC_NP CC_MD CC_NSHELLS PYTHON
 first=${CC_FIRST:-1}
 seq $first $((first + np - 1)) | xargs -P $np -I{} bash -c '
   i={}

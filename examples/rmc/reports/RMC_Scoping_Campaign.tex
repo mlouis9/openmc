@@ -1,0 +1,116 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=2.3cm]{geometry}
+\usepackage{lmodern}
+\usepackage[T1]{fontenc}
+\usepackage{microtype}
+\usepackage{amsmath,amssymb,bm}
+\usepackage{booktabs,tabularx,array}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage[section]{placeins}
+\usepackage[dvipsnames]{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage[hidelinks]{hyperref}
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.6em}{}
+\setlist{itemsep=2pt,topsep=4pt}
+\pagestyle{fancy}\fancyhf{}
+\lhead{\small Residual Monte Carlo: scoping campaign}\rhead{\small\thepage}
+\renewcommand{\headrulewidth}{0.3pt}
+\setlength{\parskip}{4pt}\setlength{\parindent}{0pt}
+\captionsetup{font=small,labelfont=bf,width=0.95\textwidth}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\newcolumntype{C}{>{\centering\arraybackslash}X}
+\newtcolorbox{keypoints}[1][Key points]{colback=gray!6,colframe=gray!55,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=gray!18}
+\newtcolorbox{correction}[1][Correction]{colback=red!3,colframe=red!45,boxrule=0.5pt,arc=1pt,
+  left=6pt,right=6pt,top=4pt,bottom=4pt,title=#1,fonttitle=\bfseries\small,coltitle=black,colbacktitle=red!10}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Residual Monte Carlo: scoping campaign}\\[4pt]
+{\Large The questions that decide a robust speedup of twenty, and the runs that answer them}\\[8pt]
+{\normalsize OpenMC fork, \texttt{examples/rmc}, rounds 22b and 23 (\texttt{overnight21\_slurm.sh}, \texttt{overnight22\_slurm.sh})}\\[2pt]
+{\normalsize December 2026}
+\end{center}
+
+\begin{abstract}\noindent
+Residual Monte Carlo (RMC) on the graphite pin cell is now 2--4 times as efficient as analog Monte Carlo for regional U-238 capture and at parity for the whole fuel, after many rounds that each tuned one device of the estimator. This campaign replaces that incremental work with six experiments, each tied to one quantity on which a robust factor of twenty depends. The variance of the current estimator is set by the absolute weight of the correction particles in the bank, which equals the injected weight times a multiplier of about six fixed by the exact cancellation, raised to an exponent $p$ between one and two that has never been measured. The campaign measures $p$ with an exactly unbiased null injection, maps the cancellation's removed fraction against its cost, localizes the one persistent offset against analog by incident energy, measures the floor that a collision-consistent field could reach as a function of its spatial resolution, and compares rows of pins with analog under the same pin-wise rebalance. It also tests, for the first time, the assumptions that every earlier result rests on, which are the absence of inelastic scattering and of thermal target motion, by rebuilding the field and the analog reference with a standard library on graphite and on water. The outcome decides the next phase directly. A measured $p$ near two together with a removed fraction near one half would put the frozen-field estimator within reach of twenty on graphite and justify building the collision-consistent field in production, while $p$ near one would cap the frozen field near five to ten and point the implementation work toward the cancellation and toward fields whose resolution follows the residual. A bias under the realistic physics would identify which exact components must be generalized before any speedup can be claimed for a reference solve.
+\end{abstract}
+
+\section{Method and target}
+
+The low-order field $\tilde\psi$ is frozen for the run, the continuous-energy operator $L$ defines the residual $r=q-L\tilde\psi$, and signed particles estimate the correction $\varepsilon=\psi-\tilde\psi$, which solves $L\varepsilon=r$. Each generation injects particles drawn from $|r|$ with absolute weight $W_I$ per neutron produced, the bank carries their descendants one collision per generation, and the exact cancellation removes a fraction $f$ of the bank's absolute weight on alternate generations, which leaves a steady bank weight
+\begin{equation}
+W_B=W_I\,\frac{2-f}{f}\approx 6\,W_I\qquad(f\approx0.29).
+\end{equation}
+The bank carries 84\% of a region's variance (gate P1), so the estimator's variance per generation is modeled as $V\approx c_B\,W_B^{\,p}+c_D$ with $p\in[1,2]$. The figure of merit against analog is
+\begin{equation}
+\frac{\mathrm{FOM}_{\rm RMC}}{\mathrm{FOM}_{\rm an}}=\frac{\sigma^2_{\rm an}\,t_{\rm an}}{\sigma^2_{\rm RMC}\,t_{\rm RMC}},
+\end{equation}
+and a factor of twenty from today's 2--4 per region requires roughly a tenfold lower variance at fixed cost per generation, that is $W_B$ lower by $10^{1/p}$, between three and ten.
+
+\begin{table}[h]\centering\small
+\caption{State of the estimator before this campaign (graphite 3.0\,cm pin cell, simplified physics).}\label{tab:state}
+\begin{tabularx}{\textwidth}{L C C}
+\toprule
+quantity & regional U-238 capture & whole-fuel U-238 capture\\
+\midrule
+FOM against analog (production c16c, 36 replicas) & 2.15 & 0.99\\
+FOM against analog, depletion responses on the QOI lanes (median of 12) & 2.6--9.6 (10 of 12) & 0.5--5.6\\
+U-238 fission and flux & 0.25 / 0.32 & 0.14 / 0.22\\
+bank share of the variance & 0.84 & --\\
+collision-consistent ceiling of $W_I$ (shells / regions / mixed) & \multicolumn{2}{c}{0.56 / 0.45 / 0.34 of production's}\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Open questions}
+
+\paragraph{Correctness.} U-238 fission at the depletion node sits $+3.95$ standard errors above analog in round 21 and $+3.45$ in round 19. Both sides use the same library and the same simplified physics, so the offset is a defect of one side's estimate or tally definition until it is localized.
+
+\paragraph{The variance law.} The exponent $p$ in $V\propto W^p$ decides how much a lower injected weight is worth. The collision-consistent ceiling of 0.34 gives a variance factor of 0.34 at $p=1$ and 0.12 at $p=2$, and the only measured point (the current-carrying field, $W\times0.87$ with the bank part $\times0.87$) suggests $p\approx1$ without resolving it.
+
+\paragraph{Cancellation per cost.} The multiplier $(2-f)/f$ is the largest single factor in the variance. Raising $f$ from 0.29 to 0.5 halves $W_B$, while the exact kernels pay roughly the cube of their reach in cost.
+
+\paragraph{Physics.} Every result so far uses a library without inelastic scattering and without $(n,xn)$, stationary targets at all energies, no thermal scattering law, no unresolved-resonance probability tables and an energy cutoff at $10^{-5}$\,eV. The add-back's elastic-image kernel, the two-collision kernel and the first-moment field are exact only under these assumptions. With realistic physics the residual evaluated by the code no longer matches the operator that transports the bank, and the estimate converges to $\tilde\psi+L^{-1}(q-L_{\rm code}\tilde\psi)$, biased by $L^{-1}(L-L_{\rm code})\tilde\psi$. The size of that bias, the cost of generalizing the kernels, and the variance under the realistic kernels are all unknown, and so is whether graphite results transfer to water.
+
+\paragraph{Representation floor.} A collision-consistent field leaves $r=K(\tilde\psi-\Pi\tilde\psi)$, the detail below the field's resolution. No iteration of the field removes it, so the floor of $W_I$ is set by the resolution of $\Pi$, whose cost at core scale grows with that resolution.
+
+\paragraph{Full core.} One earlier claim about the full core needs correcting before the rows are read.
+\begin{correction}
+The earlier argument that the deterministic field shields RMC from the dominance-ratio inflation is wrong for the slow higher modes. Mode $m$ of the bank is driven by the per-generation noise projected on $\phi_m^\dagger$, whose size is set by the gross residual, and both methods' contributions to that mode grow like $(1+d_m)/(1-d_m)$. The best expectation is that the pin-cell ratio carries over to a full core, and the rows of pins test the downside (RMC's bank inflating worse than analog's) and whether a coarse rebalance helps one method more than the other.
+\end{correction}
+
+\section{Experiments}
+
+\begin{table}[h]\centering\small
+\caption{The campaign. Every RMC variant is exactly unbiased, and the replica counts give the variance ratios to about $\pm30\%$.}\label{tab:exp}
+\begin{tabularx}{\textwidth}{@{}p{0.9cm} L L L@{}}
+\toprule
+ & question & design & decision\\
+\midrule
+S1 & where the U-238 fission offset sits & node, responses with incident-energy windows on both sides (U-238 fission in four fast bands, the flux in four bands); 24 RMC and 24 independent analog replicas & an offset confined to one band locates the defect in that range of the code; agreement band by band with an offset in the total points to the tally definition\\
+S2 & the exponent $p$ & production with the null addition $\eta(A-B)$ to the injection, $A$ and $B$ independent resamples of it, $\eta=0,\,0.25,\,0.5,\,1$ ($W_I\times1,1.5,2,3$); 24 replicas each & $p\ge1.5$ for the bank part: build the collision-consistent field in production; $p\approx1$: the field alone gives at most about $3\times$\\
+S3 & removed fraction against cost & two-collision groups 64 and 128, reach 15\,cm, every generation, fission groups 32; 12 replicas each & adopt any setting that raises the FOM, and extrapolate $W_B$ under the measured $p$\\
+S4 & physics transfer and the bias of the simplified kernels & whole precompute and 12 RMC plus 12 analog replicas for graphite with all reaction channels, graphite with thermal scattering, free gas and probability tables, water with the simplified physics, and water with the realistic physics & $|$offset$|<2\sigma$ with all channels keeps the method exact there; a bias under the realistic physics names the kernels to generalize; the FOM on water decides whether graphite was the hard or the easy case\\
+S5 & the representation floor & collision-consistent ceiling of $W_I$ at fuel and moderator shell counts 4,8 / 16,32 / 32,64 (production's measurement 8,16) & the slope of the floor against resolution sets the field size that a target $W_I$ needs\\
+S6 & rows of pins under the same rebalance & analog rows of 16 and 64 pins with the pin-wise source rebalance (CMFD feedback with the flat mode), against the RMC rows of round 22b with and without theirs & RMC's per-pin ratio at 64 pins against its pin-cell ratio, both methods rebalanced\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{The null injection.} With the injection $\mu=\sum_i w_i\delta_{z_i}$ of total absolute weight $W=\sum_i|w_i|$, the resample $A=(W/n)\sum_{k=1}^{n}\operatorname{sgn}(w_{i_k})\,\delta_{z_{i_k}}$ with $i_k$ drawn with probability $|w_i|/W$ satisfies $\mathbb E[A\mid\mu]=\mu$, so the addition $\eta(A-B)$ with an independent $B$ of the same law has zero conditional mean and leaves every estimate unbiased. It adds absolute weight $2\eta W$ with the injection's own phase-space distribution, and the copies carry their records, so the cancellation treats them as the particles they copy. The law measured this way is the bank's response to more weight of the present residual's shape, and the extrapolation to a field whose residual is smaller and of a different shape is the assumption the S2 decision rests on.
+
+\paragraph{The rows.} The round 22b rows of 16 and 64 pins (25\,000 bank particles per pin) spread the injection uniformly over the pins, which is exact because the replicated field's residual over the row, divided by the number of pins, is the uniform mixture of the pin's translates. Per-pin rates add the shared field part to $N$ times the bank's tally in the pin. The conservative figure of merit charges every pin the full cost of the field, since distinct pins in a core would not share one.
+
+\section{Cost and requirements}
+
+The campaign takes about 35 node-jobs, with S6's longest rows at up to a day and every other part within 8--16 hours of wall time. S4 needs a standard cross-section library with inelastic data and thermal scattering laws on the cluster, given by \texttt{FULLXS}; OpenMC's official ENDF/B-VII.1 HDF5 library matches the evaluation of the present no-inelastic library. Without it S4 is skipped and the rest runs.
+
+\section{Implications}
+
+The decisions combine into one projection, $\mathrm{FOM}\approx\mathrm{FOM}_0\,(W'_B/W_B)^{-p}\,t_0/t'$, with $W'_B$ from the collision-consistent ceiling and the best removed fraction. If the projection on graphite reaches twenty and S4 shows the exact components either hold or generalize without bias, the next phase builds the collision-consistent field in production and the generalized kernels, and the core-scale questions (the cost of a full-core low-order solve shared across depletion steps between rebases) become the remaining engineering. If $p$ is near one, the frozen field cannot reach twenty on its own, and the implementation should turn to the cancellation's multiplier and to fields whose resolution follows the residual, since S5 shows how far resolution alone lowers the floor. A bias in S1 or S4 takes precedence over every efficiency result, because the goal is a reference solve whose only biases are those already accepted in Monte Carlo.
+
+\end{document}

@@ -30,6 +30,10 @@ ap.add_argument('out')
 ap.add_argument('--batches', type=int, default=150)
 ap.add_argument('--inactive', type=int, default=30)
 ap.add_argument('--per-pin', type=int, default=5000)
+ap.add_argument('--rebalance', action='store_true',
+                help='after every batch, scale the source sites\' weights pin by pin to the pins\' mean source weight '
+                     '(round 23: the analog counterpart of the RMC row\'s coarse rebalance, i.e. CMFD feedback whose '
+                     'coarse solution is the flat mode of identical pins)')
 a = ap.parse_args()
 
 P, H, n = problems.PITCH, problems.HEIGHT, a.n
@@ -76,6 +80,12 @@ ta = 0.0
 for b in range(a.batches):
     tb = time.perf_counter()
     ol.next_batch()
+    if a.rebalance and b < a.batches - 1:
+        sb = ol.source_bank()                        # the next batch's sites (a view: writable)
+        pidx = np.clip(np.floor((sb['r'][:, 0] + n * P / 2) / P).astype(int), 0, n - 1)
+        S = np.bincount(pidx, weights=sb['wgt'], minlength=n)
+        fac = np.where(S > 0, S.mean() / np.where(S > 0, S, 1.0), 1.0)
+        sb['wgt'] *= fac[pidx]
     if b >= a.inactive:
         ta += time.perf_counter() - tb
         for k, i in tid.items():
@@ -89,7 +99,7 @@ dt = time.perf_counter() - t0
 F = np.array(series['pins'])          # [T, n] nu-fission per pin, per source neutron
 C = np.array(series['u238'])          # [T, n]
 Pt = F.sum(1)                          # production per batch
-res = dict(n=n, seed=a.seed, k=float(k[0]), k_sd=float(k[1]), particles=s.particles, batches=a.batches,
+res = dict(rebalance=bool(a.rebalance), n=n, seed=a.seed, k=float(k[0]), k_sd=float(k[1]), particles=s.particles, batches=a.batches,
            inactive=a.inactive, time=dt, time_active=ta, F_batch=F.tolist(), C_batch=C.tolist(),
            u238_ng=(C.sum(0) / Pt.sum()).tolist(), fission=(F.sum(0) / Pt.sum()).tolist())
 Path(a.out).write_text(json.dumps(res))

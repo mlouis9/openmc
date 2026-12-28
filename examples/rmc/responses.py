@@ -33,19 +33,36 @@ import numpy as np
 KINDS = {'f': 0, 'a': 1, 'flux': 2, 'nf': 3}
 
 
+def parse_token(t):
+    """'U238:f', 'flux', or either with an incident-energy window '@lo/hi' in eV
+    ('U238:f@1e6/2e7', round 23): (nuclide, kind, (lo, hi) or None)."""
+    t = t.strip()
+    win = None
+    if '@' in t:
+        t, w = t.split('@')
+        lo, hi = (float(v) for v in w.split('/'))
+        win = (lo, hi)
+    if t == 'flux':
+        return 'flux', 'flux', win
+    nuc, k = t.split(':')
+    return nuc, k, win
+
+
 def spec():
     s = os.environ.get('RMC_RESPONSES')
     if not s:
         return None
-    out = []
-    for t in s.split(','):
-        t = t.strip()
-        if t == 'flux':
-            out.append(('flux', 'flux'))
-        else:
-            nuc, k = t.split(':')
-            out.append((nuc, k))
-    return out
+    return [parse_token(t) for t in s.split(',')]
+
+
+def windows():
+    """The responses' energy windows ([lo], [hi]) or None when no token has one."""
+    sp = spec()
+    if sp is None or all(w is None for *_, w in sp):
+        return None
+    lo = [w[0] if w else 0.0 for *_, w in sp]
+    hi = [w[1] if w else np.inf for *_, w in sp]
+    return lo, hi
 
 
 def nuclide_grid(nuc):
@@ -71,15 +88,19 @@ def setup(rmc, fuel_id):
     import openmc.lib as ol
     mat = ol.materials[fuel_id]
     idx, kinds = [], []
-    for nuc, k in sp:
+    for nuc, k, _ in sp:
         if k == 'flux':
             idx.append(int(ol.nuclides[mat.nuclides[0]]._index))
         else:
             idx.append(int(ol.nuclides[nuc]._index))
         kinds.append(KINDS[k])
     rmc.set_responses(mat._index, idx, kinds)
-    labels = [nuc if k == 'flux' else f'{nuc}:{k}' for nuc, k in sp]
-    return dict(labels=labels, sp=sp, mat_index=mat._index, mat_id=fuel_id)
+    wn = windows()
+    if wn is not None:
+        rmc.set_response_windows(*wn)
+    labels = [t.strip() for t in os.environ['RMC_RESPONSES'].split(',')]
+    sp2 = [(nuc, k) for nuc, k, _ in sp]
+    return dict(labels=labels, sp=sp2, mat_index=mat._index, mat_id=fuel_id, windows=wn)
 
 
 class RegionResponses:
@@ -141,7 +162,9 @@ class RegionResponses:
         for nuc, k in self.info['sp']:
             if k != 'flux':
                 grids.append(nuclide_grid(nuc))
-        base = np.unique(np.concatenate(grids + [fine, edges]))
+        wn = self.info.get('windows')
+        wedges = [np.array([v for v in np.r_[wn[0], wn[1]] if np.isfinite(v) and v > 0])] if wn else []
+        base = np.unique(np.concatenate(grids + [fine, edges] + wedges))
         for g in range(G):
             lo, hi = max(edges[g], 1e-5), edges[g + 1]
             pts = base[(base >= lo) & (base <= hi)]

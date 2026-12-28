@@ -710,6 +710,27 @@ extern "C" int openmc_rmc_set_responses(int32_t mat, int n, const int* nuc, cons
   r.mat = mat;
   r.nuc.assign(nuc, nuc + n);
   r.kind.assign(kind, kind + n);
+  r.elo.clear();
+  r.ehi.clear();
+  return 0;
+}
+
+//! Incident-energy windows [elo, ehi) of the responses set last (n = their
+//! count; n = 0 clears)
+extern "C" int openmc_rmc_set_response_windows(int n, const double* elo, const double* ehi)
+{
+  auto& r = rmc::responses();
+  if (n == 0) {
+    r.elo.clear();
+    r.ehi.clear();
+    return 0;
+  }
+  if (n != r.size()) {
+    set_errmsg("RMC set_response_windows: one window per response");
+    return OPENMC_E_INVALID_ARGUMENT;
+  }
+  r.elo.assign(elo, elo + n);
+  r.ehi.assign(ehi, ehi + n);
   return 0;
 }
 

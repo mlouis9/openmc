@@ -24,7 +24,8 @@ run (RMC_HYB_DUMP, state densities) in gates/cc_shell_analyze.py.
         bash production/run_g30.sh cc --inactive 1 --balance-reset 0 --active 1
 
 Environment: CC_N0 (states, 300), CC_M (incident directions, 48), CC_NP (points per average, 8),
-CC_MD (lines for the production residual, 256), CC_SEED, CC_SHELLS (comma-separated radii [cm];
+CC_MD (lines for the production residual, 256), CC_SEED, CC_NSHELLS (fuel,moderator shell counts of the default
+construction, 8,16), CC_SHELLS (comma-separated radii [cm];
 default: 8 rim-refined fuel shells and 16 geometric moderator shells to the cell corner).
 """
 import os
@@ -50,9 +51,11 @@ _done = [False]
 
 
 def default_shells():
-    wf = np.geomspace(1.0, 0.03, 8)
+    # CC_NSHELLS="nf,nm" (round 23 resolution ladder): fuel and moderator shell counts (default 8, 16)
+    nf, nm = (int(v) for v in os.environ.get('CC_NSHELLS', '8,16').split(','))
+    wf = np.geomspace(1.0, 0.03, nf)
     rfe = np.cumsum(wf / wf.sum()) * RF
-    g = np.geomspace(1, 12, 16)
+    g = np.geomspace(1, 12, nm)
     rme = RF + (H * np.sqrt(2) - RF) * np.cumsum(g) / g.sum()
     r = np.concatenate([rfe, rme])
     r[-1] = H * np.sqrt(2) + 1e-9

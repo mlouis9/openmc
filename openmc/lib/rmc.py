@@ -1458,6 +1458,19 @@ def set_responses(mat_index, nucs, kinds):
                                   kd.ctypes.data_as(POINTER(c_int)))
 
 
+def set_response_windows(elo, ehi):
+    """Incident-energy windows [elo, ehi) (eV) of the responses set last, one per
+    response (None: no windows)."""
+    if elo is None:
+        _dll.openmc_rmc_set_response_windows(c_int(0), None, None)
+        return
+    lo = np.ascontiguousarray(elo, dtype=float)
+    hi = np.ascontiguousarray(ehi, dtype=float)
+    err = _dll.openmc_rmc_set_response_windows(c_int(lo.size), _dp(lo), _dp(hi))
+    if err:
+        raise RuntimeError('rmc.set_response_windows: one window per response')
+
+
 def responses_n():
     return int(_dll.openmc_rmc_responses_n())
 

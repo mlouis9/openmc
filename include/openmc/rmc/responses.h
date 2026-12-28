@@ -20,6 +20,9 @@ namespace rmc {
 struct ResponseSet {
   int32_t mat {-1};
   std::vector<int> nuc, kind;
+  //! optional incident-energy window [elo, ehi) of each response (eV; empty:
+  //! no window), e.g. a response's fast range (round 23, the offset scan)
+  std::vector<double> elo, ehi;
   int size() const { return static_cast<int>(nuc.size()); }
 };
 
@@ -34,8 +37,10 @@ inline void response_values(const XsProbe& probe, int32_t mat, double* out)
 {
   const ResponseSet& rs = responses();
   const bool in = mat == rs.mat;
+  const bool win = !rs.elo.empty();
+  const double E = probe.E();
   for (int x = 0; x < rs.size(); ++x) {
-    if (!in) {
+    if (!in || (win && (E < rs.elo[x] || E >= rs.ehi[x]))) {
       out[x] = 0.0;
       continue;
     }

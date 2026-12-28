@@ -95,10 +95,15 @@ if a.responses and mesh is not None:
         tok = tok.strip()
         t = openmc.Tally(name='resp_' + tok)
         t.filters = [openmc.CellFilter([c_f]), openmc.MeshFilter(mesh)]
-        if tok == 'flux':
+        base_ = tok
+        if '@' in tok:
+            # incident-energy window 'lo/hi' in eV (round 23), as responses.parse_token
+            base_, w_ = tok.split('@')
+            t.filters.append(openmc.EnergyFilter([float(v) for v in w_.split('/')]))
+        if base_ == 'flux':
             t.scores = ['flux']; nd = 1.0
         else:
-            nuc, k = tok.split(':')
+            nuc, k = base_.split(':')
             t.nuclides = [nuc]
             t.scores = [{'f': 'fission', 'a': 'absorption'}[k]]
             nd = float(dens[nuc])

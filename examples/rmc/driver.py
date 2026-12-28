@@ -268,6 +268,11 @@ def generation(state, backend, cfg):
         r = backend.residual(t, cfg.N[t], state.a, b, k, seed_of(cfg.seed, n, 'res_' + t))
         cand = backend.concat(cand, r)
     residual_f = backend.tag_sum(cand, 'f')
+    w_inj0 = backend.abs_weight(cand) if hasattr(backend, 'abs_weight') else float('nan')
+    null_diag = None
+    if getattr(backend, 'null_eta', 0.0):
+        # the variance-law probe (stage8 --null-inject): a zero-mean addition of the injection's shape
+        cand, null_diag = backend.null_inject(cand, seed_of(cfg.seed, n, 'null'))
     row_diag = None
     if hasattr(backend, 'row_assign'):
         # the row (row.py): every injected particle to a uniformly drawn pin
@@ -448,6 +453,9 @@ def generation(state, backend, cfg):
             row_diag['rebalance'] = rb_
     if row_diag is not None:
         diag['row'] = row_diag
+    if null_diag is not None:
+        diag['null'] = null_diag
+    diag['W_inj'] = w_inj0                  # the injection's absolute weight (before any null addition)
     if crn.keyed() and 'key' in cand:
         cand = crn.resample(cand, cfg.N_B, n)
     else:

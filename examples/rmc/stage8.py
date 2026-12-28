@@ -1213,6 +1213,31 @@ class Stage8Backend(driver.OpenMCBackend):
         f = bank['tag'] == 1
         return [float(wh.sum()), float(wh[~f].sum()), float(wh[f].sum()), float(np.abs(wh).sum())]
 
+    def null_inject(self, cand, seed):
+        """Variance-law probe (--null-inject ETA): cand + ETA (A - B), with A and B two
+        independent resamples of the injection, each of n particles drawn with probability
+        |w_i| / W and weight sign(w_i) W / n (W = sum |w|), so E[A | cand] = E[B | cand] = cand
+        and the addition has zero mean. Every field of a drawn particle (records, tags,
+        ages) is copied, so the cancellation treats the copies as the particles they copy."""
+        eta = float(getattr(self, 'null_eta', 0.0) or 0.0)
+        w = np.asarray(cand['w'], float)
+        n = len(w)
+        W = float(np.abs(w).sum())
+        if eta <= 0.0 or n == 0 or W <= 0.0:
+            return cand, None
+        rng = np.random.default_rng(seed)
+        p = np.abs(w) / W
+        parts = [cand]
+        for sgn in (1.0, -1.0):
+            idx = rng.choice(n, n, p=p)
+            part = {key: np.asarray(v)[idx] for key, v in cand.items()}
+            part['w'] = sgn * eta * np.sign(w[idx]) * W / n
+            parts.append(part)
+        out = parts[0]
+        for part in parts[1:]:
+            out = self.concat(out, part)
+        return out, dict(eta=eta, W_inj=W, W_added=float(2.0 * eta * W), n_added=int(2 * n))
+
     def row_assign(self, cand, seed):
         """The row (row.py): the injection's particles to uniformly drawn pins;
         diagnostics: the injection's signed weight per (pin, tag)."""
@@ -3119,6 +3144,13 @@ def main():
     ap.add_argument('--hybrid-dirs', type=int, default=1,
                     help='direction clusters of the add-back: each primary position and energy carries K '
                          'directions of a randomly rotated K-point spherical set (Nz counts every state); exact')
+    ap.add_argument('--null-inject', type=float, default=0.0, metavar='ETA',
+                    help='variance-law probe (round 23): add ETA (A - B) to every generation\'s injection, A and B '
+                         'independent unbiased resamples (|w|-proportional, as many particles as the injection) of '
+                         'the injection itself; zero mean given the injection, so exact, and the injected absolute '
+                         'weight grows to (1 + 2 ETA) W_I with the injection\'s own phase-space shape')
+    ap.add_argument('--x2-every', action='store_true',
+                    help='two-collision reweighting on every generation (overrides --x2-alternate; round 23 sweep)')
     ap.add_argument('--row', type=int, default=1, metavar='N',
                     help='lattice scaling (row.py): a row of N copies of the fast pin cell along x, '
                          'reflective only at its ends; the injection is spread uniformly over the pins and '
@@ -3348,6 +3380,8 @@ def main():
                     help='name of the working subdirectory (default: the variant), so '
                          'that runs of one variant can run at once')
     args = ap.parse_args()
+    if args.x2_every:
+        args.x2_alternate = False
 
     if args.field_groups:
         import field_variants as fv
@@ -3439,6 +3473,7 @@ def main():
                                 n_sub, tuple(args.coarsen))
         backend.k_mg = k_mg
         backend.net_every = args.net_every
+        backend.null_eta = float(args.null_inject)
         if args.row > 1:
             import row as rowmod
             if not args.fast_pin:
