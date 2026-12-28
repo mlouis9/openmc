@@ -398,7 +398,8 @@ def main():
     w, files, k_mg = fl.fine_lift_files(a.work, FINE)
     files = dict(files, lifts=Path(a.mg_lifts))
     nb, nl = map(int, a.bands.split('x'))
-    with pipeline.ce_session(w.model, w.mesh, Path(a.out).parent / 'vr_resolve_session'):
+    # one session directory per output, so that parallel blocks (--regions-block) do not share model.xml
+    with pipeline.ce_session(w.model, w.mesh, Path(a.out).parent / f'{Path(a.out).stem}_session'):
         rmc.field_load(files['field'], files['lifts'], files['volumes'])
         G = len(rmc.field_groups()) - 1
         b = {g: build['args']['b'] for g in range(G)}
