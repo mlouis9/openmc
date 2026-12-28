@@ -59,6 +59,10 @@ for path in sys.argv[1:]:
     n, T = F.shape
     P = d['p1_inj'].astype(float)                     # [n, G, J]
     G, J = P.shape[1], P.shape[2]
+    if G - T - LAG < 0:
+        print(f'{os.path.basename(path)}: window lag {LAG} reaches before the first logged generation '
+              f'({G - T} inactive generations logged); skipped')
+        continue
     lo, hi = G - T - LAG, G - LAG
     num = sum(d[k].astype(float) for k in ('Ll_gen', 'B_gen', 'Dl_gen'))
     R = (num * F[:, :, None]).sum(1) / F.sum(1)[:, None]          # [n, J]
