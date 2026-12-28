@@ -63,11 +63,14 @@ case $cfg in
   row[0-9]*) # round 22: the lattice scaling study, a row of N pins (stage8 --row, row.py), c16c's allocation with
       # BPP thousand bank particles per pin (default 25) and ACT active generations (default 240); suffix r: with
       # the coarse rebalance of the bank's pin-wise weight
-      [[ $cfg =~ ^row([0-9]+)(r?)$ ]] || { echo "bad CONFIG $cfg"; exit 1; }
-      rn=${BASH_REMATCH[1]}; rr=${BASH_REMATCH[2]}; bpp=${BPP:-25}; nb=$(( rn * bpp * 1000 ))
-      extra="--lr-lhs 12 --lr-rays 60 --lr-K 12 --lr-sites 24 --hybrid 16 1 12000 16 --active ${ACT:-240} --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl --row $rn --N-B $nb --N-delta $nb"
+      # suffix z (round 23): the add-back states scaled with N (12 000 per pin), so that every pin's injection has
+      # the single pin's sample count, as distinct pins in a core would
+      [[ $cfg =~ ^row([0-9]+)(r?)(z?)$ ]] || { echo "bad CONFIG $cfg"; exit 1; }
+      rn=${BASH_REMATCH[1]}; rr=${BASH_REMATCH[2]}; rz=${BASH_REMATCH[3]}; bpp=${BPP:-25}; nb=$(( rn * bpp * 1000 ))
+      nz=12000; [ -n "$rz" ] && nz=$(( 12000 * rn ))
+      extra="--lr-lhs 12 --lr-rays 60 --lr-K 12 --lr-sites 24 --hybrid 16 1 $nz 16 --active ${ACT:-240} --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl --row $rn --N-B $nb --N-delta $nb"
       [ -n "$rr" ] && extra="$extra --row-rebalance mean"
-      base=$(( 2300000000 + 1000000 * rn + ( ${#rr} * 500000 ) )) ;;
+      base=$(( 2300000000 + 1000000 * rn + ( ${#rr} * 500000 ) + ( ${#rz} * 250000 ) )) ;;
   c16a) extra="--lr-lhs 12 --lr-rays 120 --lr-K 16 --hybrid 16 1 24000 16 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl"; base=964000000 ;;
   c16b) extra="--lr-lhs 12 --lr-rays 120 --lr-K 16 --hybrid 16 1 24000 16 --hybrid-lines 1 4 64 4 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl"; base=965000000 ;;
   c16c) extra="--lr-lhs 12 --lr-rays 60 --lr-K 12 --lr-sites 24 --hybrid 16 1 12000 16 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl"; base=966000000 ;;

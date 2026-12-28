@@ -81,7 +81,7 @@ def first_mode_dr(Bp):
 
 runs = defaultdict(list)
 for p in glob.glob(os.path.join(a.tq, 'row*c*.json')):
-    m = re.match(r'(row\d+r?)c(\d+)\.json$', os.path.basename(p))
+    m = re.match(r'(row\d+r?z?)c(\d+)\.json$', os.path.basename(p))
     if not m or (a.configs and m.group(1) not in a.configs):
         continue
     try:

@@ -14,7 +14,8 @@
 #   S5 representation floor: the collision-consistent ceiling at three shell resolutions (fuel,moderator shells
 #      4,8 / 16,32 / 32,64; production's ceiling run used 8,16)
 #   S6 analog rows with the pin-wise rebalance (CMFD feedback with the flat mode), n = 16 and 64, against the RMC rows
-#      of round 22b with and without their rebalance
+#      of round 22b with and without their rebalance; RMC rows of 16 with the add-back states scaled with the pins
+#      (row16z, row16rz: 12 replicas each), so that each pin's injection has the single pin's sample count
 #   build: worktree openmc-scope at this commit, smoke runs of every new device (afterok for everything)
 #   FULLXS=/path/cross_sections.xml PARTS=12345 bash overnight22_slurm.sh     (PARTS: which of S1-S6, default all)
 set -e
@@ -128,7 +129,13 @@ if [[ $PARTS == *6* ]]; then
     j=$(sub rmc_r23s6_$1 24:00:00 "afterok:$jb" "source $HPC_ENV; $CLEAN; export AN_OUTD=$O/lattice_rb LAT_EXTRA=--rebalance; \
         bash $H/analog_lattices.sh $1 1 12 12 $2 $3"); add $j
   done
-  echo "S6 analog rows with the rebalance: submitted"
+  # the RMC row of 16 with the add-back states scaled with the pins (every pin's injection has the single pin's
+  # sample count), without and with the rebalance
+  for c in row16z row16rz; do
+    j=$(sub rmc_r23s6_$c 36:00:00 "afterok:$jb" "source $HPC_ENV; $CLEAN; export OMP_NUM_THREADS=1; \
+        bash $GW/examples/rmc/campaign/run_campaign.sh $c 1 12 12"); add $j
+  done
+  echo "S6 analog rows with the rebalance, RMC rows with scaled injection: submitted"
 fi
 j=$(sbatch --parsable --dependency afterany$ids --nodes 1 --ntasks 1 --cpus-per-task 4 --mem 64G \
     --wckey $HPC_PROJECT $part --time 03:00:00 --job-name rmc_r23sum --output $here/logs/r23sum_%j.out \
