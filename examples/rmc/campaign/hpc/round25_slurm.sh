@@ -14,12 +14,13 @@
 #      pin): 16 and 64 pins, with and without the pin rebalance, and 16 with the balancing per pin (bh, bhi)
 #   G  the variance budget by response (gates/value_lab.py): graphite, node, water
 #   H  the frozen field's constants from 24 000 new samples (the k offset)
-#   PARTS=ABCDEFGH bash round25_slurm.sh      (default all; every part can be submitted on its own later)
+#   I  round 23's fission groups of 32 (whole-fuel variance 0.37 of the base from 12 replicas): 24 more replicas
+#   PARTS=ABCDEFGHI bash round25_slurm.sh     (default all; every part can be submitted on its own later)
 set -e
 : "${HPC_PROJECT:?}"; : "${HPC_ENV:?}"; : "${RMCDIR:?}"
 here=$(cd "$(dirname "$0")" && pwd)
 part=""; [ -n "$HPC_PARTITION" ] && part="--partition $HPC_PARTITION"
-PARTS=${PARTS:-ABCDEFGH}
+PARTS=${PARTS:-ABCDEFGHI}
 O=$RMCDIR/hpc_out25; mkdir -p $here/logs $O/law
 CF=$RMCDIR/openmc-cf; GW=$RMCDIR/openmc-bal
 sha=$(git -C $CF rev-parse HEAD)
@@ -138,6 +139,12 @@ fi
 if [[ $PARTS == *H* ]]; then
   j=$(sub rmc_r25const 08:00:00 "afterok:$jb" "source $HPC_ENV; $CLEAN; export OMP_NUM_THREADS=1; bash $H/round25_const.sh 12 2000 $O/const"); add $j
   echo "H constants: submitted"
+fi
+if [[ $PARTS == *I* ]]; then
+  for r in "13 24" "25 36"; do set -- $r
+    j=$(sub rmc_r25fg32_$1 08:00:00 "afterok:$jb" "source $HPC_ENV; $CLEAN; export OMP_NUM_THREADS=1; bash $H/scope_runs.sh fg32 $1 $2 12"); add $j
+  done
+  echo "I fission groups: submitted"
 fi
 j=$(sbatch --parsable --dependency afterany$ids --nodes 1 --ntasks 1 --cpus-per-task 4 --mem 96G \
     --wckey $HPC_PROJECT $part --time 04:00:00 --job-name rmc_r25sum --output $here/logs/r25sum_%j.out \

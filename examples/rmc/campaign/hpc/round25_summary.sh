@@ -52,4 +52,6 @@ done
 sec "H: the frozen field's constants and the k offset"
 f=$(ls $O/const/const_*.json 2>/dev/null)
 [ -n "$f" ] && $PYTHON gates/const_merge.py $ROOT/g30/const_fixed_u238.json $O/const_pooled.json $f >> $R 2>&1 || echo "missing" >> $R
+sec "I: fission groups of 32 (240 generations, without control lanes)"
+$PYTHON gates/scope_analyze.py $ROOT/g30/tq g30_base g30_fg32 --analog $A --analog-glob 'an_n1ml12_s*.json' >> $R 2>&1
 cat $R
