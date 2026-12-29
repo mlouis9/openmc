@@ -37,7 +37,12 @@ st D_resolve
 st E_cc
 [ -f $L/cc_p1/q1_sub.npz ] || $PYTHON resolve_cc.py --work $W --resolve $L/r2 --out $L/cc_p1 --data-term 1_2_8 --p1 --p2 > $L/E_ccp1.log 2>&1
 st E_ccp1
-XSD=$(dirname $XS); [ -d $XSD/neutron ] && XSD=$XSD/neutron
+# the directory of the fuel's nuclide files as the library lists them (a merged library has none of its own)
+XSD=$($PYTHON -c "
+import os, xml.etree.ElementTree as ET
+r = ET.parse('$XS').getroot(); d = os.path.dirname(os.path.abspath('$XS'))
+p = [l.get('path') for l in r.findall('library') if l.get('materials') == 'U238' and l.get('type') == 'neutron'][0]
+print(os.path.dirname(p if os.path.isabs(p) else os.path.join(d, p)))")
 [ -f $ROOT/res/shadow_fuel.npz ] || { mkdir -p $ROOT/res; $PYTHON gates/make_shadow.py $ROOT/res/shadow_fuel.npz $XSD > $L/S_shadow.log 2>&1; }
 st S_shadow
 [ -f $L/vr2/u_resolve_lanes.npz ] || { mkdir -p $L/vr2; $PYTHON vr_resolve.py --work $W --mg-lifts $L/relift/lifts_sweep10.h5 --resolve $L/r2 --out $L/vr2/u_resolve.npz > $L/V_lanes.log 2>&1; }
