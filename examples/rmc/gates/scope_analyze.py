@@ -96,6 +96,13 @@ for tag in a.tags:
             continue
         if d is not None:
             runs.append(d)
+    if runs:
+        # runs shorter than the configuration's majority (a smoke run) would truncate every series
+        Tm = int(np.median([r['T'] for r in runs]))
+        short = [r for r in runs if r['T'] < Tm]
+        if short:
+            print(f'  {tag}: dropped {len(short)} run(s) shorter than {Tm} generations')
+        runs = [r for r in runs if r['T'] >= Tm]
     if len(runs) < 2:
         print(f'{tag:22s} {len(runs):4d} runs: too few')
         continue
@@ -118,6 +125,9 @@ for tag in a.tags:
     print(f"{tag:22s} {len(runs):4d} {T:4d} {WI:6.3f} {WIe:7.3f} {np.mean([r['WB'] for r in runs]):6.2f} {m:5.2f} "
           f"{2 / (m + 1):5.3f} {t / T:6.1f} | {rvw * T:12.3e} {100 * bank_share:5.0f} {fom_w:6.2f} {off / se:+6.2f} "
           f"{100 * off / aRw.mean():+6.2f} | {np.median(rv_r) * T:13.3e} {fom_r:6.2f} | {1e5 * (k.mean() - ak.mean()):+7.1f}")
+    print(f"{'':22s} k: RMC {k.mean():.5f} +- {1e5 * k.std(ddof=1) / np.sqrt(len(k)):.1f} pcm (replica spread "
+          f"{1e5 * k.std(ddof=1):.1f}), analog {ak.mean():.5f} +- {1e5 * ak.std(ddof=1) / np.sqrt(len(ak)):.1f}; "
+          f"difference {(k.mean() - ak.mean()) / np.sqrt(k.var(ddof=1) / len(k) + ak.var(ddof=1) / len(ak)):+.2f} sd")
     law.append(dict(tag=tag, eta=float(np.mean([r['eta'] for r in runs])), W=WIe, vw=rvw * T, vr=np.median(rv_r) * T,
                     vb=Bw.var(ddof=1) / Rw.mean() ** 2 * T, n=len(runs)))
 if a.law:
