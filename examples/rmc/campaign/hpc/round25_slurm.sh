@@ -85,6 +85,7 @@ reps() { LAST=""; local i j; for ((i = 1; i <= $4; i += 12)); do
 if [[ $PARTS == *A* ]]; then
   reps rmc_r25b "afterok:$jb" 08 36 true "bash $RC c25_b"
   reps rmc_r25bh "afterok:$jb" 08 48 "export RMC_CELLS=bands" "bash $RC c25_bh"
+  bhj=$LAST; reps rmc_r25bhq "afterok:$jb" 08 12 true "bash $RC c25_bh_q"; LAST=$bhj     # the difference term's energies stratified across rays
   jl=$(sub rmc_r25law30 01:00:00 "afterok$LAST" "source $HPC_ENV; $CLEAN; cd $GW/examples/rmc; source campaign/local_env.sh
     \$PYTHON campaign/hpc/summarize.py \$ROOT/g30/tq $O/law c25_bh
     RMC_CELLS=bands \$PYTHON gates/balance_law.py \$ROOT/g30/bal/law30.npz $O/law/hpc_c25_bh.npz | tee $O/law30_check.txt"); add $jl

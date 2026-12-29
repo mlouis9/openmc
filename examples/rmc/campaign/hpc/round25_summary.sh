@@ -11,7 +11,7 @@ cd $WT/examples/rmc
 sec() { echo "################ $1" >> $R; }
 sec "smoke: the children's expectation; the tables and the injection's laws"
 cat $O/smoke_check.txt $O/law_check.txt $O/law30_check.txt $O/law30_node_check.txt $O/law30_water_check.txt $O/table_check.txt >> $R 2>/dev/null
-C="c25_b c25_bh c25_bhi c25_bhj c25_n_r30 c25_bhi_r30 c25_bhi_r30_Z3_B30 c25_bh_B30 c25_bhi_Z6_B50 c24cr c24crE"
+C="c25_b c25_bh c25_bh_q c25_bhi c25_bhj c25_n_r30 c25_bhi_r30 c25_bhi_r30_Z3_B30 c25_bh_B30 c25_bhi_Z6_B50 c24cr c24crE"
 sec "replicas (graphite pin)"
 $PYTHON campaign/hpc/summarize.py $ROOT/g30/tq $O $C >> $R 2>&1
 T=""
