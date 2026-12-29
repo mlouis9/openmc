@@ -11,6 +11,11 @@ if os.environ.get('RMC_CELLS', 'coarse') == 'fine':
     E_EDGES = np.array([1e-5, 0.1, 0.3, 0.625, 1.0, 4.0, 6.0, 7.5, 19.0, 23.0, 34.0, 39.0, 60.0, 72.0, 100.0,
                         1e3, 1e4, 1e5, 1e6, 2e7])
     R_EDGES = np.array([0.0, 0.2, 0.3, 0.37, 0.4096, 0.5, 0.6, 0.8, 1.1, 1.5, 10.0])
+elif os.environ.get('RMC_CELLS') == 'bands':
+    # round 25 (balance.py): 24 uniform lethargy bands with the coarse edges, fuel and moderator (--balance-bins 24)
+    E_EDGES = np.unique(np.r_[np.geomspace(1e-5, 2e7, 25), [1e-5, 0.625, 4.0, 100.0, 1e4, 1e6, 2e7]])
+    E_EDGES = E_EDGES[np.r_[True, np.diff(np.log(E_EDGES)) > 1e-6]]
+    R_EDGES = np.array([0.0, 0.4096, 10.0])
 else:
     E_EDGES = np.array([1e-5, 0.625, 4.0, 100.0, 1e4, 1e6, 2e7])
     R_EDGES = np.array([0.0, 0.25, 0.35, 0.4096, 0.6, 1.0, 1.5, 10.0])

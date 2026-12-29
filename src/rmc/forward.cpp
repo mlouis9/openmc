@@ -3100,7 +3100,7 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
   // independent random permutation of the rays, so that every ray's
   // (direction, energies) is marginally the iid law (unbiased) while the
   // n_rays K energies and n_rays directions cover their strata once
-  vector<int64_t> perm_e, perm_mu, perm_ph;
+  vector<int64_t> perm_e, perm_mu, perm_ph, perm_q;
   const bool lhs = lr_lhs() != 0 && o.n_rays > 1;
   if (lhs) {
     uint64_t sp = future_seed(0x5eed1e55ULL, o.seed);
@@ -3116,6 +3116,8 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
     shuffle(perm_e);
     shuffle(perm_mu);
     shuffle(perm_ph);
+    if (lr_lhs() & 16)
+      shuffle(perm_q);
   }
   for (int64_t n = 0; n < o.n_rays; ++n) {
     uint64_t s = future_seed(static_cast<uint64_t>(n) * 7919ULL + 11, o.seed);
@@ -3204,6 +3206,11 @@ void long_ray_residual(const FrozenField& field, const LongRayOptions& o, LongRa
     if (Kq > 0) {
       uint64_t sq = future_seed(static_cast<uint64_t>(n) * 7919ULL + 13, o.seed ^ 0x51515151ULL);
       double shift = prn(&sq);
+      // bit 16: the rays' shifts are a random permutation of n_rays strata, so the
+      // n_rays * Kq tally energies are one stratified sample of the proposal
+      // (each ray's energies keep their law)
+      if (lhs && (lr_lhs() & 16))
+        shift = (perm_q[n] + shift) / o.n_rays;
       // their own proposal over the same fine bins when one is set
       // (long_ray_set_qoi_cdf; fixed before the draws, so exact), else the
       // rays' energy proposal

@@ -2639,3 +2639,33 @@ def pin_tallies(R, NX=0):
     x = np.zeros(n * R * NX) if NX > 0 else None
     _dll.openmc_rmc_pin_tallies(_dp(ev), _dp(x) if x is not None else None)
     return ev.reshape(n, R), (x.reshape(n, R, NX) if x is not None else None)
+
+
+def set_child_cells(edges=None, mclass=None):
+    """Coarse cells of the children's expected nets (exact balancing, ChildCells):
+    ascending energy edges [eV] and the class of each model material. The
+    expected-value path tally must be on. Call without arguments to turn off."""
+    if edges is None:
+        _dll.openmc_rmc_set_child_cells(c_int(0), None, c_int(0), None)
+        return
+    e = np.ascontiguousarray(edges, dtype=np.float64)
+    m = np.ascontiguousarray(mclass, dtype=np.int32)
+    _child_cells_shape[:] = [int(m.max()) + 1, len(e)]
+    _dll.openmc_rmc_set_child_cells(c_int(len(e) - 1), _dp(e), c_int(len(m)), m.ctypes.data_as(POINTER(c_int)))
+
+
+_child_cells_shape = [0, 0]
+_dll.openmc_rmc_set_child_cells.restype = c_int
+_dll.openmc_rmc_set_child_cells.errcheck = _error_handler
+_dll.openmc_rmc_get_child_cells.restype = c_int
+
+
+def child_cells():
+    """The last propagate_aux call's expected child cells [pin, class, NE + 1]:
+    scattering children by energy bin, then all fission children."""
+    M, Q = _child_cells_shape
+    out = np.zeros(max(row_n(), 1) * M * Q)
+    n = _dll.openmc_rmc_get_child_cells(c_int(len(out)), _dp(out))
+    if n != len(out):
+        raise RuntimeError(f'child cells: {n} entries, expected {len(out)}')
+    return out.reshape(-1, M, Q)

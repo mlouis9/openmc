@@ -2475,7 +2475,8 @@ def const_fixed(backend, path, samples):
         X, L, cX, cL, cR, cRx = [], [], [], [], [], []
         c = getattr(backend, 'cone', None)
         for i in range(samples):
-            sd = 900_000_000 + 7919 * i
+            # RMC_CONST_SEED: another independent block of samples (round 25, gates/const_merge.py)
+            sd = int(os.environ.get('RMC_CONST_SEED', 900_000_000)) + 7919 * i
             X.append(np.asarray(rmc.field_production(backend.fp_points, backend.fp_energies, seed=sd,
                                                      cutoff=math.exp(-3))[0], float))
             L.append(np.asarray(rmc.field_first_flight_rates(backend.fl_points, 1, seed=sd + 1)[1], float))
@@ -3129,7 +3130,8 @@ def main():
                     help='with --ray-qoi: share of the long rays\' energies drawn from the lagged rms of the '
                          'pin difference term per fine bin (exact, the rays divide by the realized density)')
     ap.add_argument('--lr-lhs', type=int, default=0,
-                    help='Latin hypercube over the long rays (bit 1 energies, bit 2 directions; bit 4 randomized Halton starts and directions); each '
+                    help='Latin hypercube over the long rays (bit 1 energies, bit 2 directions; bit 4 randomized Halton starts and directions; '
+                         'bit 16 the tally-only energies of the difference term, stratified across rays); each '
                          'ray stays marginally iid, so the residual and the pin difference term are exact')
     ap.add_argument('--fast-pin', type=float, nargs=10, default=None,
                     metavar=('X0', 'X1', 'Y0', 'Y1', 'Z0', 'Z1', 'CX', 'CY', 'R', 'NXY'),
@@ -3149,6 +3151,17 @@ def main():
                          'independent unbiased resamples (|w|-proportional, as many particles as the injection) of '
                          'the injection itself; zero mean given the injection, so exact, and the injected absolute '
                          'weight grows to (1 + 2 ETA) W_I with the injection\'s own phase-space shape')
+    ap.add_argument('--balance', default='', metavar='PARTS',
+                    help='exact balancing of the bank\'s coarse nets (round 25, balance.py): comma-separated from '
+                         'inj (the injection\'s nets per cell at their law, --balance-law), child (the flights\' '
+                         'children at their expectation given the flown sites) and comb (the comb on the sorted bank)')
+    ap.add_argument('--balance-law', default=None, metavar='NPZ',
+                    help='the injection\'s coarse law (gates/balance_law.py)')
+    ap.add_argument('--balance-bins', type=int, default=0, metavar='N',
+                    help='lethargy bins of the children\'s cells, added to the six coarse bands (0: the bands alone)')
+    ap.add_argument('--field-scale', type=float, default=1.0, metavar='RHO',
+                    help='ORACLE, biased mean: the variance a field with an RHO times smaller residual would leave '
+                         '(balance.py; needs --balance-law)')
     ap.add_argument('--x2-every', action='store_true',
                     help='two-collision reweighting on every generation (overrides --x2-alternate; round 23 sweep)')
     ap.add_argument('--row', type=int, default=1, metavar='N',
@@ -3474,6 +3487,9 @@ def main():
         backend.k_mg = k_mg
         backend.net_every = args.net_every
         backend.null_eta = float(args.null_inject)
+        backend.fuel_index = np.asarray(fuel_regions(files)[0])
+        import balance as balmod
+        backend.balance = balmod.from_args(backend.rmc, args)
         if args.row > 1:
             import row as rowmod
             if not args.fast_pin:
@@ -4090,6 +4106,13 @@ def main():
                     results[-1]['cone'] = dict(n=c_['n'], X=c_['X'] / c_['n'], L=c_['L'] / c_['n'],
                                                X_sd=float(np.sqrt(max(c_['X2'] / c_['n'] - (c_['X'] / c_['n']) ** 2, 0) / c_['n'])),
                                                L_sd=float(np.sqrt(max(c_['L2'] / c_['n'] - (c_['L'] / c_['n']) ** 2, 0) / c_['n'])))
+                p_ = getattr(backend, 'p1', None)
+                if p_ is not None and p_['n'] > 0:
+                    results[-1]['p1'] = dict(n=p_['n'], X=p_['X'] / p_['n'], L=p_['L'] / p_['n'],
+                                             X_se=float(np.sqrt(max(p_['X2'] / p_['n'] - (p_['X'] / p_['n']) ** 2, 0) / p_['n'])),
+                                             L_se=float(np.sqrt(max(p_['L2'] / p_['n'] - (p_['L'] / p_['n']) ** 2, 0) / p_['n'])))
+                if getattr(backend, 'balance', None) is not None:
+                    backend.balance.flush()
                 rq_ = results[-1]['ray_qoi']
                 print('  ray QOI: rel %.4f%%  bank %.4f%%  diff %.4f%%' % (100 * rq_['rel_rms'], 100 * rq_['rel_bank_rms'],
                                                                         100 * rq_['rel_diff_rms']), flush=True)

@@ -612,6 +612,9 @@ extern "C" int openmc_rmc_propagate_aux(int32_t in, int64_t n, double k,
           last_aux.pin_x_ev.assign(R * rmc::row().n * rmc::responses().size(), 0.0);
       }
     }
+    if (path_tally_cfg().on && rmc::child_cells().on)
+      last_aux.child_cells.assign(
+        static_cast<size_t>(rmc::row_on() ? rmc::row().n : 1) * rmc::child_cells().M * (rmc::child_cells().NE() + 1), 0.0);
     if (rmc::completion().E_c > 0.0) {
       last_aux.region_nf_comp.assign(R, 0.0);
       last_aux.ev_rr_tau = path_tally_cfg().rr_tau;
@@ -2220,4 +2223,32 @@ extern "C" int openmc_rmc_pin_tallies(double* ev, double* x)
   if (x)
     std::copy(last_aux.pin_x_ev.begin(), last_aux.pin_x_ev.end(), x);
   return 0;
+}
+
+//! Exact balancing: the coarse cells of the children's expected nets
+//! (ChildCells). edges [NE + 1] ascending, mclass [n_materials]; NE = 0 turns it off
+extern "C" int openmc_rmc_set_child_cells(int NE, const double* edges, int n_mat, const int* mclass)
+{
+  auto& c = rmc::child_cells();
+  c.on = NE > 0;
+  c.edges.clear();
+  c.mclass.clear();
+  c.M = 1;
+  if (!c.on)
+    return 0;
+  if (n_mat != static_cast<int>(model::materials.size()))
+    return OPENMC_E_INVALID_SIZE;
+  c.edges.assign(edges, edges + NE + 1);
+  c.mclass.assign(mclass, mclass + n_mat);
+  c.M = 1 + *std::max_element(c.mclass.begin(), c.mclass.end());
+  return 0;
+}
+
+//! Expected child cells of the last propagate_aux() call,
+//! [pin][class][NE + 1]; returns the number of entries (copied up to n)
+extern "C" int openmc_rmc_get_child_cells(int n, double* out)
+{
+  const auto& v = last_aux.child_cells;
+  std::copy(v.begin(), v.begin() + std::min<size_t>(v.size(), std::max(n, 0)), out);
+  return static_cast<int>(v.size());
 }

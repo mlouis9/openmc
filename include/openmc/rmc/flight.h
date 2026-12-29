@@ -88,7 +88,27 @@ struct FlightAux {
   //! reference's and (twin) the twin's; sized by propagate when responses
   //! are set and the path tally is on
   vector<double> region_x_ev, region_x_ev_t;
+  //! exact balancing (child_cells()): [pin][material class][NE + 1] the
+  //! expected signed weight of the flights' children given the flown sites,
+  //! scattering children by energy bin and, in the last entry, all fission
+  //! children; sized by the caller to enable (one pin unless the row is on)
+  vector<double> child_cells;
 };
+
+//! Coarse cells of the children's expected nets (exact balancing). A flight's
+//! child is a zero-mean draw about its expectation given the flown site; the
+//! expectation per cell is an integral along the site's straight path,
+//! accumulated with the expected-value path tally: collision probability per
+//! segment times the outcome's cell probabilities at the segment's material
+//! (elastic scattering through elastic_below(), nu-fission over k).
+struct ChildCells {
+  bool on {false};
+  vector<double> edges;   //!< [NE + 1] ascending [eV], the first at the energy cutoff or below
+  vector<int> mclass;     //!< [n_materials] class of each material
+  int M {1};              //!< number of classes
+  int NE() const { return static_cast<int>(edges.size()) - 1; }
+};
+ChildCells& child_cells();
 
 //! Twin composition for correlated statepoints: the twin differs from the
 //! loaded model by dN (atoms/b-cm) of nuclide nuc in material mat. With

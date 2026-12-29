@@ -9,6 +9,7 @@
 #          (round 14's model optimum); d R120 K4 s8 Z24k
 #   CONFIG row<N>[r] (round 22): a row of N pins (lattice scaling), BPP thousand bank particles per pin (default 25),
 #          ACT active generations (default 240); r: with the coarse rebalance (row.py)
+#   CONFIG c25_<parts>[_r<rho>][_Z<k>][_B<k>][_R<rays>][_q] (round 25): exact balancing (bal_config.sh, balance.py)
 #   CONFIG c24cr, c24crE (round 24): c16c with the coarse rebalance to a table (RMC_CELL_REBAL, cellrebal.py)
 #   CONFIG c21p (round 21): c16c with gate P1's per-region importance log (--p1-table $ROOT/g30/p1/p1_tables.npz)
 #   CONFIG c21r (round 21): c16c seeds for the depletion responses on the QOI lanes (RMC_RESPONSES, at the node)
@@ -66,12 +67,21 @@ case $cfg in
       # the coarse rebalance of the bank's pin-wise weight
       # suffix z (round 23): the add-back states scaled with N (12 000 per pin), so that every pin's injection has
       # the single pin's sample count, as distinct pins in a core would
-      [[ $cfg =~ ^row([0-9]+)(r?)(z?)$ ]] || { echo "bad CONFIG $cfg"; exit 1; }
+      # suffix x (round 25): run with the flights' pin crossing fixed (row_cross; every row run before round 25 kept
+      # most flights in their own pin), a name of its own so that the old runs are not taken for new ones
+      # suffix B<parts> (round 25): exact balancing per pin (bal_config.sh's letters)
+      [[ $cfg =~ ^row([0-9]+)(r?)(z?)(x?)(B([bhij]+))?$ ]] || { echo "bad CONFIG $cfg"; exit 1; }
+      rowB=${BASH_REMATCH[6]}
       rn=${BASH_REMATCH[1]}; rr=${BASH_REMATCH[2]}; rz=${BASH_REMATCH[3]}; bpp=${BPP:-25}; nb=$(( rn * bpp * 1000 ))
       nz=12000; [ -n "$rz" ] && nz=$(( 12000 * rn ))
       extra="--lr-lhs 12 --lr-rays 60 --lr-K 12 --lr-sites 24 --hybrid 16 1 $nz 16 --active ${ACT:-240} --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl --row $rn --N-B $nb --N-delta $nb"
       [ -n "$rr" ] && extra="$extra --row-rebalance mean"
-      base=$(( 2300000000 + 1000000 * rn + ( ${#rr} * 500000 ) + ( ${#rz} * 250000 ) )) ;;
+      base=$(( 2300000000 + 1000000 * rn + ( ${#rr} * 500000 ) + ( ${#rz} * 250000 ) ))
+      if [ -n "$rowB" ]; then
+        source $WT/examples/rmc/campaign/bal_config.sh
+        bal_parse $rowB $ROOT/g30 || exit 1
+        extra="$extra $BALX"; base=$(( base + 300000000 + 10000 * ( $(echo "$rowB" | cksum | cut -d" " -f1) % 20 ) ))
+      fi ;;
   c16a) extra="--lr-lhs 12 --lr-rays 120 --lr-K 16 --hybrid 16 1 24000 16 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl"; base=964000000 ;;
   c16b) extra="--lr-lhs 12 --lr-rays 120 --lr-K 16 --hybrid 16 1 24000 16 --hybrid-lines 1 4 64 4 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl"; base=965000000 ;;
   c16c) extra="--lr-lhs 12 --lr-rays 60 --lr-K 12 --lr-sites 24 --hybrid 16 1 12000 16 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl"; base=966000000 ;;
@@ -118,6 +128,11 @@ case $cfg in
     esac
     extra="--lr-lhs 12 --lr-rays 60 --lr-K 12 --lr-sites 24 --hybrid 16 1 ${cZ}000 16 --N-B ${cB}000 --N-delta ${cB}000 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl $imp"
     base=$(( 980000000 + 1000000 * ( $(echo "c18 $ci $cZ $cB" | cksum | cut -d" " -f1) % 900 ) )) ;;
+  c25_*) # round 25: exact balancing and the smaller-residual oracle (bal_config.sh, balance.py)
+    source $WT/examples/rmc/campaign/bal_config.sh
+    bal_parse ${cfg#c25_} $ROOT/g30 || exit 1
+    extra="--lr-lhs $BQ --lr-rays $BR --lr-K 12 --lr-sites 24 --hybrid 16 1 ${BZ}000 16 --N-B ${BB}000 --N-delta ${BB}000 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl $BALX"
+    base=$(( 2700000000 + 1000000 * ( $(echo "c25 $cfg" | cksum | cut -d" " -f1) % 900 ) )) ;;
   c24cr|c24crE) # round 24: c16c with the single pin's coarse rebalance of the bank to a fixed table (cellrebal.py;
     # cr: the 84 cells of cells.py, crE: tag x energy band), the table from round 17's 108 c16c replicas
     extra="--lr-lhs 12 --lr-rays 60 --lr-K 12 --lr-sites 24 --hybrid 16 1 12000 16 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl"

@@ -1885,7 +1885,10 @@ bool row_cross(Particle& g, double ux_before, int& pin)
   // crossing into the neighbouring pin, i.e. the same direction from the
   // opposite face of the (identical) cell
   const FastPin& fp = fast_pin();
-  if (!(g.u().x == -ux_before) || ux_before == 0.0)
+  // the reflected direction is renormalized, so its x component is the
+  // negative of the old one only up to round-off (an exact comparison missed
+  // most crossings and left the particle in its pin; found in round 25)
+  if (!(g.u().x * ux_before < 0.0) || std::abs(g.u().x + ux_before) > 1e-9)
     return false;
   const double x = g.r().x;
   const double tol = 1e-9 * (1.0 + std::abs(fp.x1 - fp.x0));

@@ -79,6 +79,49 @@ bool& flight_systematic()
   return v;
 }
 
+ChildCells& child_cells()
+{
+  static ChildCells c;
+  return c;
+}
+
+namespace {
+//! Expected cell content of the child of one collision at the probe's state
+//! (energy E, material m, eigenvalue k), per unit incoming weight:
+//! q[b] scattering into energy bin b, q[NE] nu-fission / k. Elastic
+//! scattering is the only scattering accounted for (the evaluable laws).
+void collision_cells(XsProbe& probe, int32_t m, double E, double k, const ChildCells& cc, double* q)
+{
+  const int NE = cc.NE();
+  std::fill(q, q + NE + 1, 0.0);
+  const Particle& p = probe.particle();
+  const auto& xs = p.macro_xs();
+  if (!(xs.total > 0.0))
+    return;
+  const auto& mat = *model::materials[m];
+  const double f = probe.density_mult() / xs.total;
+  const int top = static_cast<int>(std::upper_bound(cc.edges.begin(), cc.edges.end(), E) - cc.edges.begin()) - 1;
+  for (int j = 0; j < static_cast<int>(mat.nuclide_.size()); ++j) {
+    const int in = mat.nuclide_[j];
+    const auto& mic = p.neutron_xs(in);
+    const double ps = f * mat.atom_density(j) * (mic.total - mic.absorption);
+    q[NE] += f * mat.atom_density(j) * mic.nu_fission / k;
+    if (!(ps > 0.0) || top < 0)
+      continue;
+    const double A = data::nuclides[in]->awr_;
+    const double lo = E * std::pow((A - 1.0) / (A + 1.0), 2);
+    double above = 1.0;   // probability of an outgoing energy below edges[b + 1]
+    for (int b = std::min(top, NE - 1); b >= 0; --b) {
+      const double below = cc.edges[b] > lo ? elastic_below(in, E, cc.edges[b]) : 0.0;
+      q[b] += ps * (above - below);
+      above = below;
+      if (!(below > 0.0))
+        break;
+    }
+  }
+}
+} // namespace
+
 TwinSpec& twin()
 {
   static TwinSpec t;
@@ -353,6 +396,12 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
     if (rx_on)
       aux->region_x_ev_t.assign(aux->region_x_ev.size(), 0.0);
   }
+  const ChildCells& cc = child_cells();
+  const int NQ = cc.on ? cc.NE() + 1 : 0;
+  const bool cc_on = path_tally && cc.on && NQ > 1 &&
+                     static_cast<int64_t>(aux->child_cells.size()) ==
+                       static_cast<int64_t>(rw ? row().n : 1) * cc.M * NQ;
+  vector<double> xc_q(8 * static_cast<size_t>(std::max(NQ, 1)), 0.0);
   auto path_scores = [&](Position r0, Direction u0, double E, double wgt,
                        double path, uint64_t sseed, double w0) {
     ProfScope prof_ps(5);
@@ -403,9 +452,20 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
             }
             if (NX > 0)
               response_values(probe_, mt_, &xc_rx[hit * NX]);
+            if (cc_on)
+              collision_cells(probe_, mt_, E, k, cc, &xc_q[hit * NQ]);
           } else {
             sig = xc_sig[hit];
             nsf = xc_nsf[hit];
+          }
+          if (cc_on && wgt != 0.0 && sig > 0.0) {
+            const double pc = wgt * wrr * std::exp(-tau) * -std::expm1(-sig * l);
+            const int64_t o = ((rw ? static_cast<int64_t>(row_pin(pchunk.start[j].x, pchunk.direction[j].x)) : 0) *
+                                cc.M + cc.mclass[mt_]) * NQ;
+            const double* qh = &xc_q[hit * NQ];
+            for (int b = 0; b < NQ; ++b)
+              if (qh[b] != 0.0)
+                aux->child_cells[o + b] += pc * qh[b];
           }
           dst = xc_dst[hit];
           dnsf = xc_dnsf[hit];

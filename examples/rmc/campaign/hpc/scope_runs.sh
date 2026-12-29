@@ -9,6 +9,8 @@
 #   xd<D>         two-collision reach d_max = D cm (production 9)
 #   xe            two-collision reweighting every generation (production: alternate)
 #   fg<G>         fission-birth groups of G (production 8)
+#   bal_<...>     exact balancing (round 25; ../bal_config.sh)
+# CELL_LOG=1 logs the coarse cells of every generation (RMC_CELLS picks them) beside the run's output.
 # SCOPE_EXTRA appends stage8 arguments to every run (e.g. '--inactive 3 --balance-reset 2' for a smoke run).
 # Run NAME = <lat><physics tag>_<CONFIG>c<i> in $ROOT/<lat>/tq; restart-safe (job.sh). The frozen-field constants of
 # the work area are built first by a short run if missing (with RMC_RESPONSES: their own _resp file).
@@ -24,6 +26,9 @@ case $cfg in
   xd[0-9]*) v="--x2 6 ${cfg#xd} 32" ;;
   xe) v="--x2-every" ;;
   fg[0-9]*) v="--fission-group ${cfg#fg} 3.0" ;;
+  bal_*) source $WT/examples/rmc/campaign/bal_config.sh; bal_parse ${cfg#bal_} $L || exit 1
+    ALLOC="--lr-lhs $BQ --lr-rays $BR --lr-K 12 --lr-sites 24 --hybrid 16 1 ${BZ}000 16 --N-B ${BB}000 --N-delta ${BB}000 --active ${ACT:-240} --field-p1 $L/cc_p1/q1_sub.npz --lr-fcur $L/cc_p1/control_J.npy --gcl"
+    v="$BALX" ;;
   *) echo "unknown CONFIG $cfg"; exit 1 ;;
 esac
 tag=$lat; [ "${RMC_PHYSICS:-simple}" = real ] && tag=${lat}R
@@ -46,6 +51,7 @@ if [ ! -f $CF ]; then
 fi
 seq $first $last | xargs -P $npar -I{} bash -c '
   n=${tag}_${cfg}c{}; s=$((base + 1000 * {}))
+  [ -n "$CELL_LOG" ] && export RMC_CELL_LOG=$L/tq/$n.cells.npz
   bash production/job.sh $n $L/tq 1000000 \
     bash production/run_lat.sh $n --seed-base $s $QA --const-fixed $CF --run-name $n $ALLOC $v
   [ -f $L/tq/$n.json ] && echo "ok $n" || { echo "FAILED $n"; tail -n 4 $L/tq/$n.log; }'

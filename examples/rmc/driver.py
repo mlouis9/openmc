@@ -273,10 +273,28 @@ def generation(state, backend, cfg):
     if getattr(backend, 'null_eta', 0.0):
         # the variance-law probe (stage8 --null-inject): a zero-mean addition of the injection's shape
         cand, null_diag = backend.null_inject(cand, seed_of(cfg.seed, n, 'null'))
+    # round 25 (balance.py): the injection's coarse nets at their expectation, or scaled (oracle)
+    vl_ = os.environ.get('RMC_VALUE_LAB')               # gates/value_lab.py: the injected particles' values
+    if vl_ and str(n) in vl_.split(',')[0].split(':'):
+        import sys as sys_
+        sys_.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'gates'))
+        import value_lab
+        g_, m_, M_, o_ = vl_.split(',')
+        value_lab.record(backend.rmc, cand, k, int(m_), int(M_), seed_of(cfg.seed, n, 'value_lab') % (2 ** 31),
+                         o_.replace('.npz', f'_{n}.npz'), backend.fuel_index)
+        value_lab.record_flights(backend.rmc, state.bank, k, 40, seed_of(cfg.seed, n, 'value_fl') % (2 ** 31),
+                                 o_.replace('.npz', f'_{n}.fl.npz'), backend.fuel_index)
+    bal = getattr(backend, 'balance', None)
+    bal_i = bal_c = None
     row_diag = None
     if hasattr(backend, 'row_assign'):
         # the row (row.py): every injected particle to a uniformly drawn pin
         cand, row_diag = backend.row_assign(cand, seed_of(cfg.seed, n, 'row'))
+    if bal is not None:
+        cand, bal_i = bal.injection(cand, state.a, k)
+        ck_ = os.environ.get('RMC_BAL_CHECK')          # "generation,flights": gate of the children's expectation
+        if ck_ and int(ck_.split(',')[0]) == n:
+            bal.check(state.bank, k, int(ck_.split(',')[1]), seed_of(cfg.seed, n, 'bal_check'))
     if crn.keyed() and 'w' in cand:
         cand['key'] = crn.injection_keys(n, len(cand['w']))
     # response atlas (patch 0101): the injected population and the bank of chosen generations
@@ -326,6 +344,8 @@ def generation(state, backend, cfg):
     children = backend.propagate(bank_in, cfg.N_delta, k, seed_of(cfg.seed, n, 'flight'))
     if bbk is not None:
         bbk.after_flights(n)
+    if bal is not None:
+        children, bal_c = bal.children(children)
     if CL is not None:
         CL['children'] = cells.sums(children)
     if abk is not None:
@@ -380,6 +400,8 @@ def generation(state, backend, cfg):
         bank_P = bank_bal[0] if cfg.collision_production else k * children_f
         f = backend.field_production(state.a, seed_of(cfg.seed, n, 'field_production')) \
             + bank_P
+        if bal is not None:
+            f += bal.production_shift(state.a)
     else:
         f = k * (field_f + backend.tag_sum(cand, 'f'))
     if not f > 0.0:
@@ -389,6 +411,8 @@ def generation(state, backend, cfg):
     balance, loss = state.balance, None
     if cfg.k_update == 'balance':
         loss = backend.field_loss(state.a, seed_of(cfg.seed, n, 'field_loss')) + bank_bal[1]
+        if bal is not None:
+            loss += bal.loss_shift(state.a)
         if n == cfg.balance_reset:
             balance = []
         balance = (balance + [(f, loss)])[-cfg.balance_window:]
@@ -461,6 +485,14 @@ def generation(state, backend, cfg):
         diag['row'] = row_diag
     if null_diag is not None:
         diag['null'] = null_diag
+    if bal is not None:
+        diag['balance'] = dict(inj=bal_i, child=bal_c)
+        bal.record(n, bal_i, bal_c)
+        cand = bal.order(cand)
+    if vl_ and str(n) in vl_.split(',')[0].split(':'):
+        np.savez(vl_.split(',')[3].replace('.npz', f'_{n}.pre.npz'), f=f, N_B=cfg.N_B, n_inj=len(cand['w']) - backend.size(children),
+                 **{q: np.asarray(cand[q], np.float32 if q != 'tag' else np.int8) for q in ('r', 'E', 'w', 'tag')},
+                 **{q: np.asarray(cand[q]) for q in ('org', 'age') if q in cand})
     diag['W_inj'] = w_inj0                  # the injection's absolute weight (before any null addition)
     if crn.keyed() and 'key' in cand:
         cand = crn.resample(cand, cfg.N_B, n)
