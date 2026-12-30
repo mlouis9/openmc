@@ -202,12 +202,8 @@ double ConeTable::eval(Position x, Direction u, double E, int64_t region) const
 
 double ConeTable::eval_p1(Direction u, double E, int64_t region) const
 {
-  if (!p1 || region < 0 || region >= p1_R || !(E >= p1_edges.front() && E < p1_edges.back()))
-    return 0.0;
-  int i = static_cast<int>(std::upper_bound(p1_edges.begin(), p1_edges.end(), E) - p1_edges.begin()) - 1;
-  i = std::clamp(i, 0, p1_nb - 1);
-  const double* c = &p1_c[(static_cast<size_t>(region) * p1_nb + i) * 3];
-  return lam_p1 * (u.x * c[0] + u.y * c[1] + u.z * c[2]);
+  // both moments: the state term and the first flights subtract and tally what the lines carry
+  return eval_p1_bin(u, p1_bin(E), region);
 }
 
 double ConeTable::eval_cone(Position x, Direction u, double E, int64_t region) const

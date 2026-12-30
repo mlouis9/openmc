@@ -47,6 +47,14 @@ def main():
                     help='also write the control\'s current (control_J.npy, [3, R, bands]) and the '
                          'field\'s first-moment elastic emission of it (q1_sub.npz, [3, R, sub-bins], '
                          'region-integrated), both at the field\'s scale')
+    ap.add_argument('--flux', default=None, metavar='NPZ',
+                    help='take the control (and with --p1 its current) from a solution of snapfield/march.py, condensed onto the '
+                         'bands, in place of the RESOLVE sweep; --flux-field names the field directory it was made with')
+    ap.add_argument('--flux-field', default=None)
+    ap.add_argument('--flux-xs', default=None, metavar='DIR',
+                    help='neutron data directory: also take the scattering emission (and with --p1 its first moment) from the '
+                         'solution, exact in energy, instead of the bands\' collision')
+    ap.add_argument('--flux-isotropic', action='store_true', help='with --flux-xs: the isotropic part too, not only the moments')
     args = ap.parse_args()
     import openmc.lib.rmc as rmc
     import fine_lifts as fl
@@ -76,6 +84,15 @@ def main():
         ctl, _ = rlo.control(rmc, lo, files, V, off, n_rays=args.rays)
         res['t_control'] = time.time() - t0
         Jb, Q1, Q2 = None, None, None
+        if args.flux:
+            import sys
+            sys.path.insert(0, str(Path(__file__).parent / 'snapfield'))
+            import march
+            old = ctl
+            ctl, Jm = march.condense(args.flux, args.flux_field, T.grids, T.info, off, np.asarray(ctx['region_mat']))
+            Po, Pn = (bfm.band_balance(T, c_, off, ctx['region_mat'])[0] for c_ in (old, ctl))
+            d_ = ctl / Pn - old / Po
+            print(f'  control from {args.flux}: L1 change against the RESOLVE control {np.abs(d_).sum() / np.abs(old / Po).sum():.3e}', flush=True)
         if args.p1:
             # the control's current, decoded onto the bands like the flux,
             # and its first-moment elastic emission into the fine bins (the
@@ -85,6 +102,8 @@ def main():
             rmc.resolve_current_on(False)
             Rr = ctl.shape[0]
             Jb = np.stack([lo.band_flux(J[c].reshape(Rr, -1), off) for c in range(3)])
+            if args.flux:
+                Jb = Jm
             Mb = (np.stack([lo.band_flux(J[3 + c].reshape(Rr, -1), off) for c in range(5)])
                   if args.p2 else None)
             import importlib.util as _iu
@@ -118,11 +137,30 @@ def main():
             res['t_p1'] = time.time() - t0 - res['t_control']
         rm = ctx['region_mat']
         nF = T.nF
+        SM = None
+        if args.flux and args.flux_xs:
+            # the emission itself from the solution, exact in energy: the bands remain only as the evaluator's control, and
+            # T3 + T4 is then the difference of the bands' collision and the field, not zero
+            # (the moments are point functions of the field, exact on any bins: the lift bins, not the sub-bins, keep them small)
+            sol, mx = march.Solution(args.flux, args.flux_field), march.library(args.flux_xs)[1]
+            SM = sol.emission(mx, np.asarray(T.fine))
+            if Q1 is not None:
+                # the moments; in the fuel below 100 keV the evaluator's own cone table holds the directional part
+                low = np.sqrt(np.maximum(T.fine[:-1], 1e-5) * T.fine[1:]) < 1e5
+                import openmc.lib
+                fuel = np.array([m >= 0 and any(n.startswith('U') for n in openmc.lib.materials[T.mats[m]].nuclides) for m in rm])
+                SM[np.ix_(np.arange(1, 9), np.flatnonzero(fuel), np.flatnonzero(low))] = 0.0
+                Q1, Q2 = SM[1:4], SM[4:9]
         c = T.collide(ctl, off, rm, which=('el', 'ne', 'fp'))
         em = dtm.emission(dk, ctl, off, rm, n_sub, nF)
         rep = lambda x: np.repeat(x / n_sub, n_sub, axis=1)
         s_sub = rep(c['el'] + c['ne']) + em['el']           # region-integrated, per sub-bin
         fp_sub = rep(c['fp']) + em['fp']
+        if SM is not None and args.flux_isotropic:
+            S0 = SM[0] if n_sub == 1 else sol.emission(mx, sub)[0]
+            print(f'  emission of the solution: total {S0.sum():.5f} against the bands {s_sub.sum():.5f}, '
+                  f'L1 difference {np.abs(S0 - s_sub).sum():.4f}', flush=True)
+            s_sub = S0
         P, Ln = bfm.band_balance(T, ctl, off, rm)
         k = P / Ln
         res.update(k=k, P=P, L=Ln, s_neg=float(np.minimum(s_sub, 0).sum() / np.abs(s_sub).sum()),
@@ -186,9 +224,10 @@ def main():
     np.save(out / 'control.npy', ctl / P)
     if Jb is not None:
         np.save(out / 'control_J.npy', Jb / P)
-        extra_ = {} if Q2 is None else dict(q2=np.repeat(Q2 / P / n_sub, n_sub, axis=2))
-        np.savez(out / 'q1_sub.npz', q1=np.repeat(Q1 / P / n_sub, n_sub, axis=2), sub=sub, **extra_)
-        if Q2 is not None:
+        extra_ = {} if Q2 is None else dict(q2=Q2 / P if SM is not None else np.repeat(Q2 / P / n_sub, n_sub, axis=2))
+        np.savez(out / 'q1_sub.npz', q1=Q1 / P if SM is not None else np.repeat(Q1 / P / n_sub, n_sub, axis=2),
+                 sub=sub if SM is None else np.asarray(T.fine), **extra_)
+        if args.p2:
             np.save(out / 'control_M.npy', Mb / P)
     # the field's emission per sub-bin at unit amplitude, region-integrated
     np.savez(out / 'F_sub.npz', s=s_sub, f=fp_sub / k)

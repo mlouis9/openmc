@@ -9,7 +9,7 @@
 #          (round 14's model optimum); d R120 K4 s8 Z24k
 #   CONFIG row<N>[r] (round 22): a row of N pins (lattice scaling), BPP thousand bank particles per pin (default 25),
 #          ACT active generations (default 240); r: with the coarse rebalance (row.py)
-#   CONFIG c25_<parts>[_r<rho>][_Z<k>][_B<k>][_R<rays>][_q] (round 25): exact balancing (bal_config.sh, balance.py)
+#   CONFIG c25_<parts>[_r<rho>][_Z<k>][_M<n>][_B<k>][_R<rays>][_q][_s][_d|_m] (rounds 25-28): exact balancing (bal_config.sh, balance.py)
 #   CONFIG c24cr, c24crE (round 24): c16c with the coarse rebalance to a table (RMC_CELL_REBAL, cellrebal.py)
 #   CONFIG c21p (round 21): c16c with gate P1's per-region importance log (--p1-table $ROOT/g30/p1/p1_tables.npz)
 #   CONFIG c21r (round 21): c16c seeds for the depletion responses on the QOI lanes (RMC_RESPONSES, at the node)
@@ -131,7 +131,7 @@ case $cfg in
   c25_*) # round 25: exact balancing and the smaller-residual oracle (bal_config.sh, balance.py)
     source $WT/examples/rmc/campaign/bal_config.sh
     bal_parse ${cfg#c25_} $ROOT/g30 || exit 1
-    extra="--lr-lhs $BQ --lr-rays $BR --lr-K 12 --lr-sites 24 --hybrid 16 1 ${BZ}000 16 --N-B ${BB}000 --N-delta ${BB}000 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl $BALX"
+    extra="--lr-lhs $BQ --lr-rays $BR --lr-K 12 --lr-sites 24 --hybrid 16 1 ${BZ}000 $BM --N-B ${BB}000 --N-delta ${BB}000 --active 480 --field-p1 $ROOT/g30/cc_p1/q1_sub.npz --lr-fcur $ROOT/g30/cc_p1/control_J.npy --gcl $BALX"
     base=$(( 2700000000 + 1000000 * ( $(echo "c25 $cfg" | cksum | cut -d" " -f1) % 900 ) )) ;;
   c24cr|c24crE) # round 24: c16c with the single pin's coarse rebalance of the bank to a fixed table (cellrebal.py;
     # cr: the 84 cells of cells.py, crE: tag x energy band), the table from round 17's 108 c16c replicas

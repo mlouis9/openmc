@@ -10,6 +10,7 @@ comb or balancing enters, so a deviation belongs to the residual or to the first
 
 Inside a production run (any field and options; one process is one independent sample of the shared lane flux):
     RMC_LAB=identity_gate IG=GENERATIONS,HISTORIES_FROM_QF,HISTORIES_FROM_RS_PER_GENERATION,OUT.npz IG_FIELD=<field directory> [RMC_RESPONSES=...] bash production/run_lat.sh NAME ...
+IG_DUMP=PREFIX also writes the injected particles of every generation (PREFIX_<generation>.npz).
 Then: python3 gates/identity_gate.py OUT_1.npz OUT_2.npz ...   (at least two processes)
 """
 import os
@@ -114,6 +115,8 @@ def run(backend, state, cfg):
                                          children=False, region_tally=False, history=True)
             o.free(); B.free()
             lst.append(rmc.atlas_get(True))
+        if os.environ.get('IG_DUMP'):         # the injected particles themselves: region, energy, weight, cosines
+            np.savez(f"{os.environ['IG_DUMP']}_{g}.npz", r=np.asarray(rmc.field_locate(c['r'])), E=c['E'], w=c['w'], u=c['u'], x=c['r'], org=c.get('org', 0))
         WS.append((len(c['w']), np.abs(c['w']).sum(), c['w'].sum()))
         rmc.atlas_set([], [])
         if g < 3 or (g + 1) % 20 == 0:

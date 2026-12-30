@@ -1,10 +1,11 @@
 #!/bin/bash
-# Constants of the finer field (cc4) from independent blocks: bash round27_const.sh NAME NPROC SAMPLES OUTDIR, in the
-# environment of the work area. Writes $ROOT/g30/const_cc4.json (or const_cc4_resp.json when RMC_RESPONSES is set).
+# Constants of a field from independent blocks: bash round27_const.sh NAME NPROC SAMPLES OUTDIR [d|m], in the environment of the
+# work area. d: four sub-bins, writes $ROOT/g30/const_cc4.json; m: the converged solution's field, const_ccm4.json (bal_config.sh);
+# const_*_resp.json when RMC_RESPONSES is set.
 source "$(cd "$(dirname "$0")/.." && pwd)/local_env.sh"
-nm=$1; np=$2; export ns=$3 O=$4 nm; L=$ROOT/g30; T=$L/const_cc4${RMC_RESPONSES:+_resp}.json
+nm=$1; np=$2; v=${5:-d}; export ns=$3 O=$4 nm; L=$ROOT/g30; f=cc4; [ $v = m ] && f=ccm4; T=$L/const_$f${RMC_RESPONSES:+_resp}.json
 [ -f $T ] && { echo "$T exists"; exit 0; }
-cd $WT/examples/rmc; source campaign/bal_config.sh; bal_parse n_s_d $L || exit 1; export BALX
+cd $WT/examples/rmc; source campaign/bal_config.sh; bal_parse n_s_$v $L || exit 1; export BALX
 seq 1 $np | xargs -P $np -I{} bash -c '
   f=$O/${nm}_{}.json; [ -f $f ] && exit 0
   n=r27const${nm}_{}; rm -f $ROOT/g30/tq/$n.json

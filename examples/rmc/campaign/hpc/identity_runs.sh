@@ -1,12 +1,13 @@
 #!/bin/bash
 # gates/identity_gate.py in NPROC independent processes: bash identity_runs.sh VARIANT NPROC GENERATIONS HISTORIES_QF HISTORIES_RS OUTDIR
-#   VARIANT  s: the production field, s_d: four energy sub-bins (bal_config.sh). QF histories are per process and generation.
+#   VARIANT  s: the production field, s_d: four energy sub-bins, s_m: the converged solution's field (bal_config.sh). QF histories are per process and generation.
 # The amplitudes are one and k is the field's own, but the cone correction's regional rates come from the constants file and
 # enter the difference tallies, with an error common to every process: the full file has to exist.
 source "$(cd "$(dirname "$0")/.." && pwd)/local_env.sh"
 v=$1; np=$2; export G=$3 NF=$(( $4 * $3 )) NH=$5 O=$6 v; L=$ROOT/g30; mkdir -p $O
 cd $WT/examples/rmc; source campaign/bal_config.sh; bal_parse n_$v $L || exit 1
 export BALX FLD=$L/cc CF=$L/const_fixed_u238${RMC_RESPONSES:+_resp}.json
+[ $v = s_m ] && { FLD=$L/ccm4; CF=$L/const_ccm4${RMC_RESPONSES:+_resp}.json; }
 [ $v = s_d ] && { FLD=$L/cc4; CF=$L/const_cc4${RMC_RESPONSES:+_resp}.json; }
 [ -f $CF ] || { echo "missing $CF"; exit 1; }
 one='i=$1; n=ig_${v}_$i; f=$O/$n.npz; [ -f $f ] && exit 0

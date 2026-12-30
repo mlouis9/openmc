@@ -31,7 +31,7 @@ def library():
     so = Path(os.environ.get('SNAP_SO', '/tmp/snap_sweep_%d.so' % os.getuid()))
     if not so.exists() or so.stat().st_mtime < (HERE / 'sweep.c').stat().st_mtime:
         tmp = str(so) + f'.{os.getpid()}'
-        subprocess.check_call(['gcc', '-O3', '-march=native', '-ffast-math', '-fopenmp', '-shared', '-fPIC', '-w', str(HERE / 'sweep.c'), '-o', tmp, '-lm'])
+        subprocess.check_call([os.environ.get('CC', 'gcc'), '-O3', '-march=native', '-ffast-math', '-fopenmp', '-shared', '-fPIC', '-w', str(HERE / 'sweep.c'), '-o', tmp, '-lm'])
         os.replace(tmp, so)
     lib = C.CDLL(str(so))
     d = np.ctypeslib.ndpointer(float, flags='C')

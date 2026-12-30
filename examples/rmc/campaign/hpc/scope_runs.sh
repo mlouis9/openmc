@@ -27,7 +27,7 @@ case $cfg in
   xe) v="--x2-every" ;;
   fg[0-9]*) v="--fission-group ${cfg#fg} 3.0" ;;
   bal_*) source $WT/examples/rmc/campaign/bal_config.sh; bal_parse ${cfg#bal_} $L || exit 1
-    ALLOC="--lr-lhs $BQ --lr-rays $BR --lr-K 12 --lr-sites 24 --hybrid 16 1 ${BZ}000 16 --N-B ${BB}000 --N-delta ${BB}000 --active ${ACT:-240} --field-p1 $L/cc_p1/q1_sub.npz --lr-fcur $L/cc_p1/control_J.npy --gcl"
+    ALLOC="--lr-lhs $BQ --lr-rays $BR --lr-K 12 --lr-sites 24 --hybrid 16 1 ${BZ}000 ${BM:-16} --N-B ${BB}000 --N-delta ${BB}000 --active ${ACT:-240} --field-p1 $L/cc_p1/q1_sub.npz --lr-fcur $L/cc_p1/control_J.npy --gcl"
     v="$BALX" ;;
   *) echo "unknown CONFIG $cfg"; exit 1 ;;
 esac
