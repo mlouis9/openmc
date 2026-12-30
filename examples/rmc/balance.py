@@ -102,6 +102,9 @@ class Balance:
             z = np.load(law)
             self.law = {k: np.asarray(z[k], float) for k in ('C', 'k0', 'P_B', 'A_B')}
             self.law_edges = np.asarray(z['E_EDGES'], float)
+            # a law fitted without the field's constants (balance_law.py, CONST) has no net loss of the bank; at rho = 1
+            # the loss does not enter
+            assert self.rho == 1.0 or np.isfinite(self.law['A_B']), f'{law}: no A_B; refit with CONST for rho < 1'
             if self.law['C'].shape[1] != 2 * len(self.law_edges):
                 raise ValueError(f'{law}: {self.law["C"].shape[1]} cells for {len(self.law_edges) - 1} bands')
         if 'child' in self.parts:
@@ -153,10 +156,10 @@ class Balance:
 
     def production_shift(self, a):
         """What the field's production constant gains when it absorbs 1 - rho of the bank."""
-        return 0.0 if self.law is None else (1.0 - self.rho) * a[0] * float(self.law['P_B'])
+        return 0.0 if self.law is None or self.rho == 1.0 else (1.0 - self.rho) * a[0] * float(self.law['P_B'])
 
     def loss_shift(self, a):
-        return 0.0 if self.law is None else (1.0 - self.rho) * a[0] * float(self.law['A_B'])
+        return 0.0 if self.law is None or self.rho == 1.0 else (1.0 - self.rho) * a[0] * float(self.law['A_B'])
 
     # -- the flights' children ------------------------------------------------------------------------------------
     def children(self, ch):
