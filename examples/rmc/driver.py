@@ -274,6 +274,13 @@ def generation(state, backend, cfg):
         # the variance-law probe (stage8 --null-inject): a zero-mean addition of the injection's shape
         cand, null_diag = backend.null_inject(cand, seed_of(cfg.seed, n, 'null'))
     # round 25 (balance.py): the injection's coarse nets at their expectation, or scaled (oracle)
+    lab_ = os.environ.get('RMC_LAB')                    # "module": gates/<module>.py's run(backend, state, cfg), then exit
+    if lab_:
+        import importlib
+        import sys as sys_
+        sys_.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'gates'))
+        importlib.import_module(lab_).run(backend, state, cfg)
+        raise SystemExit(0)
     vl_ = os.environ.get('RMC_VALUE_LAB')               # gates/value_lab.py: the injected particles' values
     if vl_ and str(n) in vl_.split(',')[0].split(':'):
         import sys as sys_

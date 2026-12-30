@@ -2720,7 +2720,7 @@ def gcl_file_build(rmc, backend, path, blocks, rays, block0=0):
     sys.exit(0)
 
 
-def qoi_lanes_setup(rmc, backend, resolve_dir, lanes_npz, primary=False):
+def qoi_lanes_setup(rmc, backend, resolve_dir, lanes_npz, primary=False, snap=None):
     """The ray QOI's low part on the RESOLVE lanes (patch 0099): load the lanes with
     their basis U into slot 2, project the frozen field's emission onto them per tag,
     and give RayQoi the response per lane S [R, NL] = int Sigma(E) U_l(E) / E dE."""
@@ -2731,6 +2731,15 @@ def qoi_lanes_setup(rmc, backend, resolve_dir, lanes_npz, primary=False):
     ln = np.load(lanes_npz)
     off = np.asarray(ln['off'], int)
     G = off.size - 1
+    if snap:
+        # snapshot lanes (snapshot_lanes.py): built once per field on the RESOLVE lanes' energy grids, then read
+        import snapshot_lanes as sl
+        if not Path(snap).exists():
+            sl.build(rmc, snap, {g: ln[f'grid_{g}'] for g in range(G)}, dict(lo.mats), lo.region_mat,
+                     backend.ray_qoi.regions if getattr(backend, 'fuel_index', None) is None else backend.fuel_index,
+                     0.5 * float(os.environ.get('RMC_PITCH', 3.0)), tol=float(os.environ.get('RMC_SNAP_TOL', 1e-3)))
+        sl.setup(rmc, backend, snap, lo, primary, bctl_.RayQoi.capture)
+        return
     blocks = {(mi, g): (ln[f'grid_{g}'], ln[f'U_{mi}_{g}'], lo.D[(mi, g)]) for (mi, g) in lo.D}
     rmc.resolve_load(len(lo.mats), lo.G, blocks, lo.cross, {}, slot=2)
     rm = np.asarray(lo.region_mat, int)
@@ -2781,7 +2790,8 @@ def qoi_lanes_setup(rmc, backend, resolve_dir, lanes_npz, primary=False):
     # the lanes' bases and grids, for the depletion responses' own lane tables (responses.py)
     backend.ray_qoi.ql = dict(S=S, off=off, region_mat=rm, mats=dict(lo.mats),
                               grids={g: np.asarray(ln[f'grid_{g}'], float) for g in range(G) if f'grid_{g}' in ln},
-                              U={(mi, g): np.asarray(ln[f'U_{mi}_{g}'], float) for (mi, g) in lo.D})
+                              U={(mi, g): np.asarray(ln[f'U_{mi}_{g}'], float) for (mi, g) in lo.D},
+                              q=q / (4.0 * np.pi), D=lo.D, cross=lo.cross)
     backend.ray_qoi.ql_primary = bool(primary)
     print(f'  QOI lanes: {NL} lanes, field emission projected per tag (sum q_s {q[0].sum():.4e}, '
           f'q_f {q[1].sum():.4e}), {time.perf_counter() - t0:.1f} s', flush=True)
@@ -2870,6 +2880,9 @@ def main():
     ap.add_argument('--qoi-lanes', nargs=2, default=None, metavar=('RESOLVE_DIR', 'LANES_NPZ'),
                     help='the ray QOI\'s low part on the RESOLVE lanes carried by the long rays (patch 0099), '
                          'alongside the multigroup one')
+    ap.add_argument('--qoi-snap', default=None, metavar='NPZ',
+                    help='with --qoi-lanes: snapshot lanes in place of the RESOLVE lanes (snapshot_lanes.py), built '
+                         'into NPZ if it does not exist')
     ap.add_argument('--gcl', action='store_true',
                     help='geometric control lanes: one-group proxy channels on the long rays, logged per generation '
                          '(gcl_I_gen; needs --qoi-lanes; round 15)')
@@ -3871,7 +3884,7 @@ def main():
                 backend.ray_qoi.K_cur = args.lr_qoi_k
                 backend.qoi_alloc = args.qoi_alloc
                 if args.qoi_lanes:
-                    qoi_lanes_setup(rmc, backend, args.qoi_lanes[0], args.qoi_lanes[1], args.qoi_lanes_primary)
+                    qoi_lanes_setup(rmc, backend, args.qoi_lanes[0], args.qoi_lanes[1], args.qoi_lanes_primary, args.qoi_snap)
                     backend.lr.ql_S = np.asarray(backend.ray_qoi.ql['S'], float)
                     backend.lr.ql_reg = np.asarray(backend.ray_qoi.regions).reshape(-1)
                     backend.lr.ql_log_I, backend.lr.ql_log_len = [], []

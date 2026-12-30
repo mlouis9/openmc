@@ -19,7 +19,9 @@ ANALOG = dict(whole=1.747e-4 * 2.33, region=None)
 # budget does not account for scales with the coarse content, high if it does not
 PRED = {'b': (0.84, 0.90), 'bh': (0.70, 0.82), 'bhi': (0.43, 0.62), 'bhj': (0.38, 0.58),
         'n_r30': (0.17, 0.27), 'n_r60': (0.43, 0.50), 'bhi_r30': (0.15, 0.21), 'bhi_r30_Z3_B30': (0.17, 0.26),
-        'bh_B30': (0.75, 0.95), 'bhi_Z6_B50': (0.55, 0.80), 'bh_q': (0.66, 0.82)}
+        'bh_B30': (0.75, 0.95), 'bhi_Z6_B50': (0.55, 0.80), 'bh_q': (0.66, 0.82),
+        # round 26, the snapshot lanes: the difference term's 0.17 of production's variance removed (29 December)
+        'n_s': (0.79, 0.87), 'bh_s': (0.53, 0.68), 'bhi_r30_Z3_B30_s': (0.03, 0.10)}
 
 
 def load(p):

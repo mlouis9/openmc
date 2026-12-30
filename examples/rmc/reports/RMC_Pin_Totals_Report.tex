@@ -31,19 +31,20 @@
 \begin{center}
 {\LARGE\bfseries Residual Monte Carlo: pin totals}\\[4pt]
 {\Large Variance budget, exact balancing, and the conditions for a factor of twenty}\\[8pt]
-{\normalsize OpenMC fork, \texttt{examples/rmc}, before round 25 (\texttt{campaign/hpc/round25\_slurm.sh})}\\[2pt]
-{\normalsize 29 December 2026}
+{\normalsize OpenMC fork, \texttt{examples/rmc}, rounds 25 and 26 (\texttt{campaign/hpc/round25\_slurm.sh}, \texttt{round26\_slurm.sh})}\\[2pt]
+{\normalsize 29 December 2026, revised the same evening}
 \end{center}
 
 \begin{abstract}
-\noindent Depletion needs reaction rates summed over a fuel pin, and for these the residual method is at parity with analog Monte Carlo on the graphite pin cell while it is about twice as efficient for the sixty regions inside the pin. This report measures where the variance of a pin total comes from. Every sampling step of a generation is assigned the value of the particles it creates, that is, their expected future contribution to the response, and the variance is the sum over steps of the squared weights times the squared values. For U-238 capture the injection contributes about half of the variance, the comb, the flights and the exact cancellation about a third, and the difference term of the evaluator most of the rest. The second group can be removed at almost no cost, because the conditional expectation of each step is known: a systematic comb is unbiased in any order of the bank, so ordering the bank by sign, material and energy removes 97\% of its noise, and the expected net weight of the flights' children per energy band is an integral that the expected-value tally already traces. The injection's noise falls to 0.28 of its value for capture and to about 0.10 for the fission rates when its net weight in thirty energy bands is known. A cost model built on this budget states what a factor of twenty requires. Balancing alone gives about 3.6 for the pin total. A field with 0.3 of the present residual gives about 7 alone and 14 with balancing, and a factor above twenty needs the difference term reduced as well, after which any residual below about 0.45 of the present one is sufficient. For the implementation this means that three devices have to be built together, that none of them is optional for pin totals, and that the collision-consistent field, whose measured ceiling lies between 0.27 and 0.34, has the required margin. For the campaign it means that the decision can be made before that field exists, because round 25 emulates a smaller residual exactly in its variance. The report also corrects two earlier conclusions, one of them caused by an error in the code for rows of pins, whose results have to be measured again.
+\noindent Depletion needs reaction rates summed over a fuel pin, and for these the residual method is at parity with analog Monte Carlo on the graphite pin cell while it is about twice as efficient for the sixty regions inside the pin. This report measures where the variance of a pin total comes from. Every sampling step of a generation is assigned the value of the particles it creates, that is, their expected future contribution to the response, and the variance is the sum over steps of the squared weights times the squared values. For U-238 capture the injection contributes about half of the variance, the comb, the flights and the exact cancellation about a third, and the difference term of the evaluator most of the rest. The second group can be removed at almost no cost, because the conditional expectation of each step is known: a systematic comb is unbiased in any order of the bank, so ordering the bank by sign, material and energy removes 97\% of its noise, and the expected net weight of the flights' children per energy band is an integral that the expected-value tally already traces. The injection's noise falls to 0.28 of its value for capture and to about 0.10 for the fission rates when its net weight in thirty energy bands is known. A cost model built on this budget states what a factor of twenty requires. Balancing alone gives about 3.6 for the pin total. A field with 0.3 of the present residual gives about 7 alone and 14 with balancing, and a factor above twenty needs the difference term reduced as well, after which any residual below about 0.45 of the present one is sufficient. The reduction of the difference term is now available. Eighty-eight ordinary continuous-energy sweeps at chosen energies, from which the flux at every other energy is interpolated, replace the 328 lanes of the present evaluator, lower the term's variance by a factor of 33 with fewer sampled energies, and shorten a generation. For the implementation this means that two of the three required devices exist and that the collision-consistent field, whose measured ceiling lies between 0.27 and 0.34, is the remaining one and has the required margin. For the campaign it means that the decision can be made before that field exists, because round 25 emulates a smaller residual exactly in its variance. The report also corrects earlier conclusions, one of them caused by an error in the code for rows of pins, whose results have to be measured again.
 \end{abstract}
 
 \begin{keypoints}
 \begin{itemize}
 \item Budget of the pin total's variance per generation (U-238 capture): injection $1.0\times10^{-5}$, comb $0.34\times10^{-5}$, flights $0.14\times10^{-5}$, exact cancellation about $0.22\times10^{-5}$, difference term $0.40\times10^{-5}$, together $2.1\times10^{-5}$ against $2.7\times10^{-5}\pm14\%$ measured.
 \item Exact balancing is implemented (\texttt{--balance comb,child,inj}) and its expectation agrees with the flights ($\chi^2/{\rm dof}=1.28$ over 59 cells in one pin, 1.13 over 204 cells in a row of four).
-\item Best attainable figures of merit relative to analog, pin total and median region: 3.6 and 3.4 with balancing, 14 and 17 with balancing and $0.3$ of the residual, 28 and 29 with the difference term reduced by four as well.
+\item Best attainable figures of merit relative to analog, pin total and median region: 3.6 and 3.4 with balancing, 14 and 17 with balancing and $0.3$ of the residual, 39 and 36 with the difference term reduced by ten as well.
+\item Snapshot lanes are implemented (\texttt{--qoi-snap}) and reduce the difference term by 33 for the pin total and by about 50 for the median region against production, at the same answer on the same rays ($+0.03\%\pm0.07\%$).
 \item Correction: the flights of the rows of pins (rounds 22b and 23) mostly failed to cross into the neighbouring pin. Pin sums were right, the pin-to-pin correlation was not.
 \end{itemize}
 \end{keypoints}
@@ -55,7 +56,11 @@ The function that turns a reflection at a pin's face into a crossing compared th
 \end{correction}
 
 \begin{correction}[Correction 2: the variance law of round 23]
-Round 23 added a zero-mean injection to the residual and was read as showing that the bank's variance grows with the injected weight to the power 1.2, which would limit a better field to a factor of about three. The added particles do not have the statistics of a larger residual. With $W$ the injected weight and $\eta$ the size of the addition, the bank's variance is $V(\eta)=a+b\,(1+2\eta^2)+c\,(1+2\eta)^2$, where $b$ collects the sampling noise of the injection, in which the addition enters independently, and $c$ the parts that follow the total weight. The measured values $3.5$, $4.4$ and $16\times10^{-5}$ at $\eta=0$, $0.25$ and $1$ are consistent with $a\approx0$. Each term of the original residual is then quadratic in its weight, and a field with a residual smaller by $\rho$ lowers the bank's variance by about $\rho^2$. The smaller-residual runs of round 25 test this directly.
+Round 23 added a zero-mean injection to the residual and was read as showing that the bank's variance grows with the injected weight to the power 1.2, which would limit a better field to a factor of about three. The added particles do not have the statistics of a larger residual. With $W$ the injected weight and $\eta$ the size of the addition, the bank's variance is $V(\eta)=a+b\,(1+2\eta^2)+c\,(1+2\eta)^2$, where $b$ collects the sampling noise of the injection, in which the addition enters independently, and $c$ the parts that follow the total weight. The terms $b$ and $c$ are quadratic in the residual's own weight, so a residual smaller by $\rho$ lowers them by $\rho^2$, while $a$ would be a floor. The measured values $3.5$, $4.4$, $4.0$ and $16\times10^{-5}$ at $\eta=0$, $0.25$, $0.5$ and $1$ are fitted best by $a=0$, but with 24 replicas each the 90\% interval for the floor's share of the present variance reaches from 0 to 0.8. The ladder therefore withdraws the earlier conclusion without establishing the opposite one, and the decision rests on the smaller-residual runs of round 25.
+\end{correction}
+
+\begin{correction}[Correction 3: the present evaluator's lanes]
+The first version of this report stated that production's lanes average cross sections over energy sets and proposed lanes in cross-section space as a new device. The lanes are RESOLVE's block Krylov basis on the materials' cross sections, which already is an approximation in cross-section space. Its integrals over energy are accurate, and its flux at a single energy is not, which is why the difference term has a mean of only 0.3\% of the response and a large sampling variance. Section~\ref{sec:lanes} is rewritten accordingly.
 \end{correction}
 
 \section{Record of earlier proposals}
@@ -145,7 +150,7 @@ The nets are moved by $w\to w+\alpha|w|$ within each cell. The shift has zero me
 
 \subsection{Source of the injection's law}
 
-A law fitted to replicas tests the mechanism but cannot be part of a speedup, because it uses more work than the run it accelerates. Estimating it within the run with the same add-back states cannot help either, since only the mean net over the whole run enters the response. The law has to come from a more efficient estimator. Forward rays from the frozen field reach the net loss with a standard error of $1.2\times10^{-4}$ in about twenty minutes on one core, which the injection matches only after about 6500 generations, but for single bands this advantage shrinks to a factor of a few. Section~\ref{sec:lanes} proposes a deterministic route.
+A law fitted to replicas tests the mechanism but cannot be part of a speedup, because it uses more work than the run it accelerates. Estimating it within the run with the same add-back states cannot help either, since only the mean net over the whole run enters the response. The law has to come from a more efficient estimator. Forward rays from the frozen field reach the net loss with a standard error of $1.2\times10^{-4}$ in about twenty minutes on one core, which the injection matches only after about 6500 generations, but for single bands this advantage shrinks to a factor of a few. Section~\ref{sec:lanes} names a deterministic route that has not been built.
 
 \section{Attainable efficiency}
 
@@ -158,26 +163,58 @@ A run's variance per generation is a sum of parts $V_i/x_i$, each sampled with a
 A part therefore limits the method through $\sqrt{V_ic_i}$, and removing two of three parts does not help much if the third is left. A residual smaller by $\rho$ multiplies the parts of the injection and the bank by $\rho^2$. The difference term, which samples how far the evaluator's cross-section lanes are from continuous energy, does not depend on the residual.
 
 \begin{table}[!htbp]\centering\small
-\caption{Figure of merit relative to analog at the best allocation, from the measured budget (\texttt{gates/attainability.py}). Inactive generations and the precompute are not included.}\label{tab:fom}
-\begin{tabularx}{\textwidth}{@{}l*{6}{C}@{}}
+\caption{Figure of merit relative to analog at the best allocation, from the measured budget (\texttt{gates/attainability.py}). Inactive generations and the precompute are not included. The snapshot lanes of Section~\ref{sec:lanes} reduce the difference term by more than the factor of ten assumed here.}\label{tab:fom}
+\begin{tabularx}{\textwidth}{@{}l*{7}{C}@{}}
 \toprule
-quantity & production & balancing & $\rho=0.3$ & $\rho=0.3$, balancing & $\rho=0.3$, balancing, difference term $/4$ & $\rho=0.45$, balancing, difference term $/10$\\
+quantity & production & balancing & balancing, difference term $/10$ & $\rho=0.3$ & $\rho=0.3$, balancing & $\rho=0.3$, balancing, difference term $/10$ & $\rho=0.45$, balancing, difference term $/10$\\
 \midrule
-pin total & 1.2 & 3.6 & 6.9 & 14 & 28 & 21\\
-median region & 2.9 & 3.4 & 15 & 17 & 29 & 19\\
+pin total & 1.2 & 3.6 & 5.7 & 6.9 & 14 & 39 & 21\\
+median region & 2.9 & 3.4 & 4.6 & 15 & 17 & 36 & 19\\
 \bottomrule
 \end{tabularx}
 \end{table}
 
 A pin total reaches twenty with balancing and the present difference term only if $\rho\le0.17$, which no measured field supports. With the difference term reduced by ten the condition is $\rho\le0.47$, and $\rho\le0.43$ for a region. The collision-consistent field's ceiling, measured with production's geometry and data in round 23, is $\rho=0.42$, $0.34$, $0.30$ and $0.27$ at increasing resolution. A factor of twenty is therefore attainable according to this budget, with a margin of about one and a half in $\rho$, and only if the field, the balancing and the difference term are all addressed.
 
-\subsection{Lanes in cross-section space}\label{sec:lanes}
+\subsection{Snapshot lanes}\label{sec:lanes}
 
-For fixed geometry the first-flight flux of a given source depends on energy only through the total cross sections of the materials. Production's lanes average cross sections over energy sets, and the difference term samples what the averaging loses. The flux can instead be computed at nodes in the fuel's total cross section and interpolated to every energy. For the collision probability of the fuel cylinder, 32 nodes over five decades leave a relative error of $3\times10^{-5}$ with cubic interpolation, and 48 nodes $6\times10^{-6}$. The nodes would be swept on the same long rays as the present 328 lanes, for each group and source material, which is about twice the present lane work. The difference term would then sample an interpolation error and could be reduced to a few energies per ray, which keeps the estimator unbiased. Stratifying the present term's energies across the rays, which costs nothing, gave 0.70 of its variance with a standard error of 0.18 in a local test, so a reduction by four or more has to come from the lanes themselves.
+The difference term samples, along each long ray, the capture cross section times the difference between the continuous-energy flux and the flux decoded from the lanes. On the same rays, all of its variance comes from the resonance group between 4\,eV and 5.5\,keV, where the decoded flux at one energy deviates from the exact one by about 8\% although 64 lanes are used.
 
-The same table gives the other frozen quantities as integrals over energy alone, namely the production and loss constants and the injection's net weight per band. The present constants carry a common standard error of 17\,pcm in $k$, and every residual run on graphite lies 29 to 41\,pcm above an analog reference known to 10\,pcm, an offset of about two standard errors that better constants will confirm or remove.
+The track integrals of the first-flight flux in the fuel at different energies are nearly linearly dependent, since they are smooth functions of the total cross sections and of the emission's shape. The flux at any energy can then be written as a combination of the flux at a few energies $E_i$ of the same group,
+\begin{equation}
+I(E)=\sum_{i=1}^{L}c_i(E)\,I(E_i)+e(E),
+\end{equation}
+with coefficients fitted once on a small set of training rays and energies chosen by greedy interpolation. The lanes are ordinary continuous-energy sweeps at the energies $E_i$. They cross from one material to another unchanged, so the crossing matrices of the RESOLVE lanes are not needed. The low part is $\sum_iS_iI(E_i)$ with $S_i=\int\Sigma(E)\,c_i(E)\,dE$, and the difference term scores $\Sigma(E)\,e(E)$ with the same coefficients, so that the estimator is unbiased for any choice of them.
 
-\section{Round 25}
+\begin{table}[!htbp]\centering\small
+\caption{Difference term with the present and with the snapshot lanes (graphite pin). Standard deviation per ray and sampled energy in the resonance group, relative to the group's capture and in units of $10^{-3}$, for two sets of 40 rays.}\label{tab:snap}
+\begin{tabular}{@{}lccccc@{}}
+\toprule
+rays & RESOLVE, 64 lanes & snapshot, 8 & snapshot, 16 & snapshot, 24 & snapshot, 48\\
+\midrule
+first set & 84 & 7.1 & 0.87 & 0.28 & 0.04\\
+second set & 75 & 5.2 & 1.15 & 0.22 & 0.05\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[!htbp]\centering\small
+\caption{Relative variance per generation of the difference term in production, in units of $10^{-6}$ (runs of 60 generations with a standard error of 18\%; production from 108 replicas).}\label{tab:snapprod}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+quantity & \shortstack{RESOLVE,\\32 energies} & \shortstack{RESOLVE,\\production} & \shortstack{snapshot,\\32 energies} & \shortstack{snapshot, divided bins,\\8 energies}\\
+\midrule
+pin total & 29 & 4.9 & 0.44 & 0.15\\
+median region & 47 & 16 & 1.3 & 0.31\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+In production the coefficients are tabulated per energy bin. Bins over which a total cross section changes by more than 0.3\% are divided, since the flux's variation inside a bin otherwise dominates the error. The table for the graphite pin has 88 lanes instead of 328, takes three minutes to build on one core, and shortens a local generation from 8.5\,s to 5.6\,s at reduced injection. On the same rays the low part and the difference term together agree with the present evaluator to $+0.03\%\pm0.07\%$ for the pin and with $\chi^2/\mathrm{dof}=0.60$ over the regions. How many lanes a composition with plutonium and a water moderator need is part of round 26. The same coefficients could give the field's production and loss constants and the injection's net weight per band as integrals over energy, which would replace the replica-fitted law of the balancing. This has not been built.
+
+The analog reference for the eigenvalue can be sharpened with the rows of 4 to 128 pins, which are the same infinite lattice. Pooled, they give $k=1.12660$ with a standard error of 2\,pcm. The residual runs lie at $1.12688\pm1$\,pcm. The offset of 28\,pcm is therefore statistically certain as a difference between the two sets of runs, and it is 1.7 standard errors of the field constants that all residual runs share, whose error is 17\,pcm. Round 25's additional samples reduce that error to about 3\,pcm and decide between a fluctuation of the constants and a bias.
+
+\section{Rounds 25 and 26}
 
 \begin{table}[!htbp]\centering\small
 \caption{Experiments, predictions and decisions. Ratios are variances of the whole-fuel U-238 capture relative to 144 production replicas. The lower prediction assumes that the part of the variance missing from the budget follows the coarse nets, the upper that it does not.}\label{tab:round}
@@ -192,6 +229,10 @@ depletion node, twelve responses; water & U-238 fission improves most at 30 band
 rows of 16 and 64 pins, crossing corrected & none & the inflation per pin, with and without balancing, against rebalanced analog\\
 variance budgets at the node and in water & sums within 20\% of the replicas & where the method is limited for each response\\
 24\,000 samples of the constants & offset between 0 and 40\,pcm & a remaining offset above 10\,pcm is a bias to be found\\
+\midrule
+round 26: snapshot lanes alone; with the free balancing & 0.79--0.87; 0.53--0.68 & the lanes become production's default if the means agree\\
+round 26: residual $\times0.3$, balancing and snapshot lanes at the reduced allocation & 0.03--0.10 & the product of all three devices. Above 0.15 at the measured time per generation, twenty is out of reach by this route\\
+round 26: 240 analog replicas at the depletion node & none & the U-238 fission offset, $+0.06\%\pm0.02\%$ when all present sets are pooled\\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -202,6 +243,6 @@ The smaller-residual runs scale the injection by $\rho$ and keep its response to
 
 The efficiency of residual Monte Carlo for pin totals is decided by a short list of sampling steps, and most of them have expectations that are known or can be computed. A step whose expectation is available should not contribute its sampling error to a quantity that the iteration remembers for hundreds of generations. This principle applies to any iteration that carries a signed correction, and it needs no response-specific importance.
 
-For developing the algorithm, the cost model is the more useful guide than any single gain. Improvements to one part have little effect once another part dominates, which explains why many devices that worked in isolation moved the pin total only slightly. The next implementation phase should therefore be judged by the product of all parts, and round 25 provides that product before the largest piece, the collision-consistent field, is written. For full depletion calculations the field, the lanes and the injection's law are all properties of the frozen low-order solution, so their cost is paid once per rebase and shared by the statepoints between rebases, while the balancing and the sorted comb cost nothing beyond the run itself.
+For developing the algorithm, the cost model is the more useful guide than any single gain. Improvements to one part have little effect once another part dominates, which explains why many devices that worked in isolation moved the pin total only slightly. The next implementation phase should therefore be judged by the product of all parts, and rounds 25 and 26 provide that product before the largest piece, the collision-consistent field, is written. For full depletion calculations the field, the lanes and the injection's law are all properties of the frozen low-order solution, so their cost is paid once per rebase and shared by the statepoints between rebases, while the balancing and the sorted comb cost nothing beyond the run itself.
 
 \end{document}
