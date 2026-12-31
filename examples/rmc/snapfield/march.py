@@ -139,6 +139,7 @@ class Scatter:
         nl = lead.lmax + 1
         rows, cols, vals = [], [], [[] for _ in range(self.lmax + 1)]
         c = np.r_[0, np.cumsum(n)]
+        law = lead.legendre(Em[ni:])                 # at the incident bin: the law varies over resonances inside a window
         q0 = 0
         while q0 < Eo.size:                         # in pieces of two million entries
             q1 = max(q0 + 1, int(np.searchsorted(c, c[q0] + 2_000_000, side='right')) - 1)
@@ -149,13 +150,10 @@ class Scatter:
             Ep = np.sqrt(a * b)
             r = np.clip(Eo[own] / Ep, al, 1.0)
             mc = np.clip((2 * r - 1 - al) / (1 - al), -1, 1)
-            aL, aT = lead.legendre(lo[s_]), lead.legendre(top[s_])
-            t = ((Ep - lo[own]) / np.maximum(top - lo, 1e-300)[own])[:, None]
             f = np.zeros(own.size)
             p0, p1 = np.ones_like(mc), mc
-            aa = (1 - t[:, 0]), t[:, 0]
             for l in range(nl):
-                f += (2 * l + 1) * p0 * (aa[0] * aL[own - q0, l] + aa[1] * aT[own - q0, l])
+                f += (2 * l + 1) * p0 * law[j - ni, l]
                 p0, p1 = p1, ((2 * l + 3) * mc * p1 - (l + 1) * p0) / (l + 2)
             w = np.log(b / a) / du[j] * np.maximum(f, 0.0)
             ml = np.clip(0.5 * ((A + 1) * np.sqrt(r) - (A - 1) / np.sqrt(r)), -1, 1)

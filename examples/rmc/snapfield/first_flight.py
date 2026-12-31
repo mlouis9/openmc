@@ -108,13 +108,13 @@ class Rays:
         return out, share
 
 
-def snapshots(D, L):
+def snapshots(D, L, cond=1e-7):
     """Rows of D (energies x training integrals) chosen by pivoted QR, and C with D ~ C D[rows]."""
     from scipy.linalg import qr, lstsq
     s = np.sqrt((D ** 2).sum(1))
     _, _, p = qr((D / s[:, None]).T, mode='economic', pivoting=True)
     i = np.sort(p[:L])
-    return i, lstsq((D[i] / s[i, None]).T, (D / s[:, None]).T, cond=1e-7)[0].T * s[:, None] / s[i]
+    return i, lstsq((D[i] / s[i, None]).T, (D / s[:, None]).T, cond=cond)[0].T * s[:, None] / s[i]
 
 
 def one(cell, mixes, Q, bins, ob, a, rng):

@@ -47,6 +47,7 @@ class Nuclide:
     """Pointwise 294 K data of one nuclide with its elastic angular law as centre-of-mass Legendre moments."""
 
     def __init__(self, path, name, lmax=24):
+        self.path, self.name = str(path), name
         with h5py.File(path) as f:
             g = f[name]
             self.A = float(g.attrs['atomic_weight_ratio'])

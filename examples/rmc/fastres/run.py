@@ -1,0 +1,263 @@
+"""RMC with the fast residual: a generation without long rays, lanes, difference term or cone.
+
+    R_x = sum_n [a_s L_s,x + a_f L_f,x + B_x,n] / sum_n f_n
+
+L are first-flight constants of the frozen field (constants.py), B the bank's expected-value path tally and f the production.
+The scattering residual is evaluated at states drawn from a table of its magnitude (fastres.c); the fission residual, flat in
+every region, follows from the constants. Flights, exact cancellation, balancing and comb are production's.
+
+    python3 run.py --work E2E_DIR --field CC_DIR --xs XS --tables T.npz --constants C.npz --out OUT.json
+        [--states 12000] [--lines 16] [--dirs 512] [--bank 100000] [--inactive 20] [--active 100] [--seed 1]
+"""
+import argparse
+import json
+import os
+import sys
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent), str(HERE.parent / 'snapfield')]
+import fastres as fr                                      # noqa: E402
+import first_flight as ff                                 # noqa: E402
+import proposal                                           # noqa: E402
+
+RESP = {'U235:f': ('U235:f',), 'U238:c': ('U238:a', 'U238:f'), 'U238:f': ('U238:f',), 'flux': ('flux',)}
+CPP = ['U235:f', 'U238:a', 'U238:f', 'flux']
+
+
+class States:
+    """The scattering residual's injection from an adaptive proposal (proposal.py)."""
+
+    def __init__(self, F, a, rng):
+        self.F, self.M, self.M2 = F, a.lines, a.dirs
+        if a.proposal and Path(a.proposal).exists():
+            self.G, self.T = proposal.load(a.proposal)
+        else:
+            self.G, self.T = proposal.build(F, a.lines, a.dirs, rng)
+            if a.proposal:
+                proposal.save(a.proposal, self.G, self.T)
+        self.h = float(F.cell.V.sum()) / F.cell.P ** 2    # the height of the cell: the volumes contain it
+
+    def __call__(self, n, a, b, rng):
+        i, q, f = self.T.draw(n, rng)
+        X, E, O = self.G.state(self.T.m[i], q, rng)
+        r = self.F(X, E, O, a=a, b=b, M=self.M, M2=self.M2, seed=int(rng.integers(1 << 40)))[:, 0]
+        return dict(r=np.c_[X, (rng.random(n) - 0.5) * self.h], u=O, E=E, w=r * E * f / n, tag=np.zeros(n, np.int32))
+
+
+class Births:
+    """The fission residual (a_s P_s + a_f P_f) / k - b_f Q_f, flat in every region and bin."""
+
+    def __init__(self, F, C):
+        c = F.cell
+        rep, _ = c.representatives()
+        self.c, self.reg = c, C['reg']
+        at = np.searchsorted(F.reps, self.reg)
+        self.Q = F._keep['qf'][:, at].T.astype(float)     # [reps, bins]
+        self.P = C['births'].astype(float)                # [tag, reps, bins]
+        self.V, self.de, self.e = C['V'], np.diff(F.e), F.e
+        self.members = [np.flatnonzero((rep == r) & (c.mat == 1)) for r in self.reg]
+        self.h = c.P / c.n
+
+    def __call__(self, n, a, bf, k, rng):
+        r = ((a[0] * self.P[0] + a[1] * self.P[1]) / k - bf * self.Q) * self.de * self.V[:, None]
+        p = np.abs(r).ravel()
+        cs = np.cumsum(p)
+        W = cs[-1]
+        i = np.minimum(np.searchsorted(cs, (rng.random() + np.arange(n)) / n * W, side='right'), p.size - 1)
+        q, j = np.divmod(i, r.shape[1])
+        X, c = np.empty((n, 2)), self.c
+        reg = np.empty(n, int)
+        for k_, m in enumerate(self.members):
+            s = np.flatnonzero(q == k_)
+            if s.size:
+                v = c.V[m]
+                reg[s] = m[np.searchsorted(np.cumsum(v), rng.random(s.size) * v.sum(), side='right').clip(0, m.size - 1)]
+        cell = np.array([np.flatnonzero((c.fuel == g).any(1))[0] if (c.fuel == g).any() else -1 for g in range(c.R)]) if not hasattr(self, 'cell') else self.cell
+        self.cell = cell
+        todo = np.arange(n)
+        while todo.size:                                  # uniform in the fuel's part of the mesh cell
+            b = cell[reg[todo]]
+            x = -c.P / 2 + (b % c.n + rng.random(todo.size)) * self.h
+            y = -c.P / 2 + (b // c.n + rng.random(todo.size)) * self.h
+            ok = np.hypot(x, y) < c.rr[-1]
+            X[todo[ok]] = np.c_[x, y][ok]
+            todo = todo[~ok]
+        E = self.e[j] + rng.random(n) * self.de[j]
+        mu, ph = 2 * rng.random(n) - 1, 2 * np.pi * rng.random(n)
+        s = np.sqrt(1 - mu * mu)
+        return dict(r=np.c_[X, 2 * rng.random(n) - 1], u=np.c_[s * np.cos(ph), s * np.sin(ph), mu], E=E, w=np.sign(r.ravel()[i]) * W / n, tag=np.ones(n, np.int32)), float(W)
+
+
+def law_file(C, F, ob, path):
+    """balance.py's law from the constants."""
+    e, c = F.e, F.cell
+    Q = np.concatenate([F.at_energy(np.sqrt(e[1:] * e[:-1])[i:i + 1000], 0)[:, 0] for i in range(0, e.size - 1, 1000)], 1) * np.diff(e)
+    S = np.zeros((2, ob.size - 1))
+    lo, hi = np.log(np.maximum(e[:-1], ob[0])), np.log(e[1:])
+    for m in (0, 1):
+        q = np.where(c.mat == m, c.V, 0) @ Q
+        for b in range(ob.size - 1):                      # a bin over a band edge is split by energy
+            a_, b_ = np.clip(e[:-1], ob[b], ob[b + 1]), np.clip(e[1:], ob[b], ob[b + 1])
+            S[m, b] = q @ ((b_ - a_) / np.diff(e))
+    A = ff.law(C['T'], C['X'], S, F.births, F.k, F.k)
+    np.savez(path, C=A, C_se=np.zeros(A.shape[1]), k0=F.k, P_B=np.nan, A_B=np.nan, E_EDGES=ob, k_field=F.k)
+    return A, S
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    for k in ('work', 'field', 'xs', 'tables', 'constants', 'out'):
+        ap.add_argument('--' + k, required=True)
+    ap.add_argument('--states', type=int, default=12000)
+    ap.add_argument('--births', type=int, default=1000)
+    ap.add_argument('--lines', type=int, default=16)
+    ap.add_argument('--dirs', type=int, default=512)
+    ap.add_argument('--tau', type=float, default=4.0)
+    ap.add_argument('--proposal', help='file of the proposal; built if missing')
+    ap.add_argument('--bank', type=int, default=100000)
+    ap.add_argument('--inactive', type=int, default=20)
+    ap.add_argument('--active', type=int, default=100)
+    ap.add_argument('--balance', default='comb,child,inj')
+    ap.add_argument('--x2', type=float, nargs=4, default=[6, 9, 32, 40], help='two-collision cancellation: s_max, d_max, group, groups per decade')
+    ap.add_argument('--x2-period', type=int, default=2, help='reweight on one generation in every period (0: never)')
+    ap.add_argument('--damping', type=float, default=0.1, help='the population is scaled by f ** -damping: the amplitude a - b of the field then follows\n'
+                    'the production averaged over 1 / damping generations and not its noise, which returns some 45 |a_s - b_s| of weight')
+    ap.add_argument('--seed', type=int, default=1)
+    a = ap.parse_args()
+    os.environ['RMC_RESPONSES'] = ','.join(CPP)
+    import balance as balmod
+    import cancellation as canc
+    import driver
+    import pipeline
+    import problems
+    import responses as resp
+    import stage8
+    import openmc.lib.rmc as rmc
+    from stage8 import cs
+
+    t0 = time.perf_counter()
+    F = fr.Fast(a.tables, a.field, a.xs, tau=a.tau, unit='production')
+    C = dict(np.load(a.constants))
+    s_ = 1.0 / F.k                                        # tables and constants per unit production
+    for q in ('T', 'R', 'X', 'L', 'births'):
+        C[q] = C[q] * s_
+    kF = F.k
+    out = Path(a.out).resolve()
+    rng = np.random.default_rng(a.seed)
+    st = States(F, a, rng)
+    bi = Births(F, C)
+    law, S = law_file(C, F, C['ob'], str(out) + '.law.npz')
+    nm = [str(x) for x in C['names']]
+    rep, _ = F.cell.representatives()
+    fuel = np.flatnonzero(F.cell.mat == 1)
+    own = F.cell.parent[fuel]                             # the field's numbers of these regions
+    Lr = {x: (C['R'][:, nm.index(x)][:, np.searchsorted(C['reg'], rep[fuel])] * F.cell.V[fuel]) for x in nm}      # [tag, fuel regions]
+    print(f'tables {F.k:.6f}, root mean square residual weight {st.T.W:.4f}, constants X {C["X"]} L {C["L"]}, setup {time.perf_counter() - t0:.0f} s', flush=True)
+    w, files, _ = cs.exact_volume_files(a.work)
+    rd = Path(a.field)
+    with pipeline.ce_session(w.model, w.mesh, out.parent / (out.stem + '_work')):
+        rmc.field_load(rd / 'rmc_field.h5', rd / 'rmc_lifts.h5', rd / 'rmc_volumes.h5')
+        rmc.fast_pin_setup((-F.cell.P / 2, F.cell.P / 2, -F.cell.P / 2, F.cell.P / 2, -1.0, 1.0), (0.0, 0.0, float(F.cell.rr[-1])), (F.cell.n, F.cell.n))
+        rmc.set_flight_systematic(True)
+        rmc.set_flight_path_tally(True, 2, 0.5)
+        resp.setup(rmc, problems.MAT_FUEL)
+        RF = rmc.field_n_regions()
+        X2 = stage8.Stage8Backend._two_collision_g
+        be = SimpleNamespace(rmc=rmc, x2_s_max=a.x2[0], x2_d_max=a.x2[1], x2_group=int(a.x2[2]), x2_per_decade=a.x2[3], x2_label=True, x2_order='fsr', _x2prev=None, info={},
+                             _canc_active=True)
+        zone = np.zeros(RF, int)
+        grouped = canc.GroupedFissionCancellation(rmc, SimpleNamespace(zone=zone))
+        bal = balmod.Balance(rmc, a.balance.split(','), str(out) + '.law.npz', 1.0, 24) if a.balance else None
+        amp, k = (1.0, 1.0), kF
+        bank = canc.with_records(driver.OpenMCBackend.empty())
+        rows, tm = [], np.zeros(6)
+        P_, A_ = 0.0, 0.0
+        for n in range(a.inactive + a.active):
+            if n == a.inactive:
+                P_ = A_ = 0.0
+                tm[:] = 0
+            t = [time.perf_counter()]
+            b = (1.0, kF / k)
+            sc = st(a.states, amp, b[0], rng)
+            fi, Wf = bi(a.births, amp, b[1], k, rng)
+            Ws = float(np.abs(sc['w']).sum())
+            inj = driver.OpenMCBackend.concat(sc, fi) if hasattr(driver.OpenMCBackend, 'concat') else {q: np.concatenate([sc[q], fi[q]]) for q in sc}
+            if bal is not None:
+                inj, _ = bal.injection(inj, amp, k)
+            inj = canc.with_records(inj)
+            t.append(time.perf_counter())
+            m = len(bank['w'])
+            if m:
+                gid, goff, gmem = grouped.groups(bank, rng)
+                bb = rmc.Bank(**{q: bank[q] for q in ('r', 'u', 'E', 'w', 'tag')})
+                o, stt, aux = rmc.propagate_aux(bb, a.bank, k, seed=int(rng.integers(1 << 40)), children=True)
+                ch = o.arrays()
+                o.free(); bb.free()
+                t.append(time.perf_counter())
+                be._canc_active = a.x2_period > 0 and n % a.x2_period == 0
+                if be._canc_active:
+                    ch, _ = grouped(bank, ch, aux, gid, goff, gmem, a.bank, k)
+                ch = canc.child_records(ch, aux)
+                ch = X2(be, bank, ch, aux, int(rng.integers(1 << 40)))
+                if bal is not None:
+                    ch, _ = bal.children(ch)
+                B = np.asarray(aux['region_nf_ev'], float)[own] + np.asarray(aux['region_nf_comp'], float)[own]
+                Bx = np.asarray(rmc.response_tallies(RF)[0], float)[own].T
+                PB, AB = float(B.sum()), stt['absorption'] - stt['multiplied']
+            else:
+                t.append(time.perf_counter())
+                ch = {q: v[:0] for q, v in inj.items()}
+                B, Bx, PB, AB = np.zeros(fuel.size), np.zeros((len(CPP), fuel.size)), 0.0, 0.0
+            t.append(time.perf_counter())
+            f = amp[0] * C['X'][0] + amp[1] * C['X'][1] + PB
+            loss = amp[0] * C['L'][0] + amp[1] * C['L'][1] + AB
+            if os.environ.get('RMC_FAST_CHECK') and m:
+                print('    check: collision production', stt['nu_fission'], 'path', PB, 'net loss', AB, 'bank net', bank['w'].sum(), 'absorption', stt['absorption'], 'mult', stt['multiplied'], 'children net', ch['w'].sum(), 'inj', inj['w'].sum(), 'nf regions', np.asarray(aux['region_nu_fission']).sum(), np.asarray(aux['region_nf_ev']).sum(), flush=True)
+            P_, A_ = P_ + f, A_ + loss
+            k1 = P_ / A_
+            tal = {'nf': amp[0] * Lr['nf'][0] + amp[1] * Lr['nf'][1] + B}
+            for x, c_ in RESP.items():
+                v = Bx[CPP.index(c_[0])] - (Bx[CPP.index(c_[1])] if len(c_) > 1 else 0)
+                tal[x] = amp[0] * Lr[x][0] + amp[1] * Lr[x][1] + v
+            g = f ** a.damping
+            s_s, s_f = 1.0 / g, k / (k1 * g)
+            keys = [q for q in inj if q in ch]
+            cand = {q: np.concatenate([inj[q], ch[q]]) for q in keys}
+            cand['w'] = cand['w'] * np.where(cand['tag'] == 1, s_f, s_s)
+            if bal is not None:
+                cand = bal.order(cand)
+            Wc = float(np.abs(cand['w']).sum())
+            bank = driver.OpenMCBackend.resample(cand, a.bank, int(rng.integers(1 << 40)))
+            t.append(time.perf_counter())
+            rows.append(dict(f=f, k=k1, a_s=amp[0], Ws=Ws, Wf=Wf, W=Wc, PB=PB, **{x: v for x, v in tal.items()}))
+            amp, k = (b[0] * s_s, b[1] * s_f), k1
+            t = np.diff(t)
+            tm[:len(t)] += t
+            if n < 5 or n % 10 == 9:
+                print(f'  {n + 1:4d}  k {k1:.5f}  f {f:.5f}  a_s {amp[0]:.5f}  W_s {Ws:.4f}  W_f {Wf:.4f}  bank {Wc:.4f} ({len(cand["w"])})   residual, flights, cancel, rest (s): {np.round(t, 2)}', flush=True)
+        act = rows[a.inactive:]
+        fsum = np.array([r['f'] for r in act])
+        res = dict(args={q: v for q, v in vars(a).items()}, k=k, k_field=kF, time=(tm / a.active).tolist(), f=[r['f'] for r in rows], W=[r['W'] for r in rows], Ws=[r['Ws'] for r in rows],
+                   Wf=[r['Wf'] for r in rows], a_s=[r['a_s'] for r in rows], loss_k=[r['k'] for r in rows], fuel=fuel.tolist())
+        np.savez(str(out).replace('.json', '') + '.npz', f=np.array(res['f']), inactive=a.inactive, time=tm[:4].sum() / a.active, **{x: np.array([r[x] for r in rows], np.float32) for x in ('nf', *RESP)})
+        out.write_text(json.dumps(res))
+        T = tm.sum() / a.active
+        print(f'k {k:.6f}; {T:.2f} s per generation {np.round(tm / a.active, 2)}')
+        for x in ('nf', *RESP):
+            y = np.array([r[x].sum() for r in act]) / fsum.mean()
+            y = y - (y.mean()) * fsum / fsum.mean()
+            v = []
+            for g in (1, 5, 10, 20):
+                z = y[:len(y) // g * g].reshape(-1, g).mean(1)
+                v.append(z.var(ddof=1) * g)
+            R = np.array([r[x].sum() for r in act]).sum() / fsum.sum()
+            print(f'  {x:8s} {R:.6g}  relative variance per generation x s, batches of 1, 5, 10, 20: ', ' '.join(f'{q / R ** 2 * T:.2e}' for q in v))
+
+
+if __name__ == '__main__':
+    main()

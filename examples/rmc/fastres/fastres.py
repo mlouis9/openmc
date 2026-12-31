@@ -1,0 +1,194 @@
+"""Python side of fastres.c: the tables of a frozen field and the residual at given states.
+
+The field is any emission that is flat in energy bins and regions with two angular moments, with an approximate flux of the
+same form that closes the lines (any flux is exact, a good one costs less). Here both come from a converged solution
+(snapfield/march.py)."""
+import ctypes as C
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import h5py
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+MU = np.linspace(-1, 1, 65)                              # cosines of the control's angular law (AN in fastres.c)
+sys.path.insert(0, str(HERE.parent / 'snapfield'))
+import march                                             # noqa: E402
+import snap_field as sf                                  # noqa: E402
+from snap_field import NM, ORD                           # noqa: E402
+
+
+def library():
+    so = Path(os.environ.get('FASTRES_SO', '/tmp/fastres_%d_%s.so' % (os.getuid(), os.uname().nodename)))
+    if not so.exists() or so.stat().st_mtime < (HERE / 'fastres.c').stat().st_mtime:
+        tmp = f'{so}.{os.getpid()}'
+        subprocess.check_call([os.environ.get('CC', 'gcc'), '-O3', '-march=native', '-mprefer-vector-width=512', '-ffast-math', '-fopenmp', '-shared', '-fPIC', '-w',
+                               str(HERE / 'fastres.c'), '-o', tmp, '-lm'])
+        os.replace(tmp, so)
+    return C.CDLL(str(so))
+
+
+class _Ctx(C.Structure):
+    d, i, p = C.c_double, C.c_int32, C.c_void_p
+    _fields_ = [('P', d), ('n', i), ('nr', i), ('rr', p), ('mod', p), ('fuel', p), ('R', i), ('mat', p), ('rep', p), ('op', p),
+                ('ug', p), ('un', i), ('u0', d), ('du', d), ('uh', p), ('hn', i), ('st', p), ('ss', p),
+                ('nn', i), ('A', p), ('nm', p), ('aE', p), ('amu', p), ('ap', p), ('aoff', p), ('arow', p), ('aiso', p),
+                ('be', p), ('nb', i), ('bh', p), ('nrep', i), ('qs', p), ('qf', p), ('fl', p), ('tau', d), ('prest', d),
+                ('ct', p), ('cs', p), ('cl', p), ('cn', i), ('cu0', d), ('cdu', d), ('ln', i), ('ldu', d)]
+
+
+def tables(npz, field, xs, out, comp=None):
+    """The tables of a converged solution: emission (flat in its bins) and flux by bin, moment and representative region."""
+    data, mixes = march.library(xs, comp)
+    S = march.Solution(npz, field)
+    c, Em = S.cell, np.sqrt(S.e[1:] * S.e[:-1])
+    q = np.zeros((Em.size, S.reps.size, NM), np.float32)
+    ms = [np.flatnonzero(ORD == l) for l in range(3)]
+    for m, mix in enumerate(mixes):
+        K = march.Scatter(mix, S.e, 2)
+        r = np.flatnonzero(c.mat[S.reps] == m)
+        X = [S.F[np.ix_(np.arange(Em.size), r, k)].reshape(Em.size, -1).astype(float) for k in ms]
+        for b0 in range(0, Em.size, 1500):
+            b1 = min(b0 + 1500, Em.size)
+            for l, y in enumerate(K(X, b0, b1, b0, Em.size)):
+                q[np.ix_(np.arange(b0, b1), r, ms[l])] = y.reshape(b1 - b0, r.size, -1)
+    src = sf.FieldSource(field, c)
+    f = c.symmetrize(np.repeat(src.at(Em, 'f')[:, None], NM, 1) * np.r_[1.0, np.zeros(NM - 1)][:, None])[:, 0]     # [R, nE]
+    b = S.births
+    np.savez(out, e=S.e, reps=S.reps, qs=(q / b).transpose(0, 2, 1).astype(np.float32), qf=(f[S.reps].T / b).astype(np.float32),
+             fl=(S.F / Em[:, None, None] / b).transpose(0, 2, 1).astype(np.float32), k=S_k(npz), births=b)
+
+
+def S_k(npz):
+    d = np.load(npz)
+    return float(d['k']) if 'k' in d.files else np.nan
+
+
+class Fast:
+    def __init__(self, path, field, xs, comp=None, tau=4.0, prest=0.125, emin=1e-5, lattice=(), step=5e-5, unit='birth'):
+        data, mixes = march.library(xs, comp)
+        self.data, self.mixes = data, mixes
+        z = np.load(path)
+        c = self.cell = sf.Cell(field, *lattice)
+        self.k = float(z['k'])
+        rep, op = c.representatives()
+        e = z['e']
+        keep = self._keep = {}
+        A = lambda n, v, t: keep.setdefault(n, np.ascontiguousarray(v, t)).ctypes.data
+        nuc = [(d, N, m) for m, mix in enumerate(mixes) for d, N in mix.items]
+        g = np.unique(np.concatenate([d.E for d, *_ in nuc]))
+        g = g[(g >= emin * 0.2) & (g <= e[-1] * 1.0001)]
+        u0, du = np.log(emin) - 1e-9, 5e-4
+        k = np.exp(u0 + du * np.arange(int((np.log(e[-1] * 1.001) - u0) / du) + 2))
+        at = np.searchsorted(z['reps'], rep)
+        nrep = z['reps'].size
+        V = np.array([[c.V[(at == r) & (c.mat == m)].sum() for r in range(nrep)] for m in (0, 1)])
+        vm = V / V.sum(1, keepdims=True)
+        qs, qf, fl = z['qs'], z['qf'], z['fl']
+        if unit == 'production':                         # per neutron produced instead of per neutron born
+            qs, qf, fl = (v / np.float32(self.k) for v in (qs, qf, fl))
+        avg = np.stack([qs[:, 0] @ vm.T, qf @ vm.T, fl[:, 0] @ vm.T], 1)
+        aE, amu, ap, aoff, arow, aiso, leg = [], [], [], [0], [0], [], []
+        for d, *_ in nuc:
+            E_, tab = angular(d.path, d.name)
+            iso = [i for i, (x, p) in enumerate(tab) if np.ptp(p) > 1e-9 * p.max()]
+            aiso.append(E_[max(iso[0] - 1, 0)] if iso else 1e30)
+            for x, p in tab:
+                amu.append(x); ap.append(p / np.trapezoid(p, x)); aoff.append(aoff[-1] + x.size)
+            leg.append((E_, np.array([2 * np.interp(MU, x, p) / np.trapezoid(p, x) for x, p in tab])))
+            aE.append(E_); arow.append(arow[-1] + E_.size)
+        self.e, self.nuc, self.reps, self.row = e, nuc, z['reps'], at
+        self.V = V
+        # the control's tables, midpoints of an equal-lethargy grid
+        cu0, cn = np.log(emin), int((np.log(e[-1]) - np.log(emin)) / step) + 1
+        Ec = np.exp(cu0 + step * (np.arange(cn) + 0.5))
+        jb = np.clip(np.searchsorted(e, Ec, side='right') - 1, 0, e.size - 2)
+        tot = np.array([m.total(Ec) for m in mixes])
+        self._ct = [np.stack([tot[0], tot[1], avg[jb, t, 0] / tot[0], avg[jb, t, 1] / tot[1]], 1).astype(np.float32) for t in (0, 1)]
+        ct = self._ct[0].copy()
+        cs = np.array([N * d.on(2, Ec) for d, N, _ in nuc])
+        ldu = 0.02
+        El = np.exp(cu0 + ldu * (np.arange(int(cn * step / ldu) + 2) + 0.5))
+        cl = np.zeros((len(nuc), El.size, MU.size))
+        for i, (E_, t) in enumerate(leg):
+            j = np.clip(np.searchsorted(E_, El) - 1, 0, E_.size - 2)
+            f = np.clip((El - E_[j]) / (E_[j + 1] - E_[j]), 0, 1)[:, None]
+            cl[i] = t[j] * (1 - f) + t[j + 1] * f
+        self.ctx = _Ctx(P=c.P, n=c.n, nr=c.rr.size, rr=A('rr', c.rr, float), mod=A('mod', c.mod, np.int32), fuel=A('fuel', c.fuel, np.int32), R=c.R,
+                        mat=A('mat', c.mat, np.int32), rep=A('rep', at, np.int32), op=A('op', op, np.int32),
+                        ug=A('ug', g, float), un=g.size, u0=u0, du=du, uh=A('uh', np.clip(np.searchsorted(g, k, side='right') - 1, 0, g.size - 2), np.int32), hn=k.size,
+                        st=A('st', np.array([m.total(g) for m in mixes]), np.float32), ss=A('ss', np.array([N * d.on(2, g) for d, N, _ in nuc]), np.float32),
+                        nn=len(nuc), A=A('A', [d.A for d, *_ in nuc], float), nm=A('nm', [m for *_, m in nuc], np.int32),
+                        aE=A('aE', np.concatenate(aE), float), amu=A('amu', np.concatenate(amu), float), ap=A('ap', np.concatenate(ap), float),
+                        aoff=A('aoff', aoff, np.int32), arow=A('arow', arow, np.int32), aiso=A('aiso', aiso, float),
+                        be=A('be', e, float), nb=e.size - 1, bh=A('bh', np.clip(np.searchsorted(e, k, side='right') - 1, 0, e.size - 2), np.int32), nrep=nrep,
+                        qs=A('qs', qs, np.float32), qf=A('qf', qf, np.float32), fl=A('fl', fl, np.float32), tau=tau, prest=prest, ct=A('ct', ct, np.float32), cs=A('cs', cs, np.float32), cl=A('cl', cl, np.float32), cn=cn, cu0=cu0, cdu=step, ln=El.size, ldu=ldu)
+        self.lib = library()
+
+    def __call__(self, X, E, O, a=(1.0, 1.0), b=1.0, M=32, M2=1024, seed=1):
+        n = len(E)
+        out, t = np.zeros((n, 2)), np.zeros(3)
+        p = lambda v: v.ctypes.data_as(C.c_void_p)
+        X, E, O = (np.ascontiguousarray(v, float) for v in (X, E, O))
+        ct = self._keep['ct']
+        ct[:, 2:] = a[0] * self._ct[0][:, 2:] + a[1] * self._ct[1][:, 2:]
+        self.lib.residual(C.byref(self.ctx), C.c_int64(n), p(X), p(E), p(O), C.c_double(a[0]), C.c_double(a[1]), C.c_double(b), M, M2, C.c_uint64(seed), p(out), p(t))
+        self.secs = t
+        return out
+
+    def lines(self, X, O, grp, ng, E, a, close=1.0, tau=12.0, chunk=0):
+        """Sums over the lines of each group of the angular flux at all energies E: [ng, nE]. A chunk's lines are as long as its
+        smallest total cross section needs, so the energies are taken in the order of that."""
+        lo = np.min([m.total(E) for m in self.mixes], 0)
+        o = np.argsort(np.floor(np.log2(lo) * 4), kind='stable')
+        p = lambda v: v.ctypes.data_as(C.c_void_p)
+        chunk = chunk or (16 if E.size < 1000 else 256)
+        X, O, grp = np.ascontiguousarray(X, float), np.ascontiguousarray(O, float), np.ascontiguousarray(grp, np.int32)
+        out = np.zeros((ng, E.size))
+        for b in range(0, E.size, chunk):
+            e = np.ascontiguousarray(E[o[b:b + chunk]], float)
+            y = np.zeros((ng, e.size))
+            self.lib.lines(C.byref(self.ctx), C.c_int64(len(X)), p(X), p(O), p(grp), ng, e.size, p(e), C.c_double(a[0]), C.c_double(a[1]), C.c_double(close), C.c_double(tau), p(y))
+            out[:, o[b:b + chunk]] = y
+        return out
+
+    # the interface of first_flight.Emission
+    @property
+    def births(self):
+        return float((self.V[1] @ self._keep['qf'].T) @ np.diff(self.e))
+
+    def at(self, E, tag):
+        return self.at_energy(E, tag)
+
+    def at_energy(self, E, tag):
+        j = np.clip(np.searchsorted(self.e, E, side='right') - 1, 0, self.e.size - 2)
+        c = self.cell
+        q = np.zeros((c.R, NM, E.size))
+        if tag:
+            q[:, 0] = self._keep['qf'][j][:, self.row].T
+            return q
+        _, op = c.representatives()
+        Y = self._keep['qs'][j]                          # [nE, NM, nrep]
+        for o, (p_, sw, fx, fy) in enumerate(c.maps):
+            r = np.flatnonzero(op == o)
+            if r.size:
+                y = Y[:, :, self.row[r]].transpose(2, 1, 0)
+                a, b = (2, 1) if sw else (1, 2)
+                sx, sy = (fy, fx) if sw else (fx, fy)
+                d, g = (4, 3) if sw else (3, 4)
+                q[r] = np.stack([y[:, 0], sx * y[:, a], sy * y[:, b], y[:, d], y[:, g], fx * fy * y[:, 5]], 1)
+        return q
+
+
+def angular(path, name):
+    with h5py.File(path) as f:
+        a = f[name]['reactions/reaction_002/product_0/distribution_0/angle']
+        E, mu = a['energy'][()], a['mu'][()]
+        off = np.append(a['mu'].attrs['offsets'], mu.shape[1]).astype(int)
+        it = a['mu'].attrs.get('interpolation')
+    if it is not None and (np.asarray(it) != 2).any():
+        raise ValueError(f'{name}: angular tables with histogram interpolation')
+    return E, [(mu[0, off[i]:off[i + 1]], mu[1, off[i]:off[i + 1]]) for i in range(E.size)]
