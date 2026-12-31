@@ -31,23 +31,22 @@
 \begin{center}
 {\LARGE\bfseries Residual Monte Carlo: pin totals}\\[4pt]
 {\Large Variance budget, exact balancing, and the conditions for a factor of twenty}\\[8pt]
-{\normalsize OpenMC fork, \texttt{examples/rmc}, rounds 25 to 28 (\texttt{campaign/hpc/round2[5-8]\_slurm.sh})}\\[2pt]
-{\normalsize 30 December 2026, with the results of rounds 25 and 26}
+{\normalsize OpenMC fork, \texttt{examples/rmc}, rounds 25 to 29 (\texttt{campaign/hpc/round2[5-9]\_slurm.sh})}\\[2pt]
+{\normalsize 31 December 2026, with the results of rounds 25 to 28}
 \end{center}
 
 \begin{abstract}
-\noindent Depletion needs reaction rates summed over a fuel pin, and for these the residual method was near parity with analog Monte Carlo on the graphite pin cell while it was about twice as efficient for the sixty regions inside the pin. This report measures where the variance of a pin total comes from and what removes it. Every sampling step of a generation is assigned the value of the particles it creates, that is, their expected future contribution to the response, which gives a budget of the variance by step. Three devices follow from the budget. The net weight that each step places in an energy band is balanced to its known expectation, the evaluator's lanes are replaced by continuous-energy sweeps at a few snapshot energies, and the frozen field is replaced by one with a smaller residual. Rounds 25 and 26 confirm all three in production, and the balanced injection and the smaller residual gain more than the budget predicted. With the residual scaled to 0.3 of its present size, the devices together lower the variance to 0.08 of production's and reach 25 times the analog efficiency for the pin total and about 19 times for the median region, before inactive generations and the precompute are counted. The scaled residual is an emulation, and the measurements reported here show what a real field attains. A converged continuous-energy solution of the pin, obtained in ten minutes on two cores by a single pass downward in energy, removes the region-level error completely, yet the injected weight falls by only 6\% as long as the field stores an isotropic emission. With exact first and second angular moments it falls to 0.65 of production's, with a floor at 0.51, and only if the evaluator spends about four times as long on each state. For the implementation this means that a field has to carry the angular moments of its emission, and that a better field does not yet make the calculation faster, because the present evaluator needs all of the saved variance to resolve the smaller residual. The device that is missing is a control whose mean is known exactly, which the stored flux of the converged solution can provide without sampling directions. If it performs in production as it did in an earlier laboratory, the variance per unit time of both the injection and the bank falls to about a third of its present value. The residual would then be about 0.55 of its present size, which is not enough for twenty. The estimate for the pin total is 10 to 15 times analog, and about 10 for the median region, while twenty needs 0.35. For production use the method also needs about 150 inactive generations or a damped eigenvalue update in place of the present 30, and four energy sub-bins per bin of the field, which remove a bias of $-2.4\times10^{-4}$ in U-238 capture.
+\noindent Depletion needs reaction rates summed over a fuel pin, and for these the residual method was near parity with analog Monte Carlo on the graphite pin cell while it was about twice as efficient for the sixty regions inside the pin. This report measures where the variance of a pin total comes from and what removes it. Every sampling step of a generation is assigned the value of the particles it creates, that is, their expected future contribution to the response, which gives a budget of the variance by step. Three devices follow from the budget. The net weight that each step places in an energy band is balanced to its known expectation, the evaluator's lanes are replaced by continuous-energy sweeps at a few snapshot energies, and the frozen field is replaced by one with a smaller residual. With balancing and snapshot lanes the pin total of U-238 capture reaches 4.6 times the analog efficiency on the graphite pin, and at a depletion node eleven of twelve responses lie above analog for the pin total and between 3.4 and 15 times analog in the median region. With an emulated residual of 0.3 times the present size the three devices reach 25 and 19. A field from a converged solution confirms that the variance follows the residual, and it removes the start-up transient, but the present evaluator needs as much additional time as the smaller residual saves. Two biases found earlier disappear when the field has four energy sub-bins per bin. The balancing had one practical obstacle, since its table of expected net weights was fitted to replicas that cost more than the run they accelerate. All entries of the table are first-flight integrals of the frozen field, and sweeps of the field's own emission give them in minutes with the accuracy of 24\,000 generations, together with the field's production and loss constants. For practical use this makes the balanced configuration available on any field at a cost comparable to that of the field itself. It also shortens the precomputation from about a hundred process-hours to less than one, apart from a geometry file that is shared by all compositions. What still separates the method from a factor of twenty is the evaluator, which needs a control with an exactly known mean before a better field can pay, and the start-up, which has to be a few generations long because a run of the required precision is itself short. A low-order field that is consistent band by band addresses the second point, and stored fluxes from the same low-order solution can address the first.
 \end{abstract}
 
 \begin{keypoints}
 \begin{itemize}
-\item All three devices with the residual scaled to 0.3: variance 0.08 of production's (90\% interval 0.05 to 0.12), 6.4\,s per generation instead of 15.4\,s, 25 times analog for the pin total and about 19 times for the median region. The scaled residual is an emulation.
-\item Without the emulation, the best measured configuration reaches 3.6 for the pin total and 2.6 for the median region. Its injection law was fitted to replicas, so it tests the mechanism and is not yet a usable speedup.
-\item A real field with exact first and second moments injects 0.65 of production's weight, and 0.51 in the limit of a noise-free evaluator. With the present evaluator this costs as much time as it saves in variance, so the field alone is not a speedup.
-\item The next device is a control for the evaluator with an exactly known mean, taken from a stored flux. It is not built. It would bring the residual to about 0.55 of its present size, for which the estimate is 10 to 15 times analog for the pin total. Twenty needs 0.35, so further devices are required (Section~\ref{sec:further}).
-\item The low-order solver's own first and second moments lower the injected weight as far as those of the converged solution do. The energy march is therefore not needed to build the field.
-\item Two small biases are resolved in part. A shape neglected inside the field's energy bins explains $-2.4\times10^{-4}$ in U-238 capture and is removed by four sub-bins. The offset of U-238 fission, $+0.064\%\pm0.011\%$ at the depletion node, is unexplained, and round 27 tests it.
-\item Two errors in the code were found. The injection balancing failed at full residual when its law lacked the field's constants, and the stored second moment of the emission was propagated but never subtracted, which invalidates round 7's conclusion that it adds nothing.
+\item Balancing in thirty bands with snapshot lanes on the present field gives 4.6 times analog for the pin total and 3.4 for the median region on the graphite pin (48 replicas). At the depletion node the pin total is above analog for every response except U-238 fission, which reaches 0.81 instead of 0.07.
+\item The balancing removes the oscillation of the noise at a period of 140 generations. The variance per generation no longer depends on the length over which one averages.
+\item Four energy sub-bins remove the offset of $k$ (now $+1\pm2$\,pcm against the pooled analog value) and of U-238 fission at the node ($+0.008\%\pm0.014\%$ instead of $+0.059\%\pm0.010\%$). The capture shifts by $+0.016\%\pm0.004\%$, as predicted.
+\item The balancing law and the field's constants follow from sweeps of the field's emission in minutes. The law fitted to 24\,000 generations of replicas and the one from sweeps give the same pin total to $(4\pm5)\times10^{-5}$.
+\item A real field with both angular moments lowers the variance in proportion to its residual and needs no long start-up. It does not raise the efficiency with the present evaluator (3.2 to 4.1 for the pin total).
+\item Twenty needs a residual of about 0.35 of its present size at the present time per state. A control with an exactly known mean is estimated to give 0.55, hence 10 to 15 for the pin total.
 \end{itemize}
 \end{keypoints}
 
@@ -71,6 +70,10 @@ Round 7 concluded that a stored second moment of the emission adds nothing to th
 
 \begin{correction}[Correction 5: the ceiling of a better field]
 The first version of this report took $\rho=0.42$ to $0.27$ as the ceiling of a collision-consistent field. That measurement assumed that the field's emission is evaluated at the energy and direction of each state. A field stored in production's form, isotropic and flat over a region and an energy bin, does not reach it. Section~\ref{sec:field} gives the measured values.
+\end{correction}
+
+\begin{correction}[Correction 6: graphite density of the converged solution]
+The converged solution of Section~\ref{sec:field} used the natural atomic mass of carbon to convert the graphite density, while OpenMC uses the mass in the data file. Its graphite was $8.3\times10^{-4}$ too thin. The field of round 28 carries this error as a control and stays unbiased. The error was found by comparing the sweeps of Section~\ref{sec:sweeps} with production's own cross sections.
 \end{correction}
 
 \section{Record of earlier proposals}
@@ -222,7 +225,7 @@ median region & 47 & 16 & 1.3 & 0.31\\
 
 In production the coefficients are tabulated per energy bin. Bins over which a total cross section changes by more than 0.3\% are divided, since the flux's variation inside a bin otherwise dominates the error. The table for the graphite pin has 88 lanes instead of 328, takes three minutes to build on one core, and shortens a local generation from 8.5\,s to 5.6\,s at reduced injection. On the same rays the low part and the difference term together agree with the present evaluator to $+0.03\%\pm0.07\%$ for the pin and with $\chi^2/\mathrm{dof}=0.60$ over the regions. A depleted composition needs 80 lanes and a water moderator also 80. The same coefficients could give the field's production and loss constants and the injection's net weight per band as integrals over energy, which would replace the replica-fitted law of the balancing. This has not been built.
 
-\section{Rounds 25 and 26}
+\section{Rounds 25 and 26}\label{sec:r2526}
 
 \subsection{Pin total of U-238 capture}
 
@@ -268,7 +271,7 @@ Two responses stay well below analog, the fission of U-238 and the flux, both of
 
 Three sets produced nothing. The balancing of the injection in thirty bands failed because its laws had been fitted without the field's constants and held an undefined net loss, which the code multiplied by zero at the full residual. The failure has been reproduced and corrected, and round 27 repeats the runs with the snapshot lanes. The fixed table of round 24 removes the bank's response to the amplitude and to $k$, so that the eigenvalue loop rings and the runs end early.
 
-\section{Biases}
+\section{Biases}\label{sec:bias}
 
 \subsection{Shape inside the field's energy bins}
 
@@ -369,25 +372,101 @@ What remains after the evaluator's noise is the floor of 0.19. It consists of th
 
 \section{Rounds 27 and 28}
 
+\subsection{Efficiency}
+
 \begin{table}[!htbp]\centering\small
-\caption{Experiments, predictions and decisions.}\label{tab:next}
-\begin{tabularx}{\textwidth}{@{}p{4.3cm}p{3.6cm}L@{}}
+\caption{Whole-fuel U-238 capture on the graphite pin, in the form of Table~\ref{tab:results}. The last two columns show the averaging-length dependence, that is, the variance of means over $n$ generations times $n$, for $n=10$ and $n=40$. The converged field uses 64 lines and 6000 states, or 3000 states and half the bank in the last row.}\label{tab:r27}
+\begin{tabularx}{\textwidth}{@{}Lcccccc@{}}
 \toprule
-runs & prediction & decision\\
+configuration & \shortstack{ratio to\\production} & \shortstack{variance,\\$10^{-5}$} & \shortstack{time,\\s} & \shortstack{pin total /\\region} & $n=10$ & $n=40$\\
 \midrule
-27: four sub-bins, graphite pin (108 replicas) and node (72) & capture $+0.021\%$, $k$ $-9$\,pcm & four sub-bins become the default if both shifts appear\\
-27: one-generation identity at the node, both fields & none & a deviation in U-238 fission places the bias in the residual or the first flights, and agreement places it in the iteration\\
-27: all balancing with snapshot lanes on the present field & variance 0.3 of production's & the best configuration without a new field\\
-28: field of Section~\ref{sec:field} without and with balancing & variance 0.1--0.25 of production's with all devices at about twice the time, hence no gain in speed over round 27 & a test of the variance only. If it follows the injected weight for a real field, the control with an exact mean is built next. If not, the budget is revised first\\
-28: one-generation identity on that field & zero deviation & validates the corrected second moment\\
+production & 1 & 3.0 & 15.4 & 0.9 / 2.2 & 3.8 & 8.1\\
+four sub-bins, snapshot lanes & 0.95 [0.72, 1.26] & 2.9 & 15.9 & 0.9 / 2.8 & 3.4 & 7.7\\
+present field, all balanced & 0.21 [0.15, 0.30] & 0.64 & 13.7 & 4.6 / 3.4 & 0.39 & 0.50\\
+converged field & 0.49 [0.28, 0.76] & 1.5 & 23.9 & 1.2 / 2.7 & 2.3 & 5.0\\
+converged field, all balanced & 0.16 [0.11, 0.23] & 0.49 & 25.9 & 3.2 / 4.1 & 0.31 & 0.44\\
+same, reduced allocation & 0.20 [0.11, 0.32] & 0.61 & 16.2 & 4.1 / 3.3 & -- & --\\
 \bottomrule
 \end{tabularx}
 \end{table}
 
+The present field with every balancing device was predicted at 0.3 of production's variance and reaches 0.21. The converged field was predicted at 0.1 to 0.25 with all devices and reaches 0.16. Its time per generation is about twice as long, so it is not more efficient, as expected. The comparison of the unbalanced rows, 0.49 against 0.84 for the present field with the same lanes in round 26, agrees with the square of the injected weights, and the budget's scaling therefore holds for a real field.
+
+Balancing also changes the character of the noise. Without it the variance of a mean over 40 generations is seven to eleven times what independent generations would give, which is the oscillation described in Section~\ref{sec:r2526}. With the injection balanced the factor is two, and beyond about ten generations the variance hardly depends on the averaging length, so that short runs are as efficient as long ones.
+
+\begin{table}[!htbp]\centering\small
+\caption{Figure of merit relative to analog at the depletion node, present field with every balancing device and snapshot lanes (48 replicas), to be compared with Table~\ref{tab:node}.}\label{tab:node27}
+\begin{tabular}{@{}lccccccccc@{}}
+\toprule
+quantity & \shortstack{U-235\\f} & \shortstack{U-238\\a} & \shortstack{U-238\\f} & \shortstack{Pu-239\\f} & \shortstack{Pu-240\\a} & \shortstack{Pu-241\\f} & Xe-135 & Sm-149 & flux\\
+\midrule
+median region & 5.8 & 4.0 & 0.68 & 8.2 & 15 & 6.2 & 8.9 & 13 & 3.4\\
+pin total & 2.1 & 4.3 & 0.81 & 1.3 & 10 & 1.6 & 10 & 9.4 & 4.0\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The flux and U-238 fission gain about a factor of ten, because thirty bands resolve the fast range in which their value varies. These figures of merit exclude the inactive generations and the precomputation, and the injection's law was fitted to replicas.
+
+\subsection{Biases}
+
+The field with four sub-bins shifts the capture by $+0.016\%\pm0.004\%$ against a prediction of $+0.021\%$ and $k$ by $-18\pm3$\,pcm against $-9$, of which a part comes from the new constants. The eigenvalue is now $1.12661\pm0.00002$ and agrees with the pooled analog value of $1.12660\pm0.00002$. At the node the twelve responses agree with analog within 0.02\%. U-238 fission lies $0.008\%\pm0.014\%$ above it, while the sets on the production field, pooled over seven configurations, stay at $0.059\%\pm0.010\%$. The offset therefore belongs to the production field and goes away with the sub-bins. The size is not understood, since the first-flight estimate of Section~\ref{sec:bias} attributes less than 0.01\% to them.
+
+The one-generation identity confirms the picture for capture. On the production field the left side is $0.026\%\pm0.008\%$ low, with four sub-bins it deviates by $-0.008\%\pm0.010\%$, and on the converged field with the corrected second moment by $-0.008\%\pm0.010\%$. For U-238 fission the identity has an uncertainty of 0.03\% and decides nothing.
+
+\subsection{Start-up}
+
+The transient of the first active generations, $+0.15\%$, $-0.08\%$, $-0.04\%$ and $+0.06\%$ in successive windows of 30, is the same with and without balancing. On the converged field it is absent, with $0.001\%\pm0.004\%$ in the first window. The transient is caused by the net weight that an inconsistent field injects in each band, which the bank has to accumulate over its slow mode. The converged field injects almost no net weight, and its bank fills in 10 to 20 generations.
+
+\begin{table}[!htbp]\centering\small
+\caption{Efficiency relative to analog when the start-up is counted, by the precision of the pin total. Start-up of 150 generations for the present field, 15 for the converged field and 10 for analog. The precomputation is not included.}\label{tab:startup}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+configuration & 0.1\% & 0.03\% & 0.01\%\\
+\midrule
+present field, all balanced & 0.2 & 1.6 & 4.2\\
+converged field, all balanced & 0.9 & 2.8 & 3.5\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+A precision of 0.1\% takes only about five active generations, so the start-up decides the efficiency at the precision that a depletion step needs.
+
+\section{Balancing law from sweeps}\label{sec:sweeps}
+
+\subsection{Method}
+
+The injection's net weight in band $c$ is $\sum_ta_t\langle1_c,K_sTQ_t\rangle-b_t\langle1_c,Q_t\rangle$, with $Q_t$ the field's emission of tag $t$, $T$ the transport of first flights and $K_s$ the scattering kernel. The second term is known. The first needs the first-flight flux $\phi_t(E)$ integrated over the fuel and over the moderator only, since the elastic angular law gives the probability of a transfer into a band in closed form. Neutron conservation gives the moderator's flux from the fuel's at every energy,
+\begin{equation}
+\Sigma_m(E)\,\phi_{t,m}(E)=\int Q_t(E)\,dV-\Sigma_f(E)\,\phi_{t,f}(E),
+\end{equation}
+so one function of energy per tag remains. It is a combination of its values at 64 snapshot energies, and only these are evaluated with many rays (\texttt{snapfield/first\_flight.py}). A few rays at every energy measure what the combination misses, and energies are drawn at random within the bins, so that the result is unbiased. The rays follow a quasi-random sequence whose point lies on the scored part of the path. With the point at the start of the upstream part, 40\,cm away, the integrand oscillates over many pins and the error falls no faster than that of random sampling. The cone correction of the field has no such sweep, and its small share is sampled once by production's own routine (\texttt{gates/cone\_law.py}).
+
+\subsection{Verification}
+
+\begin{table}[!htbp]\centering\small
+\caption{Constants and law from sweeps against production's sampled values. $X_s$ and $L_s$ are production and loss of the scattering emission's first flights, and $X_f$ and $L_f$ those of the fission emission.}\label{tab:sweeps}
+\begin{tabularx}{\textwidth}{@{}Lcc@{}}
+\toprule
+quantity & sweeps & production\\
+\midrule
+$X_s$, four sub-bins & 0.98732(6) & 0.98737(5)\\
+$L_s$ & 0.88537(5) & 0.88540(2)\\
+$X_f$ & 0.014605(5) & 0.014609(2)\\
+$L_f$ & 0.007170(2) & 0.007169(2)\\
+net injection, production field & $-0.00333(3)$ & $-0.00345(4)$\\
+relative difference of the pin total from the two laws & \multicolumn{2}{c}{$(-4\pm5)\times10^{-5}$}\\
+cost & 0.2 to 0.3 process-hours & 5.8 (constants), about 100 (law)\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Single bands of the law agree to between $10^{-5}$ and $2\times10^{-4}$. The largest differences lie between neighbouring thermal bands of the moderator, whose values are almost equal, so that they cancel in the response. Their cause has not been found. Round 29 tests the law in production at the graphite pin, at the depletion node and in water, all on fields with four sub-bins, together with two smaller allocations. A deviation of the capture from round 27's unbalanced set by more than 0.005\% would show an error of the law.
+
 \FloatBarrier
 \section{Further measurements}\label{sec:further}
 
-Three short local measurements were made after rounds 27 and 28 were queued. They are single tests on the graphite pin.
+Three short local measurements on the graphite pin address the field, the fast responses and the evaluator.
 
 \subsection{Moments from the low-order solver}
 
@@ -420,6 +499,8 @@ States at one position could share their backward lines, since the path through 
 The efficiency of residual Monte Carlo for pin totals is decided by a short list of sampling steps, and most of them have expectations that are known or can be computed. A step whose expectation is available should not contribute its sampling error to a quantity that the iteration remembers for hundreds of generations. This principle applies to any iteration that carries a signed correction, and it needs no response-specific importance.
 
 For the design of a frozen field, accuracy and form are separate requirements. A field that reproduces every region's reaction rates can still inject nearly as much weight as a rough one, because the injected weight measures the emission at a point in energy and direction, and an average over a region or over all directions leaves the same differences behind. A low-order solution intended for this purpose should therefore be judged by the injected weight of the field built from it and not by its eigenvalue, and the angular flux it already computes should be kept, both as the field's moments and as the evaluator's control. Moments of moderate accuracy are sufficient.
+
+A quantity that depends only on the frozen field should be computed from the field and not from the iteration. The constants, the balancing law and the regional first-flight rates are of this kind, and one evaluation of the first-flight flux supplies all of them, so the iteration is left with the part that is actually unknown. The consistency of the field band by band matters as much as its accuracy, because the bank has to build up whatever net weight the field leaves over before the first useful generation.
 
 For developing the algorithm, improvements have to be tested in combination. A better field was invisible behind the evaluator's noise, more evaluator effort does not pay by itself with either field, and balancing matters little until the injection is balanced as well. The product of all devices is the quantity that decides, and it should be measured in production before any one of them is discarded. For full depletion calculations the field, the lanes and the injection's law are all properties of the frozen low-order solution, so their cost is paid once per rebase and shared by the statepoints between rebases, provided that the low-order solution can be obtained for the whole core at once, which remains to be shown.
 
