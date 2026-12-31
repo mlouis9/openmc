@@ -110,6 +110,13 @@ struct ChildCells {
 };
 ChildCells& child_cells();
 
+//! The child of one collision by cell (flight.cpp); shared with the field's correction parts
+void collision_cells(XsProbe& probe, int32_t m, double E, double k, const ChildCells& cc, double* q);
+
+//! Coarse cells of the cone correction's first flights, filled by cone_first_flight() while child_cells() is on:
+//! [2][class][NE + 1], the expected children (births at k = 1) and the correction's own emission
+vector<double>& cone_cells();
+
 //! Twin composition for correlated statepoints: the twin differs from the
 //! loaded model by dN (atoms/b-cm) of nuclide nuc in material mat. With
 //! ratio vectors set (one entry per bank particle: its reference and twin

@@ -277,3 +277,49 @@ void tracks_sweep(const Tracks* t, int R, const int32_t* mat, int nE, const doub
     free(psi); free(S); free(D); free(Il); free(ll); free(Al);
   }
 }
+
+// first-flight track integrals per ray in the regions with grp = 1 (F) and elsewhere (M), [nray][nE], over a path act that
+// starts at the ray's point; the flux there comes from a path of length dead upstream, begun with the flux psi0[nE]. With the
+// point on the scored path the integrals are smooth functions of the ray's coordinates, which quasi-random points need.
+void first_flight(double P, int n, int nr, const double* rr, const int32_t* mod, const int32_t* fuel, int R, const int32_t* mat, int nE,
+  const double* st, const double* q, const double* psi0, int64_t nray, const double* ray, double dead, double act, double* M, double* F)
+{
+  const Geo g = {P, n, nr, rr, mod, fuel};
+#pragma omp parallel
+  {
+    Seg s = {0};
+    double* psi = malloc(nE * sizeof(double));
+#pragma omp for schedule(dynamic, 16)
+    for (int64_t i = 0; i < nray; ++i) {
+      const double* w = ray + 4 * i;
+      const double sq = sqrt(1 - w[3] * w[3]), half = 0.5 * P;
+      double x = w[0] - dead * sq * cos(w[2]) + half, y = w[1] - dead * sq * sin(w[2]) + half;
+      x -= P * floor(x / P); y -= P * floor(y / P);
+      trace(&g, x - half, y - half, w[2], w[3], dead + act, &s);
+      double Y[NM]; ylm(w[2], w[3], Y);
+      const double c1 = 3 * Y[1], c2 = 3 * Y[2], zz = w[3] * w[3] - 1. / 3;
+      const double ca = 7.5 * (Y[3] - zz), cb = 7.5 * (Y[4] - zz), cc = 15 * Y[5];
+      memcpy(psi, psi0, nE * sizeof(double));
+      double d = 0;
+      for (int64_t k = 0; k < s.n; ++k) {
+        const int r = s.reg[k];
+        double l = s.len[k];
+        const double* sg = st + (size_t)mat[r] * nE; const double* qr = q + (size_t)r * NM * nE;
+        double* o = (mat[r] == 1 ? F : M) + (size_t)i * nE;
+        for (int part = 0; part < 2; ++part) {            // upstream part, scored part
+          const double a = part ? (d >= dead ? l : 0) : (d < dead ? (d + l <= dead ? l : dead - d) : 0);
+          if (!(a > 0)) continue;
+          for (int e = 0; e < nE; ++e) {
+            const double Q = (qr[e] + c1 * qr[nE + e] + c2 * qr[2 * nE + e] + ca * qr[3 * nE + e] + cb * qr[4 * nE + e] + cc * qr[5 * nE + e]) / sg[e];
+            const double z = exp(-sg[e] * a), dp = psi[e] - Q;
+            o[e] += part * (Q * a + dp * (1 - z) / sg[e]);
+            psi[e] = Q + dp * z;
+          }
+          d = part ? d + a : (d + a >= dead * (1 - 1e-13) ? dead : d + a);
+          l -= a;
+        }
+      }
+    }
+    free(psi); free(s.reg); free(s.len);
+  }
+}

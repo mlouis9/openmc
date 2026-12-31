@@ -85,7 +85,12 @@ ChildCells& child_cells()
   return c;
 }
 
-namespace {
+vector<double>& cone_cells()
+{
+  static vector<double> v;
+  return v;
+}
+
 //! Expected cell content of the child of one collision at the probe's state
 //! (energy E, material m, eigenvalue k), per unit incoming weight:
 //! q[b] scattering into energy bin b, q[NE] nu-fission / k. Elastic
@@ -120,7 +125,6 @@ void collision_cells(XsProbe& probe, int32_t m, double E, double k, const ChildC
     }
   }
 }
-} // namespace
 
 TwinSpec& twin()
 {

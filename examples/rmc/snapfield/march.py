@@ -11,6 +11,7 @@ level of its regions (resolve_cc.py --flux).
 import argparse
 import ctypes as C
 import time
+from pathlib import Path
 
 import numpy as np
 import scipy.sparse as sp
@@ -338,12 +339,23 @@ def condense(path, field, grids, info, off, region_mat, chunk=4000):
 
 
 DENS = dict(U234=6.508226934948718e-06, U235=7.281410195595094e-4, U238=2.246308438167699e-2, U236=3.335235607366536e-06, O16=4.638455131735888e-2, O17=1.758641019874434e-05)
-DENS_C = 0.08523471094462945
+DENS_C = 0.085305875397228      # 1.7 g/cm3 with the mass of the data file, as OpenMC converts it (the natural mass is 8.3e-4 off)
 
 
-def library(xs):
-    data = {n: sf.Nuclide(f'{xs}/{n}.h5', n) for n in list(DENS) + ['C0']}
-    return data, [sf.Mixture(dict(C0=DENS_C), data), sf.Mixture(DENS, data)]
+def library(xs, comp=None):
+    """Nuclides and the mixtures [moderator, fuel]. comp: atom densities {nuclide: 1/(b cm)} of the two, by default the fresh
+    pin in graphite; gates/cone_law.py writes those of a production run."""
+    comp = comp or [dict(C0=DENS_C), DENS]
+    names = sorted({n for c in comp for n in c})
+    if str(xs).endswith('.xml'):                        # a cross_sections.xml
+        import xml.etree.ElementTree as ET
+        root = ET.parse(xs).getroot()
+        base = Path(root.findtext('directory') or Path(xs).parent)
+        at = {n: base / e.get('path') for e in root.iter('library') if e.get('type') == 'neutron' for n in e.get('materials').split()}
+    else:
+        at = {n: f'{xs}/{n}.h5' for n in names}
+    data = {n: sf.Nuclide(at[n], n) for n in names}
+    return data, [sf.Mixture(c, data) for c in comp]
 
 
 def main():

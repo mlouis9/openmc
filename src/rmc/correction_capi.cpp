@@ -2244,6 +2244,14 @@ extern "C" int openmc_rmc_set_child_cells(int NE, const double* edges, int n_mat
   return 0;
 }
 
+//! Coarse cells of the last cone_first_flight() (flight.h, cone_cells); returns the number of entries
+extern "C" int openmc_rmc_get_cone_cells(int n, double* out)
+{
+  const auto& v = rmc::cone_cells();
+  std::copy(v.begin(), v.begin() + std::min<size_t>(v.size(), std::max(n, 0)), out);
+  return static_cast<int>(v.size());
+}
+
 //! Expected child cells of the last propagate_aux() call,
 //! [pin][class][NE + 1]; returns the number of entries (copied up to n)
 extern "C" int openmc_rmc_get_child_cells(int n, double* out)

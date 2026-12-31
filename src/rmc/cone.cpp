@@ -3,6 +3,7 @@
 
 #include "openmc/rmc/responses.h"
 #include "openmc/rmc/cone.h"
+#include "openmc/rmc/flight.h"
 
 #include <algorithm>
 #include <cmath>
@@ -430,6 +431,11 @@ void cone_first_flight(int64_t n, uint64_t seed, double zh, double tau_max, vect
   const int n_mat = model::materials.size();
   vector<double> sg(n_mat), nf(n_mat), ab(n_mat), cq(n_mat), rxv(static_cast<size_t>(n_mat) * NX);
   vector<int64_t> stamp(n_mat, -1);
+  const ChildCells& cc = child_cells();
+  const int NQ = cc.on ? cc.NE() + 1 : 0;
+  vector<double>& cells = cone_cells();
+  cells.assign(static_cast<size_t>(cc.on ? 2 * cc.M : 0) * NQ, 0.0);
+  vector<double> xq(static_cast<size_t>(n_mat) * NQ);
   const double vol = PI * t.R * t.R * 2.0 * zh;
   for (int64_t j = 0; j < n; ++j) {
     uint64_t s = future_seed(static_cast<uint64_t>(j) * 2654435761ULL + 3, seed);
@@ -451,6 +457,11 @@ void cone_first_flight(int64_t n, uint64_t seed, double zh, double tau_max, vect
     if (C == 0.0)
       continue;
     double w = C * vol * 4.0 * PI / pE;
+    if (cc.on && chunk.material[0] != MATERIAL_VOID) {
+      const int b = static_cast<int>(std::upper_bound(cc.edges.begin(), cc.edges.end(), E) - cc.edges.begin()) - 1;
+      if (b >= 0 && b < cc.NE())
+        cells[static_cast<size_t>(cc.M + cc.mclass[chunk.material[0]]) * NQ + b] += w;
+    }
     tr.begin(x, u);
     double tau = 0.0, next = tau_max;
     bool alive = true;
@@ -470,11 +481,15 @@ void cone_first_flight(int64_t n, uint64_t seed, double zh, double tau_max, vect
           ab[m] = probe.particle().macro_xs().absorption;
           if (NX > 0)
             response_values(probe, m, &rxv[static_cast<size_t>(m) * NX]);
+          if (cc.on)
+            collision_cells(probe, m, E, 1.0, cc, &xq[static_cast<size_t>(m) * NQ]);
           stamp[m] = j;
         }
         const double fl = w * std::exp(-tau) * (sg[m] > 0.0 ? -std::expm1(-sg[m] * l) / sg[m] : l);
         out[0] += nf[m] * fl;
         out[1] += ab[m] * fl;
+        for (int b = 0; b < NQ; ++b)
+          cells[static_cast<size_t>(cc.mclass[m]) * NQ + b] += fl * sg[m] * xq[static_cast<size_t>(m) * NQ + b];
         if (chunk.region[k] >= 0) {
           out[2 + chunk.region[k]] += (lr_qoi_capture_nuclide() >= 0 ? cq[m] : nf[m]) * fl;
           for (int x = 0; x < NX; ++x)
@@ -496,6 +511,8 @@ void cone_first_flight(int64_t n, uint64_t seed, double zh, double tau_max, vect
     }
   }
   for (auto& v : out)
+    v /= static_cast<double>(n);
+  for (auto& v : cells)
     v /= static_cast<double>(n);
 }
 

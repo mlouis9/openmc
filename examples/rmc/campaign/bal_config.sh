@@ -1,6 +1,7 @@
 # Round 25 configurations (sourced by run_campaign.sh and hpc/scope_runs.sh).
 #   bal_parse NAME LATTICE_ROOT   ->  sets BALX (stage8 arguments) and BZ BM BB BR BQ (add-back states and bank in
 #   thousands, long rays, ray design)
+# BAL_LAW=FILE overrides the balancing law's file.
 # NAME = <parts>[_r<rho x 100>][_Z<k>][_M<n>][_B<k>][_R<rays>][_q][_s][_d|_m]
 #   parts   letters of balance.py's parts: b the comb on the sorted bank, h the children at their expectation, i the
 #           injection's nets at their law in six bands (needs $LATTICE_ROOT/bal/law.npz), j the same in thirty
@@ -13,7 +14,8 @@
 #           $LATTICE_ROOT/snap/snap.npz is built by the first run that finds it missing, so build it once beforehand)
 #   d       the field with four energy sub-bins per lift bin ($LATTICE_ROOT/cc4, data term 4_2_8; round 27): the control's
 #           emission is added back flat within each bin, a bias of -2.4e-4 on U-238 capture with one sub-bin, -0.3e-4 with
-#           four (gates/inbin_bias.py). Its own constants (const_cc4*.json) and lanes (snap/snap4.npz); no balancing law
+#           four (gates/inbin_bias.py). Its own constants (const_cc4*.json), lanes (snap/snap4.npz) and law (bal/law30_d.npz, from
+#           sweeps: campaign/hpc/sweep_law.sh)
 #   m       the field of a converged solution (round 28; campaign/hpc/march_field.sh builds $LATTICE_ROOT/ccm4): the control
 #           from snapfield/march.py, exact first and second moments of the emission at every energy, four sub-bins, 1024
 #           directions for the lattice control's mean. Its own constants, lanes (snap/snap_m.npz) and law (bal/law30_m.npz)
@@ -29,7 +31,8 @@ bal_parse() {
   [[ $p == *[ij]* ]] && parts="$parts,inj"
   local law=$2/bal/law.npz
   [[ $p == *j* ]] && law=$2/bal/law30.npz
-  [ "$fld" = _m ] && law=${law%.npz}_m.npz
+  [ -n "$fld" ] && law=${law%.npz}$fld.npz
+  [ -n "$BAL_LAW" ] && law=$BAL_LAW
   BALX=""
   [ -n "$parts" ] && BALX="--balance ${parts#,} --balance-bins 24"
   if [[ $p == *[ij]* ]] || [ "$rho" != 100 ]; then
@@ -44,7 +47,6 @@ bal_parse() {
       --const-fixed $2/const_ccm4${RMC_RESPONSES:+_resp}.json"
   fi
   if [ "$fld" = _d ]; then
-    [[ $p == *[ij]* ]] && { echo "the balancing laws belong to the one-sub-bin field"; return 1; }
     [ -f $2/cc4/q1_sub.npz ] || { echo "missing $2/cc4 (campaign/hpc/sub4_field.sh)"; return 1; }
     BALX="${BALX//snap.npz/snap4.npz} --resolve-field $2/cc4 --fixed-control $2/cc4/control.npy --lr-data-term 4_2_8 \
       --field-p1 $2/cc4/q1_sub.npz --lr-fcur $2/cc4/control_J.npy --const-fixed $2/const_cc4${RMC_RESPONSES:+_resp}.json"

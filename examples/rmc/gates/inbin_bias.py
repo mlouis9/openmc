@@ -16,7 +16,7 @@ import numpy as np
 
 XD, FD, NS = sys.argv[1], sys.argv[2], [int(v) for v in sys.argv[3:]] or [1, 2, 4, 8]
 DENS = {'U235': 7.281410195595094e-4, 'U238': 2.246308438167699e-2, 'O16': 4.638455131735888e-2}
-DENS_C, RF = 0.08523471094462945, 0.4096
+DENS_C, RF = 0.085305875397228, 0.4096
 RESP = {'U-238 capture': (102, 0.3511), 'U-238 fission': (18, 0.0143)}         # reaction, rate per neutron produced
 
 

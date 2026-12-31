@@ -2660,6 +2660,17 @@ _dll.openmc_rmc_set_child_cells.errcheck = _error_handler
 _dll.openmc_rmc_get_child_cells.restype = c_int
 
 
+def cone_cells():
+    """The last cone_first_flight call's coarse cells while set_child_cells is on, [2, class, NE + 1]: the expected
+    children (births at k = 1), then the correction's own emission by energy bin."""
+    M, Q = _child_cells_shape
+    out = np.zeros(2 * M * Q)
+    n = _dll.openmc_rmc_get_cone_cells(c_int(len(out)), _dp(out))
+    if n != len(out):
+        raise RuntimeError(f'cone cells: {n} entries, expected {len(out)}')
+    return out.reshape(2, M, Q)
+
+
 def child_cells():
     """The last propagate_aux call's expected child cells [pin, class, NE + 1]:
     scattering children by energy bin, then all fission children."""
