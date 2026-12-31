@@ -163,7 +163,7 @@ The nets are moved by $w\to w+\alpha|w|$ within each cell. The shift has zero me
 
 \subsection{Source of the injection's law}
 
-A law fitted to replicas tests the mechanism but cannot be part of a speedup, because it uses more work than the run it accelerates. Estimating it within the run with the same add-back states cannot help either, since only the mean net over the whole run enters the response. The law has to come from a more efficient estimator. Forward rays from the frozen field reach the net loss with a standard error of $1.2\times10^{-4}$ in about twenty minutes on one core, which the injection matches only after about 6500 generations, but for single bands this advantage shrinks to a factor of a few. Section~\ref{sec:lanes} names a deterministic route that has not been built.
+A law fitted to replicas tests the mechanism but cannot be part of a speedup, because it uses more work than the run it accelerates. Estimating it within the run with the same add-back states cannot help either, since only the mean net over the whole run enters the response. The law has to come from a more efficient estimator. Forward rays from the frozen field reach the net loss with a standard error of $1.2\times10^{-4}$ in about twenty minutes on one core, which the injection matches only after about 6500 generations, but for single bands this advantage shrinks to a factor of a few. Section~\ref{sec:sweeps} describes the estimator that replaces the fit.
 
 \section{Attainable efficiency}\label{sec:attain}
 
@@ -223,7 +223,7 @@ median region & 47 & 16 & 1.3 & 0.31\\
 \end{tabular}
 \end{table}
 
-In production the coefficients are tabulated per energy bin. Bins over which a total cross section changes by more than 0.3\% are divided, since the flux's variation inside a bin otherwise dominates the error. The table for the graphite pin has 88 lanes instead of 328, takes three minutes to build on one core, and shortens a local generation from 8.5\,s to 5.6\,s at reduced injection. On the same rays the low part and the difference term together agree with the present evaluator to $+0.03\%\pm0.07\%$ for the pin and with $\chi^2/\mathrm{dof}=0.60$ over the regions. A depleted composition needs 80 lanes and a water moderator also 80. The same coefficients could give the field's production and loss constants and the injection's net weight per band as integrals over energy, which would replace the replica-fitted law of the balancing. This has not been built.
+In production the coefficients are tabulated per energy bin. Bins over which a total cross section changes by more than 0.3\% are divided, since the flux's variation inside a bin otherwise dominates the error. The table for the graphite pin has 88 lanes instead of 328, takes three minutes to build on one core, and shortens a local generation from 8.5\,s to 5.6\,s at reduced injection. On the same rays the low part and the difference term together agree with the present evaluator to $+0.03\%\pm0.07\%$ for the pin and with $\chi^2/\mathrm{dof}=0.60$ over the regions. A depleted composition needs 80 lanes and a water moderator also 80. The same idea gives the field's production and loss constants and the injection's net weight per band as integrals over energy (Section~\ref{sec:sweeps}).
 
 \section{Rounds 25 and 26}\label{sec:r2526}
 
@@ -288,7 +288,7 @@ relative bias, $10^{-4}$ & $-2.4$ & $-0.8$ & $-0.3$ & $-0.1$\\
 \end{tabular}
 \end{table}
 
-A capture that is too low by this amount raises $k$ by 9 to 10\,pcm. The residual runs, corrected with the improved constants of round 25, lie $16\pm4$\,pcm above the analog value of $1.12660\pm0.00002$ from the pooled rows of pins, so more than half of the offset is explained. Round 27 runs the field with four sub-bins.
+A capture that is too low by this amount raises $k$ by 9 to 10\,pcm. The residual runs, corrected with the improved constants of round 25, lie $16\pm4$\,pcm above the analog value of $1.12660\pm0.00002$ from the pooled rows of pins, so more than half of the offset is explained. Section~\ref{sec:r27bias} gives the result with four sub-bins.
 
 \subsection{U-238 fission}
 
@@ -296,7 +296,7 @@ Pooled over all sets at the depletion node, U-238 fission lies $0.064\%\pm0.011\
 \begin{equation}
 \langle\sigma_j,TQ\rangle+\int r_s\,H_j=\int Q_f\,H_j .
 \end{equation}
-The right side is OpenMC's own simulation of the histories started by the field's fission emission. No iteration, eigenvalue, cancellation or balancing enters, so a deviation belongs either to the residual or to the tallies of the first flights. Round 27 evaluates both sides at the node to about 0.01\%.
+The right side is OpenMC's own simulation of the histories started by the field's fission emission. No iteration, eigenvalue, cancellation or balancing enters, so a deviation belongs either to the residual or to the tallies of the first flights. Section~\ref{sec:r27bias} reports both sides at the node.
 
 \section{A field from a converged solution}\label{sec:field}
 
@@ -408,7 +408,7 @@ pin total & 2.1 & 4.3 & 0.81 & 1.3 & 10 & 1.6 & 10 & 9.4 & 4.0\\
 
 The flux and U-238 fission gain about a factor of ten, because thirty bands resolve the fast range in which their value varies. These figures of merit exclude the inactive generations and the precomputation, and the injection's law was fitted to replicas.
 
-\subsection{Biases}
+\subsection{Biases}\label{sec:r27bias}
 
 The field with four sub-bins shifts the capture by $+0.016\%\pm0.004\%$ against a prediction of $+0.021\%$ and $k$ by $-18\pm3$\,pcm against $-9$, of which a part comes from the new constants. The eigenvalue is now $1.12661\pm0.00002$ and agrees with the pooled analog value of $1.12660\pm0.00002$. At the node the twelve responses agree with analog within 0.02\%. U-238 fission lies $0.008\%\pm0.014\%$ above it, while the sets on the production field, pooled over seven configurations, stay at $0.059\%\pm0.010\%$. The offset therefore belongs to the production field and goes away with the sub-bins. The size is not understood, since the first-flight estimate of Section~\ref{sec:bias} attributes less than 0.01\% to them.
 
