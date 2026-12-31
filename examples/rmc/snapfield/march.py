@@ -10,6 +10,8 @@ level of its regions (resolve_cc.py --flux).
 """
 import argparse
 import ctypes as C
+import json
+import os
 import time
 from pathlib import Path
 
@@ -21,13 +23,19 @@ from snap_field import NM, ORD
 
 
 class Tracks:
-    def __init__(self, cell, rays, dead=40.0, act=60.0):
+    """Stored tracks. A ray's point lies where scoring begins, dead upstream of it the track starts with the cell's mean flux:
+    quasi-random points then converge as such (snapfield/first_flight.py)."""
+
+    def __init__(self, cell, rays, dead=40.0, act=20.0):
         self.c, self.dead = cell, dead
+        rays, s = np.array(rays), np.sqrt(1 - rays[:, 3] ** 2)
+        for i, f in ((0, np.cos), (1, np.sin)):
+            rays[:, i] = (rays[:, i] - dead * s * f(rays[:, 2]) + 0.5 * cell.P) % cell.P - 0.5 * cell.P
         L = self.lib = cell.lib
         d, i = np.ctypeslib.ndpointer(float, flags='C'), np.ctypeslib.ndpointer(np.int32, flags='C')
         L.tracks_new.restype = C.c_void_p
         L.tracks_new.argtypes = [C.c_double, C.c_int, C.c_int, d, i, i, C.c_int64, d, C.c_double]
-        L.tracks_sweep.argtypes = [C.c_void_p, C.c_int, i, C.c_int, d, d, C.c_double, d, d, d]
+        L.tracks_sweep.argtypes = [C.c_void_p, C.c_int, i, C.c_int, d, d, d, C.c_double, d, d, d]
         L.tracks_free.argtypes = [C.c_void_p]
         self.t = L.tracks_new(cell.P, cell.n, cell.rr.size, cell.rr, cell.mod, cell.fuel.ravel(), len(rays), np.ascontiguousarray(rays).ravel(), dead + act)
         self.n = 0
@@ -39,7 +47,7 @@ class Tracks:
         """Region moments [R, NM, nE] of 4 pi psi, averaged over the symmetries; every energy conserves neutrons exactly."""
         c, nE = self.c, st.shape[1]
         I, ln, A = np.zeros(c.R * NM * nE), np.zeros(c.R), np.zeros(c.R * NM)
-        self.lib.tracks_sweep(self.t, c.R, c.mat, nE, np.ascontiguousarray(st).ravel(), np.ascontiguousarray(q).ravel(), self.dead, I, ln, A)
+        self.lib.tracks_sweep(self.t, c.R, c.mat, nE, np.ascontiguousarray(st).ravel(), np.ascontiguousarray(q).ravel(), (c.V @ q[:, 0]) / (c.V @ st[c.mat]), self.dead, I, ln, A)
         I = c.symmetrize(I.reshape(c.R, NM, nE))
         if not hasattr(self, 'ln'):
             self.A = c.symmetrize(A.reshape(c.R, NM))
@@ -361,7 +369,7 @@ def main():
     ap.add_argument('--field', required=True)
     ap.add_argument('--xs', required=True)
     ap.add_argument('--out', required=True)
-    ap.add_argument('--rays', type=int, default=1024)
+    ap.add_argument('--rays', type=int, default=2048)
     ap.add_argument('--seed', type=int, default=11)
     ap.add_argument('--dlog', type=float, default=0.05)
     ap.add_argument('--wmax', type=float, nargs=3, default=[5e-3, 2e-3, 1e-3], help='largest bin width in lethargy below 1 eV, below 20 keV, above')
@@ -369,17 +377,19 @@ def main():
     ap.add_argument('--tol', type=float, default=1e-5)
     ap.add_argument('--rings', default='0.4096')
     ap.add_argument('--emin', type=float, default=1e-5)
+    ap.add_argument('--fuel-comp', default=os.environ.get('RMC_FUEL_COMP'), help='json {nuclide: atoms / b cm} of the fuel')
     a = ap.parse_args()
-    data, mixes = library(a.xs)
+    comp = [dict(C0=DENS_C), {k: float(v) for k, v in json.loads(Path(a.fuel_comp).read_text()).items() if float(v) > 0}] if a.fuel_comp else None
+    data, mixes = library(a.xs, comp)
     cell = sf.Cell(a.field, rings=tuple(float(v) for v in a.rings.split(',')))
     src = sf.FieldSource(a.field, cell)
-    ed, pts = [a.emin, 1.0, 2e4, src.ge[-1]], [data[n].E for n in ('U235', 'U238', 'O16', 'C0')]
+    ed, pts = [a.emin, 1.0, 2e4, src.ge[-1]], [d.E for d in data.values()]
     e = np.concatenate([sf.fine_bins(np.array(ed[i:i + 2]), mixes, pts, a.dlog, w)[:-1] for i, w in enumerate(a.wmax)] + [ed[-1:]])
     print(f'{cell.R} regions, {e.size - 1} bins', flush=True)
     births = (cell.V[:, None] * src.f / np.exp(src.x) * src.dE).sum()
     tr = Tracks(cell, sf.sobol(a.rays, cell.P, a.seed))
     Em, F, info = run(cell, mixes, e, lambda E: src.at(E, 'f'), tr, width=a.width, tol=a.tol)
-    s = summary(cell, mixes, e, F, info['reps'], births, DENS, data)
+    s = summary(cell, mixes, e, F, info['reps'], births, comp[1] if comp else DENS, data)
     print(info['blocks'], 'blocks,', round(info['sweeps'], 2), 'sweeps per bin,', round(info['time']), 's;', {k: float(np.round(v, 7)) for k, v in s.items()}, flush=True)
     np.savez(a.out, e=e, F=F, reps=info['reps'], births=births, rings=cell.rr, seed=a.seed, rays=a.rays, **s)
 

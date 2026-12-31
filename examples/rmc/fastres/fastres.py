@@ -3,7 +3,9 @@
 The field is any emission that is flat in energy bins and regions with two angular moments, with an approximate flux of the
 same form that closes the lines (any flux is exact, a good one costs less). Here both come from a converged solution
 (snapfield/march.py)."""
+import argparse
 import ctypes as C
+import json
 import os
 import subprocess
 import sys
@@ -19,6 +21,11 @@ sys.path.insert(0, str(HERE.parent / 'snapfield'))
 import march                                             # noqa: E402
 import snap_field as sf                                  # noqa: E402
 from snap_field import NM, ORD                           # noqa: E402
+
+
+def composition(path):
+    """[moderator, fuel] of march.library from a fuel composition {nuclide: atoms / b cm} (RMC_FUEL_COMP of problems.py)."""
+    return None if not path else [dict(C0=march.DENS_C), {k: float(v) for k, v in json.loads(Path(path).read_text()).items() if float(v) > 0}]
 
 
 def library():
@@ -38,6 +45,15 @@ class _Ctx(C.Structure):
                 ('nn', i), ('A', p), ('nm', p), ('aE', p), ('amu', p), ('ap', p), ('aoff', p), ('arow', p), ('aiso', p),
                 ('be', p), ('nb', i), ('bh', p), ('nrep', i), ('qs', p), ('qf', p), ('fl', p), ('tau', d), ('prest', d),
                 ('ct', p), ('cs', p), ('cl', p), ('cn', i), ('cu0', d), ('cdu', d), ('ln', i), ('ldu', d)]
+
+
+def main():
+    ap = argparse.ArgumentParser(description='The tables of a converged solution (march.py) for the fast residual.')
+    for k in ('march', 'field', 'xs', 'out'):
+        ap.add_argument('--' + k, required=True)
+    ap.add_argument('--fuel-comp', default=os.environ.get('RMC_FUEL_COMP'))
+    a = ap.parse_args()
+    tables(a.march, a.field, a.xs, a.out, composition(a.fuel_comp))
 
 
 def tables(npz, field, xs, out, comp=None):
@@ -68,9 +84,11 @@ def S_k(npz):
 
 
 class Fast:
-    def __init__(self, path, field, xs, comp=None, tau=4.0, prest=0.125, emin=1e-5, lattice=(), step=5e-5, unit='birth'):
+    def __init__(self, path, field, xs, comp=None, tau=4.0, prest=0.05, emin=1e-5, lattice=(), step=5e-5, unit='birth'):
         data, mixes = march.library(xs, comp)
         self.data, self.mixes = data, mixes
+        if sum(len(m.items) for m in mixes) > 128:
+            raise ValueError('more nuclides than NMAX of fastres.c')
         z = np.load(path)
         c = self.cell = sf.Cell(field, *lattice)
         self.k = float(z['k'])
@@ -192,3 +210,7 @@ def angular(path, name):
     if it is not None and (np.asarray(it) != 2).any():
         raise ValueError(f'{name}: angular tables with histogram interpolation')
     return E, [(mu[0, off[i]:off[i + 1]], mu[1, off[i]:off[i + 1]]) for i in range(E.size)]
+
+
+if __name__ == '__main__':
+    main()

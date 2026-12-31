@@ -17,10 +17,27 @@ def _yield(p, E):
     g = p['yield']
     if g.attrs['type'] == b'Polynomial':
         return np.polynomial.polynomial.polyval(E, g[()])
-    v = g[()]
-    if 'breakpoints' in g.attrs and (g.attrs['interpolation'] != 2).any():
-        raise ValueError('yield interpolation')
-    return np.interp(E, v[0], v[1])
+    return _fun(g)(E)
+
+
+def _fun(d):
+    """A tabulated function of the incident energy with its own interpolation laws, constant beyond its ends."""
+    from openmc.data import Tabulated1D
+    t = Tabulated1D.from_hdf5(d)
+    return lambda E: np.asarray(t(np.clip(E, t.x[0], t.x[-1])), float)
+
+
+def _analytic(kind, par, E, top):
+    """Density of the analytic spectra at E, cut at top as the sampling by rejection does."""
+    x = np.linspace(0, 1, 4001)[1:] ** 2 * top
+    if kind == 'maxwell':
+        f = lambda e: np.sqrt(e) * np.exp(-e / par[0])
+    elif kind == 'evaporation':
+        f = lambda e: e * np.exp(-e / par[0])
+    else:
+        f = lambda e: np.exp(-e / par[0]) * np.sinh(np.sqrt(par[1] * e))
+    n = np.trapezoid(np.r_[0, f(x)], np.r_[0, x])
+    return np.where(E <= top, f(np.minimum(E, top)), 0.0) / n
 
 
 class Chi:
@@ -30,20 +47,32 @@ class Chi:
         self.parts = []
         with h5py.File(path) as f:
             r = f[name]['reactions']
-            if 'reaction_018' not in r:
-                return
-            r = r['reaction_018']
-            for k in r:
-                if not k.startswith('product') or r[k].attrs['particle'] != b'neutron':
-                    continue
-                p = r[k]
-                if p.attrs['n_distribution'] != 1:
-                    raise ValueError(f'{name}: several distributions per product')
-                g = p['distribution_0/energy']
-                if g.attrs['type'] != b'continuous':
-                    raise ValueError(f'{name} {k}: {g.attrs["type"]}')
-                Eg = np.geomspace(1e-5, 3e7, 400)
-                self.parts.append((Eg, _yield(p, Eg), *_tab(g)))
+            has = lambda k: k in r and any(q.startswith('product') and r[k][q].attrs['particle'] == b'neutron' for q in r[k])
+            ks = ['reaction_018'] if has('reaction_018') else [k for k in ('reaction_019', 'reaction_020', 'reaction_021', 'reaction_038') if has(k)]
+            Eg = np.geomspace(1e-5, 3e7, 400)
+            x, tot = [], 0.0
+            for k in ks:                                  # first, second, ... chance fission by their share of the cross section
+                d = r[k]['294K/xs']
+                y = np.zeros(f[name]['energy/294K'].size)
+                y[int(d.attrs.get('threshold_idx', 0)):] = d[()]
+                x.append(np.interp(Eg, f[name]['energy/294K'][()], y))
+                tot = tot + x[-1]
+            for k, y in zip(ks, x):
+                for q in r[k]:
+                    if not q.startswith('product') or r[k][q].attrs['particle'] != b'neutron':
+                        continue
+                    p = r[k][q]
+                    if p.attrs['n_distribution'] != 1:
+                        raise ValueError(f'{name}: several distributions per product')
+                    g = p['distribution_0/energy']
+                    kind = g.attrs['type'].decode()
+                    nu = _yield(p, Eg) * np.where(tot > 0, y / np.where(tot > 0, tot, 1), 1.0 if k == ks[0] else 0.0)
+                    if kind == 'continuous':
+                        self.parts.append((Eg, nu, *_tab(g)))
+                    elif kind in ('maxwell', 'evaporation', 'watt'):
+                        self.parts.append((Eg, nu, kind, ([_fun(g[z]) for z in (('a', 'b') if kind == 'watt' else ('theta',))], float(g.attrs['u']))))
+                    else:
+                        raise ValueError(f'{name} {q}: {kind}')
 
     def __call__(self, Ein, E):
         """[len(Ein), len(E)] nu chi per eV. The law between tabulated incident energies is the sampled one: a random choice of
@@ -51,9 +80,16 @@ class Chi:
         out = np.zeros((Ein.size, E.size))
         for Eg, nu, Ei, t in self.parts:
             y = np.interp(Ein, Eg, nu)
+            if isinstance(Ei, str):
+                fs, u = t
+                for i in np.flatnonzero((y > 0) & (Ein > u)):
+                    out[i] += y[i] * _analytic(Ei, [float(f(Ein[i])) for f in fs], E, Ein[i] - u)
+                continue
             a = np.clip(np.searchsorted(Ei, Ein, side='right') - 1, 0, max(Ei.size - 2, 0))
             f = np.clip((Ein - Ei[a]) / (Ei[a + 1] - Ei[a]), 0, 1) if Ei.size > 1 else np.zeros(Ein.size)
             for i in range(Ein.size):
+                if y[i] == 0:
+                    continue
                 j = a[i]
                 n = [j] if Ei.size == 1 else [j, j + 1]
                 lo, hi = (sum(w * t[m][0][q] for m, w in zip(n, (1 - f[i], f[i]))) for q in (0, -1))

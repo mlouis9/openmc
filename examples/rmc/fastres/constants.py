@@ -9,6 +9,7 @@ misses, measured with few rays at every energy; here for every region of the fue
     python3 constants.py --tables T.npz --field CC_DIR --xs XS --out C.npz [--reps 4]
 """
 import argparse
+import os
 import sys
 import time
 from pathlib import Path
@@ -23,13 +24,17 @@ import first_flight as ff                                 # noqa: E402
 import march                                              # noqa: E402
 import snap_field as sf                                   # noqa: E402
 
-RESP = ['nf', 'U235:f', 'U238:c', 'U238:f', 'flux', 'fuel:a']
 
 
-def responses(data, mix, E, names=RESP):
+def names(mix):
+    """The stored rates: totals of the fuel, and fission and absorption of every nuclide."""
+    return ['nf', 'flux', 'fuel:a'] + [f'{d.name}:{k}' for d, _ in mix.items for k in ('fa' if 18 in d.xs else 'a')]
+
+
+def responses(data, mix, E):
     """[responses, nE] of the fuel: nu-fission and absorption macroscopic, the others per atom (flux: one)."""
     out = []
-    for n in names:
+    for n in names(mix):
         if n == 'nf':
             out.append(mix.nufission(E))
         elif n == 'flux':
@@ -101,8 +106,13 @@ def one(F, ob, a, rng, births):
         # the snapshots: the fluxes on single lines span the flux's dependence on energy
         X, O, _ = pts(16, sd())
         i, B = ff.snapshots(F.lines(X, O, np.arange(len(X)), len(X), E, (1.0 - t, float(t)), close=1.0 - t).T, a.lanes, 1e-5)
-        r0 = fluxes(F, pts, E, t, a.rays if t == 0 else a.rays // 4, sd())
-        dev = r0 - B @ r0[i]
+        # what the snapshots miss, with few lines at every energy; where the fuel is thick the lines are short, and more of them
+        # are needed (the capture is in the outermost microns)
+        dev, r0 = np.empty((E.size, reg.size)), np.empty((E.size, reg.size))
+        for c, n in ((st[1] < a.thick, a.rays), (st[1] >= a.thick, 16 * a.rays)):
+            c, n, s_ = np.flatnonzero(c), n if t == 0 else n // 4, sd()
+            r0[c] = fluxes(F, pts, E[c], t, n, s_)
+            dev[c] = r0[c] - B[c] @ fluxes(F, pts, E[i], t, n, s_)
         y = fluxes(F, pts, E[i], t, a.many, sd())
         f = B @ y + dev                                   # [nE, fuel representatives]
         info += [float(np.abs(w @ dev).sum() / (w @ np.abs(r0)).sum()), float(((np.abs(B) @ y) / np.maximum(B @ y, 1e-300)).max())]
@@ -143,7 +153,7 @@ def spectra(F, xs, births, P):
             continue
         x = c(mid, Em)
         s = x @ np.diff(e)
-        x /= s[:, None]
+        x /= np.where(s > 0, s, 1)[:, None]
         out += np.einsum('tgr,ge->tre', P[:, j], x)
     return out
 
@@ -156,32 +166,41 @@ def main():
     ap.add_argument('--out', required=True)
     ap.add_argument('--reps', type=int, default=4)
     ap.add_argument('--rays', type=int, default=64, help='lines per region of the fuel at every energy')
+    ap.add_argument('--thick', type=float, default=1.5, help='fuel total (1 / cm) from which 16 times as many lines are used')
     ap.add_argument('--lanes', type=int, default=120)
     ap.add_argument('--many', type=int, default=2 ** 12, help='lines per region at the snapshot energies')
+    ap.add_argument('--bands', type=int, default=96, help='lethargy bands of the balancing law (run.py merges them)')
     ap.add_argument('--seed', type=int, default=1)
+    ap.add_argument('--fuel-comp', default=os.environ.get('RMC_FUEL_COMP'))
     a = ap.parse_args()
-    F = fr.Fast(a.tables, a.field, a.xs)
-    ob = ff.band_edges()
+    F = fr.Fast(a.tables, a.field, a.xs, fr.composition(a.fuel_comp))
+    RESP = names(F.mixes[1])
+    i8 = RESP.index('U238:a')
+    ob = ff.band_edges(a.bands)
     births = dict(ein=np.unique(np.r_[np.geomspace(1e-5, 1e4, 19), np.geomspace(1e4, 2e7, 100)]))
+    for d, _ in F.mixes[1].items:                         # laws without an evaluation stop here and not after the sweeps
+        chimod.Chi(d.path, d.name)
     rng = np.random.default_rng(a.seed)
     rs, t0 = [], time.perf_counter()
     for r in range(a.reps):
         rs.append(one(F, ob, a, rng, births))
         x = rs[-1]
         V = np.array([F.cell.V[(F.cell.representatives()[0] == q) & (F.cell.mat == 1)].sum() for q in x['reg']])
-        print(f'  {r + 1}: X {x["R"][:, 0] @ V}  L {x["loss"] + x["cut"]}  U238c {x["R"][:, 2] @ V}  missed, coefficients {[float("%.1e" % v) for v in x["info"]]}  '
+        print(f'  {r + 1}: X {x["R"][:, 0] @ V}  L {x["loss"] + x["cut"]}  U238a {x["R"][:, i8] @ V}  missed, coefficients {[float("%.1e" % v) for v in x["info"]]}  '
               f'{time.perf_counter() - t0:.0f} s', flush=True)
     m = {k: np.mean([x[k] for x in rs], 0) for k in ('T', 'cut', 'loss', 'R', 'P')}
     n = max(a.reps, 2) ** 0.5
     X = np.array([x['R'][:, 0] @ V for x in rs])
     L = np.array([x['loss'] + x['cut'] for x in rs])
     chi_ = spectra(F, a.xs, births, m['P'])
+    if not np.isfinite(chi_).all():
+        raise SystemExit('fission spectra not finite')
     np.savez(a.out, reg=rs[0]['reg'], V=V, R=m['R'], R_se=np.std([x['R'] for x in rs], 0, ddof=1) / n, R_reps=np.array([x['R'] for x in rs]), names=RESP, T=m['T'],
              T_se=np.std([x['T'] for x in rs], 0, ddof=1) / n, X=X.mean(0), X_se=X.std(0, ddof=1) / n, L=L.mean(0), L_se=L.std(0, ddof=1) / n,
              births=chi_.astype(np.float32), ob=ob, k=F.k)
     print('  X', X.mean(0), '+-', X.std(0, ddof=1) / n, ' L', L.mean(0), '+-', L.std(0, ddof=1) / n)
     r = np.array([x['R'].sum(0) for x in rs])
-    print('  largest relative standard error of a regional rate, by response:', dict(zip(RESP, (r.std(0, ddof=1) / n / r.mean(0)).max(1).round(6).tolist())))
+    print('  largest relative standard error of a regional rate, by response:', {x: float('%.1e' % v) for x, v in zip(RESP, (r.std(0, ddof=1) / n / np.maximum(r.mean(0), 1e-300)).max(1))})
     print(f'  k of one power step: {X.mean(0).sum() / F.births:.6f}; field {F.k:.6f}')
 
 

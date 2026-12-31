@@ -233,8 +233,8 @@ Tracks* tracks_new(double P, int n, int nr, const double* rr, const int32_t* mod
 
 void tracks_free(Tracks* t) { free(t->off); free(t->reg); free(t->len); free(t->Y); free(t); }
 
-// as sweep(), on stored tracks; len and A only when wanted
-void tracks_sweep(const Tracks* t, int R, const int32_t* mat, int nE, const double* st, const double* q, double dead, double* I, double* len, double* A)
+// as sweep(), on stored tracks that begin with the flux psi0[nE]
+void tracks_sweep(const Tracks* t, int R, const int32_t* mat, int nE, const double* st, const double* q, const double* psi0, double dead, double* I, double* len, double* A)
 {
 #pragma omp parallel
   {
@@ -244,7 +244,7 @@ void tracks_sweep(const Tracks* t, int R, const int32_t* mat, int nE, const doub
     for (int64_t i = 0; i < t->nray; ++i) {
       const double* Y = t->Y + 7 * i; const double zz = Y[6];
       const double c1 = 3 * Y[1], c2 = 3 * Y[2], ca = 7.5 * (Y[3] - zz), cb = 7.5 * (Y[4] - zz), cc = 15 * Y[5];
-      memset(psi, 0, nE * sizeof(double));
+      memcpy(psi, psi0, nE * sizeof(double));
       double d = 0;
       for (int64_t k = t->off[i]; k < t->off[i + 1]; ++k) {
         const int r = t->reg[k]; const double l = t->len[k];
