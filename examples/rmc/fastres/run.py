@@ -135,6 +135,24 @@ def law_file(C, F, ob, path):
     return A, S
 
 
+def law_test(st, law, ob, a, rng):
+    """The scattering residual's nets per band and class over several sets of states against the law, without flights."""
+    import balance
+    G, h = law.shape[1], ob.size
+    s = []
+    for i in range(a.law_test):
+        p = st(a.states, (1.0, 1.0), 1.0, rng)
+        s.append(np.bincount(balance.of_sites(p, ob), p['w'], G))
+        if i % 10 == 9 or i == a.law_test - 1:
+            y = np.array(s)
+            m, se = y.mean(0) - law[0], y.std(0, ddof=1) / len(y) ** 0.5
+            ok = (se > 0) & (np.arange(G) % h < h - 1)
+            z = np.where(ok, m / np.where(se > 0, se, 1), 0)
+            w = np.argsort(-np.abs(z))[:4]
+            print(f'  {i + 1} sets: chi2 per cell {np.mean(z[ok] ** 2):.2f}, by class', [round(float(np.mean(z[c * h:(c + 1) * h][ok[c * h:(c + 1) * h]] ** 2)), 1) if ok[c * h:(c + 1) * h].any() else None for c in range(G // h)],
+                  'largest:', ', '.join(f"{('fuel', 'rest')[c // h % 2]} of pin {c // h // 2} {ob[c % h]:.2g}-{ob[c % h + 1]:.2g} eV {m[c]:+.1e} +- {se[c]:.0e}" for c in w), flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     for k in ('field', 'xs', 'tables', 'constants', 'out'):
@@ -156,6 +174,7 @@ def main():
     ap.add_argument('--k-fixed', type=float, help='the eigenvalue of the iteration held at this value (for the sensitivities of the rates to it)')
     ap.add_argument('--damping', type=float, default=0.1, help='the population is scaled by f ** -damping: the amplitude a - b of the field then follows\n'
                     'the production averaged over 1 / damping generations and not its noise, which returns some 45 |a_s - b_s| of weight')
+    ap.add_argument('--law-test', type=int, help='only compare the residual of so many sets of states with the law')
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--seed-offset', type=int, default=0)
     a = ap.parse_args()
@@ -188,19 +207,22 @@ def main():
     st = States(F, a, rng)
     bi = Births(F, C)
     law, S = law_file(C, F, ff.band_edges(a.bands[0]), str(out) + '.law.npz')
+    spec = problems.lattice_spec()
+    if spec:
+        c_ = F.cell
+        rc = np.zeros(c_.R0, int)
+        rc[c_.parent] = 2 * c_.pin + (c_.mat == 0)
+        balmod.set_lattice(problems.PITCH, spec[0], rc)
+    if a.law_test:
+        law_test(st, law, ff.band_edges(a.bands[0]), a, rng)
+        return
     nm = [str(x) for x in C['names']]
     rep, _ = F.cell.representatives()
     fuel = np.flatnonzero(F.cell.mat > 0)
     own, to = np.unique(F.cell.parent[fuel], return_inverse=True)         # the field's fuel regions (the tallies'), and the one of every ring's piece
     Lr = {x: np.array([np.bincount(to, C['R'][t, nm.index(x)][np.searchsorted(C['reg'], rep[fuel])] * F.cell.V[fuel]) for t in (0, 1)]) for x in nm}      # [tag, regions]
     print(f'tables {F.k:.6f}, root mean square residual weight {st.T.W:.4f}, constants X {C["X"]} L {C["L"]}, setup {time.perf_counter() - t0:.0f} s', flush=True)
-    spec = problems.lattice_spec()
     model, mesh = problems.lattice() if spec else problems.graphite_pincell()
-    if spec:
-        c_ = F.cell
-        rc = np.zeros(c_.R0, int)
-        rc[c_.parent] = 2 * c_.pin + (c_.mat == 0)
-        balmod.set_lattice(problems.PITCH, spec[0], rc)
     rd = Path(a.field)
     with pipeline.ce_session(model, mesh, out.parent / (out.stem + '_work')):
         rmc.field_load(rd / 'rmc_field.h5', rd / 'rmc_lifts.h5', rd / 'rmc_volumes.h5')

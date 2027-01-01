@@ -12,10 +12,10 @@ import argparse
 import os
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import numpy as np
-import scipy.sparse as sp
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / 'snapfield')]
@@ -54,6 +54,19 @@ class Bins:
         self.a, self.b = e[:-1] + 0.5 * (1 - 3 ** -0.5) * self.w, e[1:] - 0.5 * (1 - 3 ** -0.5) * self.w
         self.E = np.stack([self.a, self.b], 1).ravel()
         self.one = np.repeat(0.5 * self.w, 2)
+        self.kept = {}
+
+    def micro(self, d, kind):
+        """The weights of a cross section of nuclide d (see micro below), kept."""
+        if (d.name, kind) not in self.kept:
+            self.kept[d.name, kind] = self(d, micro(d, kind))
+        return self.kept[d.name, kind]
+
+    def prepare(self, nuclides, threads):
+        """All that micro will be asked for, in threads."""
+        todo = [(d, k) for d in nuclides for k in ('s', 'a') + (('f',) if 18 in d.xs else ())]
+        with ThreadPoolExecutor(threads) as pool:
+            list(pool.map(lambda q: self.micro(*q), todo))
 
     def __call__(self, d, y):
         """Weights of the fluxes at self.E for the cross section y on the grid d.E (zero below and above it)."""
@@ -88,14 +101,14 @@ def responses(data, mix, B, names):
     out, has = [], {d.name for d, _ in mix.items}
     for n in names:
         if n == 'nf':
-            out.append(sum(N * nu(d) * B(d, micro(d, 'f')) for d, N in mix.items))
+            out.append(sum(N * nu(d) * B.micro(d, 'f') for d, N in mix.items if 18 in d.xs))
         elif n == 'flux':
             out.append(B.one)
         elif n == 'fuel:a':
-            out.append(sum(N * B(d, micro(d, 'a')) for d, N in mix.items))
+            out.append(sum(N * B.micro(d, 'a') for d, N in mix.items))
         else:
             nuc, k = n.split(':')
-            out.append(B(data[nuc], micro(data[nuc], k)) if nuc in has else np.zeros(B.E.size))
+            out.append(B.micro(data[nuc], k) if nuc in has else np.zeros(B.E.size))
     return np.array(out)
 
 
@@ -190,6 +203,19 @@ class Faces:
         return 0.25 * (y[:, :, ::2] - y[:, :, 1::2])
 
 
+def snapshots(D, L, cond, most=16000):
+    """first_flight.snapshots for a large single precision array D [energies, integrals]: indices i and B with D ~ B D[i]. The
+    candidates are at most `most` of the energies; B is formed in pieces."""
+    from scipy.linalg import pinv, qr
+    s = np.maximum(np.sqrt(np.einsum('ij,ij->i', D, D, dtype=float)), 1e-300)
+    c = np.arange(0, len(D), -(-len(D) // most))
+    p = qr((D[c] / s[c, None]).T, mode='r', pivoting=True)[1]
+    i = np.sort(c[p[:L]])
+    G = pinv((D[i] / s[i, None]).T, rtol=cond)            # [snapshots, integrals]
+    B = np.concatenate([(D[j:j + 8000] / s[j:j + 8000, None]) @ G.T for j in range(0, len(D), 8000)])
+    return i, B * s[:, None] / s[i]
+
+
 def fluxes(F, pts, e, t, n, seed):
     """Mean first-flight flux [classes of the source, nE, representatives of the fuel] of the emission of tag t."""
     X, O, g = pts(n, seed)
@@ -216,15 +242,16 @@ def one(F, ob, a, rng, births, RESP):
     V = np.bincount(np.searchsorted(reg, rep[fuel]), cell.V[fuel], reg.size)
     of = [np.flatnonzero(cell.cls[reg] == c) for c in range(nc)]
     fc, mc = np.flatnonzero(cm > 0), np.flatnonzero(cm == 0)
+    nuc = {d.name: d for m in mixes for d, _ in m.items}
+    bn.prepare(nuc.values(), a.threads)
     rw = [None] + [responses(F.data, m, bn, RESP) for m in mixes[1:]]
     fis = fissile(mixes)
     g = np.clip(np.searchsorted(births['ein'], E, side='right') - 1, 0, births['ein'].size - 2)
     NG = births['ein'].size - 1
-    nuc = {d.name: d for m in mixes for d, _ in m.items}
-    total = [sum(N * (bn(d, micro(d, 's')) + bn(d, micro(d, 'a'))) for d, N in m.items) for m in mixes]
-    absorb = [sum(N * bn(d, micro(d, 'a')) for d, N in m.items) for m in mixes]
-    sigs = {n: bn(d, micro(d, 's')) for n, d in nuc.items()}
-    births_ = [[(fis.index(d.name), N * np.repeat(d.nubar(np.sqrt(bins[1:] * bins[:-1])), 2) * bn(d, micro(d, 'f'))) for d, N in m.items if d.name in fis] for m in mixes]
+    total = [sum(N * (bn.micro(d, 's') + bn.micro(d, 'a')) for d, N in m.items) for m in mixes]
+    absorb = [sum(N * bn.micro(d, 'a') for d, N in m.items) for m in mixes]
+    sigs = {n: bn.micro(d, 's') for n, d in nuc.items()}
+    births_ = [[(fis.index(d.name), N * np.repeat(d.nubar(np.sqrt(bins[1:] * bins[:-1])), 2) * bn.micro(d, 'f')) for d, N in m.items if d.name in fis] for m in mixes]
     res = dict(T=np.zeros((nc + 1, nc, NB, NB)), cut=np.zeros((nc + 1, NB)), loss=np.zeros((nc + 1, NB)), R=np.zeros((nc + 1, len(RESP), NB, reg.size)),
                P=np.zeros((nc + 1, len(fis), NG, reg.size)))
     info = []
@@ -233,7 +260,7 @@ def one(F, ob, a, rng, births, RESP):
     rays, many, thick = max(a.rays // few, 2), max(a.many // few, 64), max(16 // few, 8)
     hard = st[1:].max(0) >= a.thick                       # where a fuel is thick the lines are short, and more of them are needed (the capture is in the outermost microns)
     per = lambda z: z.reshape(-1, 2).sum(1)
-    chunk = max(200, min(a.chunk, int(2.5e7 / (nc * reg.size))))         # 400 MB in an array of the fluxes
+    chunk = max(200, min(a.chunk, int(1.2e7 / (nc * reg.size))))         # 200 MB in an array of the fluxes
     for t in (0, 1):
         src = [nc] if t else list(range(nc))
         take = (lambda y: y.sum(0, keepdims=True)) if t else (lambda y: y)
@@ -244,8 +271,8 @@ def one(F, ob, a, rng, births, RESP):
             X, O = X[k], O[k]
 
         def basis(X, O):
-            D = take(F.lines(X, O, np.arange(len(X)), len(X), E, (1.0 - t, float(t)), close=1.0 - t, by_material=True))     # alike sources add nothing
-            return ff.snapshots(np.concatenate(D).T, a.lanes, 1e-5)
+            D = take(F.lines(X, O, np.arange(len(X)), len(X), E, (1.0 - t, float(t)), close=1.0 - t, by_material=True, dtype=np.float32))     # alike sources add nothing
+            return snapshots(D.reshape(-1, E.size).T, a.lanes, 1e-5)
         i, B = basis(X, O)
         groups = [(c, n if t == 0 or cell.npins > 1 else max(n // 4, 2), sd()) for c, n in ((~hard, rays), (hard, thick * rays))]
         base = [take(fluxes(F, pts, E[i], t, n, s_)) for _, n, s_ in groups]
@@ -273,8 +300,8 @@ def one(F, ob, a, rng, births, RESP):
                 j0 = take(faces.currents(F, E[e_], t, nf, sf_))
                 for q in range(len(src)):
                     leak[q] = faces.out @ (j0[q] + Bf[e_] @ (jy[q] - jb[q])).T
-            G = sp.csr_matrix((np.ones(n), (band[e_], np.arange(n))), (NB, n))
-            H = sp.csr_matrix((np.ones(n), (g[e_], np.arange(n))), (NG, n))
+            pieces = lambda z: np.r_[0, np.flatnonzero(np.diff(z[e_])) + 1, n]
+            cut_, cug = pieces(band), pieces(g)
             # of every material: collisions' outgoing neutrons by band, those below the lowest edge
             lower = {k: ff.below(d, E[e_], ob) * sigs[k][e_][:, None] for k, d in nuc.items()}
             out = [sum(N * lower[d.name] for d, N in m.items) for m in mixes]
@@ -296,10 +323,15 @@ def one(F, ob, a, rng, births, RESP):
                     fl[q, c] = x + np.repeat(left / per(total[0][e_]), 2)
                 for c in fc:
                     m, y_ = cm[c], f[q][:, of[c]]
-                    res['R'][sc][:, :, of[c]] += np.array([G @ (y_ * r[e_][:, None]) for r in rw[m]])              # [responses, bands, representatives]
-                    for k, x in births_[m]:                 # fission neutrons made by every nuclide, by incident group
-                        res['P'][sc, k][:, of[c]] += H @ (x[e_][:, None] * y_)
-            cut_ = np.r_[0, np.flatnonzero(np.diff(band[e_])) + 1, n]
+                    R_, P_ = np.zeros((len(RESP), NB, of[c].size)), np.zeros((len(fis), NG, of[c].size))
+                    for b0, b1 in zip(cut_[:-1], cut_[1:]):
+                        R_[:, band[e0 + b0]] = rw[m][:, e0 + b0:e0 + b1] @ y_[b0:b1]
+                    if births_[m]:
+                        k, x = [k for k, _ in births_[m]], np.array([x[e_] for _, x in births_[m]])
+                        for b0, b1 in zip(cug[:-1], cug[1:]):        # fission neutrons made by every nuclide, by incident group
+                            P_[k, g[e0 + b0]] = x[:, b0:b1] @ y_[b0:b1]
+                    res['R'][sc][:, :, of[c]] += R_
+                    res['P'][sc][:, :, of[c]] += P_
             for c in range(nc):
                 x = fl[:, c].T                            # [nE, sources]
                 for b0, b1 in zip(cut_[:-1], cut_[1:]):
@@ -372,12 +404,13 @@ def main():
     ap.add_argument('--lanes', type=int, default=200, help='snapshot energies')
     ap.add_argument('--many', type=int, default=2 ** 12, help='lines per region at the snapshot energies')
     ap.add_argument('--regions', type=int, default=40, help='regions per pin for which the numbers of lines are meant; fewer lines per region if there are more')
-    ap.add_argument('--face-rays', type=int, default=32, help='pairs of lines per interface of two pins at every energy')
-    ap.add_argument('--face-many', type=int, default=2 ** 12, help='at the snapshot energies')
+    ap.add_argument('--face-rays', type=int, default=64, help='pairs of lines per interface of two pins at every energy')
+    ap.add_argument('--face-many', type=int, default=2 ** 16, help='at the snapshot energies (in water the fast fission neutrons reach over several pins: 2 ** 12 left errors of 1e-4 in the law)')
     ap.add_argument('--chunk', type=int, default=5000, help='bins at once (fewer in a large lattice)')
     ap.add_argument('--bands', type=int, default=96, help='lethargy bands of the factors (run.py merges them for the balancing law)')
     ap.add_argument('--no-rebalance', action='store_true', help='keep the field as it is')
     ap.add_argument('--seed', type=int, default=1)
+    ap.add_argument('--threads', type=int, default=int(os.environ.get('OMP_NUM_THREADS', 0)) or os.cpu_count(), help='for what numpy does')
     ap.add_argument('--fuel-comp', default=os.environ.get('RMC_FUEL_COMP'))
     a = ap.parse_args()
     F = fr.Fast(a.tables, a.field, a.xs, fr.composition(a.fuel_comp))

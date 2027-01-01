@@ -31,16 +31,26 @@ def band_edges(bins=24):
 
 
 def below(nuc, E, x):
-    """P(outgoing energy < x | elastic collision at E) with the target at rest: [len(E), len(x)]."""
+    """P(outgoing energy < x | elastic collision at E) with the target at rest: [len(E), len(x)], x ascending. Only the pairs with x
+    inside the collision's window, one or two per energy for all but hydrogen, need the angular distribution."""
     al = ((nuc.A - 1) / (nuc.A + 1)) ** 2
-    m = np.clip((2 * x[None, :] / E[:, None] - 1 - al) / (1 - al), -1, 1)
-    a = nuc.legendre(E)                                  # [nE, lmax + 1], a_0 = 1
-    P = [np.ones_like(m), m]
-    out = 0.5 * (m + 1)
+    lo, hi = np.searchsorted(x, al * E, side='right'), np.searchsorted(x, E, side='left')
+    out = (np.arange(x.size)[None, :] >= hi[:, None]).astype(float)
+    n = np.maximum(hi - lo, 0)
+    i = np.repeat(np.arange(E.size), n)
+    if i.size == 0:
+        return out
+    j = np.arange(i.size) - np.repeat(np.cumsum(n) - n, n) + lo[i]
+    m = np.clip((2 * x[j] / E[i] - 1 - al) / (1 - al), -1, 1)
+    on = np.flatnonzero(n)
+    a = nuc.legendre(E[on])                              # [nE, lmax + 1], a_0 = 1
+    r = np.repeat(np.arange(on.size), n[on])
+    P0, P1, y = np.ones_like(m), m, 0.5 * (m + 1)
     for l in range(1, a.shape[1]):
-        P.append(((2 * l + 1) * m * P[l] - l * P[l - 1]) / (l + 1))
-        out += 0.5 * a[:, l, None] * (P[l + 1] - P[l - 1])
-    return np.where(x[None, :] >= E[:, None], 1.0, np.where(x[None, :] <= al * E[:, None], 0.0, out))
+        P0, P1, P_ = P1, ((2 * l + 1) * m * P1 - l * P0) / (l + 1), P0
+        y += 0.5 * a[r, l] * (P1 - P_)
+    out[i, j] = y
+    return out
 
 
 class Emission:

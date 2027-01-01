@@ -48,26 +48,30 @@ Every run ends with a gate that compares the sampled residual with its law per b
 
 ## Results
 
-Variance per generation times time, from differences between two replicas (batches of 20 generations):
+Round 31: 96 replicas of 3 + 100 generations against 240 analog replicas, 12 per node. Variance times time of analog over the same here, without the preparation:
 
-| quantity | analog | graphite pin | ratio |
-|---|---|---|---|
-| U-238 absorption, pin total (analog: capture) | 4.07e-4 | 1e-6 to 3e-6 | 150 to 200 |
-| U-238 absorption, median region (analog: capture) | 3.72e-3 | 6e-5 to 8e-5 | about 50 |
+| problem | pin totals, all responses | median region, all responses | U-238 capture, pin / region | s per generation | k here | k analog |
+|---|---|---|---|---|---|---|
+| graphite, fresh | 46 to 246 | 41 to 193 | 123 / 41 | 5.8 | 1.126626(5) | 1.126578(46) |
+| graphite, burned | 65 to 344 | 45 to 241 | 141 / 52 | 6.4 | 0.916843(4) | 0.916793(44) |
+| water, fresh | 19 to 68 | 18 to 44 | 64 / 22 | 8.3 | 1.319434(5) | 1.319494(45) |
+| water, burned | 15 to 78 | 15 to 56 | 52 / 22 | 9.5 | 1.172705(4) | 1.172706(41) |
 
-A generation takes 7.3 s (residual 3.3, flights 2.1, cancellation 1.9). Preparation: march 81 s, tables 6 s, constants 90 s, proposal 47 s on two cores.
+Every rate agrees with analog (relative errors 4e-6 to 1e-4). A whole statepoint, with the preparation (1300 to 1800 process-seconds on 16 threads, about 400 on two) and three inactive generations, for the slowest response:
 
-| a statepoint, preparation and three inactive generations counted | analog | here | gain |
-|---|---|---|---|
-| pin total to 0.01% | 40 700 s | about 700 s | about 50 |
-| pin total to 0.1% | 407 s | about 430 s | 1 |
-| median region to 0.03% | 41 000 s | about 1 200 s | about 30 |
+| gain over analog | graphite, fresh | graphite, burned | water, fresh | water, burned |
+|---|---|---|---|---|
+| pin total to 0.01% | 23 | 71 | 10 | 33 |
+| pin total to 0.03% | 4 | 12 | 2 | 7 |
+| median region to 0.03% | 18 | 91 | 10 | 35 |
+| median region to 0.1% | 2.6 | 13 | 1.5 | 7 |
 
-Agreement: graphite k 1.12665 (analog 1.12660 ± 0.00002). Water k 1.31951 (analog 1.31939 ± 0.0003), five responses within analog's errors of 0.02 to 0.2%.
+At 0.1% per region the run takes 90 to 270 s, so there the preparation decides, except in fresh water, where the run alone gains 22. The gate of the fresh graphite pin is not clean (chi2 2.5 per cell, single cells 5 to 6 sd): the rates agree with analog, but the constants of that preparation are measurably off.
 
 ## Limits
 
-- **The march solves one pin cell.** A core needs one low-order solve of this kind for the whole geometry, or a field from another solver in the same form (region, energy bin, moments). Any emission is exact. What matters is the injected weight, and the rebalancing repairs the net per band of a poor field. Preparations per pin type are not acceptable for a core and are not solved here.
+- **Size.** One march solves a whole lattice, at a cost and a memory (0.15 to 0.2 GB at 12 x 12 mesh cells) proportional to the number of pins. An assembly fits on a node, a core does not without a smaller table. Lattices have been run up to 3 x 3 pins.
+- **The preparation** costs more than a run of ordinary accuracy.
 - The laws are the evaluable ones: elastic scattering with targets at rest, no inelastic scattering, no (n,xn), no S(α,β), no probability tables. Analog runs use the same physics.
 - The constants' error (2e-5 to 5e-5 for one randomization) is common to all runs on a preparation.
 - The fission residual is flat inside a region. Its variation inside a region is neglected (second order in the region's size over the mean free path, estimated below 1e-5).

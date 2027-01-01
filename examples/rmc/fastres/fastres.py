@@ -200,7 +200,7 @@ class Fast:
         """The band of every bin of the emission, by its midpoint."""
         return np.clip(np.searchsorted(ob, np.sqrt(self.e[1:] * self.e[:-1]), side='right') - 1, 0, len(ob) - 2)
 
-    def lines(self, X, O, grp, ng, E, a, close=1.0, tau=12.0, chunk=0, by_material=False):
+    def lines(self, X, O, grp, ng, E, a, close=1.0, tau=12.0, chunk=0, by_material=False, dtype=float):
         """Sums over the lines of each group of the angular flux at all energies E, from the emission in every class of
         regions (Cell._classes): [classes, ng, nE], or in every material. A chunk's lines are as long as its
         smallest total cross section needs, so the energies are taken in the order of that."""
@@ -211,7 +211,7 @@ class Fast:
         X, O, grp = np.ascontiguousarray(X, float), np.ascontiguousarray(O, float), np.ascontiguousarray(grp, np.int32)
         nm = self.V.shape[0] if by_material else self.Vc.shape[0]
         self.ctx.ncls, self.ctx.cls = nm, self._keep['mat' if by_material else 'cls'].ctypes.data
-        out = np.zeros((nm, ng, E.size))
+        out = np.zeros((nm, ng, E.size), dtype)
         for b in range(0, E.size, chunk):
             e = np.ascontiguousarray(E[o[b:b + chunk]], float)
             y = np.zeros((nm, ng, e.size))
