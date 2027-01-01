@@ -43,7 +43,7 @@ class _Ctx(C.Structure):
     _fields_ = [('P', d), ('n', i), ('nr', i), ('rr', p), ('mod', p), ('fuel', p), ('R', i), ('mat', p), ('rep', p), ('op', p),
                 ('ug', p), ('un', i), ('u0', d), ('du', d), ('uh', p), ('hn', i), ('st', p), ('ss', p),
                 ('nn', i), ('A', p), ('nm', p), ('aE', p), ('amu', p), ('ap', p), ('aoff', p), ('arow', p), ('aiso', p),
-                ('be', p), ('nb', i), ('bh', p), ('nrep', i), ('qs', p), ('qf', p), ('fl', p), ('tau', d), ('prest', d),
+                ('be', p), ('nb', i), ('bh', p), ('nrep', i), ('bc', p), ('qs', p), ('qf', p), ('fl', p), ('tau', d), ('prest', d),
                 ('ct', p), ('cs', p), ('cl', p), ('cn', i), ('cu0', d), ('cdu', d), ('ln', i), ('ldu', d)]
 
 
@@ -74,6 +74,8 @@ def tables(npz, field, xs, out, comp=None):
     src = sf.FieldSource(field, c)
     f = c.symmetrize(np.repeat(src.at(Em, 'f')[:, None], NM, 1) * np.r_[1.0, np.zeros(NM - 1)][:, None])[:, 0]     # [R, nE]
     b = S.births
+    at_mid = (Em * np.diff(np.log(S.e)) / np.diff(S.e))[:, None, None]        # values at the bins' midpoints, for the shape of Fast
+    q, S.F = q * at_mid, S.F * at_mid
     np.savez(out, e=S.e, reps=S.reps, qs=(q / b).transpose(0, 2, 1).astype(np.float32), qf=(f[S.reps].T / b).astype(np.float32),
              fl=(S.F / Em[:, None, None] / b).transpose(0, 2, 1).astype(np.float32), k=S_k(npz), births=b, rings=c.rr)
 
@@ -95,6 +97,7 @@ class Fast:
         rep, op = c.representatives()
         e = z['e']
         self.e = e
+        self.bc = np.diff(e) / np.diff(np.log(e))        # the emission and the flux go as bc / E inside a bin, whose integral is that of the flat one
         keep = self._keep = {}
         A = lambda n, v, t: keep.setdefault(n, np.ascontiguousarray(v, t)).ctypes.data
         nuc = [(d, N, m) for m, mix in enumerate(mixes) for d, N in mix.items]
@@ -130,7 +133,8 @@ class Fast:
         Ec = np.exp(cu0 + step * (np.arange(cn) + 0.5))
         jb = np.clip(np.searchsorted(e, Ec, side='right') - 1, 0, e.size - 2)
         tot = np.array([m.total(Ec) for m in mixes])
-        self._ct = [np.stack([tot[0], tot[1], avg[jb, t, 0] / tot[0], avg[jb, t, 1] / tot[1]], 1).astype(np.float32) for t in (0, 1)]
+        shape = (self.bc[jb] / Ec, 1.0)
+        self._ct = [np.stack([tot[0], tot[1], shape[t] * avg[jb, t, 0] / tot[0], shape[t] * avg[jb, t, 1] / tot[1]], 1).astype(np.float32) for t in (0, 1)]
         ct = self._ct[0].copy()
         cs = np.array([N * d.on(2, Ec) for d, N, _ in nuc])
         ldu = 0.02
@@ -147,7 +151,7 @@ class Fast:
                         nn=len(nuc), A=A('A', [d.A for d, *_ in nuc], float), nm=A('nm', [m for *_, m in nuc], np.int32),
                         aE=A('aE', np.concatenate(aE), float), amu=A('amu', np.concatenate(amu), float), ap=A('ap', np.concatenate(ap), float),
                         aoff=A('aoff', aoff, np.int32), arow=A('arow', arow, np.int32), aiso=A('aiso', aiso, float),
-                        be=A('be', e, float), nb=e.size - 1, bh=A('bh', np.clip(np.searchsorted(e, k, side='right') - 1, 0, e.size - 2), np.int32), nrep=nrep,
+                        be=A('be', e, float), nb=e.size - 1, bh=A('bh', np.clip(np.searchsorted(e, k, side='right') - 1, 0, e.size - 2), np.int32), nrep=nrep, bc=A('bc', self.bc, float),
                         qs=A('qs', qs, np.float32), qf=A('qf', qf, np.float32), fl=A('fl', fl, np.float32), tau=tau, prest=prest, ct=A('ct', ct, np.float32), cs=A('cs', cs, np.float32), cl=A('cl', cl, np.float32), cn=cn, cu0=cu0, cdu=step, ln=El.size, ldu=ldu)
         self.lib = library()
 
@@ -199,7 +203,7 @@ class Fast:
             q[:, 0] = self._keep['qf'][j][:, self.row].T
             return q
         _, op = c.representatives()
-        Y = self._keep['qs'][j]                          # [nE, NM, nrep]
+        Y = self._keep['qs'][j] * (self.bc[j] / E)[:, None, None]                 # [nE, NM, nrep]
         for o, (p_, sw, fx, fy) in enumerate(c.maps):
             r = np.flatnonzero(op == o)
             if r.size:

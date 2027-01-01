@@ -116,7 +116,7 @@ def grow(m, q, r2, leaves, vol, least=40, cuts=8, shrink=10.0):
     return Tree(np.array([x[0] for x in L]), np.array([x[2] for x in L]), np.array([x[3] for x in L]), rms, vol)
 
 
-def build(F, M, M2, rng, samples=(100_000, 300_000, 1_000_000), leaves=20000, verbose=True):
+def build(F, M, M2, rng, samples=(50_000, 150_000, 400_000), leaves=20000, verbose=True):
     """The proposal for the residual of field F, evaluated as a run does (M lines, M2 directions of the control)."""
     c = F.cell
     G = Map(c.P, float(c.rr[-1]), float(c.V.sum()), emax=float(F.e[-1]))
@@ -149,13 +149,16 @@ def main():
     ap = argparse.ArgumentParser(description='Build the proposal of a field for the settings of a run.')
     for k in ('tables', 'field', 'xs', 'out'):
         ap.add_argument('--' + k, required=True)
+    ap.add_argument('--constants', help='constants.py\'s file: the field with its factors')
     ap.add_argument('--fuel-comp', default=os.environ.get('RMC_FUEL_COMP'))
     ap.add_argument('--lines', type=int, default=24)
     ap.add_argument('--dirs', type=int, default=768)
+    ap.add_argument('--samples', type=int, nargs='+', default=[50_000, 150_000, 400_000], help='states of the successive pilots')
     ap.add_argument('--seed', type=int, default=1)
     a = ap.parse_args()
-    F = fr.Fast(a.tables, a.field, a.xs, fr.composition(a.fuel_comp), unit='production')
-    G, T = build(F, a.lines, a.dirs, np.random.default_rng(a.seed))
+    C = np.load(a.constants) if a.constants else None
+    F = fr.Fast(a.tables, a.field, a.xs, fr.composition(a.fuel_comp), unit='production', factors=(C['ob'], C['factors'], C['k']) if C is not None else None)
+    G, T = build(F, a.lines, a.dirs, np.random.default_rng(a.seed), a.samples)
     save(a.out, G, T)
     print(f'{T.p.size} boxes, root mean square weight {T.W:.4f}')
 

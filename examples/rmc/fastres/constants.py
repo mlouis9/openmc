@@ -2,7 +2,7 @@
 
 For each source tag (scattering, fission) of the tables of fastres.py: the reaction rates of the field's first-flight flux in
 every fuel region, the fission neutrons it makes there with their spectrum, the loss, and the balancing law of balance.py.
-Energies are drawn within the bins, so the integrals over energy are unbiased. As in snapfield/first_flight.py the fuel's
+The flux is linear between two energies of every bin, and every cross section is integrated exactly. As in snapfield/first_flight.py the fuel's
 flux is a combination of its values at some tens of snapshot energies, swept with many rays, plus what the combination
 misses, measured with few rays at every energy; here for every region of the fuel.
 
@@ -32,20 +32,63 @@ def names(mix):
     return ['nf', 'flux', 'fuel:a'] + [f'{d.name}:{k}' for d, _ in mix.items for k in ('fa' if 18 in d.xs else 'a')]
 
 
-def responses(data, mix, E):
-    """[responses, nE] of the fuel: nu-fission and absorption macroscopic, the others per atom (flux: one)."""
+class Bins:
+    """Two energies in every bin and the exact integrals of a pointwise cross section over the bin against the flux that is linear
+    through its values at the two. The bins resolve the total cross section and so the flux; a partial one may vary more."""
+
+    def __init__(self, tab, mixes, dlog, ob):
+        # the emission's bins, split where a total cross section varies by more than dlog and where the share of a collision's outgoing
+        # energies below a band edge has a kink: at the edge, and where the window of a nuclide leaves it
+        al = [((d.A - 1) / (d.A + 1)) ** 2 for m in mixes for d, _ in m.items]
+        kinks = np.concatenate([ob] + [ob / a for a in al if a > 1e-3])
+        e = np.unique(np.r_[tab, kinks[(kinks > tab[0]) & (kinks < tab[-1])], sf.fine_bins(np.array([tab[0], tab[-1]]), mixes, [d.E for m in mixes for d, _ in m.items], dlog, 0.01)])
+        e = e[np.r_[True, np.diff(np.log(e)) > 1e-10]]
+        self.parent = np.clip(np.searchsorted(tab, np.sqrt(e[1:] * e[:-1]), side='right') - 1, 0, tab.size - 2)
+        self.e, self.w = e, np.diff(e)
+        self.a, self.b = e[:-1] + 0.5 * (1 - 3 ** -0.5) * self.w, e[1:] - 0.5 * (1 - 3 ** -0.5) * self.w
+        self.E = np.stack([self.a, self.b], 1).ravel()
+        self.one = np.repeat(0.5 * self.w, 2)
+
+    def __call__(self, d, y):
+        """Weights of the fluxes at self.E for the cross section y on the grid d.E (zero below and above it)."""
+        x = d.E
+        h, s = np.diff(x), np.diff(y)
+        # integrals of y and of y (E - x_i) over the grid's intervals up to E
+        c0 = np.r_[0, np.cumsum(h * (y[:-1] + 0.5 * s))]
+        c1 = np.r_[0, np.cumsum(h * (x[:-1] * (y[:-1] + 0.5 * s) + h * (0.5 * y[:-1] + s / 3)))]
+        E = np.clip(self.e, x[0], x[-1])
+        i = np.clip(np.searchsorted(x, E, side='right') - 1, 0, x.size - 2)
+        t = E - x[i]
+        g = s[i] / h[i] if (h > 0).all() else np.where(h[i] > 0, s[i] / np.where(h[i] > 0, h[i], 1), 0)
+        I0 = c0[i] + t * (y[i] + 0.5 * g * t)
+        I1 = c1[i] + t * (x[i] * (y[i] + 0.5 * g * t) + t * (0.5 * y[i] + g * t / 3))
+        m0, m1 = np.diff(I0), np.diff(I1)
+        v = self.b - self.a
+        return np.stack([(self.b * m0 - m1) / v, (m1 - self.a * m0) / v], 1).ravel()
+
+
+def micro(d, kind):
+    """A cross section of nuclide d on its grid: s elastic, f fission, c capture, a absorption."""
+    z = np.zeros(d.E.size)
+    f = d.xs.get(18, z)
+    c = sum((d.xs[m] for m in d.xs if m == 102 or 103 <= m <= 117), z)
+    return dict(s=d.xs.get(2, z), f=f, c=c, a=c + f)[kind]
+
+
+def responses(data, mix, B):
+    """[responses, energies of B] of the fuel, integrated over the bins: nu-fission and absorption macroscopic, the others per atom."""
+    nu = lambda d: np.repeat(d.nubar(np.sqrt(B.e[1:] * B.e[:-1])), 2)
     out = []
     for n in names(mix):
         if n == 'nf':
-            out.append(mix.nufission(E))
+            out.append(sum(N * nu(d) * B(d, micro(d, 'f')) for d, N in mix.items))
         elif n == 'flux':
-            out.append(np.ones(E.size))
+            out.append(B.one)
         elif n == 'fuel:a':
-            out.append(mix.absorption(E))
+            out.append(sum(N * B(d, micro(d, 'a')) for d, N in mix.items))
         else:
             nuc, k = n.split(':')
-            d = data[nuc]
-            out.append(dict(f=d.fission, c=d.capture, a=lambda x: d.capture(x) + d.fission(x))[k](E))
+            out.append(B(data[nuc], micro(data[nuc], k)))
     return np.array(out)
 
 
@@ -100,13 +143,12 @@ SRC = ((0, 0), (0, 1), (1, 1))                            # sources: scattering 
 
 def one(F, ob, a, rng, births):
     """One randomization: every integral by source and by the band of the source's bin, which the first flight keeps."""
-    cell, mixes, bins = F.cell, F.mixes, F.e
+    cell, mixes = F.cell, F.mixes
     NB = ob.size - 1
-    w = np.diff(bins)
-    u = rng.random(w.size)
-    E = np.stack([bins[:-1] + u * w, bins[1:] - u * w], 1).ravel()
-    w = np.repeat(0.5 * w, 2)
-    band = np.repeat(F.bands(ob), 2)
+    bn = Bins(F.e, mixes, a.dlog, ob)
+    bins = bn.e
+    E, w = bn.E, bn.one
+    band = np.repeat(F.bands(ob)[bn.parent], 2)
     G = sp.csr_matrix((np.ones(E.size), (band, np.arange(E.size))), (NB, E.size))
     sd = lambda: int(rng.integers(1 << 30))
     st = np.array([m.total(E) for m in mixes])
@@ -116,10 +158,13 @@ def one(F, ob, a, rng, births):
     reg = pts.reg
     rep, _ = cell.representatives()
     V = np.array([cell.V[(rep == r) & (cell.mat == 1)].sum() for r in reg])
-    rw = responses(F.data, mixes[1], E) * w
+    rw = responses(F.data, mixes[1], bn)
     g = np.clip(np.searchsorted(births['ein'], E, side='right') - 1, 0, births['ein'].size - 2)
     H = sp.csr_matrix((np.ones(E.size), (g, np.arange(E.size))), (births['ein'].size - 1, E.size))
-    below = [[(N * d.on(2, E), np.concatenate([ff.below(d, E[i:i + 4000], ob) for i in range(0, E.size, 4000)]).astype(np.float32)) for d, N in m.items] for m in mixes]
+    below = [[(N * bn(d, micro(d, 's')), np.concatenate([ff.below(d, E[i:i + 4000], ob) for i in range(0, E.size, 4000)]).astype(np.float32)) for d, N in m.items] for m in mixes]
+    total = [sum(N * (bn(d, micro(d, 's')) + bn(d, micro(d, 'a'))) for d, N in m.items) for m in mixes]
+    absorb = [sum(N * bn(d, micro(d, 'a')) for d, N in m.items) for m in mixes]
+    births_ = [N * np.repeat(d.nubar(np.sqrt(bins[1:] * bins[:-1])), 2) * bn(d, micro(d, 'f')) for d, N in mixes[1].items]
     for t in (0, 1):
         # the snapshots: the fluxes on single lines span the flux's dependence on energy
         X, O, _ = pts(-(-a.train // reg.size), sd())
@@ -140,28 +185,34 @@ def one(F, ob, a, rng, births):
             info.append(float(np.abs(w @ dev[ms]).sum() / (w @ np.abs(r0[ms])).sum()))
             q = np.concatenate([np.where(cell.mat == ms, cell.V, 0) @ F.at_energy(E[j:j + 1000], t)[:, 0] for j in range(0, E.size, 1000)])
             fu = f @ V
-            fm = (q - st[1] * fu) / st[0]                 # conservation at every energy
-            for m, x in ((0, fm * w), (1, fu * w)):
+            # the moderator's flux from conservation: its shape at the two energies, its size by the exact integrals of the bin (an
+            # imbalance of 3e-6 per collision would be 1.5e-4 of the births after 45 collisions)
+            fm = (q - st[1] * fu) / st[0]
+            per = lambda z: z.reshape(-1, 2).sum(1)
+            own = per(total[0] * fm)
+            fm *= np.repeat(np.where(own != 0, (per(q * w) - per(total[1] * fu)) / np.where(own != 0, own, 1), 1.0), 2)
+            for m, x in ((0, fm), (1, fu)):
                 for (sg, c), (d, N) in zip(below[m], mixes[m].items):
                     res['T'][src, m] += G @ ((x * sg)[:, None] * np.diff(c, axis=1))
                     res['cut'][src] += G @ (x * sg * c[:, 0])
-                res['loss'][src] += G @ (x * mixes[m].absorption(E))
+                res['loss'][src] += G @ (x * absorb[m])
             res['R'].append(np.array([G @ (f * r[:, None]) for r in rw]))                       # [responses, bands, representatives]
             # fission neutrons made by every nuclide, by incident group
-            res['P'].append(np.array([H @ ((N * d.nubar(E) * d.fission(E) * w)[:, None] * f) for d, N in mixes[1].items]))
-    res['R'], res['P'], res['reg'], res['info'] = np.array(res['R']), np.array(res['P']), reg, info
+            res['P'].append(np.array([H @ (x[:, None] * f) for x in births_]))
+    res['R'], res['P'], res['reg'], res['info'], res['bins'] = np.array(res['R']), np.array(res['P']), reg, info, bn.w.size
     return res
 
 
 def emission_bands(F, ob):
     """[material, band of the source's bin, band]: the scattering emission; a bin over a band edge is split by energy."""
     e, c, NB = F.e, F.cell, ob.size - 1
-    Q = np.concatenate([F.at_energy(np.sqrt(e[1:] * e[:-1])[i:i + 1000], 0)[:, 0] for i in range(0, e.size - 1, 1000)], 1)
+    Em = np.sqrt(e[1:] * e[:-1])
+    Q = np.concatenate([F.at_energy(Em[i:i + 1000], 0)[:, 0] for i in range(0, e.size - 1, 1000)], 1) * Em            # E q, constant in a bin
     b, out = F.bands(ob), np.zeros((2, NB, NB))
     for m in (0, 1):
         q = np.where(c.mat == m, c.V, 0) @ Q
         for j in range(NB):
-            out[m, :, j] = np.bincount(b, q * np.clip(np.clip(e[1:], ob[j], ob[j + 1]) - np.clip(e[:-1], ob[j], ob[j + 1]), 0, None), NB)
+            out[m, :, j] = np.bincount(b, q * np.log(np.clip(e[1:], ob[j], ob[j + 1]) / np.clip(e[:-1], ob[j], ob[j + 1])), NB)
     return out
 
 
@@ -206,13 +257,14 @@ def main():
     ap.add_argument('--field', required=True)
     ap.add_argument('--xs', required=True)
     ap.add_argument('--out', required=True)
-    ap.add_argument('--reps', type=int, default=4)
-    ap.add_argument('--rays', type=int, default=64, help='lines per region of the fuel at every energy')
+    ap.add_argument('--reps', type=int, default=1)
+    ap.add_argument('--rays', type=int, default=16, help='lines per region of the fuel at every energy')
+    ap.add_argument('--dlog', type=float, default=0.05, help='variation of a total cross section inside an energy bin')
     ap.add_argument('--train', type=int, default=144, help='lines that train the snapshots')
     ap.add_argument('--thick', type=float, default=1.5, help='fuel total (1 / cm) from which 16 times as many lines are used')
     ap.add_argument('--lanes', type=int, default=120)
     ap.add_argument('--many', type=int, default=2 ** 12, help='lines per region at the snapshot energies')
-    ap.add_argument('--bands', type=int, default=24, help='lethargy bands of the balancing law and of the factors')
+    ap.add_argument('--bands', type=int, default=96, help='lethargy bands of the factors (run.py merges them for the balancing law)')
     ap.add_argument('--no-rebalance', action='store_true', help='keep the field as it is')
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--fuel-comp', default=os.environ.get('RMC_FUEL_COMP'))
@@ -233,7 +285,8 @@ def main():
         rs.append(one(F, ob, a, rng, births))
         x = rs[-1]
         X, L = x['R'][:, 0].sum(1) @ V, (x['loss'] + x['cut']).sum(1)
-        print(f'  {r + 1}: production {X}  loss {L}  U238a {x["R"][:, i8].sum(1) @ V}  missed {[float("%.1e" % v) for v in x["info"]]}  {time.perf_counter() - t0:.0f} s', flush=True)
+        n_ = x.pop('bins')
+        print(f'  {r + 1}: {n_} bins, production {X}  loss {L}  U238a {x["R"][:, i8].sum(1) @ V}  missed {[float("%.1e" % v) for v in x["info"]]}  {time.perf_counter() - t0:.0f} s', flush=True)
     S = emission_bands(F, ob)
     mean = {k: np.mean([x[k] for x in rs], 0) for k in ('T', 'cut', 'loss', 'R', 'P')}
     f = np.ones((2, ob.size - 1)) if a.no_rebalance else rebalance(mean['T'], S)

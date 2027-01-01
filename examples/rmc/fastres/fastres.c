@@ -15,7 +15,7 @@ typedef struct {
   const double* ug; int32_t un; double u0, du; const int32_t* uh; int32_t hn; const float *st, *ss;       // cross sections: st [2][un], ss [nn][un]
   int32_t nn; const double* A; const int32_t* nm;                                          // nuclides: mass ratio, material
   const double *aE, *amu, *ap; const int32_t *aoff, *arow; const double* aiso;             // angular laws (below aiso[k] isotropic)
-  const double* be; int32_t nb; const int32_t* bh; int32_t nrep;                           // bins of the emission and their hash
+  const double* be; int32_t nb; const int32_t* bh; int32_t nrep; const double* bc;         // bins of the emission and their hash; inside a bin Q_s and the flux go as bc / E
   const float *qs, *qf, *fl;                                                               // [nb][6][nrep], [nb][nrep], [nb][6][nrep]: Q_s, Q_f, flux
   double tau, prest;                                                                       // optical depth of a line, probability of its rest
   const float *ct, *cs, *cl; int32_t cn; double cu0, cdu; int32_t ln; double ldu;          // control: [cn][4] totals and Q / total by material, combined for this
@@ -31,7 +31,13 @@ static inline int locate(const double* g, int n, const int32_t* h, double u0, do
   return a;
 }
 
-// exp(x) for x <= 0, relative error 4e-6
+// exp(x) for x <= 0: ex with a relative error of 4e-6 (for the control, where any function will do), ex5 with 7e-8
+static inline float ex5(float x)
+{
+  x *= 1.44269504f; x = x > -120.f ? x : -120.f;
+  const float f0 = floorf(x), f = x - f0; union { int32_t i; float f; } u; u.i = ((int32_t)f0 + 127) << 23;
+  return u.f * (0.99999994f + f * (0.69315308f + f * (0.24015361f + f * (0.055826318f + f * (0.0089893397f + f * 0.0018775767f)))));
+}
 static inline float ex(float x)
 {
   x *= 1.44269504f; x = x > -120.f ? x : -120.f;
@@ -143,7 +149,7 @@ static double line_flux(const Ctx* g, const Line* L, int b, double as, double af
   float t = 0; for (int k = 0; k < n; ++k) { B->tau[k] = t; t += B->sg[k]; }
   B->tau[n] = t;
 #pragma omp simd
-  for (int k = 0; k <= n; ++k) B->ex[k] = ex(-B->tau[k]);
+  for (int k = 0; k <= n; ++k) B->ex[k] = ex5(-B->tau[k]);
   float s = 0;
 #pragma omp simd reduction(+ : s)
   for (int k = 0; k < n; ++k) s += B->em[k] * (B->ex[k] - B->ex[k + 1]);
@@ -292,17 +298,17 @@ void residual(const Ctx* g, int64_t n, const double* X, const double* E, const d
           // K psi = N sigma_s(E') 2 f(mu_cm) / (1 - alpha) (dE' / dmu) / E' psi, averaged over directions
           const double al = (a - 1) * (a - 1) / ((a + 1) * (a + 1)), mc = (2 * e / ee - 1 - al) / (1 - al);
           wt *= sg * law(g, k, ee, mc) * 4 / (rt * (1 - al));
-          const int b = locate(g->be, g->nb + 1, g->bh, g->u0, g->du, g->hn, ee);
+          const int b = locate(g->be, g->nb + 1, g->bh, g->u0, g->du, g->hn, ee); const double asE = as * g->bc[b] / ee;
           if (!traced) { depth = g->tau / fmin(sm, sf); at(g, L, x, y); walk(g, L, c, d, st, depth * st); weights(w, C); prepare(g, L, C, B); traced = 1; }
-          double att, psi = line_flux(g, L, b, as, af, sm, sf, B, &att);
+          double att, psi = line_flux(g, L, b, asE, af, sm, sf, B, &att);
           // the rest: the stored flux at the line's end, corrected with probability prest by a second stretch
           const int re = L->reg[L->n - 1]; const float* fb = g->fl + (size_t)b * 6 * g->nrep;
-          const double fe = as * dir_value(fb, g->nrep, g->rep[re], C[g->op[re]]);
+          const double fe = asE * dir_value(fb, g->nrep, g->rep[re], C[g->op[re]]);
           psi += att * fe;
           if (rnd(&s) < g->prest) {
             double at2; *L2 = *L; walk(g, L2, c, d, st, 10 / fmin(sm, sf) * st); prepare(g, L2, C, B);
-            double p2 = line_flux(g, L2, b, as, af, sm, sf, B, &at2);
-            const int r2 = L2->reg[L2->n - 1]; p2 += at2 * as * dir_value(fb, g->nrep, g->rep[r2], C[g->op[r2]]);
+            double p2 = line_flux(g, L2, b, asE, af, sm, sf, B, &at2);
+            const int r2 = L2->reg[L2->n - 1]; p2 += at2 * asE * dir_value(fb, g->nrep, g->rep[r2], C[g->op[r2]]);
             psi += att * (p2 - fe) / g->prest; traced = 0;
           }
           acc += wt * psi;
@@ -310,7 +316,7 @@ void residual(const Ctx* g, int64_t n, const double* X, const double* E, const d
       }
       const int b = locate(g->be, g->nb + 1, g->bh, g->u0, g->du, g->hn, e);
       weights(o, C);
-      const double q0 = bs * dir_value(g->qs + (size_t)b * 6 * g->nrep, g->nrep, g->rep[r0], C[g->op[r0]]);
+      const double q0 = bs * g->bc[b] / e * dir_value(g->qs + (size_t)b * 6 * g->nrep, g->nrep, g->rep[r0], C[g->op[r0]]);
       out[2 * i] = acc / M + mean - q0; out[2 * i + 1] = -q0;
     }
     free(L); free(L2); free(B); free(W);
@@ -321,12 +327,6 @@ void residual(const Ctx* g, int64_t n, const double* X, const double* E, const d
 // Backward lines at many energies at once: out[2][ng][nE] += the angular flux at every point and direction of the emission
 // a_s Q_s + a_f Q_f in the moderator (0) and in the fuel (1), summed by the group of the line; X [n][2], O [n][3], the depth in optical
 // units at the lowest total of the energies, closed by the stored flux (times a_c, counted with the moderator)
-static inline float ex5(float x)                           // exp(x) for x <= 0, relative error 2e-7
-{
-  x *= 1.44269504f; x = x > -120.f ? x : -120.f;
-  const float f0 = floorf(x), f = x - f0; union { int32_t i; float f; } u; u.i = ((int32_t)f0 + 127) << 23;
-  return u.f * (0.99999994f + f * (0.69315308f + f * (0.24015361f + f * (0.055826318f + f * (0.0089893397f + f * 0.0018775767f)))));
-}
 void lines(const Ctx* g, int64_t n, const double* X, const double* O, const int32_t* grp, int ng, int nE, const double* E, double as, double af, double ac, double tau, double* out)
 {
   const int nrep = g->nrep; const size_t ne = (nE + 15) / 16 * 16;
@@ -334,10 +334,10 @@ void lines(const Ctx* g, int64_t n, const double* X, const double* O, const int3
   memset(q, 0, (size_t)nrep * 6 * ne * 4); memset(fl, 0, (size_t)nrep * 6 * ne * 4); for (size_t e = 0; e < 2 * ne; ++e) s[e] = 1;
   for (int e = 0; e < nE; ++e) {
     const int u = locate(g->ug, g->un, g->uh, g->u0, g->du, g->hn, E[e]), b = locate(g->be, g->nb + 1, g->bh, g->u0, g->du, g->hn, E[e]);
-    const double f = (E[e] - g->ug[u]) / (g->ug[u + 1] - g->ug[u]);
+    const double f = (E[e] - g->ug[u]) / (g->ug[u + 1] - g->ug[u]), c = g->bc[b] / E[e];
     for (int m = 0; m < 2; ++m) { const float* t = g->st + (size_t)m * g->un + u; s[m * ne + e] = t[0] + f * (t[1] - t[0]); lo = fmin(lo, s[m * ne + e]); }
     for (int p = 0; p < nrep; ++p) {
-      for (int m = 0; m < 6; ++m) { q[((size_t)p * 6 + m) * ne + e] = as * g->qs[((size_t)b * 6 + m) * nrep + p]; fl[((size_t)p * 6 + m) * ne + e] = ac * g->fl[((size_t)b * 6 + m) * nrep + p]; }
+      for (int m = 0; m < 6; ++m) { q[((size_t)p * 6 + m) * ne + e] = c * as * g->qs[((size_t)b * 6 + m) * nrep + p]; fl[((size_t)p * 6 + m) * ne + e] = c * ac * g->fl[((size_t)b * 6 + m) * nrep + p]; }
       q[(size_t)p * 6 * ne + e] += af * g->qf[(size_t)b * nrep + p];
     }
   }

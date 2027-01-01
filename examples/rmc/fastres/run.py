@@ -22,6 +22,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent), str(HERE.parent / 'snapfield')]
 import fastres as fr                                      # noqa: E402
+import constants                                          # noqa: E402
 import first_flight as ff                                 # noqa: E402
 import proposal                                           # noqa: E402
 
@@ -107,15 +108,7 @@ def law_file(C, F, ob, path):
         raise SystemExit('bands: the edges are not among those of the constants')
     i = np.searchsorted(C['ob'] * (1 - 1e-9), ob, side='right') - 1
     T = np.add.reduceat(C['T'], i[:-1], axis=2)
-    e, c = F.e, F.cell
-    Q = np.concatenate([F.at_energy(np.sqrt(e[1:] * e[:-1])[i:i + 1000], 0)[:, 0] for i in range(0, e.size - 1, 1000)], 1) * np.diff(e)
-    S = np.zeros((2, ob.size - 1))
-    lo, hi = np.log(np.maximum(e[:-1], ob[0])), np.log(e[1:])
-    for m in (0, 1):
-        q = np.where(c.mat == m, c.V, 0) @ Q
-        for b in range(ob.size - 1):                      # a bin over a band edge is split by energy
-            a_, b_ = np.clip(e[:-1], ob[b], ob[b + 1]), np.clip(e[1:], ob[b], ob[b + 1])
-            S[m, b] = q @ ((b_ - a_) / np.diff(e))
+    S = constants.emission_bands(F, ob).sum(1)
     A = ff.law(T, C['X'], S, F.births, F.k, F.k)
     np.savez(path, C=A, C_se=np.zeros(A.shape[1]), k0=F.k, P_B=np.nan, A_B=np.nan, E_EDGES=ob, k_field=F.k)
     return A, S
