@@ -24,7 +24,7 @@ from snap_field import NM, ORD                           # noqa: E402
 
 
 def composition(path):
-    """[moderator, fuel] of march.library: the materials of problems.py, with the fuel composition of a json file if given."""
+    """[moderator, fuel, ...] of march.library: the materials of problems.py, with the fuel composition of a json file if given."""
     import geometry
     if path:
         os.environ['RMC_FUEL_COMP'] = str(Path(path).resolve())
@@ -46,7 +46,8 @@ def library():
 
 class _Ctx(C.Structure):
     d, i, p = C.c_double, C.c_int32, C.c_void_p
-    _fields_ = [('P', d), ('n', i), ('nr', i), ('rr', p), ('mod', p), ('fuel', p), ('R', i), ('mat', p), ('rep', p), ('op', p),
+    _fields_ = [('L', d * 2), ('p', d), ('N', i * 2), ('nl', i), ('nr', i), ('rr', p), ('mod', p), ('fuel', p), ('R', i), ('mat', p), ('rep', p), ('op', p),
+                ('ncls', i), ('cls', p), ('np', i * 2), ('nmat', i), ('alike', i), ('ptype', p),
                 ('ug', p), ('un', i), ('u0', d), ('du', d), ('uh', p), ('hn', i), ('st', p), ('ss', p),
                 ('nn', i), ('A', p), ('nm', p), ('br', p), ('aE', p), ('amu', p), ('ap', p), ('aoff', p), ('arow', p), ('aiso', p),
                 ('be', p), ('nb', i), ('bh', p), ('nrep', i), ('bc', p), ('qs', p), ('qf', p), ('fl', p), ('tau', d), ('prest', d),
@@ -80,14 +81,21 @@ def tables(npz, field, xs, out, comp=None):
     # the fission emission: the neutrons that the solution's own flux makes, with their spectrum, normalized to one birth (the march's
     # source is only a start; in water it is far from the fission rate's shape)
     import constants
-    from types import SimpleNamespace
-    fuel, du = np.flatnonzero(c.mat[S.reps] == 1), np.diff(np.log(S.e))
+    mat = c.mat[S.reps]
+    fuel, du = np.flatnonzero(mat > 0), np.diff(np.log(S.e))
     ein = np.unique(np.r_[np.geomspace(1e-5, 1e4, 19), np.geomspace(1e4, 2e7, 100)])
     g = np.clip(np.searchsorted(ein, Em, side='right') - 1, 0, ein.size - 2)
-    P = np.array([[np.bincount(g, N * d.nubar(Em) * d.fission(Em) * du * S.F[:, r, 0], ein.size - 1) for r in fuel] for d, N in mixes[1].items])
-    y = constants.spectra(SimpleNamespace(e=S.e, mixes=mixes), xs, dict(ein=ein), np.stack([P.transpose(0, 2, 1)] * 2))[0]          # [fuel, bins]
+    nuc = constants.fissile(mixes)
+    P = np.zeros((len(nuc), ein.size - 1, fuel.size))
+    for m, mix in enumerate(mixes):
+        for d, N in mix.items:
+            if d.name in nuc and m:
+                w = N * d.nubar(Em) * d.fission(Em) * du
+                for r in np.flatnonzero(mat[fuel] == m):
+                    P[nuc.index(d.name), :, r] = np.bincount(g, w * S.F[:, fuel[r], 0], ein.size - 1)
+    y = constants.spectra(S.e, [data[n] for n in nuc], ein, P[None])[0]                          # [fuel, bins]
     rep, _ = c.representatives()
-    V = np.array([c.V[(rep == r) & (c.mat == 1)].sum() for r in S.reps[fuel]])
+    V = np.bincount(np.searchsorted(S.reps, rep), c.V, S.reps.size)[fuel]
     f = np.zeros((S.reps.size, Em.size))
     f[fuel] = y / (V @ y @ np.diff(S.e))
     b = S.births
@@ -103,13 +111,14 @@ def S_k(npz):
 
 
 class Fast:
-    def __init__(self, path, field, xs, comp=None, tau=4.0, prest=0.05, emin=1e-5, lattice=(), step=5e-5, unit='birth', factors=None):
+    def __init__(self, path, field, xs, comp=None, tau=4.0, prest=0.05, emin=1e-5, step=5e-5, unit='birth', factors=None):
         data, mixes = march.library(xs, comp)
         self.data, self.mixes = data, mixes
-        if sum(len(m.items) for m in mixes) > 128:
-            raise ValueError('more nuclides than NMAX of fastres.c')
+        nm = len(mixes)
+        if sum(len(m.items) for m in mixes) > 400 or nm > 32:
+            raise ValueError('more nuclides or materials than NMAX and MMAX of fastres.c')
         z = np.load(path)
-        c = self.cell = sf.Cell(field, *lattice, **(dict(rings=tuple(z['rings'])) if 'rings' in z.files else {}))
+        c = self.cell = sf.cell(field, **(dict(rings=tuple(z['rings'])) if 'rings' in z.files else {}))
         self.k = float(z['k'])
         rep, op = c.representatives()
         e = z['e']
@@ -126,13 +135,14 @@ class Fast:
         k = np.exp(u0 + du * np.arange(int((np.log(e[-1] * 1.001) - u0) / du) + 2))
         at = np.searchsorted(z['reps'], rep)
         nrep = z['reps'].size
-        V = np.array([[c.V[(at == r) & (c.mat == m)].sum() for r in range(nrep)] for m in (0, 1)])
+        V = np.array([np.bincount(at, c.V * (c.mat == m), nrep) for m in range(nm)])
         vm = V / V.sum(1, keepdims=True)
+        self.Vc = np.array([np.bincount(at, c.V * (c.cls == m), nrep) for m in range(c.cls_mat.size)])      # of every class (an orbit's moderator or fuel)
         qs, qf, fl = z['qs'], z['qf'], z['fl']
-        if factors is not None:                          # (band edges, [moderator, fuel][bands], k): constants.py's rebalancing of the scattering emission
+        if factors is not None:                          # (band edges, [class][bands], k): constants.py's rebalancing of the scattering emission
             self.k = float(factors[2])
-            x = np.asarray(factors[1])[np.ix_((0, 1), self.bands(factors[0]))]
-            qs = qs * x[c.mat[z['reps']]].T[:, None].astype(np.float32)
+            x = np.asarray(factors[1])[:, self.bands(factors[0])]
+            qs = qs * x[c.cls[z['reps']]].T[:, None].astype(np.float32)
         if unit == 'production':                         # per neutron produced instead of per neutron born
             qs, qf, fl = (v / np.float32(self.k) for v in (qs, qf, fl))
         avg = np.stack([qs[:, 0] @ vm.T, qf @ vm.T, fl[:, 0] @ vm.T], 1)
@@ -153,7 +163,7 @@ class Fast:
         jb = np.clip(np.searchsorted(e, Ec, side='right') - 1, 0, e.size - 2)
         tot = np.array([m.total(Ec) for m in mixes])
         shape = (self.bc[jb] / Ec, 1.0)
-        self._ct = [np.stack([tot[0], tot[1], shape[t] * avg[jb, t, 0] / tot[0], shape[t] * avg[jb, t, 1] / tot[1]], 1).astype(np.float32) for t in (0, 1)]
+        self._ct = [np.stack([v for m in range(nm) for v in (tot[m], shape[t] * avg[jb, t, m] / tot[m])], 1).astype(np.float32) for t in (0, 1)]
         ct = self._ct[0].copy()
         cs = np.array([N * d.on(2, Ec) for d, N, _ in nuc])
         ldu = 0.02
@@ -163,7 +173,8 @@ class Fast:
             j = np.clip(np.searchsorted(E_, El) - 1, 0, E_.size - 2)
             f = np.clip((El - E_[j]) / (E_[j + 1] - E_[j]), 0, 1)[:, None]
             cl[i] = t[j] * (1 - f) + t[j + 1] * f
-        self.ctx = _Ctx(P=c.P, n=c.n, nr=c.rr.size, rr=A('rr', c.rr, float), mod=A('mod', c.mod, np.int32), fuel=A('fuel', c.fuel, np.int32), R=c.R,
+        used = np.unique(c.ptype)
+        self.ctx = _Ctx(ncls=c.cls_mat.size, cls=A('cls', c.cls, np.int32), L=tuple(c.L), p=c.p, N=tuple(c.N), nl=c.nl, np=tuple(c.pins), nmat=nm, alike=int(used.size == 1), ptype=A('ptype', c.ptype, np.int32), nr=c.rr.size, rr=A('rr', c.rr, float), mod=A('mod', c.mod, np.int32), fuel=A('fuel', c.fuel, np.int32), R=c.R,
                         mat=A('mat', c.mat, np.int32), rep=A('rep', at, np.int32), op=A('op', op, np.int32),
                         ug=A('ug', g, float), un=g.size, u0=u0, du=du, uh=A('uh', np.clip(np.searchsorted(g, k, side='right') - 1, 0, g.size - 2), np.int32), hn=k.size,
                         st=A('st', np.array([m.total(g) for m in mixes]), np.float32), ss=A('ss', np.array([N * d.on(2, g) for d, N, _ in nuc]), np.float32),
@@ -180,7 +191,7 @@ class Fast:
         p = lambda v: v.ctypes.data_as(C.c_void_p)
         X, E, O = (np.ascontiguousarray(v, float) for v in (X, E, O))
         ct = self._keep['ct']
-        ct[:, 2:] = a[0] * self._ct[0][:, 2:] + a[1] * self._ct[1][:, 2:]
+        ct[:, 1::2] = a[0] * self._ct[0][:, 1::2] + a[1] * self._ct[1][:, 1::2]
         self.lib.residual(C.byref(self.ctx), C.c_int64(n), p(X), p(E), p(O), C.c_double(a[0]), C.c_double(a[1]), C.c_double(b), M, M2, C.c_uint64(seed), p(out), p(t))
         self.secs = t
         return out
@@ -189,19 +200,21 @@ class Fast:
         """The band of every bin of the emission, by its midpoint."""
         return np.clip(np.searchsorted(ob, np.sqrt(self.e[1:] * self.e[:-1]), side='right') - 1, 0, len(ob) - 2)
 
-    def lines(self, X, O, grp, ng, E, a, close=1.0, tau=12.0, chunk=0):
-        """Sums over the lines of each group of the angular flux at all energies E, from the emission in the moderator and in the fuel:
-        [2, ng, nE]. A chunk's lines are as long as its
+    def lines(self, X, O, grp, ng, E, a, close=1.0, tau=12.0, chunk=0, by_material=False):
+        """Sums over the lines of each group of the angular flux at all energies E, from the emission in every class of
+        regions (Cell._classes): [classes, ng, nE], or in every material. A chunk's lines are as long as its
         smallest total cross section needs, so the energies are taken in the order of that."""
         lo = np.min([m.total(E) for m in self.mixes], 0)
         o = np.argsort(np.floor(np.log2(lo) * 4), kind='stable')
         p = lambda v: v.ctypes.data_as(C.c_void_p)
         chunk = chunk or (16 if E.size < 1000 else 256)
         X, O, grp = np.ascontiguousarray(X, float), np.ascontiguousarray(O, float), np.ascontiguousarray(grp, np.int32)
-        out = np.zeros((2, ng, E.size))
+        nm = self.V.shape[0] if by_material else self.Vc.shape[0]
+        self.ctx.ncls, self.ctx.cls = nm, self._keep['mat' if by_material else 'cls'].ctypes.data
+        out = np.zeros((nm, ng, E.size))
         for b in range(0, E.size, chunk):
             e = np.ascontiguousarray(E[o[b:b + chunk]], float)
-            y = np.zeros((2, ng, e.size))
+            y = np.zeros((nm, ng, e.size))
             self.lib.lines(C.byref(self.ctx), C.c_int64(len(X)), p(X), p(O), p(grp), ng, e.size, p(e), C.c_double(a[0]), C.c_double(a[1]), C.c_double(close), C.c_double(tau), p(y))
             out[:, :, o[b:b + chunk]] = y
         return out
@@ -209,7 +222,12 @@ class Fast:
     # the interface of first_flight.Emission
     @property
     def births(self):
-        return float((self.V[1] @ self._keep['qf'].T) @ np.diff(self.e))
+        return float((self.V.sum(0) @ self._keep['qf'].T) @ np.diff(self.e))
+
+    def emission(self, E, tag):
+        """[classes, nE]: the emission of tag 0 (scattering) or 1 (fission) at energies E, integrated over the volume of every class of regions."""
+        j = np.clip(np.searchsorted(self.e, E, side='right') - 1, 0, self.e.size - 2)
+        return self.Vc @ (self._keep['qf'] if tag else self._keep['qs'][:, 0])[j].T * (1.0 if tag else self.bc[j] / E)
 
     def at(self, E, tag):
         return self.at_energy(E, tag)

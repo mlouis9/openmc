@@ -7,6 +7,7 @@
 #include <string.h>
 
 typedef struct { double P; int n; int nr; const double* rr; const int32_t* mod; const int32_t* fuel; } Geo;
+typedef struct { double L[2]; int N[2]; int nl, nr; const double* rr; const int32_t *mod, *fuel; } Lat;        // a periodic box of pins, nl mesh cells across each
 // mod[cell]: region of the cell's moderator part; fuel[cell * nr + ring]: region of the cell's part in a ring (or -1)
 
 typedef struct { int32_t* reg; float* len; int64_t n, cap; } Seg;
@@ -22,24 +23,26 @@ static void push(Seg* s, int32_t r, double l)
 }
 
 // segments (projected lengths / sin theta) of one ray of total length T
-static void trace(const Geo* g, double x, double y, double ph, double mu, double T, Seg* s)
+static void trace_lat(const Lat* g, double x, double y, double ph, double mu, double T, Seg* s)
 {
-  const double st = sqrt(1 - mu * mu), c = cos(ph), d = sin(ph), h = g->P / g->n, half = 0.5 * g->P;
+  const double st = sqrt(1 - mu * mu), c = cos(ph), d = sin(ph), h = g->L[0] / g->N[0], half = 0.5 * g->L[0], haly = 0.5 * g->L[1], p = h * g->nl;
+  const int nx = g->N[0], ny = g->N[1];
   s->n = 0;
   double T2 = T * st, t = 0;                 // projected
   // position in the lattice cell; the mesh indices are carried, never recomputed from a position on a face
-  int ix = (int)floor((x + half) / h), iy = (int)floor((y + half) / h);
-  if (ix < 0) ix = 0; if (ix >= g->n) ix = g->n - 1; if (iy < 0) iy = 0; if (iy >= g->n) iy = g->n - 1;
+  int ix = (int)floor((x + half) / h), iy = (int)floor((y + haly) / h);
+  if (ix < 0) ix = 0; if (ix >= nx) ix = nx - 1; if (iy < 0) iy = 0; if (iy >= ny) iy = ny - 1;
   while (t < T2) {
     double tx = c > 0 ? ((ix + 1) * h - half - x) / c : c < 0 ? (ix * h - half - x) / c : 1e30;
-    double ty = d > 0 ? ((iy + 1) * h - half - y) / d : d < 0 ? (iy * h - half - y) / d : 1e30;
+    double ty = d > 0 ? ((iy + 1) * h - haly - y) / d : d < 0 ? (iy * h - haly - y) / d : 1e30;
     if (tx < 0) tx = 0; if (ty < 0) ty = 0;
     double dt = tx < ty ? tx : ty;
     const int last = t + dt >= T2;
     if (last) dt = T2 - t;
-    const int cell = iy * g->n + ix;
+    const int cell = iy * nx + ix;
     double cut[2 * 64 + 2]; int nc = 0;
-    const double b = x * c + y * d, r2 = x * x + y * y;
+    const double xl = x + half - (ix / g->nl + 0.5) * p, yl = y + haly - (iy / g->nl + 0.5) * p;          // from the pin's axis
+    const double b = xl * c + yl * d, r2 = xl * xl + yl * yl;
     for (int k = 0; k < g->nr; ++k) {
       double D = b * b - (r2 - g->rr[k] * g->rr[k]);
       if (D <= 0) continue;
@@ -62,13 +65,19 @@ static void trace(const Geo* g, double x, double y, double ph, double mu, double
     t += dt;
     if (tx <= dt) {
       x = c > 0 ? (ix + 1) * h - half : ix * h - half; ix += c > 0 ? 1 : -1;
-      if (ix == g->n) { ix = 0; x = -half; } else if (ix < 0) { ix = g->n - 1; x = half; }
+      if (ix == nx) { ix = 0; x = -half; } else if (ix < 0) { ix = nx - 1; x = half; }
     } else x += dt * c;
     if (ty <= dt) {
-      y = d > 0 ? (iy + 1) * h - half : iy * h - half; iy += d > 0 ? 1 : -1;
-      if (iy == g->n) { iy = 0; y = -half; } else if (iy < 0) { iy = g->n - 1; y = half; }
+      y = d > 0 ? (iy + 1) * h - haly : iy * h - haly; iy += d > 0 ? 1 : -1;
+      if (iy == ny) { iy = 0; y = -haly; } else if (iy < 0) { iy = ny - 1; y = haly; }
     } else y += dt * d;
   }
+}
+
+static void trace(const Geo* g, double x, double y, double ph, double mu, double T, Seg* s)
+{
+  const Lat l = {{g->P, g->P}, {g->n, g->n}, g->n, g->nr, g->rr, g->mod, g->fuel};
+  trace_lat(&l, x, y, ph, mu, T, s);
 }
 
 #define NM 6
@@ -209,16 +218,16 @@ void train_multi(double P, int n, int nr, const double* rr, const int32_t* mod, 
 // ---- the energy march (march.py): the rays are traced once and swept for one block of energies after another
 typedef struct { int64_t nray; int64_t* off; int32_t* reg; float* len; double* Y; } Tracks;
 
-Tracks* tracks_new(double P, int n, int nr, const double* rr, const int32_t* mod, const int32_t* fuel, int64_t nray, const double* ray, double T)
+Tracks* tracks_new(double Lx, double Ly, int Nx, int Ny, int nl, int nr, const double* rr, const int32_t* mod, const int32_t* fuel, int64_t nray, const double* ray, double T)
 {
-  const Geo g = {P, n, nr, rr, mod, fuel};
+  const Lat g = {{Lx, Ly}, {Nx, Ny}, nl, nr, rr, mod, fuel};
   Tracks* t = malloc(sizeof(Tracks));
   t->nray = nray; t->off = calloc(nray + 1, sizeof(int64_t)); t->Y = malloc(nray * 7 * sizeof(double));
   Seg* s = calloc(nray, sizeof(Seg));
 #pragma omp parallel for schedule(dynamic, 8)
   for (int64_t i = 0; i < nray; ++i) {
     const double* w = ray + 4 * i;
-    trace(&g, w[0], w[1], w[2], w[3], T, s + i);
+    trace_lat(&g, w[0], w[1], w[2], w[3], T, s + i);
     ylm(w[2], w[3], t->Y + 7 * i); t->Y[7 * i + 6] = w[3] * w[3] - 1. / 3;
   }
   for (int64_t i = 0; i < nray; ++i) t->off[i + 1] = t->off[i] + s[i].n;
@@ -233,21 +242,29 @@ Tracks* tracks_new(double P, int n, int nr, const double* rr, const int32_t* mod
 
 void tracks_free(Tracks* t) { free(t->off); free(t->reg); free(t->len); free(t->Y); free(t); }
 
-// as sweep(), on stored tracks that begin with the flux psi0[nE]
-void tracks_sweep(const Tracks* t, int R, const int32_t* mat, int nE, const double* st, const double* q, const double* psi0, double dead, double* I, double* len, double* A)
+// as sweep(), on stored tracks that begin with the flux psi0[nE], for the representatives of the regions alone: region r is the
+// image of rep[r] < nrep under the symmetry op[r] = 4 swap + 2 (x mirrored) + (y mirrored), so that the emission and the tallies
+// are those of rep[r] for the direction taken back. mat [nrep], q and I [nrep][NM][nE], len [nrep], A [nrep][NM]
+void tracks_sweep(const Tracks* t, int nrep, const int32_t* rep, const int32_t* op, const int32_t* mat, int nE, const double* st, const double* q, const double* psi0, double dead, double* I, double* len, double* A)
 {
 #pragma omp parallel
   {
-    double* psi = malloc(nE * sizeof(double)), *S = malloc(nE * sizeof(double)), *D = malloc(nE * sizeof(double));
-    double* Il = calloc((size_t)R * NM * nE, sizeof(double)), *ll = calloc(R, sizeof(double)), *Al = calloc((size_t)R * NM, sizeof(double));
+    double* psi = malloc(nE * sizeof(double)), *D = malloc(nE * sizeof(double));
+    double* Il = calloc((size_t)nrep * NM * nE, sizeof(double)), *ll = calloc(nrep, sizeof(double)), *Al = calloc((size_t)nrep * NM, sizeof(double));
 #pragma omp for schedule(dynamic, 8)
     for (int64_t i = 0; i < t->nray; ++i) {
-      const double* Y = t->Y + 7 * i; const double zz = Y[6];
-      const double c1 = 3 * Y[1], c2 = 3 * Y[2], ca = 7.5 * (Y[3] - zz), cb = 7.5 * (Y[4] - zz), cc = 15 * Y[5];
+      const double* Y0 = t->Y + 7 * i; const double zz = Y0[6];
+      double YY[8][NM], CC[8][NM];
+      for (int o = 0; o < 8; ++o) {
+        const int sw = o >> 2; const double fx = o & 2 ? -1 : 1, fy = o & 1 ? -1 : 1; double* Y = YY[o];
+        Y[0] = 1; Y[1] = fx * Y0[sw ? 2 : 1]; Y[2] = fy * Y0[sw ? 1 : 2]; Y[3] = Y0[sw ? 4 : 3]; Y[4] = Y0[sw ? 3 : 4]; Y[5] = fx * fy * Y0[5];
+        CC[o][1] = 3 * Y[1]; CC[o][2] = 3 * Y[2]; CC[o][3] = 7.5 * (Y[3] - zz); CC[o][4] = 7.5 * (Y[4] - zz); CC[o][5] = 15 * Y[5];
+      }
       memcpy(psi, psi0, nE * sizeof(double));
       double d = 0;
       for (int64_t k = t->off[i]; k < t->off[i + 1]; ++k) {
-        const int r = t->reg[k]; const double l = t->len[k];
+        const int r0 = t->reg[k], r = rep[r0]; const double l = t->len[k];
+        const double *Y = YY[op[r0]], *c = CC[op[r0]]; const double c1 = c[1], c2 = c[2], ca = c[3], cb = c[4], cc = c[5];
         const double* sg = st + (size_t)mat[r] * nE; const double* qr = q + (size_t)r * NM * nE;
         if (d < dead) {
           for (int e = 0; e < nE; ++e) {
@@ -270,11 +287,11 @@ void tracks_sweep(const Tracks* t, int R, const int32_t* mat, int nE, const doub
     }
 #pragma omp critical
     {
-      for (size_t j = 0; j < (size_t)R * NM * nE; ++j) I[j] += Il[j];
-      for (int j = 0; j < R; ++j) len[j] += ll[j];
-      for (int j = 0; j < R * NM; ++j) A[j] += Al[j];
+      for (size_t j = 0; j < (size_t)nrep * NM * nE; ++j) I[j] += Il[j];
+      for (int j = 0; j < nrep; ++j) len[j] += ll[j];
+      for (int j = 0; j < nrep * NM; ++j) A[j] += Al[j];
     }
-    free(psi); free(S); free(D); free(Il); free(ll); free(Al);
+    free(psi); free(D); free(Il); free(ll); free(Al);
   }
 }
 

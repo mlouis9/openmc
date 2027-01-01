@@ -270,6 +270,19 @@ extern "C" int openmc_rmc_fast_pin_setup(double x0, double x1, double y0, double
   return 0;
 }
 
+//! A lattice of mx x my pins of radius R in the box, every pin's cylinder at its centre; nx, ny mesh cells over the box
+extern "C" int openmc_rmc_fast_lattice_setup(double x0, double x1, double y0, double y1,
+  double z0, double z1, double R, int nx, int ny, int mx, int my)
+{
+  if (!rmc::loaded_field) {
+    set_errmsg("No field loaded.");
+    return OPENMC_E_ALLOCATE;
+  }
+  rmc::fast_pin_setup(*rmc::loaded_field, x0, x1, y0, y1, z0, z1, x0 + 0.5 * (x1 - x0) / mx, y0 + 0.5 * (y1 - y0) / my,
+    R, nx, ny, mx, my);
+  return 0;
+}
+
 extern "C" int openmc_rmc_fast_pin_set(int on)
 {
   rmc::fast_pin().on = on != 0 && !rmc::fast_pin().region.empty();
@@ -711,10 +724,18 @@ extern "C" int openmc_rmc_set_responses(int32_t mat, int n, const int* nuc, cons
 {
   auto& r = rmc::responses();
   r.mat = mat;
+  r.more.clear();
   r.nuc.assign(nuc, nuc + n);
   r.kind.assign(kind, kind + n);
   r.elo.clear();
   r.ehi.clear();
+  return 0;
+}
+
+//! Further materials that the responses set last score in (every fuel of a lattice)
+extern "C" int openmc_rmc_set_response_materials(int n, const int32_t* mat)
+{
+  rmc::responses().more.assign(mat, mat + n);
   return 0;
 }
 
@@ -2233,6 +2254,7 @@ extern "C" int openmc_rmc_set_child_cells(int NE, const double* edges, int n_mat
   c.on = NE > 0;
   c.edges.clear();
   c.mclass.clear();
+  c.rclass.clear();
   c.M = 1;
   if (!c.on)
     return 0;
@@ -2241,6 +2263,17 @@ extern "C" int openmc_rmc_set_child_cells(int NE, const double* edges, int n_mat
   c.edges.assign(edges, edges + NE + 1);
   c.mclass.assign(mclass, mclass + n_mat);
   c.M = 1 + *std::max_element(c.mclass.begin(), c.mclass.end());
+  return 0;
+}
+
+//! After set_child_cells: the class of every field region in place of the materials'
+extern "C" int openmc_rmc_set_child_regions(int64_t n, const int* rclass)
+{
+  auto& c = rmc::child_cells();
+  if (!c.on || !rmc::loaded_field || n != rmc::loaded_field->n_regions())
+    return OPENMC_E_INVALID_SIZE;
+  c.rclass.assign(rclass, rclass + n);
+  c.M = 1 + *std::max_element(c.rclass.begin(), c.rclass.end());
   return 0;
 }
 

@@ -105,6 +105,7 @@ struct ChildCells {
   bool on {false};
   vector<double> edges;   //!< [NE + 1] ascending [eV], the first at the energy cutoff or below
   vector<int> mclass;     //!< [n_materials] class of each material
+  vector<int> rclass;     //!< [field regions] class of each region instead (the pins of a lattice), or empty
   int M {1};              //!< number of classes
   int NE() const { return static_cast<int>(edges.size()) - 1; }
 };

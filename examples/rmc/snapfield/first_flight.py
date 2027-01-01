@@ -159,17 +159,23 @@ def one(cell, mixes, Q, bins, ob, a, rng):
 
 
 def law(T, X, S, F, kF, k0, cone=None):
-    """The three rows of balance.py's law at a = (a_s, a_s kF / k), b = (1, kF / k): value at a_s = 1 and k0, and the derivatives."""
-    NB = T.shape[2]
-    C = np.zeros((3, 2 * (NB + 1)))
+    """The three rows of balance.py's law at a = (a_s, a_s kF / k), b = (1, kF / k): value at a_s = 1 and k0, and the derivatives.
+    T [tags, materials, bands], S [materials, bands]; X [tags] and F the production and births of the only fuel, or [tags, materials] and
+    [materials]. The law's classes are the materials in the order 1, 0, 2, 3, ... (fuel, moderator of a pin; fastres/run.py)."""
+    nm, NB = T.shape[1:]
+    X, F = np.asarray(X, float), np.asarray(F, float)
+    if X.ndim == 1:
+        X, F = np.stack([0 * X, X], 1), np.array([0.0, float(F)])
+    C = np.zeros((3, nm * (NB + 1)))
     h = kF / k0
-    for c, m in enumerate((1, 0)):                       # the law's order: fuel, moderator
+    for c, m in enumerate([1, 0] + list(range(2, nm))):
         s = slice(c * (NB + 1), c * (NB + 1) + NB)
         t = T[0, m] + h * T[1, m]
         C[0, s], C[1, s], C[2, s] = t - S[m], t, -h / k0 * T[1, m]
-    p = (X[0] + h * X[1]) / k0
-    C[0, NB], C[1, NB] = p - h * F, p
-    C[2, NB] = -p / k0 - h * X[1] / k0 ** 2 + h / k0 * F
+        b = c * (NB + 1) + NB
+        p = (X[0, m] + h * X[1, m]) / k0
+        C[0, b], C[1, b] = p - h * F[m], p
+        C[2, b] = -p / k0 - h * X[1, m] / k0 ** 2 + h / k0 * F[m]
     if cone is not None:                                 # [2][class][bands + births]: children per unit a_s, own emission
         ch, own = cone
         for c in (0, 1):

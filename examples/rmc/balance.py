@@ -41,6 +41,30 @@ RF = 0.4096
 COARSE = np.array([1e-5, 0.625, 4.0, 100.0, 1e4, 1e6, 2e7])      # the coarse bands of cells.py
 
 
+LAT = None
+
+
+def set_lattice(pitch, pins, regions=None):
+    """Balance cells of a lattice (box from the origin): class 2 p is the fuel of pin p and 2 p + 1 the rest of its cell.
+    pins [my, mx]: the fuel of every pin, -1 for none; regions: the class of every field region."""
+    global LAT
+    pins = np.asarray(pins, int)
+    LAT = None if pitch is None else dict(p=float(pitch), shape=pins.shape, fuel=pins.ravel() >= 0, n=2 * pins.size, regions=regions)
+
+
+def classes():
+    return 2 if LAT is None else LAT['n']
+
+
+def place(r):
+    """Class of positions in the lattice."""
+    my, mx = LAT['shape']
+    i, j = (np.clip(np.floor(r[:, d] / LAT['p']).astype(np.int64), 0, m - 1) for d, m in ((0, mx), (1, my)))
+    pin = j * mx + i
+    inside = np.hypot(r[:, 0] - (i + 0.5) * LAT['p'], r[:, 1] - (j + 0.5) * LAT['p']) < RF
+    return 2 * pin + np.where(inside & LAT['fuel'][pin], 0, 1)
+
+
 def groups(ie, tag, fuel, NE):
     """Balance cell of each site: class (0 fuel, 1 other) x (NE scattering bands, then all fission births)."""
     b = np.where(np.asarray(tag) == 1, NE, ie)
@@ -50,6 +74,10 @@ def groups(ie, tag, fuel, NE):
 def of_sites(pop, edges):
     r = np.asarray(pop['r'])
     import row as rowmod
+    if LAT is not None:
+        NE = len(edges) - 1
+        ie = np.clip(np.searchsorted(edges, np.asarray(pop['E']), side='right') - 1, 0, NE - 1)
+        return place(r) * (NE + 1) + np.where(np.asarray(pop['tag']) == 1, NE, ie)
     x = r[:, 0] - rowmod.pins(r) * rowmod.P if rowmod.on() else r[:, 0]
     NE = len(edges) - 1
     ie = np.clip(np.searchsorted(edges, np.asarray(pop['E']), side='right') - 1, 0, NE - 1)
@@ -105,7 +133,7 @@ class Balance:
             # a law fitted without the field's constants (balance_law.py, CONST) has no net loss of the bank; at rho = 1
             # the loss does not enter
             assert self.rho == 1.0 or np.isfinite(self.law['A_B']), f'{law}: no A_B; refit with CONST for rho < 1'
-            if self.law['C'].shape[1] != 2 * len(self.law_edges):
+            if self.law['C'].shape[1] != classes() * len(self.law_edges):
                 raise ValueError(f'{law}: {self.law["C"].shape[1]} cells for {len(self.law_edges) - 1} bands')
         if 'child' in self.parts:
             import openmc.lib
@@ -113,6 +141,8 @@ class Balance:
             fis = {'U233', 'U235', 'U238', 'Pu239', 'Pu241'}
             cls = [0 if fis & set(m.nuclides) else 1 for m in mats]
             rmc.set_child_cells(self.edges, cls)
+            if LAT is not None:
+                rmc.set_child_regions(LAT['regions'])
         print(f'  balance: {sorted(self.parts)}, {len(self.edges) - 1} child bands, field scale {self.rho}', flush=True)
 
     def _shift(self, step, pop, g, target):
@@ -210,6 +240,10 @@ class Balance:
             return pop
         r = np.asarray(pop['r'])
         import row as rowmod
+        if LAT is not None:
+            cls = ((np.asarray(pop['w']) < 0).astype(np.int64) * 2 + (np.asarray(pop['tag']) == 1)) * LAT['n'] + place(r)
+            i = np.lexsort((np.asarray(pop['E']), cls))
+            return {k: (np.asarray(v)[i] if np.ndim(v) and len(v) == len(i) else v) for k, v in pop.items()}
         pins = rowmod.pins(r) if rowmod.on() else np.zeros(len(r), np.int64)
         x = r[:, 0] - pins * rowmod.P if rowmod.on() else r[:, 0]
         cls = (((np.asarray(pop['w']) < 0).astype(np.int64) * 2 + (np.asarray(pop['tag']) == 1)) * 2

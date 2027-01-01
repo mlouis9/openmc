@@ -40,7 +40,7 @@ class States:
             self.G, self.T = proposal.build(F, a.lines, a.dirs, rng)
             if a.proposal:
                 proposal.save(a.proposal, self.G, self.T)
-        self.h = float(F.cell.V.sum()) / F.cell.P ** 2    # the height of the cell: the volumes contain it
+        self.h = float(F.cell.V.sum()) / (F.cell.npins * F.cell.p ** 2)    # the height of the cell: the volumes contain it
 
     def __call__(self, n, a, b, rng):
         i, q, f = self.T.draw(n, rng)
@@ -60,18 +60,22 @@ class Births:
         self.Q = F._keep['qf'][:, at].T.astype(float)     # [reps, bins]
         self.P = C['births'].astype(float)                # [tag, reps, bins]
         self.V, self.de, self.e = C['V'], np.diff(F.e), F.e
-        self.members = [np.flatnonzero((rep == r) & (c.mat == 1)) for r in self.reg]
-        self.h = c.P / c.n
-        # a region of the fuel: a ring's part of a mesh cell, its radii, the cell's centre and the angles the cell subtends
-        for k in ('r0', 'r1', 't0', 't1', 'xc', 'yc'):
+        o = np.argsort(rep, kind='stable')
+        o = o[c.mat[o] > 0]
+        self.members = np.split(o, np.searchsorted(rep[o], self.reg)[1:])
+        self.h = c.p / c.nl
+        # a region of the fuel: a ring's part of a mesh cell, its radii, the cell's centre from the pin's axis, that axis, and the angles the
+        # cell subtends
+        for k in ('r0', 'r1', 't0', 't1', 'xc', 'yc', 'px', 'py'):
             setattr(self, k, np.zeros(c.R))
         rr = np.r_[0.0, c.rr]
-        for b, j in np.argwhere(c.fuel >= 0):
-            g, x, y = c.fuel[b, j], -c.P / 2 + (b % c.n + 0.5) * self.h, -c.P / 2 + (b // c.n + 0.5) * self.h
-            t = np.arctan2(y, x)
-            d = [(np.arctan2(y + s * self.h / 2, x + u * self.h / 2) - t + np.pi) % (2 * np.pi) - np.pi for s in (-1, 1) for u in (-1, 1)]
-            self.r0[g], self.r1[g], self.xc[g], self.yc[g] = rr[j], rr[j + 1], x, y
-            self.t0[g], self.t1[g] = t + min(d), t + max(d)
+        b, j = np.nonzero(c.fuel >= 0)
+        g, (px, py) = c.fuel[b, j], c.centre(b)
+        x, y = (b % c.N[0] + 0.5) * self.h - 0.5 * c.L[0] - px, (b // c.N[0] + 0.5) * self.h - 0.5 * c.L[1] - py
+        t = np.arctan2(y, x)
+        d = np.array([(np.arctan2(y + s * self.h / 2, x + u * self.h / 2) - t + np.pi) % (2 * np.pi) - np.pi for s in (-1, 1) for u in (-1, 1)])
+        self.r0[g], self.r1[g], self.xc[g], self.yc[g], self.px[g], self.py[g] = rr[j], rr[j + 1], x, y, px, py
+        self.t0[g], self.t1[g] = t + d.min(0), t + d.max(0)
 
     def __call__(self, n, a, bf, k, rng):
         r = ((a[0] * self.P[0] + a[1] * self.P[1]) / k - bf * self.Q) * self.de * self.V[:, None]
@@ -94,22 +98,39 @@ class Births:
             t_ = self.t0[g] + rng.random(todo.size) * (self.t1[g] - self.t0[g])
             x, y = r_ * np.cos(t_), r_ * np.sin(t_)
             ok = (np.abs(x - self.xc[g]) < 0.5 * self.h) & (np.abs(y - self.yc[g]) < 0.5 * self.h)
-            X[todo[ok]] = np.c_[x, y][ok]
+            X[todo[ok]] = np.c_[x + self.px[g], y + self.py[g]][ok]
             todo = todo[~ok]
+        if hasattr(c, 'layout'):                          # back into the problem: the other quarters are its mirror images
+            X = np.abs(X)
         E = self.e[j] + rng.random(n) * self.de[j]
         mu, ph = 2 * rng.random(n) - 1, 2 * np.pi * rng.random(n)
         s = np.sqrt(1 - mu * mu)
         return dict(r=np.c_[X, 2 * rng.random(n) - 1], u=np.c_[s * np.cos(ph), s * np.sin(ph), mu], E=E, w=np.sign(r.ravel()[i]) * W / n, tag=np.ones(n, np.int32)), float(W)
 
 
+def by_pin(c, y):
+    """A quantity of the classes of cell c (axis 1: the moderator and the fuel of every orbit of pins) for every single pin, in the order
+    moderator, fuel of pin 0; fuel, moderator of pin 1; ...: first_flight.law then returns fuel, moderator of pin after pin."""
+    n = c.npins
+    out = np.zeros(y.shape[:1] + (2 * n,) + y.shape[2:])
+    at = {(o, int(m > 0)): k for k, (o, m) in enumerate(zip(c.cls_orbit, c.cls_mat))}
+    for p in range(n):
+        o = c.orbit[p]
+        for fuel in (0, 1):
+            if (o, fuel) in at:
+                out[:, 2 * p + (fuel if p == 0 else 1 - fuel)] = y[:, at[o, fuel]] / c.mult[o]
+    return out
+
+
 def law_file(C, F, ob, path):
-    """balance.py's law from the constants, on bands ob whose edges are among those of the constants."""
+    """balance.py's law from the constants, on bands ob whose edges are among those of the constants. Returns it and the emission of the
+    classes in its order."""
     if not np.allclose(C['ob'][np.minimum(np.searchsorted(C['ob'] * (1 - 1e-9), ob, side='right') - 1, C['ob'].size - 1)], ob, rtol=1e-6):
         raise SystemExit('bands: the edges are not among those of the constants')
     i = np.searchsorted(C['ob'] * (1 - 1e-9), ob, side='right') - 1
-    T = np.add.reduceat(C['T'], i[:-1], axis=2)
-    S = constants.emission_bands(F, ob).sum(1)
-    A = ff.law(T, C['X'], S, F.births, F.k, F.k)
+    T = by_pin(F.cell, np.add.reduceat(C['T'], i[:-1], axis=2))
+    S = by_pin(F.cell, constants.emission_bands(F, ob).sum(1)[None])[0]
+    A = ff.law(T, by_pin(F.cell, C['Xc']), S, by_pin(F.cell, C['Fc'][None])[0], F.k, F.k)
     np.savez(path, C=A, C_se=np.zeros(A.shape[1]), k0=F.k, P_B=np.nan, A_B=np.nan, E_EDGES=ob, k_field=F.k)
     return A, S
 
@@ -119,13 +140,13 @@ def main():
     for k in ('field', 'xs', 'tables', 'constants', 'out'):
         ap.add_argument('--' + k, required=True)
     ap.add_argument('--fuel-comp', default=os.environ.get('RMC_FUEL_COMP'), help='json {nuclide: atoms / b cm} of the fuel')
-    ap.add_argument('--states', type=int, default=24000)
-    ap.add_argument('--births', type=int, default=1000)
+    ap.add_argument('--states', type=int, default=24000, help='per pin')
+    ap.add_argument('--births', type=int, default=1000, help='per pin')
     ap.add_argument('--lines', type=int, default=24)
     ap.add_argument('--dirs', type=int, default=768)
     ap.add_argument('--tau', type=float, default=4.0)
     ap.add_argument('--proposal', help='file of the proposal; built if missing')
-    ap.add_argument('--bank', type=int, default=100000)
+    ap.add_argument('--bank', type=int, default=100000, help='particles per pin')
     ap.add_argument('--inactive', type=int, default=20)
     ap.add_argument('--active', type=int, default=100)
     ap.add_argument('--balance', default='comb,child,inj')
@@ -148,6 +169,7 @@ def main():
     import problems
     import responses as resp
     import stage8
+    import openmc.lib
     import openmc.lib.rmc as rmc
 
     t0 = time.perf_counter()
@@ -156,7 +178,11 @@ def main():
     s_ = 1.0 / F.k                                        # tables and constants per unit production
     for q in ('T', 'R', 'X', 'L', 'births'):
         C[q] = C[q] * s_
+    of = F.cell.cls[C['reg']][:, None] == np.arange(F.cell.cls_mat.size)     # production and births by class
+    C['Xc'], C['Fc'] = (C['R'][:, 0] * C['V']) @ of, F.Vc @ (F._keep['qf'].T.astype(float) @ np.diff(F.e))
     kF = F.k
+    for q in ('states', 'births', 'bank'):
+        setattr(a, q, getattr(a, q) * F.cell.npins)
     out = Path(a.out).resolve()
     rng = np.random.default_rng(a.seed + a.seed_offset)
     st = States(F, a, rng)
@@ -164,23 +190,35 @@ def main():
     law, S = law_file(C, F, ff.band_edges(a.bands[0]), str(out) + '.law.npz')
     nm = [str(x) for x in C['names']]
     rep, _ = F.cell.representatives()
-    fuel = np.flatnonzero(F.cell.mat == 1)
+    fuel = np.flatnonzero(F.cell.mat > 0)
     own, to = np.unique(F.cell.parent[fuel], return_inverse=True)         # the field's fuel regions (the tallies'), and the one of every ring's piece
     Lr = {x: np.array([np.bincount(to, C['R'][t, nm.index(x)][np.searchsorted(C['reg'], rep[fuel])] * F.cell.V[fuel]) for t in (0, 1)]) for x in nm}      # [tag, regions]
     print(f'tables {F.k:.6f}, root mean square residual weight {st.T.W:.4f}, constants X {C["X"]} L {C["L"]}, setup {time.perf_counter() - t0:.0f} s', flush=True)
-    model, mesh = problems.graphite_pincell()
+    spec = problems.lattice_spec()
+    model, mesh = problems.lattice() if spec else problems.graphite_pincell()
+    if spec:
+        c_ = F.cell
+        rc = np.zeros(c_.R0, int)
+        rc[c_.parent] = 2 * c_.pin + (c_.mat == 0)
+        balmod.set_lattice(problems.PITCH, spec[0], rc)
     rd = Path(a.field)
     with pipeline.ce_session(model, mesh, out.parent / (out.stem + '_work')):
         rmc.field_load(rd / 'rmc_field.h5', rd / 'rmc_lifts.h5', rd / 'rmc_volumes.h5')
-        rmc.fast_pin_setup((-F.cell.P / 2, F.cell.P / 2, -F.cell.P / 2, F.cell.P / 2, -1.0, 1.0), (0.0, 0.0, float(F.cell.rr[-1])), (F.cell.n, F.cell.n))
+        c_ = F.cell
+        if spec:
+            my, mx = spec[0].shape
+            rmc.fast_lattice_setup((0.0, mx * c_.p, 0.0, my * c_.p, -1.0, 1.0), float(c_.rr[-1]), (mx * c_.nl, my * c_.nl), (mx, my))
+        else:
+            rmc.fast_pin_setup((-c_.P / 2, c_.P / 2, -c_.P / 2, c_.P / 2, -1.0, 1.0), (0.0, 0.0, float(c_.rr[-1])), (c_.n, c_.n))
         rmc.set_flight_systematic(True)
         rmc.set_flight_path_tally(True, 2, 0.5)
-        resp.setup(rmc, problems.MAT_FUEL)
+        resp.setup(rmc, [m.id for m in problems.lattice_materials()[1:] if m.id in openmc.lib.materials] if spec else problems.MAT_FUEL)
         RF = rmc.field_n_regions()
         X2 = stage8.Stage8Backend._two_collision_g
         be = SimpleNamespace(rmc=rmc, x2_s_max=a.x2[0], x2_d_max=a.x2[1], x2_group=int(a.x2[2]), x2_per_decade=a.x2[3], x2_label=True, x2_order='fsr', _x2prev=None, info={},
                              _canc_active=True)
         zone = np.zeros(RF, int)
+        zone[c_.parent] = c_.pin                          # fission groups within one pin
         grouped = canc.GroupedFissionCancellation(rmc, SimpleNamespace(zone=zone))
         bal = balmod.Balance(rmc, a.balance.split(','), str(out) + '.law.npz', 1.0, a.bands[1]) if a.balance else None
         amp, k = (1.0, 1.0), kF
@@ -260,13 +298,18 @@ def main():
                    Wf=[r['Wf'] for r in rows], a_s=[r['a_s'] for r in rows], loss_k=[r['k'] for r in rows], fuel=own.tolist())
         g_ = np.array(gate)                               # the sampled residual less its law: pool.py pools it over replicas
         gs = dict(gate=g_.mean(0), gate_var=g_.var(0, ddof=1) / len(g_), gate_sum_var=g_.sum(1).var(ddof=1) / len(g_), gate_edges=ff.band_edges(a.bands[0])) if len(g_) > 1 else {}
-        np.savez(str(out).replace('.json', '') + '.npz', **gs, f=np.array(res['f']), inactive=a.inactive, k=k, k_gen=np.array([r['k_used'] for r in rows]), loss=np.array([r['loss'] for r in rows]), W=np.array([r['W'] for r in rows]), time=tm[:4].sum() / a.active, **{x: np.array([r[x] for r in rows], np.float32) for x in ('nf', *CPP)})
+        pin = np.zeros(RF, int)
+        pin[c_.parent] = c_.pin
+        np.savez(str(out).replace('.json', '') + '.npz', pin=pin[own], **gs, f=np.array(res['f']), inactive=a.inactive, k=k, k_gen=np.array([r['k_used'] for r in rows]), loss=np.array([r['loss'] for r in rows]), W=np.array([r['W'] for r in rows]), time=tm[:4].sum() / a.active, **{x: np.array([r[x] for r in rows], np.float32) for x in ('nf', *CPP)})
         out.write_text(json.dumps(res))
         T = tm.sum() / a.active
         if len(gate) > 10:
             # gate: the sampled residual's nets per band and material against the law of the constants (balancing would hide a difference)
             e_ = np.array(gate)
-            Ts = ff.law(C['T_se'] * s_ / 1.0, np.zeros(2), np.zeros_like(S), 0.0, F.k, F.k)[1] if C['T_se'].shape[2] == S.shape[1] else 0.0
+            Ts = 0.0
+            if C['T_se'].shape[2] == S.shape[1]:
+                n_ = 2 * F.cell.npins
+                Ts = ff.law(by_pin(F.cell, C['T_se'] * s_), np.zeros((2, n_)), np.zeros_like(S), np.zeros(n_), F.k, F.k)[1]
             sd = np.hypot(e_.std(0, ddof=1) / len(e_) ** 0.5, Ts)              # with the law's own error
             ok = e_.std(0) > 0
             z = e_.mean(0)[ok] / sd[ok]

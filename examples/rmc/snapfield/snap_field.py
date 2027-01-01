@@ -347,6 +347,7 @@ class Cell:
         self.R = len(par)
         self.mat = (mid[self.parent] == fm).astype(np.int32)
         self.lib = library()
+        self._one_pin(P, n)
         self.V = self._volumes(H)
         # symmetries of the square: region maps with the moments' signs and swaps
         ij = np.arange(n * n).reshape(n, n)               # [iy, ix]
@@ -364,6 +365,38 @@ class Cell:
                     ok2 = self.fuel >= 0
                     p[self.fuel[ok2]] = self.fuel[m][ok2]
                     self.maps.append((p, sw, fx, fy))
+
+    def _one_pin(self, P, n):
+        """What a lattice has in general (class Lattice): box sides, mesh cells, pitch, mesh cells per pin, the material of every
+        pin's cylinder, and the pin and the ring (-1 outside the cylinder) of every region."""
+        self.L, self.N, self.p, self.nl, self.pins, self.ptype = (P, P), (n, n), P, n, (1, 1), np.ones(1, np.int32)
+        self.pin, self.ring = np.zeros(self.R, np.int32), np.full(self.R, -1, np.int32)
+        for q in range(self.rr.size):
+            f = self.fuel[:, q]
+            self.ring[f[f >= 0]] = q
+        self.npins = 1                                   # of the problem itself
+        self._classes()
+
+    def _classes(self):
+        """Pins that the cell's symmetries map onto each other are one orbit; a class is an orbit's moderator or its fuel."""
+        n = self.npins
+        orb = np.arange(n)
+        first = np.unique(self.pin, return_index=True)[1]                # a region of every pin
+        for p, *_ in getattr(self, 'maps', []):
+            orb = np.minimum(orb, self.pin[p[first]])
+        for _ in range(3):
+            orb = orb[orb]
+        u, self.orbit = np.unique(orb, return_inverse=True)              # [pins]
+        self.orbits, self.mult = u.size, np.bincount(self.orbit)
+        key = 2 * self.orbit[self.pin] + (self.mat > 0)
+        k, c = np.unique(key, return_inverse=True)
+        self.cls, self.cls_orbit, self.cls_mat = c.astype(np.int32), k // 2, np.zeros(k.size, int)
+        self.cls_mat[c] = self.mat                       # the material of every class
+
+    def centre(self, b):
+        """Centre of the pin of the mesh cells b."""
+        i, j = np.asarray(b) % self.N[0], np.asarray(b) // self.N[0]
+        return (i // self.nl + 0.5) * self.p - 0.5 * self.L[0], (j // self.nl + 0.5) * self.p - 0.5 * self.L[1]
 
     def _volumes(self, H):
         """Region volumes: the mesh cell's overlap with each disc, by fine quadrature in one coordinate, scaled to the field's."""
@@ -437,6 +470,110 @@ class Cell:
                              np.ascontiguousarray(q).ravel(), len(rays), rays.ravel(), dead, act, ng, groups.ravel(), ns,
                              np.ascontiguousarray(masks, np.int32).ravel(), np.ascontiguousarray(f, float).ravel(), T)
         return T.reshape(ns * len(rays) * ng, nE)
+
+
+class Lattice(Cell):
+    """A reflective box of mx x my pins as the quarter x, y > 0 of a periodic cell twice as large in both directions, which is
+    its own mirror image in the two axes: every region outside the quarter takes the emission and the flux of its image through
+    one of the cell's symmetries, and the sweeps need no reflection. Region keys from fastres/geometry.py."""
+
+    def __init__(self, field, rings=(0.4096,)):
+        with h5py.File(Path(field) / 'rmc_field.h5') as f:
+            a = dict(f.attrs)
+            mb, mid = f['regions/mesh_bin'][()], f['regions/material_id'][()]
+        with h5py.File(Path(field) / 'rmc_volumes.h5') as f:
+            self.V0 = f['V_A'][()]
+        p, n, H = float(a['pitch']), int(a['mesh']), float(a['height'])
+        pins = np.asarray(a['pins'], int)                # [my, mx]: the fuel of every pin, -1 for none
+        my, mx = pins.shape
+        rr = np.asarray(rings, float)
+        if abs(rr[-1] - float(a['radius'])) > 1e-9:
+            raise ValueError('the outermost ring is not the fuel radius')
+        mod_id = int(a['moderator'])
+        self.R0 = mid.size
+        nx, ny = mx * n, my * n                          # the problem's own mesh
+        at = np.full((2, nx * ny), -1, np.int64)         # the field's region of every mesh cell, moderator and fuel
+        at[(mid != mod_id).astype(int), mb] = np.arange(mid.size)
+        # one pin's pieces: areas of the rings in its mesh cells
+        self.P, self.n, self.rr = p, n, rr
+        h = p / n
+        A = self._discs(p, n, rr)                        # [rings, cells] cumulative
+        part = np.diff(np.r_[np.zeros((1, n * n)), A], axis=0)
+        part[part < 1e-13 * h * h] = 0.0
+        Nx, Ny = 2 * nx, 2 * ny
+        iy, ix = np.divmod(np.arange(Nx * Ny), Nx)
+        x0, y0 = np.where(ix >= nx, ix - nx, nx - 1 - ix), np.where(iy >= ny, iy - ny, ny - 1 - iy)
+        own = y0 * nx + x0                               # the problem's mesh cell whose image this is
+        quarter = (ix < nx).astype(int) + 2 * (iy < ny)
+        t = pins[y0 // n, x0 // n]                       # fuel of its pin
+        loc = (y0 % n) * n + x0 % n
+        rec = []                                         # quarter, mesh cell, ring (-1 moderator), area
+        am = np.where(t >= 0, h * h - A[-1][loc], h * h)
+        k = np.flatnonzero((am > 0) & (at[0][own] >= 0))
+        rec.append(np.c_[quarter[k], k, np.full(k.size, -1), am[k]])
+        for q in range(rr.size):
+            k = np.flatnonzero((t >= 0) & (part[q][loc] > 0) & (at[1][own] >= 0))
+            rec.append(np.c_[quarter[k], k, np.full(k.size, q), part[q][loc[k]]])
+        rec = np.concatenate(rec)
+        rec = rec[np.lexsort((rec[:, 2], rec[:, 1], rec[:, 0]))]
+        b, self.ring = rec[:, 1].astype(int), rec[:, 2].astype(np.int32)
+        self.R = len(b)
+        self.mod, self.fuel = np.full(Nx * Ny, -1, np.int32), np.full((Nx * Ny, rr.size), -1, np.int32)
+        m = self.ring < 0
+        self.mod[b[m]] = np.flatnonzero(m)
+        self.fuel[b[~m], self.ring[~m]] = np.flatnonzero(~m)
+        self.parent = at[(~m).astype(int), own[b]]
+        if (np.bincount(self.parent, minlength=self.R0) == 0).any():
+            raise ValueError('a region of the field without a part of the cell')
+        self.mat = np.where(m, 0, t[b] + 1).astype(np.int32)
+        self.L, self.N, self.p, self.nl, self.pins = (2 * mx * p, 2 * my * p), (Nx, Ny), p, n, (2 * mx, 2 * my)
+        self.npins, self.layout = mx * my, pins
+        jy, jx = np.divmod(np.arange(4 * mx * my), 2 * mx)
+        fold = lambda j, m_: np.where(j >= m_, j - m_, m_ - 1 - j)
+        self.ptype = (pins[fold(jy, my), fold(jx, mx)] + 1).astype(np.int32)
+        self.pin = ((y0 // n) * mx + x0 // n)[b].astype(np.int32)        # of the problem
+        V = rec[:, 3] * H
+        self.V = V * (self.V0 / np.bincount(self.parent, V, self.R0))[self.parent]     # the four images share the region's volume
+        self.lib = library()
+        ij = np.arange(Nx * Ny).reshape(Ny, Nx)
+        self.maps = []
+        for sw in (0, 1) if mx == my else (0,):
+            for fx in (1, -1):
+                for fy in (1, -1):
+                    g = ij[::fy, ::fx]
+                    g = (g.T if sw else g).ravel()
+                    q = np.full(self.R, -1)
+                    ok = (self.mod >= 0) & (self.mod[g] >= 0)
+                    q[self.mod[ok]] = self.mod[g][ok]
+                    ok = (self.fuel >= 0) & (self.fuel[g] >= 0)
+                    q[self.fuel[ok]] = self.fuel[g][ok]
+                    if (q >= 0).all() and (self.mat[q] == self.mat).all():
+                        self.maps.append((q, sw, fx, fy))
+        self._classes()
+
+    @staticmethod
+    def _discs(P, n, rr):
+        h, m = P / n, 400
+        x = ((np.arange(n * m) + 0.5) / m) * h - P / 2
+        e = np.arange(n + 1) * h - P / 2
+        out = []
+        for r in rr:
+            y = np.sqrt(np.maximum(r * r - x * x, 0.0))
+            c = np.clip(np.minimum(y[:, None], e[None, 1:]) - np.maximum(-y[:, None], e[None, :-1]), 0, None)
+            out.append(c.reshape(n, m, n).mean(1).T.ravel() * h)
+        return np.array(out)
+
+    def sweep(self, *a, **k):
+        raise NotImplementedError('the snapshot low order takes one pin')
+
+    train = train_multi = sweep
+
+
+def cell(field, rings=(0.4096,)):
+    """The pin cell or the lattice of a field directory."""
+    with h5py.File(Path(field) / 'rmc_field.h5') as f:
+        lat = 'pins' in f.attrs
+    return Lattice(field, rings) if lat else Cell(field, rings=rings)
 
 
 def deim(V):

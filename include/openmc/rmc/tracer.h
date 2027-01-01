@@ -75,9 +75,9 @@ struct SegmentList {
 //==============================================================================
 
 //==============================================================================
-//! Exact fast path of the tracer for an axially invariant single-pin cell: a
-//! box with reflective faces, one z-cylinder and a regular nx x ny mesh of
-//! source regions over the box. Paths are stepped analytically from one
+//! Exact fast path of the tracer for an axially invariant pin cell or lattice
+//! of pins: a box with reflective faces, one z-cylinder per pin and a regular
+//! nx x ny mesh of source regions over the box. Paths are stepped analytically from one
 //! crossing to the next (mesh lines, the cylinder, the faces with
 //! reflection), which gives the same breakpoints, regions, materials and
 //! directions as the CSG tracer. The table of (mesh cell, inside) pieces is
@@ -93,6 +93,11 @@ struct FastPin {
   bool on {false};
   double x0, x1, y0, y1, z0, z1, cx, cy, R, px, py;
   int nx, ny;
+  //! lattice: mx x my pins of pitch wx, wy fill the box (1 x 1: a single pin with its cylinder at (cx, cy), the
+  //! first pin's otherwise); the mesh divides every pin alike and every cylinder may hold another material
+  int mx {1}, my {1};
+  double wx, wy;
+  vector<double> cxm, cym; //!< the cylinder's centre for every mesh column and row
   vector<int64_t> region; //!< [(iy*nx + ix)*2 + inside]
   vector<int32_t> material;
   vector<double> sqrtkT, dm;
@@ -102,7 +107,8 @@ FastPin& fast_pin();
 
 //! Fill the fast path's piece table from the CSG tracer and switch it on
 void fast_pin_setup(const FrozenField& field, double x0, double x1, double y0,
-  double y1, double z0, double z1, double cx, double cy, double R, int nx, int ny);
+  double y1, double z0, double z1, double cx, double cy, double R, int nx, int ny,
+  int mx = 1, int my = 1);
 
 //! Trace n random paths of length L with both tracers; out = {segments
 //! compared, mismatched regions or materials, max |length difference|, max

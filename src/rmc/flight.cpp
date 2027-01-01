@@ -464,8 +464,10 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
           }
           if (cc_on && wgt != 0.0 && sig > 0.0) {
             const double pc = wgt * wrr * std::exp(-tau) * -std::expm1(-sig * l);
-            const int64_t o = ((rw ? static_cast<int64_t>(row_pin(pchunk.start[j].x, pchunk.direction[j].x)) : 0) *
-                                cc.M + cc.mclass[mt_]) * NQ;
+            const int64_t o = cc.rclass.empty()
+                                ? ((rw ? static_cast<int64_t>(row_pin(pchunk.start[j].x, pchunk.direction[j].x)) : 0) *
+                                      cc.M + cc.mclass[mt_]) * NQ
+                                : static_cast<int64_t>(reg >= 0 ? cc.rclass[reg] : 0) * NQ;
             const double* qh = &xc_q[hit * NQ];
             for (int b = 0; b < NQ; ++b)
               if (qh[b] != 0.0)

@@ -58,7 +58,7 @@ void CharacteristicTracer::begin(Position r, Direction u)
     double yy = (r.y + 1e-12 * u.y - fp.y0) / fp.py;
     fix_ = std::min(std::max(static_cast<int>(std::floor(xx)), 0), fp.nx - 1);
     fiy_ = std::min(std::max(static_cast<int>(std::floor(yy)), 0), fp.ny - 1);
-    double dx = r.x - fp.cx, dy = r.y - fp.cy;
+    double dx = r.x - fp.cxm[fix_], dy = r.y - fp.cym[fiy_];
     double q = dx * dx + dy * dy - fp.R * fp.R;
     if (std::abs(q) < 1e-12 * fp.R * fp.R)
       fin_ = (dx * u.x + dy * u.y) < 0.0 ? 1 : 0;
@@ -248,7 +248,7 @@ void CharacteristicTracer::fast_step(SegmentList& dst)
     tz = (fp.z0 - fr_.z) / fu_.z;
   double a = fu_.x * fu_.x + fu_.y * fu_.y;
   if (a > 0.0) {
-    double dx = fr_.x - fp.cx, dy = fr_.y - fp.cy;
+    double dx = fr_.x - fp.cxm[fix_], dy = fr_.y - fp.cym[fiy_];
     double b = dx * fu_.x + dy * fu_.y;
     double c = dx * dx + dy * dy - fp.R * fp.R;
     double disc = b * b - a * c;
@@ -334,10 +334,21 @@ void CharacteristicTracer::extend(int max_segments, SegmentList& out)
 
 
 void fast_pin_setup(const FrozenField& field, double x0, double x1, double y0,
-  double y1, double z0, double z1, double cx, double cy, double R, int nx, int ny)
+  double y1, double z0, double z1, double cx, double cy, double R, int nx, int ny, int mx, int my)
 {
+  if (mx < 1 || my < 1 || nx % mx != 0 || ny % my != 0)
+    fatal_error("RMC tracer: the mesh must divide every pin of the lattice alike.");
   FastPin& fp = fast_pin();
   fp.on = false;
+  fp.mx = mx; fp.my = my;
+  fp.wx = (x1 - x0) / mx;
+  fp.wy = (y1 - y0) / my;
+  fp.cxm.resize(nx);
+  fp.cym.resize(ny);
+  for (int i = 0; i < nx; ++i)
+    fp.cxm[i] = cx + (i / (nx / mx)) * fp.wx;
+  for (int i = 0; i < ny; ++i)
+    fp.cym[i] = cy + (i / (ny / my)) * fp.wy;
   fp.x0 = x0; fp.x1 = x1; fp.y0 = y0; fp.y1 = y1; fp.z0 = z0; fp.z1 = z1;
   fp.cx = cx; fp.cy = cy; fp.R = R; fp.nx = nx; fp.ny = ny;
   fp.px = (x1 - x0) / nx;
@@ -356,7 +367,8 @@ void fast_pin_setup(const FrozenField& field, double x0, double x1, double y0,
         for (int b = 0; b < G; ++b) {
           Position r {x0 + (ix + (a + 0.5) / G) * fp.px, y0 + (iy + (b + 0.5) / G) * fp.py,
             0.5 * (z0 + z1)};
-          double q = (r.x - cx) * (r.x - cx) + (r.y - cy) * (r.y - cy) - R * R;
+          const double rx = r.x - fp.cxm[ix], ry = r.y - fp.cym[iy];
+          double q = rx * rx + ry * ry - R * R;
           if (std::abs(q) < 1e-6)
             continue;
           int in = q < 0.0 ? 1 : 0;
@@ -399,11 +411,15 @@ void fast_pin_check(const FrozenField& field, int n, double L, uint64_t seed, do
         break;
     }
   };
-  // drop zero-length segments, which either tracer may emit at corners
+  // drop zero-length segments, which either tracer may emit at corners, and join the two
+  // parts of a piece that only one of them divides (the cylinder of a pin without fuel)
   auto compact = [](const SegmentList& s, SegmentList& o) {
     o.clear();
     for (int i = 0; i < s.size(); ++i)
-      if (s.length[i] > 1e-9)
+      if (s.length[i] > 1e-9 && o.size() > 0 && o.region.back() == s.region[i] && o.material.back() == s.material[i] &&
+          (o.direction.back() - s.direction[i]).norm() < 1e-9)
+        o.length.back() += s.length[i];
+      else if (s.length[i] > 1e-9)
         o.push_back(s.length[i], s.material[i], s.sqrtkT[i], s.density_mult[i], s.region[i],
           s.start[i], s.direction[i]);
   };

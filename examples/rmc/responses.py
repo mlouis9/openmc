@@ -81,11 +81,15 @@ def nuclide_grid(nuc):
 
 
 def setup(rmc, fuel_id):
-    """Set the C++ response list; returns (labels, nuclide names, kinds) or None."""
+    """Set the C++ response list; returns (labels, nuclide names, kinds) or None. fuel_id: the fuel's material, or those of all
+    fuels of a lattice (a nuclide scores zero in a fuel without it)."""
     sp = spec()
     if sp is None:
         return None
     import openmc.lib as ol
+    more = []
+    if not np.isscalar(fuel_id):
+        fuel_id, *more = fuel_id
     mat = ol.materials[fuel_id]
     idx, kinds = [], []
     for nuc, k, _ in sp:
@@ -95,6 +99,8 @@ def setup(rmc, fuel_id):
             idx.append(int(ol.nuclides[nuc]._index))
         kinds.append(KINDS[k])
     rmc.set_responses(mat._index, idx, kinds)
+    if more:
+        rmc.set_response_materials([ol.materials[i]._index for i in more])
     wn = windows()
     if wn is not None:
         rmc.set_response_windows(*wn)

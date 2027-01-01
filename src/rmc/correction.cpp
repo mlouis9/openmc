@@ -1706,14 +1706,17 @@ void trace_path(Position p, Direction u, double E, double L, KernelScratch& tr,
 }
 
 
-// Analytic path in the fast single-pin cell (reflective box, one z-cylinder)
-// when every piece inside the cylinder has one material state and every
-// piece outside another: the breakpoints are the CSG tracer's (the faces
-// and the cylinder), without the OpenMC particle machinery.
+// Analytic path in the fast pin cell or lattice (reflective box, one
+// z-cylinder per pin) when every piece inside a cylinder has one material
+// state and every piece outside all of them another: the breakpoints are the
+// CSG tracer's (the faces, the pins' boundaries and the cylinders), without
+// the OpenMC particle machinery.
 struct PinPath {
   int ok {-1};  // -1 unchecked, 0 not applicable, 1 on
-  int32_t m[2];
-  double k[2], d[2];
+  // material states, the outside first; state of every pin's cylinder
+  vector<int32_t> m;
+  vector<double> k, d;
+  vector<int> in;
 };
 PinPath& pin_path_state()
 {
@@ -1728,25 +1731,41 @@ bool pin_path_on()
   if (off || !fp.on)
     return false;
   if (pp.ok < 0) {
+    pp = PinPath();
     pp.ok = 1;
-    bool seen[2] = {false, false};
-    for (int iy = 0; iy < fp.ny; ++iy)
-      for (int ix = 0; ix < fp.nx; ++ix)
-        for (int in = 0; in < 2; ++in) {
-          const size_t k = fp.at(ix, iy, in);
-          if (fp.region[k] < 0 && fp.material[k] == MATERIAL_VOID)
+    pp.in.assign(static_cast<size_t>(fp.mx) * fp.my, -1);
+    auto state = [&](size_t q) {
+      for (size_t i = 0; i < pp.m.size(); ++i)
+        if (pp.m[i] == fp.material[q] && pp.k[i] == fp.sqrtkT[q] && pp.d[i] == fp.dm[q])
+          return static_cast<int>(i);
+      pp.m.push_back(fp.material[q]);
+      pp.k.push_back(fp.sqrtkT[q]);
+      pp.d.push_back(fp.dm[q]);
+      return static_cast<int>(pp.m.size()) - 1;
+    };
+    for (int in = 0; in < 2; ++in)
+      for (int iy = 0; iy < fp.ny; ++iy)
+        for (int ix = 0; ix < fp.nx; ++ix) {
+          const size_t q = fp.at(ix, iy, in);
+          if (fp.region[q] < 0 && fp.material[q] == MATERIAL_VOID)
             continue;  // piece absent (e.g. the cylinder misses this cell)
-          if (!seen[in]) {
-            seen[in] = true;
-            pp.m[in] = fp.material[k];
-            pp.k[in] = fp.sqrtkT[k];
-            pp.d[in] = fp.dm[k];
-          } else if (pp.m[in] != fp.material[k] || pp.k[in] != fp.sqrtkT[k] || pp.d[in] != fp.dm[k]) {
-            pp.ok = 0;
+          const int s = state(q);
+          if (!in) {
+            if (s != 0)
+              pp.ok = 0;
+            continue;
           }
+          int& own = pp.in[(iy / (fp.ny / fp.my)) * fp.mx + ix / (fp.nx / fp.mx)];
+          if (own < 0)
+            own = s;
+          else if (own != s)
+            pp.ok = 0;
         }
-    if (!seen[0] || !seen[1])
+    if (pp.m.empty())
       pp.ok = 0;
+    for (int s : pp.in)
+      if (s < 0)
+        pp.ok = 0;
   }
   return pp.ok == 1;
 }
@@ -1760,7 +1779,8 @@ double pin_trace(Position p, Direction u, double E, double L, XsProbe& probe,
   const PinPath& pp = pin_path_state();
   if (out)
     out->clear();
-  double sg[2] = {-1.0, -1.0};
+  static thread_local vector<double> sg;
+  sg.assign(pp.m.size(), -1.0);
   const double R2 = fp.R * fp.R;
   // in the row (RowScope): local position and the pin, x faces crossed
   const bool rw = row_mode();
@@ -1769,26 +1789,36 @@ double pin_trace(Position p, Direction u, double E, double L, XsProbe& probe,
     pin = row_pin(p.x, u.x);
     p = row_fold(p, pin);
   }
-  int in = ((p.x - fp.cx) * (p.x - fp.cx) + (p.y - fp.cy) * (p.y - fp.cy) < R2) ? 1 : 0;
+  // the pin of the lattice, the position nudged along the direction off a face
+  int jx = 0, jy = 0;
+  if (fp.mx > 1)
+    jx = std::min(std::max(static_cast<int>(std::floor((p.x + 1e-12 * u.x - fp.x0) / fp.wx)), 0), fp.mx - 1);
+  if (fp.my > 1)
+    jy = std::min(std::max(static_cast<int>(std::floor((p.y + 1e-12 * u.y - fp.y0) / fp.wy)), 0), fp.my - 1);
+  double cx = fp.cx + jx * fp.wx, cy = fp.cy + jy * fp.wy;
+  // the faces of a pin: the box's own where it has them
+  auto xf = [&](int j) { return j == fp.mx ? fp.x1 : fp.x0 + j * fp.wx; };
+  auto yf = [&](int j) { return j == fp.my ? fp.y1 : fp.y0 + j * fp.wy; };
+  int in = ((p.x - cx) * (p.x - cx) + (p.y - cy) * (p.y - cy) < R2) ? 1 : 0;
   double s = 0.0, tau = 0.0;
   const double INF = 1e300;
   for (int c = 0; c < 100000 && s < L; ++c) {
     double tx = INF, ty = INF, tz = INF, tc = INF;
     if (u.x > 0.0)
-      tx = (fp.x1 - p.x) / u.x;
+      tx = (xf(jx + 1) - p.x) / u.x;
     else if (u.x < 0.0)
-      tx = (fp.x0 - p.x) / u.x;
+      tx = (xf(jx) - p.x) / u.x;
     if (u.y > 0.0)
-      ty = (fp.y1 - p.y) / u.y;
+      ty = (yf(jy + 1) - p.y) / u.y;
     else if (u.y < 0.0)
-      ty = (fp.y0 - p.y) / u.y;
+      ty = (yf(jy) - p.y) / u.y;
     if (u.z > 0.0)
       tz = (fp.z1 - p.z) / u.z;
     else if (u.z < 0.0)
       tz = (fp.z0 - p.z) / u.z;
     const double a = u.x * u.x + u.y * u.y;
     if (a > 0.0) {
-      const double dx = p.x - fp.cx, dy = p.y - fp.cy;
+      const double dx = p.x - cx, dy = p.y - cy;
       const double b = dx * u.x + dy * u.y;
       const double cc = dx * dx + dy * dy - R2;
       const double disc = b * b - a * cc;
@@ -1806,11 +1836,12 @@ double pin_trace(Position p, Direction u, double E, double L, XsProbe& probe,
     tc = std::max(tc, 0.0);
     const double dd = std::min(std::min(tx, ty), std::min(tz, tc));
     const double len = std::min(dd, L - s);
-    if (sg[in] < 0.0)
-      sg[in] = (pp.m[in] != MATERIAL_VOID) ? probe.total(pp.m[in], E, pp.k[in], pp.d[in]) : 0.0;
+    const int q = in ? pp.in[static_cast<size_t>(jy) * fp.mx + jx] : 0;
+    if (sg[q] < 0.0)
+      sg[q] = (pp.m[q] != MATERIAL_VOID) ? probe.total(pp.m[q], E, pp.k[q], pp.d[q]) : 0.0;
     if (out)
-      out->push_back({rw ? row_unfold(p, pin) : p, u, s, len, pp.m[in], sg[in], tau});
-    tau += sg[in] * len;
+      out->push_back({rw ? row_unfold(p, pin) : p, u, s, len, pp.m[q], sg[q], tau});
+    tau += sg[q] * len;
     s += len;
     if (s >= L)
       break;
@@ -1819,8 +1850,13 @@ double pin_trace(Position p, Direction u, double E, double L, XsProbe& probe,
     p.z += dd * u.z;
     const double eps = 1e-12 * (1.0 + dd);
     if (tx - dd <= eps) {
-      const int np = pin + (u.x > 0.0 ? 1 : -1);
-      if (rw && np >= 0 && np < row().n) {
+      const int np = pin + (u.x > 0.0 ? 1 : -1), nj = jx + (u.x > 0.0 ? 1 : -1);
+      if (nj >= 0 && nj < fp.mx) {
+        // into the next pin of the lattice
+        p.x = xf(u.x > 0.0 ? nj : jx);
+        jx = nj;
+        cx = fp.cx + jx * fp.wx;
+      } else if (rw && np >= 0 && np < row().n) {
         // into the neighbouring pin of the row
         p.x = u.x > 0.0 ? fp.x0 : fp.x1;
         pin = np;
@@ -1830,8 +1866,15 @@ double pin_trace(Position p, Direction u, double E, double L, XsProbe& probe,
       }
     }
     if (ty - dd <= eps) {
-      p.y = u.y > 0.0 ? fp.y1 : fp.y0;
-      u.y = -u.y;
+      const int nj = jy + (u.y > 0.0 ? 1 : -1);
+      if (nj >= 0 && nj < fp.my) {
+        p.y = yf(u.y > 0.0 ? nj : jy);
+        jy = nj;
+        cy = fp.cy + jy * fp.wy;
+      } else {
+        p.y = u.y > 0.0 ? fp.y1 : fp.y0;
+        u.y = -u.y;
+      }
     }
     if (tz - dd <= eps) {
       p.z = u.z > 0.0 ? fp.z1 : fp.z0;

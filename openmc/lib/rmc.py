@@ -1231,6 +1231,12 @@ def fast_pin_setup(box, cyl, nxy):
                                    c_int(int(nxy[0])), c_int(int(nxy[1])))
 
 
+def fast_lattice_setup(box, radius, nxy, mxy):
+    """The same for a lattice of mxy = (mx, my) pins in the box, a cylinder of the radius at the centre of each (any
+    material, per pin), nxy mesh cells over the whole box."""
+    _dll.openmc_rmc_fast_lattice_setup(*[c_double(v) for v in box], c_double(radius), *[c_int(int(v)) for v in (*nxy, *mxy)])
+
+
 def fast_pin_set(on):
     """Switch the fast tracer on or off (after fast_pin_setup)."""
     _dll.openmc_rmc_fast_pin_set(c_int(int(bool(on))))
@@ -1456,6 +1462,13 @@ def set_responses(mat_index, nucs, kinds):
     kd = np.ascontiguousarray(kinds, dtype=np.int32)
     _dll.openmc_rmc_set_responses(c_int32(int(mat_index)), c_int(len(nu)), nu.ctypes.data_as(POINTER(c_int)),
                                   kd.ctypes.data_as(POINTER(c_int)))
+
+
+def set_response_materials(mat_indices):
+    """Further materials that the responses set last score in (the other fuels of a lattice). A nuclide that a
+    material does not hold scores zero there."""
+    m = np.ascontiguousarray(mat_indices, dtype=np.int32)
+    _dll.openmc_rmc_set_response_materials(c_int(len(m)), m.ctypes.data_as(POINTER(c_int32)))
 
 
 def set_response_windows(elo, ehi):
@@ -2652,6 +2665,14 @@ def set_child_cells(edges=None, mclass=None):
     m = np.ascontiguousarray(mclass, dtype=np.int32)
     _child_cells_shape[:] = [int(m.max()) + 1, len(e)]
     _dll.openmc_rmc_set_child_cells(c_int(len(e) - 1), _dp(e), c_int(len(m)), m.ctypes.data_as(POINTER(c_int)))
+
+
+def set_child_regions(rclass):
+    """After set_child_cells: the class of every field region in place of the materials' (the pins of a lattice)."""
+    c = np.ascontiguousarray(rclass, dtype=np.int32)
+    if _dll.openmc_rmc_set_child_regions(c_int64(len(c)), c.ctypes.data_as(POINTER(c_int))) != 0:
+        raise ValueError('set_child_regions: child cells off, or not one class per field region')
+    _child_cells_shape[0] = int(c.max()) + 1
 
 
 _child_cells_shape = [0, 0]

@@ -5,6 +5,8 @@ Coordinates in the unit cube, each uniform for a state uniform in volume, lethar
   fuel       lethargy, (r / R)^2, |cosine to the axis|, azimuth of the direction from the radius (mod reflection)
   moderator  lethargy, the area coordinate from the pin's surface outwards, the area coordinate along the octant, and the same two
              of the direction
+In a lattice the pins of one fuel share their boxes: class 2 t is the moderator of the pins of fuel t, 2 t + 1 their fuel, and the
+pin is drawn at random among them (a pin without fuel: its whole area).
 The position's azimuth in the fuel and the symmetry image are drawn at random. A box is split where that lowers sum_b vol_b
 rms_b(r) most: its square is the second moment of the injected weights times their number, W^2 at best for a residual that
 is constant in every box."""
@@ -14,23 +16,35 @@ import numpy as np
 
 
 class Map:
-    def __init__(self, P, R, V, emin=1e-5, emax=2e7):
-        self.P, self.R = P, R
+    def __init__(self, P, R, V, emin=1e-5, emax=2e7, pins=None):
+        """P pitch, R fuel radius, V volume of the problem; pins [my, mx] the fuel of every pin (-1 none), None for one centred pin."""
+        self.P, self.R, self.V = P, R, V
         self.u0, self.du = np.log(emin), np.log(emax * (1 - 1e-9)) - np.log(emin)
+        self.pins = None if pins is None else np.asarray(pins, int)
+        t = np.zeros(1, int) if pins is None else self.pins.ravel()
+        self.kinds = np.unique(t)
+        self.own = [np.flatnonzero(t == k) for k in self.kinds]
         f = np.linspace(0, np.pi / 4, 4001)
-        a = P * P / 8 * np.tan(f) - R * R / 2 * f
-        self.f, self.a = f, a / a[-1]
-        s = np.pi * R * R / (P * P)
-        self.vol = np.array([(1 - s) * V, s * V]) * self.du      # measure of the unit cube by material (moderator, fuel)
+        self.f, self.a, vol = f, [], []
+        for k, o in zip(self.kinds, self.own):
+            r2 = R * R if k >= 0 else 0.0
+            a = P * P / 8 * np.tan(f) - r2 / 2 * f
+            self.a.append(a / a[-1])
+            s = np.pi * r2 / (P * P)
+            vol += [(1 - s) * V * o.size / t.size, s * V * o.size / t.size]
+        self.vol = np.array(vol) * self.du                # measure of the unit cube by class (moderator, fuel of every kind of pin)
 
     def state(self, m, q, rng):
-        """Points, energies and directions of coordinates q [n, 5] in material m [n]; the fuel ignores q[:, 2]."""
+        """Points, energies and directions of coordinates q [n, 5] in class m [n]; the fuel ignores q[:, 2]."""
         n = len(m)
-        fuel = m == 1
+        fuel, kind = m % 2 == 1, m // 2
         E = np.exp(self.u0 + self.du * q[:, 0])
-        ph = np.interp(q[:, 2], self.a, self.f)
+        ph, R2 = np.empty(n), np.where(self.kinds[kind] >= 0, self.R ** 2, 0.0)
+        for k, a in enumerate(self.a):
+            i = kind == k
+            ph[i] = np.interp(q[i, 2], a, self.f)
         rm = self.P / (2 * np.cos(ph))
-        r = np.where(fuel, self.R * np.sqrt(q[:, 1]) * (1 - 1e-12), np.sqrt(self.R ** 2 + q[:, 1] * (rm ** 2 - self.R ** 2)))
+        r = np.where(fuel, self.R * np.sqrt(q[:, 1]) * (1 - 1e-12), np.sqrt(R2 + q[:, 1] * (rm ** 2 - R2)))
         g = rng.integers(8, size=n)
         ph = np.where(fuel, 2 * np.pi * rng.random(n), np.where(g & 1, -ph, ph) + (g >> 1) * np.pi / 2)
         x, y = r * np.cos(ph), r * np.sin(ph)
@@ -38,7 +52,15 @@ class Map:
         az = ph + np.pi * q[:, 4] * np.where(rng.random(n) < 0.5, -1, 1)
         s = np.sqrt(1 - z * z)
         h = 0.5 * self.P * (1 - 1e-12)
-        return np.c_[np.clip(x, -h, h), np.clip(y, -h, h)], E, np.c_[s * np.cos(az), s * np.sin(az), z]
+        x, y = np.clip(x, -h, h), np.clip(y, -h, h)
+        if self.pins is not None:
+            p = np.empty(n, int)
+            for k, o in enumerate(self.own):
+                i = kind == k
+                p[i] = o[rng.integers(o.size, size=int(i.sum()))]
+            mx = self.pins.shape[1]
+            x, y = x + (p % mx + 0.5) * self.P, y + (p // mx + 0.5) * self.P
+        return np.c_[x, y], E, np.c_[s * np.cos(az), s * np.sin(az), z]
 
 
 class Tree:
@@ -60,10 +82,10 @@ class Tree:
 
 
 def start(vol, bins=300):
-    k = np.linspace(0, 1, bins + 1)
-    lo, hi = np.zeros((2 * bins, 5)), np.ones((2 * bins, 5))
-    lo[:, 0], hi[:, 0] = np.tile(k[:-1], 2), np.tile(k[1:], 2)
-    return Tree(np.repeat([0, 1], bins), lo, hi, np.ones(2 * bins), vol)
+    k, c = np.linspace(0, 1, bins + 1), np.flatnonzero(vol > 0)
+    lo, hi = np.zeros((c.size * bins, 5)), np.ones((c.size * bins, 5))
+    lo[:, 0], hi[:, 0] = np.tile(k[:-1], c.size), np.tile(k[1:], c.size)
+    return Tree(np.repeat(c, bins), lo, hi, np.ones(c.size * bins), vol)
 
 
 def grow(m, q, r2, leaves, vol, least=40, cuts=8, shrink=10.0):
@@ -80,7 +102,7 @@ def grow(m, q, r2, leaves, vol, least=40, cuts=8, shrink=10.0):
         if i.size < 2 * least:
             return J, out
         for d in range(5):
-            if a == 1 and d == 2:
+            if a % 2 == 1 and d == 2:
                 continue
             x = (q[i, d] - lo[d]) / (hi[d] - lo[d])
             t = np.quantile(x, np.arange(1, cuts) / cuts) if d in (0, 1) else np.array([0.5])
@@ -93,7 +115,7 @@ def grow(m, q, r2, leaves, vol, least=40, cuts=8, shrink=10.0):
                 out = (float(g[j]), (d, lo[d] + t[j] * (hi[d] - lo[d])))
         return J, out
 
-    for a in (0, 1):
+    for a in np.flatnonzero(vol > 0):
         i, lo, hi = np.flatnonzero(m == a), np.zeros(5), np.ones(5)
         J, (g, s) = best(i, lo, hi, a)
         heapq.heappush(heap, (-g * np.sqrt(vol[a]), tie, a, i, lo, hi, s, None)); tie += 1
@@ -119,7 +141,7 @@ def grow(m, q, r2, leaves, vol, least=40, cuts=8, shrink=10.0):
 def build(F, M, M2, rng, samples=(50_000, 150_000, 400_000), leaves=20000, verbose=True):
     """The proposal for the residual of field F, evaluated as a run does (M lines, M2 directions of the control)."""
     c = F.cell
-    G = Map(c.P, float(c.rr[-1]), float(c.V.sum()), emax=float(F.e[-1]))
+    G = Map(c.p, float(c.rr[-1]), float(c.V.sum()), emax=float(F.e[-1]), pins=getattr(c, 'layout', None))
     T = start(G.vol)
     for n in samples:
         i, q, f = T.draw(n, rng)
@@ -133,12 +155,12 @@ def build(F, M, M2, rng, samples=(50_000, 150_000, 400_000), leaves=20000, verbo
 
 
 def save(path, G, T):
-    np.savez(path, m=T.m, lo=T.lo, hi=T.hi, rms=T.rms, P=G.P, R=G.R, V=G.vol.sum() / G.du, emax=np.exp(G.u0 + G.du))
+    np.savez(path, m=T.m, lo=T.lo, hi=T.hi, rms=T.rms, P=G.P, R=G.R, V=G.V, emax=np.exp(G.u0 + G.du), **({} if G.pins is None else dict(pins=G.pins)))
 
 
 def load(path):
     z = np.load(path)
-    G = Map(float(z['P']), float(z['R']), float(z['V']), emax=float(z['emax']))
+    G = Map(float(z['P']), float(z['R']), float(z['V']), emax=float(z['emax']), pins=z['pins'] if 'pins' in z.files else None)
     return G, Tree(z['m'], z['lo'], z['hi'], z['rms'], G.vol)
 
 

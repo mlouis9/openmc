@@ -24,44 +24,49 @@ from snap_field import NM, ORD
 
 class Tracks:
     """Stored tracks. A ray's point lies where scoring begins, dead upstream of it the track starts with the cell's mean flux:
-    quasi-random points then converge as such (snapfield/first_flight.py)."""
+    quasi-random points then converge as such (snapfield/first_flight.py). Rays [n, 4]: point in the periodic cell, azimuth,
+    cosine. Sweeps hold the representatives of the regions alone."""
 
     def __init__(self, cell, rays, dead=40.0, act=20.0):
         self.c, self.dead = cell, dead
         rays, s = np.array(rays), np.sqrt(1 - rays[:, 3] ** 2)
         for i, f in ((0, np.cos), (1, np.sin)):
-            rays[:, i] = (rays[:, i] - dead * s * f(rays[:, 2]) + 0.5 * cell.P) % cell.P - 0.5 * cell.P
+            rays[:, i] = (rays[:, i] - dead * s * f(rays[:, 2]) + 0.5 * cell.L[i]) % cell.L[i] - 0.5 * cell.L[i]
         L = self.lib = cell.lib
         d, i = np.ctypeslib.ndpointer(float, flags='C'), np.ctypeslib.ndpointer(np.int32, flags='C')
         L.tracks_new.restype = C.c_void_p
-        L.tracks_new.argtypes = [C.c_double, C.c_int, C.c_int, d, i, i, C.c_int64, d, C.c_double]
-        L.tracks_sweep.argtypes = [C.c_void_p, C.c_int, i, C.c_int, d, d, d, C.c_double, d, d, d]
+        L.tracks_new.argtypes = [C.c_double, C.c_double, C.c_int, C.c_int, C.c_int, C.c_int, d, i, i, C.c_int64, d, C.c_double]
+        L.tracks_sweep.argtypes = [C.c_void_p, C.c_int, i, i, i, C.c_int, d, d, d, C.c_double, d, d, d]
         L.tracks_free.argtypes = [C.c_void_p]
-        self.t = L.tracks_new(cell.P, cell.n, cell.rr.size, cell.rr, cell.mod, cell.fuel.ravel(), len(rays), np.ascontiguousarray(rays).ravel(), dead + act)
+        self.t = L.tracks_new(*cell.L, *cell.N, cell.nl, cell.rr.size, cell.rr, cell.mod, cell.fuel.ravel(), len(rays), np.ascontiguousarray(rays).ravel(), dead + act)
+        rep, op = cell.representatives()
+        self.u, at = np.unique(rep, return_inverse=True)
+        self.at, self.mat, self.V = at.astype(np.int32), cell.mat[self.u].astype(np.int32), np.bincount(at, cell.V)
+        self.op = np.array([4 * sw + 2 * (fx < 0) + (fy < 0) for _, sw, fx, fy in cell.maps], np.int32)[op]
         self.n = 0
 
     def __del__(self):
         self.lib.tracks_free(self.t)
 
     def sweep(self, st, q):
-        """Region moments [R, NM, nE] of 4 pi psi, averaged over the symmetries; every energy conserves neutrons exactly."""
-        c, nE = self.c, st.shape[1]
-        I, ln, A = np.zeros(c.R * NM * nE), np.zeros(c.R), np.zeros(c.R * NM)
-        self.lib.tracks_sweep(self.t, c.R, c.mat, nE, np.ascontiguousarray(st).ravel(), np.ascontiguousarray(q).ravel(), (c.V @ q[:, 0]) / (c.V @ st[c.mat]), self.dead, I, ln, A)
-        I = c.symmetrize(I.reshape(c.R, NM, nE))
+        """Moments [representatives, NM, nE] of 4 pi psi from the emission of the representatives; every energy conserves neutrons exactly."""
+        R, nE = self.u.size, st.shape[1]
+        I, ln, A = np.zeros(R * NM * nE), np.zeros(R), np.zeros(R * NM)
+        S = st[self.mat]
+        self.lib.tracks_sweep(self.t, R, self.at, self.op, self.mat, nE, np.ascontiguousarray(st).ravel(), np.ascontiguousarray(q).ravel(), (self.V @ q[:, 0]) / (self.V @ S), self.dead, I, ln, A)
+        I = I.reshape(R, NM, nE)
         if not hasattr(self, 'ln'):
-            self.A = c.symmetrize(A.reshape(c.R, NM))
-            self.ln = c.symmetrize(np.repeat(ln[:, None], NM, 1) * np.eye(1, NM))[:, 0]
+            self.A, self.ln = A.reshape(R, NM), ln
             # a sliver of a ring that no ray crosses takes the flux of the other pieces of its ring
-            self.empty = [(r, np.flatnonzero(np.isin(np.arange(c.R), c.fuel[:, np.argwhere(c.fuel == r)[0][1]]) & (self.ln > 0))) for r in np.flatnonzero(self.ln <= 0)]
+            c, u = self.c, self.u
+            self.empty = [(r, np.flatnonzero((c.pin[u] == c.pin[u[r]]) & (c.ring[u] == c.ring[u[r]]) & (ln > 0))) for r in np.flatnonzero(ln <= 0)]
             for r, _ in self.empty:
                 self.ln[r] = 1.0
         out = I / self.ln[:, None, None]
         for r, o in self.empty:
             out[r] = np.tensordot(self.ln[o] / self.ln[o].sum(), out[o], 1)
         out[:, 1:] -= (self.A[:, 1:] / self.ln[:, None])[:, :, None] * out[:, :1]
-        S = st[c.mat]
-        out[:, 0] += (c.V @ (q[:, 0] - S * out[:, 0])) / (c.V @ S)
+        out[:, 0] += (self.V @ (q[:, 0] - S * out[:, 0])) / (self.V @ S)
         self.n += nE
         return out
 
@@ -182,11 +187,10 @@ class Scatter:
 
 
 def run(cell, mixes, e, fission, tracks, lmax=2, width=0.01, tol=1e-6, maxit=12, minbins=8, verbose=True):
-    """(E, F, stats): F [bins, representatives, NM] = E I of the region moments (float32), highest energies last."""
+    """(E, F, stats): F [bins, representatives, NM] = E I of the region moments (float32), highest energies last.
+    fission(E) [representatives, nE]: the isotropic source."""
     Em, du = np.sqrt(e[1:] * e[:-1]), np.diff(np.log(e))
-    rep, op = cell.representatives()
-    u = np.unique(rep)
-    at = np.searchsorted(u, rep)
+    u = tracks.u
     st = np.array([m.total(Em) for m in mixes])
     K = [Scatter(m, e, lmax) for m in mixes]
     if verbose:
@@ -195,6 +199,7 @@ def run(cell, mixes, e, fission, tracks, lmax=2, width=0.01, tol=1e-6, maxit=12,
     ms = [np.flatnonzero(ORD == l) for l in range(lmax + 1)]
     # F by material and order: [bins, columns = representatives x moments of the order]
     F = [[np.zeros((Em.size, c.size * k.size), np.float64) for k in ms] for c in cols]
+    biggest = max(64, min(512, int(1.2e9 / (8 * NM * u.size * max(1, int(os.environ.get('OMP_NUM_THREADS', 1)))))))       # bins of a block: the sweep's memory
 
     def emission(b0, b1, s0, s1):
         q = np.zeros((u.size, NM, b1 - b0))
@@ -202,34 +207,20 @@ def run(cell, mixes, e, fission, tracks, lmax=2, width=0.01, tol=1e-6, maxit=12,
             for l, y in enumerate(K[m](F[m], b0, b1, s0, s1)):
                 q[np.ix_(c, ms[l])] = y.reshape(b1 - b0, c.size, -1).transpose(1, 2, 0)
         return q
-
-    def expand(q):
-        out = np.empty((cell.R,) + q.shape[1:])
-        for o, (p, sw, fx, fy) in enumerate(cell.maps):
-            r = np.flatnonzero(op == o)
-            if r.size:
-                Y = q[at[r]]
-                a, b_ = (2, 1) if sw else (1, 2)
-                sx, sy = (fy, fx) if sw else (fx, fy)
-                out[r, 0], out[r, 1], out[r, 2] = Y[:, 0], sx * Y[:, a], sy * Y[:, b_]
-                out[r, 3], out[r, 4] = (Y[:, 4], Y[:, 3]) if sw else (Y[:, 3], Y[:, 4])
-                out[r, 5] = fx * fy * Y[:, 5]
-        return out
     b1, t0, its, nb, nxt = Em.size, time.perf_counter(), 0, 0, 0.1
     last = None
     while b1 > 0:
         b0 = min(np.searchsorted(np.log(e), np.log(e[b1]) - width), b1 - minbins)
-        b0 = max(int(b0), 0, b1 - 512)
-        qf = np.zeros((cell.R, NM, b1 - b0)); qf[:, 0] = fission(Em[b0:b1])
-        up = expand(emission(b0, b1, b1, Em.size)) + qf
+        b0 = max(int(b0), 0, b1 - biggest)
+        up = emission(b0, b1, b1, Em.size)
+        up[:, 0] += fission(Em[b0:b1])
         if last is not None:                        # first guess: E Sigma-free flux of the block above
             for m, c in enumerate(cols):
                 for l, k in enumerate(ms):
                     F[m][l][b0:b1] = last[np.ix_(c, k)].reshape(1, -1)
         old = None
         for it in range(maxit):
-            q = up + expand(emission(b0, b1, b0, b1))
-            I = tracks.sweep(st[:, b0:b1], q)[u] * Em[b0:b1]
+            I = tracks.sweep(st[:, b0:b1], up + emission(b0, b1, b0, b1)) * Em[b0:b1]
             for m, c in enumerate(cols):
                 for l, k in enumerate(ms):
                     F[m][l][b0:b1] = I[np.ix_(c, k)].transpose(2, 0, 1).reshape(b1 - b0, -1)
@@ -252,20 +243,20 @@ def run(cell, mixes, e, fission, tracks, lmax=2, width=0.01, tol=1e-6, maxit=12,
 
 
 def summary(cell, mixes, e, F, reps, births, dens, data):
-    """k and rates of the whole cell per neutron produced, with midpoint cross sections."""
+    """k and rates of the whole cell per neutron produced, with midpoint cross sections. dens: the materials' atom densities."""
     Em, du = np.sqrt(e[1:] * e[:-1]), np.diff(np.log(e))
     rep, _ = cell.representatives()
     W = np.bincount(np.searchsorted(reps, rep), cell.V, reps.size)
     fl = [(F[:, cell.mat[reps] == m, 0] @ W[cell.mat[reps] == m]) * du for m in range(len(mixes))]     # volume and bin integrated flux
-    P = fl[1] @ mixes[1].nufission(Em)
+    P = sum(f @ m.nufission(Em) for f, m in zip(fl[1:], mixes[1:]))
     A = sum(f @ m.absorption(Em) for f, m in zip(fl, mixes))
     cut = 0.0                                               # scattered below the lowest edge
     for f, m in zip(fl, mixes):
         for d, N in m.items:
             al = ((d.A - 1) / (d.A + 1)) ** 2
             cut += f @ (N * d.on(2, Em) * np.clip((e[0] - al * Em) / ((1 - al) * Em), 0, 1))
-    return dict(k=P / births, absorption=A / births, cutoff=cut / births, U238c=fl[1] @ (dens['U238'] * data['U238'].capture(Em)) / P,
-                U238f=fl[1] @ (dens['U238'] * data['U238'].fission(Em)) / P, U235f=fl[1] @ (dens['U235'] * data['U235'].fission(Em)) / P)
+    rate = lambda n, k: sum(f @ (c.get(n, 0.0) * getattr(data[n], k)(Em)) for f, c in zip(fl[1:], dens[1:])) / P
+    return dict(k=P / births, absorption=A / births, cutoff=cut / births, U238c=rate('U238', 'capture'), U238f=rate('U238', 'fission'), U235f=rate('U235', 'fission'))
 
 
 class Solution:
@@ -274,7 +265,7 @@ class Solution:
     def __init__(self, path, field):
         d = np.load(path)
         self.e, self.F, self.reps = d['e'], d['F'], d['reps']
-        self.cell = sf.Cell(field, rings=tuple(d['rings']))
+        self.cell = sf.cell(field, rings=tuple(d['rings']))
         self.x = 0.5 * (np.log(self.e[1:]) + np.log(self.e[:-1]))
         self.births = float(d['births'])
 
@@ -377,7 +368,7 @@ def main():
     ap.add_argument('--field', required=True)
     ap.add_argument('--xs', required=True)
     ap.add_argument('--out', required=True)
-    ap.add_argument('--rays', type=int, default=1024)
+    ap.add_argument('--rays', type=int, default=1024, help='rays per pin')
     ap.add_argument('--seed', type=int, default=11)
     ap.add_argument('--dlog', type=float, default=0.2, help='variation of a total cross section inside a bin; 0.05 for a reference solution')
     ap.add_argument('--wmax', type=float, nargs=3, default=[1e-2, 4e-3, 2e-3], help='largest bin width in lethargy below 1 eV, below 20 keV, above (5e-3 2e-3 1e-3 for a reference)')
@@ -393,15 +384,18 @@ def main():
     import geometry
     comp = geometry.compositions()
     data, mixes = library(a.xs, comp)
-    cell = sf.Cell(a.field, rings=tuple(float(v) for v in a.rings.split(',')))
+    cell = sf.cell(a.field, rings=tuple(float(v) for v in a.rings.split(',')))
     src = sf.FieldSource(a.field, cell)
     ed, pts = [a.emin, 1.0, 2e4, src.ge[-1]], [d.E for d in data.values()]
     e = np.concatenate([sf.fine_bins(np.array(ed[i:i + 2]), mixes, pts, a.dlog, w)[:-1] for i, w in enumerate(a.wmax)] + [ed[-1:]])
     print(f'{cell.R} regions, {e.size - 1} bins', flush=True)
     births = (cell.V[:, None] * src.f / np.exp(src.x) * src.dE).sum()
-    tr = Tracks(cell, sf.sobol(a.rays, cell.P, a.seed))
+    rays = sf.sobol(a.rays * cell.npins, 1.0, a.seed)
+    rays[:, :2] *= cell.L
+    tr = Tracks(cell, rays)
+    src.f = src.f[tr.u]
     Em, F, info = run(cell, mixes, e, lambda E: src.at(E, 'f'), tr, width=a.width, tol=a.tol)
-    s = summary(cell, mixes, e, F, info['reps'], births, comp[1], data)
+    s = summary(cell, mixes, e, F, info['reps'], births, comp, data)
     print(info['blocks'], 'blocks,', round(info['sweeps'], 2), 'sweeps per bin,', round(info['time']), 's;', {k: float(np.round(v, 7)) for k, v in s.items()}, flush=True)
     np.savez(a.out, e=e, F=F, reps=info['reps'], births=births, rings=cell.rr, seed=a.seed, rays=a.rays, **s)
 

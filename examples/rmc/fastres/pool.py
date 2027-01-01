@@ -8,6 +8,9 @@ With --precompute (process seconds) the second table gives the gain of a whole s
 the field's preparation and the inactive generations counted: the time analog needs over the time needed here; 'all' is the
 slowest response on both sides.
 
+For a lattice 'pin total' is the total of all fuel, and two more columns give the median over the pins of the FOM and the largest deviation
+of a pin from analog in standard deviations; --pins lists the pins.
+
 The gate is the sampled residual less the law that balancing sets it to (from the constants), pooled over the replicas: an error of the
 law biases every response of a balanced run and no single run can see one of 1e-4 (round 29). Its sum is in neutrons per neutron
 produced, i.e. about the relative error that it can cause in k or in an absorption."""
@@ -30,15 +33,24 @@ def rates(z):
     return out
 
 
+def by_pin(Y, pin):
+    """Sums over the regions of every pin [replicas, pins]; None for a single pin. Pins without the nuclide are left out."""
+    if pin is None or pin.max() == 0 or Y.shape[1] != pin.size:
+        return None
+    X = np.array([np.bincount(pin, y) for y in Y])
+    return X[:, X.mean(0) > 0], np.flatnonzero(X.mean(0) > 0)
+
+
 def gate(P, Z):
     """Pooled over replicas from the packs, or only the sum from the logs of runs that did not store it."""
     if all('gate' in z.files for z in Z):
         m, v = np.mean([z['gate'] for z in Z], 0), np.mean([z['gate_var'] for z in Z], 0) / len(Z)
         ok = v > 0
         x = m[ok] / v[ok] ** 0.5
-        e, h = Z[0]['gate_edges'], len(m) // 2
+        e = Z[0]['gate_edges']
+        h = len(e)                                        # classes of balance.py: fuel and moderator of pin after pin
         w = np.flatnonzero(ok)[np.argsort(-np.abs(x))[:3]]
-        nm = lambda c: f"{('fuel', 'moderator')[c // h]} " + (f'{e[c % h]:.3g}-{e[c % h + 1]:.3g} eV' if c % h < h - 1 else 'births')
+        nm = lambda c: ('fuel', 'moderator')[c // h % 2] + (f' of pin {c // h // 2} ' if len(m) > 2 * h else ' ') + (f'{e[c % h]:.3g}-{e[c % h + 1]:.3g} eV' if c % h < h - 1 else 'births')
         return (f'  gate: {ok.sum()} cells, chi2 per cell {np.mean(x ** 2):.2f} (1 +- {(2 / ok.sum()) ** 0.5:.2f}), sum {m.sum():+.1e} +- {(np.mean([z["gate_sum_var"] for z in Z]) / len(Z)) ** 0.5:.1e}; '
                 + 'largest: ' + ', '.join(f'{nm(c)} {m[c]:+.1e} +- {v[c] ** 0.5:.1e}' for c in w))
     g = []
@@ -58,6 +70,7 @@ def main():
     ap.add_argument('sets', nargs='+')
     ap.add_argument('--analog')
     ap.add_argument('--precompute', type=float, default=0.0)
+    ap.add_argument('--pins', action='store_true', help='the rates of every pin')
     a = ap.parse_args()
     A = {}
     if a.analog:
@@ -86,18 +99,24 @@ def main():
         q_ = gate(P, Z)
         if q_:
             print(q_)
-        print(f'  {"":9s}{"pin total":>13s} {"rel. se":>8s} {"V t pin":>9s} {"V t region":>10s}   {"- analog, %":>18s}   {"FOM pin [90 %]":>22s} {"with inactive":>13s} {"FOM median region":>18s}')
-        cost = {}
+        print(f'  {"":9s}{"pin total":>13s} {"rel. se":>8s} {"V t pin":>9s} {"V t region":>10s}   {"- analog, %":>18s}   {"FOM pin [90 %]":>22s} {"with inactive":>13s} {"FOM median region":>18s}' + (f' {"median pin":>12s} {"worst sd":>8s}' if 'pin' in Z[0].files and Z[0]['pin'].max() > 0 else ''))
+        cost, lines = {}, []
+        pin = Z[0]['pin'] if 'pin' in Z[0].files else None
         for x in R[0]:
             Y = np.array([r[x] for r in R])
             W = Y.sum(1)
             if n < 2 or x == 'nf':
                 continue
             v = W.var(ddof=1) / W.mean() ** 2 * T
+            Y = Y[:, Y.mean(0) > 0]
             vr = Y.var(0, ddof=1) / Y.mean(0) ** 2 * T
+            own = by_pin(np.array([r[x] for r in R]), pin)
             line = f'  {x:9s}{W.mean():13.6g} {(v / T / n) ** 0.5:8.1e} {v * t:9.2e} {np.median(vr) * t:10.2e}'
             if x in A:
                 B = A[x]
+                if pin is not None and pin.max() > 0:     # the mesh cells that hold fuel, in the order of the regions
+                    some = np.flatnonzero(A['flux'].mean(0) > 0)
+                    ap_ = by_pin(B[:, some], pin) if some.size == pin.size else None
                 B = B[:, B.mean(0) > 1e-3 * B.mean(0).max()]
                 C = B.sum(1)
                 va = C.var(ddof=1) / C.mean() ** 2 * Ta
@@ -107,7 +126,16 @@ def main():
                 lo, hi = q / fdist.ppf(0.95, len(C) - 1, n - 1), q / fdist.ppf(0.05, len(C) - 1, n - 1)
                 line += f'   {100 * d:+.4f} +- {100 * s:.4f}   {q:6.1f} [{lo:5.1f}, {hi:5.1f}] {q * T / (T + I):13.1f} {vb * ta / (np.median(vr) * t):18.1f}'
                 cost[x] = (va * ta, v * t, vb * ta, np.median(vr) * t)
+                if own is not None and ap_ is not None:
+                    u, c = own[0], ap_[0]
+                    ru, rc = u.var(0, ddof=1) / u.mean(0) ** 2, c.var(0, ddof=1) / c.mean(0) ** 2
+                    dp = u.mean(0) / c.mean(0) - 1
+                    sp_ = (ru / n + rc / len(c)) ** 0.5
+                    line += f' {np.median(rc * Ta * ta / (ru * T * t)):12.1f} {np.abs(dp / sp_).max():8.1f}'
+                    lines += [f'    {x:9s} pin {q:3d} {m:13.6g}  se {1e2 * (r_ / n) ** 0.5:.4f} %   - analog {100 * e:+.4f} +- {100 * s_:.4f} %' for q, m, r_, e, s_ in zip(own[1], u.mean(0), ru, dp, sp_)]
             print(line)
+        if a.pins:
+            print('\n'.join(lines))
         if a.precompute and cost:
             c = np.array([cost[x] for x in cost if x not in ('U235:c', 'Pu239:c', 'Pu241:c')])
             fix = a.precompute + I * t

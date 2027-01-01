@@ -175,6 +175,86 @@ def materials():
     return fuel, mod
 
 
+# ---------------------------------------------------------------- a lattice of different pins
+CELL_LAT_FUEL, CELL_LAT_MOD = 1000, 3000          # + pin, counted along x first
+
+
+def lattice_spec():
+    """RMC_LATTICE=file.json: {"pins": rows of fuel numbers from the lowest y up (-1: no fuel), "fuels": [...]}; a fuel is "fresh"
+    (materials()), a number (its enrichment in per cent, UO2 at 10.4 g/cm3), the path of a json file of atom densities {nuclide:
+    1 / (b cm)}, relative to this one, or those densities themselves. Returns (pins [my, mx], fuels) or None."""
+    import json
+    import numpy as np
+    f = os.environ.get('RMC_LATTICE')
+    if not f:
+        return None
+    d = json.load(open(f))
+    base = os.path.dirname(os.path.abspath(f))
+    fuels = [json.load(open(x if os.path.isabs(x) else os.path.join(base, x))) if isinstance(x, str) and x != 'fresh' else x for x in d['fuels']]
+    return np.asarray(d['pins'], int), fuels
+
+
+def lattice_materials():
+    """[moderator, fuel, ...]; the first fuel has the pin cell's id, the others 101, 102, ..."""
+    _, fuels = lattice_spec()
+    first, mod = materials()
+    out = [mod]
+    for i, x in enumerate(fuels):
+        mid = MAT_FUEL if i == 0 else 100 + i
+        if x == 'fresh':
+            m = first.clone()
+            m.id = mid
+        else:
+            m = openmc.Material(material_id=mid)
+            if isinstance(x, dict):
+                for nuc, n in sorted(x.items()):
+                    if n > 0.0:
+                        m.add_nuclide(nuc, float(n))
+                m.set_density('sum')
+            else:
+                m.add_element('U', 1.0, enrichment=float(x))
+                m.add_element('O', 2.0)
+                m.set_density('g/cm3', 10.4)
+        m.name = f'fuel {i}'
+        out.append(m)
+    return out
+
+
+def lattice(particles=10_000, batches=110, inactive=10, seed=1):
+    """The lattice of RMC_LATTICE in the box 0 .. mx PITCH, 0 .. my PITCH, reflective on every face: (model, mesh)."""
+    pins, _ = lattice_spec()
+    my, mx = pins.shape
+    mats = lattice_materials()
+    openmc.reset_auto_ids()
+    pl = [openmc.XPlane(0.0), openmc.XPlane(mx * PITCH), openmc.YPlane(0.0), openmc.YPlane(my * PITCH), openmc.ZPlane(-HEIGHT / 2), openmc.ZPlane(HEIGHT / 2)]
+    for q in pl:
+        q.boundary_type = 'reflective'
+    box = +pl[0] & -pl[1] & +pl[2] & -pl[3] & +pl[4] & -pl[5]
+    cyl = openmc.ZCylinder(surface_id=SURF_PIN, r=R_FUEL)
+    univ = []
+    for j in range(my):
+        for i in range(mx):
+            p, t = j * mx + i, int(pins[j, i])
+            if t < 0:
+                c = [openmc.Cell(cell_id=CELL_LAT_MOD + p, fill=mats[0])]
+            else:
+                c = [openmc.Cell(cell_id=CELL_LAT_FUEL + p, fill=mats[1 + t], region=-cyl), openmc.Cell(cell_id=CELL_LAT_MOD + p, fill=mats[0], region=+cyl)]
+            univ.append(openmc.Universe(universe_id=100 + p, cells=c))
+    lat = openmc.RectLattice(lattice_id=50)
+    lat.lower_left, lat.pitch = (0.0, 0.0), (PITCH, PITCH)
+    lat.universes = [[univ[j * mx + i] for i in range(mx)] for j in reversed(range(my))]        # rows from the top
+    geom = openmc.Geometry(openmc.Universe(universe_id=UNIV_ROOT, cells=[openmc.Cell(cell_id=10, fill=lat, region=box)]))
+    s = openmc.Settings()
+    s.run_mode, s.particles, s.batches, s.inactive, s.seed = 'eigenvalue', particles, batches, inactive, seed
+    s.source = openmc.IndependentSource(space=openmc.stats.Box((0, 0, -HEIGHT / 2), (mx * PITCH, my * PITCH, HEIGHT / 2)), constraints={'fissionable': True})
+    matched_physics(s)
+    mesh = openmc.RegularMesh(mesh_id=MESH_SR)
+    mesh.lower_left, mesh.upper_right = (0.0, 0.0, -HEIGHT / 2), (mx * PITCH, my * PITCH, HEIGHT / 2)
+    mesh.dimension = (mx * MESH_N, my * MESH_N, 1)
+    used = [m for i, m in enumerate(mats) if i == 0 or (pins == i - 1).any()]
+    return openmc.Model(geometry=geom, materials=openmc.Materials(used), settings=s), mesh
+
+
 def box_region(half_x, half_y, half_z):
     """Region inside a box centred at the origin, reflective on every face."""
     # The planes take automatic IDs; restart them so that they cannot reach
