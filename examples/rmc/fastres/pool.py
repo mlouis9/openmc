@@ -6,7 +6,11 @@ FOM = analog relative variance x time / the same of the replicas, per active gen
 generations' time included (second). U238:c is absorption less fission. The 90 % interval of a FOM is that of the F distribution.
 With --precompute (process seconds) the second table gives the gain of a whole statepoint calculation at a target accuracy,
 the field's preparation and the inactive generations counted: the time analog needs over the time needed here; 'all' is the
-slowest response on both sides."""
+slowest response on both sides.
+
+The gate is the sampled residual less the law that balancing sets it to (from the constants), pooled over the replicas: an error of the
+law biases every response of a balanced run and no single run can see one of 1e-4 (round 29). Its sum is in neutrons per neutron
+produced, i.e. about the relative error that it can cause in k or in an absorption."""
 import argparse
 import glob
 import json
@@ -24,6 +28,29 @@ def rates(z):
     for a in [k for k in out if k.endswith(':a') and k[:-1] + 'f' in out]:
         out[a[:-1] + 'c'] = out[a] - out[a[:-1] + 'f']
     return out
+
+
+def gate(P, Z):
+    """Pooled over replicas from the packs, or only the sum from the logs of runs that did not store it."""
+    if all('gate' in z.files for z in Z):
+        m, v = np.mean([z['gate'] for z in Z], 0), np.mean([z['gate_var'] for z in Z], 0) / len(Z)
+        ok = v > 0
+        x = m[ok] / v[ok] ** 0.5
+        e, h = Z[0]['gate_edges'], len(m) // 2
+        w = np.flatnonzero(ok)[np.argsort(-np.abs(x))[:3]]
+        nm = lambda c: f"{('fuel', 'moderator')[c // h]} " + (f'{e[c % h]:.3g}-{e[c % h + 1]:.3g} eV' if c % h < h - 1 else 'births')
+        return (f'  gate: {ok.sum()} cells, chi2 per cell {np.mean(x ** 2):.2f} (1 +- {(2 / ok.sum()) ** 0.5:.2f}), sum {m.sum():+.1e} +- {(np.mean([z["gate_sum_var"] for z in Z]) / len(Z)) ** 0.5:.1e}; '
+                + 'largest: ' + ', '.join(f'{nm(c)} {m[c]:+.1e} +- {v[c] ** 0.5:.1e}' for c in w))
+    g = []
+    for p in P:
+        try:
+            g += [[float(q) for q in r] for r in re.findall(r'^gate: .*chi2 per cell ([\d.]+), .*sum (\S+) \+- (\S+)', open(p[:-4] + '.log').read(), re.M)]
+        except OSError:
+            pass
+    if not g:
+        return None
+    g = np.array(g)
+    return f'  gate from {len(g)} logs: chi2 per cell of single runs {g[:, 0].mean():.2f}, sum {g[:, 1].mean():+.1e} +- {(g[:, 2] ** 2).sum() ** 0.5 / len(g):.1e}'
 
 
 def main():
@@ -56,6 +83,9 @@ def main():
         R = [rates(z) for z in Z]
         k = np.array([float(z['k']) for z in Z]) if 'k' in Z[0].files else np.full(n, np.nan)
         print(f'\n{re.sub(".*/", "", g)}: {n} replicas of {I} + {T} generations, {t:.2f} s each; k {k.mean():.6f} +- {k.std(ddof=1) / n ** 0.5:.6f}' if n > 1 else g)
+        q_ = gate(P, Z)
+        if q_:
+            print(q_)
         print(f'  {"":9s}{"pin total":>13s} {"rel. se":>8s} {"V t pin":>9s} {"V t region":>10s}   {"- analog, %":>18s}   {"FOM pin [90 %]":>22s} {"with inactive":>13s} {"FOM median region":>18s}')
         cost = {}
         for x in R[0]:

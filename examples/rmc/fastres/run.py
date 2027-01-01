@@ -258,7 +258,9 @@ def main():
         k = fsum.sum() / sum(r['loss'] for r in act)      # the estimate is that of the active generations
         res = dict(args={q: v for q, v in vars(a).items()}, k=float(k), k_field=kF, time=(tm / a.active).tolist(), f=[r['f'] for r in rows], W=[r['W'] for r in rows], Ws=[r['Ws'] for r in rows],
                    Wf=[r['Wf'] for r in rows], a_s=[r['a_s'] for r in rows], loss_k=[r['k'] for r in rows], fuel=own.tolist())
-        np.savez(str(out).replace('.json', '') + '.npz', f=np.array(res['f']), inactive=a.inactive, k=k, k_gen=np.array([r['k_used'] for r in rows]), loss=np.array([r['loss'] for r in rows]), W=np.array([r['W'] for r in rows]), time=tm[:4].sum() / a.active, **{x: np.array([r[x] for r in rows], np.float32) for x in ('nf', *CPP)})
+        g_ = np.array(gate)                               # the sampled residual less its law: pool.py pools it over replicas
+        gs = dict(gate=g_.mean(0), gate_var=g_.var(0, ddof=1) / len(g_), gate_sum_var=g_.sum(1).var(ddof=1) / len(g_), gate_edges=ff.band_edges(a.bands[0])) if len(g_) > 1 else {}
+        np.savez(str(out).replace('.json', '') + '.npz', **gs, f=np.array(res['f']), inactive=a.inactive, k=k, k_gen=np.array([r['k_used'] for r in rows]), loss=np.array([r['loss'] for r in rows]), W=np.array([r['W'] for r in rows]), time=tm[:4].sum() / a.active, **{x: np.array([r[x] for r in rows], np.float32) for x in ('nf', *CPP)})
         out.write_text(json.dumps(res))
         T = tm.sum() / a.active
         if len(gate) > 10:

@@ -26,7 +26,7 @@ bash campaign/hpc/fast_reps.sh DIR OUT base 1 12 12 --inactive 3 --active 100
 python3 fastres/pool.py 'OUT/fr_base_s*.npz' --analog 'AN/an_*.json' --precompute 400
 ```
 
-Every run ends with a gate that compares the sampled residual with its law per band and material (chi-squared per cell near 1). Balancing would hide a difference, so look at it after any change of the kernel or the constants.
+Every run ends with a gate that compares the sampled residual with its law per band and material (chi-squared per cell near 1). Balancing would hide a difference, so look at it after any change of the kernel or the constants. A single run resolves the net to about 2e-4 only, which would have missed the bias of 0.02% that the former law had in round 29. `pool.py` therefore pools the gate over all replicas (about 2e-5 for 96 replicas of 100 generations). Runs with `--balance comb,child` do without the law, at a larger variance, and are the direct check.
 
 ## Results
 

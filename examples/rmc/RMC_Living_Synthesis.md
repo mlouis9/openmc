@@ -4,7 +4,7 @@ This document is the maintained overview of the residual Monte Carlo (RMC) proje
 
 ---
 
-## Standing against analog (maintained ledger; updated 31 December 2026)
+## Standing against analog (maintained ledger; updated 1 January 2027)
 
 One place for the current answer to "how does RMC compare with analog Monte Carlo". Update it after every round, and keep corrections here explicit.
 
@@ -26,7 +26,8 @@ One place for the current answer to "how does RMC compare with analog Monte Carl
 | same at 10 MWd/kgHM (field rebuilt there), no whole-fuel control | 0.79 | 1.75 | round 17 part 3 |
 | + balanced injection (six bands, law from replicas: mechanism test) | 3.6 | 2.6 | bhi, round 25 |
 | + snapshot lanes, comb and children balanced (no replica law) | 2.0 | 3.0 | bh_s, round 26 |
-| **+ balanced injection in thirty bands (bhj_s; law from replicas, reproduced by sweeps on 31 Dec, production test in round 29)** | **4.6** | **3.4** | round 27 (48 replicas) |
+| + balanced injection in thirty bands (bhj_s; law from replicas) | 4.6 | 3.4 | round 27 (48 replicas) |
+| same with the law from sweeps and four sub-bins (bhj_s_d): **biased**, capture −0.018(3)% | 4.2 | 2.9–3.8 | round 29 (96 replicas) |
 | converged field with both moments, all balanced, 64 lines (no gain with the present evaluator) | 3.2–4.1 | 3.3–4.1 | round 28 |
 | all three devices with the residual scaled to 0.3 (emulation) | 25 | 19 | round 26 |
 | **fast residual, rebalanced field, local pairs of replicas (± factor 2, round 31 pending)** | **150–200** | **≈ 50** | 31 Dec, `fastres/README.md` |
@@ -385,7 +386,13 @@ Against the predictions: c16a regions 1.85 below the predicted 2.2–2.8 (24 000
   - **Constants.** Forward rays rarely cross the fuel: backward lines started in it converge 30 times better at equal cost. Random energies in bins that resolve the total cross section leave 1×10⁻⁴, because partial resonances vary more: integrate them exactly. An imbalance of 3×10⁻⁶ per collision is 1.5×10⁻⁴ of the births after 45 collisions.
   - **Water**: `elastic_below` integrated hydrogen's angular table 256 times per band. With the cumulative tables flights take 1.2 s instead of 16 s, which also explains round 26's "balancing does not pay in water".
 - **Corrections (31 Dec).** (1) `march.py` interpolated the angular law across the incident window, which put up to 20% error into the emission at carbon's MeV resonances. Round 28's field carried it as a control, so its results are unbiased but its injected weight was too large. (2) Residual weights quoted during the day before the volume factor was found (0.09–0.17) were half the true ones. (3) The march's k of 1.12478 and capture of 0.3527 were ray statistics (1024 rays with their points 40 cm upstream): with the point on the scored path 1.12706 and 0.3507.
-- **Round 29 (31 Dec, `campaign/hpc/round29_slurm.sh`) [P].** bhj_s_d with the sweeps' law: graphite pin (96), node (72), water with its own field, law and constants from sweeps (n_s_d, bhj_s_d, 36 each), two smaller allocations (48 each). Refuted if the capture deviates from n_s_d by more than 0.005%.
+- **Round 29 (run 31 Dec, read 1 Jan; `campaign/hpc/round29_slurm.sh`) [M]. The sweeps' law is refuted for reference accuracy; the gain of balancing is confirmed.**
+  - **Gain.** bhj_s_d at the graphite pin (96 replicas): 4.2 × analog for the pin total, 2.9 (by share) to 3.8 (by region) for the median region, without precompute and inactive generations. Smaller allocations lose: 3.6 / 2.0 with 6 lines and 50 000 particles, 2.0 / 1.6 with 4 and 30 000.
+  - **Bias.** The prediction was refuted if the capture moved by more than 0.005% from n_s_d. It moved by −0.018 ± 0.003% (−0.022 and −0.020% in the two smaller allocations, which use the same law). In water −0.28 ± 0.03% from analog (−0.03% without balancing). At the node the balanced set and the set without an injection law (bh_s_d, round 27) differ by eight to nine standard deviations in U-238 absorption, Xe-135 and Sm-149. The bands of the law were off by up to 1.9×10⁻⁴ against production (χ² per cell 9 to 13), which the Pin Totals report took for harmless cancelling differences. They are not.
+  - **Why it matters beyond this method.** Balancing sets every band to its law without noise, so an error of the law goes into every response and no replica spread shows it.
+  - **The fast residual gives the unbalanced value.** Its law comes from the same tables as its residual. U-238 capture per neutron produced, from four preparations: 0.351190(2), 0.351153(13), 0.351153(8), 0.351134(4), against 0.351155(8) for n_s_d (+0.010 to −0.006%), 0.351092(4) for round 29 and 0.35117(7) for analog. The spread between preparations, about 7×10⁻⁵, is the error of the constants so far.
+  - **Test made sharper.** A single run resolves its own law to 2×10⁻⁴ in the net only. `run.py` now stores the residual less its law per band and `pool.py` pools it over replicas (about 2×10⁻⁵ for 96 × 100 generations). Two samples of 80 and 120 sets at the graphite pin: χ² per cell 1.44 both times, deviations common to both of 2 to 3×10⁻⁵ in 0.6–1.3 eV, net +1.5×10⁻⁴ ± 1.4×10⁻⁴. Water, 150 sets: χ² 1.62, largest deviation of a band 5×10⁻⁵, net +5×10⁻⁵ ± 9×10⁻⁵.
+  - **Node against analog.** The two RMC sets pooled differ from analog by −0.033% (Xe-135, 4.8 sd), −0.029% (Sm-149), +0.023% (flux) and +0.034% (U-238 fission, 3.6 sd). One of the two sets carries the biased law, so this needs an independent method: round 31 B.
 - **Checks of new ideas (30 Dec, late; single local tests, g30) [M local].**
   - **RESOLVE's own moments suffice.** Field cc with first and second moments from RESOLVE's random ray sweep (`resolve_cc.py --p1 --p2`, all energies, 2 min): |r_s| 0.249 per birth, against 0.248 for the march's field at the same settings (12 000 states, 64 lines, 1024 directions), although the moments are 20–40% (L1) off the converged ones. The march is a reference, not a requirement, and the field can come from RESOLVE itself (shown on a lattice of 3×3 pins). Limit for a core: one crossing matrix per pair of materials, so many burned compositions need lanes without crossing matrices (the snapshot lanes) in the low order as well.
   - **Short histories for fast responses** (`gates/fast_histories.py`): births from the fission source followed by ordinary flights and stopped at a cutoff, no iteration. FOM over a full analog calculation: U-238 fission 13 (cutoff 1 MeV) and 4.8 (100 keV), flux above 1 MeV 12 and 4.6 (about 10%). 0.9% of U-238 fission lies below 1 MeV and stays with the residual run. The time is shared with that run, so the net factor is smaller. Unbiased only if the source passed on is.
@@ -965,3 +972,4 @@ $$\delta Q_A=\big(r_A+B_{AQ}(I-B_{QQ})^{-1}r_Q\big)+\big(B_{AA}+B_{AQ}(I-B_{QQ})
 - 2026-12-30 (late): RESOLVE's own moments equal the converged field's; short fast histories; shared lines rejected; the estimate for the stored-flux control corrected (10–15, not twenty); energy-ordered bank and pins as replicas proposed.
 - 2026-12-31: rounds 27 and 28 results and ledger; balancing law and constants from sweeps; graphite density of the march corrected; round 29 queued.
 - 2026-12-31 (night): the fast residual, exact rebalancing, preparation from cross sections alone, water; corrections to the march; rounds 30 and 31 queued.
+- 2027-01-01: round 29: the sweeps' balancing law biases production (refuted), the gain confirmed; the fast residual's capture agrees with the unbalanced set; the law's gate pooled over replicas.
