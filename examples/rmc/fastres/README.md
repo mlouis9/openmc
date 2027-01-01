@@ -67,6 +67,14 @@ Every rate agrees with analog (relative errors 4e-6 to 1e-4). A whole statepoint
 | median region to 0.1% | 2.6 | 13 | 1.5 | 7 |
 
 At 0.1% per region the run takes 90 to 270 s, so there the preparation decides, except in fresh water, where the run alone gains 22. The gate of the fresh graphite pin is not clean (chi2 2.5 per cell, single cells 5 to 6 sd): the rates agree with analog, but the constants of that preparation are measurably off.
+With today's constants a full replica of the same problem passes (chi2 0.99).
+
+Times of the preparation today, on two threads (one seed each):
+
+| | march | tables | constants | proposal | core-seconds |
+|---|---|---|---|---|---|
+| graphite pin, 28 x 28 mesh | 73 s | 7 s | 82 s | 59 s | 440 |
+| graphite 2 x 2 checkerboard, 12 x 12 mesh | 124 s | 12 s | 329 s | 46 s | 1020 |
 
 ## Limits
 
