@@ -318,48 +318,60 @@ void residual(const Ctx* g, int64_t n, const double* X, const double* E, const d
   secs[0] = omp_get_wtime() - t0;
 }
 
-// Backward lines at many energies at once: out[ng][nE] += the angular flux of a_s Q_s + a_f Q_f at every point and direction, summed by
-// the group of the line; X [n][2], O [n][3], depth in optical units at the lowest total of the energies, closed by the stored flux (times a_c)
+// Backward lines at many energies at once: out[2][ng][nE] += the angular flux at every point and direction of the emission
+// a_s Q_s + a_f Q_f in the moderator (0) and in the fuel (1), summed by the group of the line; X [n][2], O [n][3], the depth in optical
+// units at the lowest total of the energies, closed by the stored flux (times a_c, counted with the moderator)
+static inline float ex5(float x)                           // exp(x) for x <= 0, relative error 2e-7
+{
+  x *= 1.44269504f; x = x > -120.f ? x : -120.f;
+  const float f0 = floorf(x), f = x - f0; union { int32_t i; float f; } u; u.i = ((int32_t)f0 + 127) << 23;
+  return u.f * (0.99999994f + f * (0.69315308f + f * (0.24015361f + f * (0.055826318f + f * (0.0089893397f + f * 0.0018775767f)))));
+}
 void lines(const Ctx* g, int64_t n, const double* X, const double* O, const int32_t* grp, int ng, int nE, const double* E, double as, double af, double ac, double tau, double* out)
 {
-  const int nrep = g->nrep;
-  double* q = aligned_alloc(64, ((size_t)nrep * 7 * nE * 8 + 63) / 64 * 64); double* s = aligned_alloc(64, ((size_t)2 * nE * 8 + 63) / 64 * 64);
-  double* fl = aligned_alloc(64, ((size_t)nrep * 6 * nE * 8 + 63) / 64 * 64), lo = 1e30;
+  const int nrep = g->nrep; const size_t ne = (nE + 15) / 16 * 16;
+  float* q = aligned_alloc(64, (size_t)nrep * 6 * ne * 4); float* s = aligned_alloc(64, 2 * ne * 4); float* fl = aligned_alloc(64, (size_t)nrep * 6 * ne * 4); double lo = 1e30;
+  memset(q, 0, (size_t)nrep * 6 * ne * 4); memset(fl, 0, (size_t)nrep * 6 * ne * 4); for (size_t e = 0; e < 2 * ne; ++e) s[e] = 1;
   for (int e = 0; e < nE; ++e) {
     const int u = locate(g->ug, g->un, g->uh, g->u0, g->du, g->hn, E[e]), b = locate(g->be, g->nb + 1, g->bh, g->u0, g->du, g->hn, E[e]);
     const double f = (E[e] - g->ug[u]) / (g->ug[u + 1] - g->ug[u]);
-    for (int m = 0; m < 2; ++m) { const float* t = g->st + (size_t)m * g->un + u; s[m * nE + e] = t[0] + f * (t[1] - t[0]); lo = fmin(lo, s[m * nE + e]); }
+    for (int m = 0; m < 2; ++m) { const float* t = g->st + (size_t)m * g->un + u; s[m * ne + e] = t[0] + f * (t[1] - t[0]); lo = fmin(lo, s[m * ne + e]); }
     for (int p = 0; p < nrep; ++p) {
-      for (int m = 0; m < 6; ++m) { q[((size_t)p * 7 + m) * nE + e] = as * g->qs[((size_t)b * 6 + m) * nrep + p]; fl[((size_t)p * 6 + m) * nE + e] = ac * g->fl[((size_t)b * 6 + m) * nrep + p]; }
-      q[(size_t)p * 7 * nE + e] += af * g->qf[(size_t)b * nrep + p];
+      for (int m = 0; m < 6; ++m) { q[((size_t)p * 6 + m) * ne + e] = as * g->qs[((size_t)b * 6 + m) * nrep + p]; fl[((size_t)p * 6 + m) * ne + e] = ac * g->fl[((size_t)b * 6 + m) * nrep + p]; }
+      q[(size_t)p * 6 * ne + e] += af * g->qf[(size_t)b * nrep + p];
     }
   }
+  float* is = aligned_alloc(64, 2 * ne * 4); for (size_t e = 0; e < 2 * ne; ++e) is[e] = 1 / s[e];
 #pragma omp parallel
   {
-    Line* L = malloc(sizeof(Line)); double* a = aligned_alloc(64, (nE * 8 + 63) / 64 * 64); double* v = aligned_alloc(64, (nE * 8 + 63) / 64 * 64);
-    double* o = calloc((size_t)ng * nE, sizeof(double)); float C[8][6];
+    Line* L = malloc(sizeof(Line)); float* a = aligned_alloc(64, ne * 4); float* v = aligned_alloc(64, 2 * ne * 4);
+    double* o = calloc((size_t)2 * ng * nE, sizeof(double)); float C[8][6];
 #pragma omp for schedule(dynamic, 32)
     for (int64_t i = 0; i < n; ++i) {
       const double* w = O + 3 * i; const double st = sqrt(w[0] * w[0] + w[1] * w[1]) + 1e-12;
       at(g, L, X[2 * i], X[2 * i + 1]); walk(g, L, -w[0] / st, -w[1] / st, st, tau / lo * st); weights(w, C);
-      for (int e = 0; e < nE; ++e) { a[e] = 1; v[e] = 0; }
+      for (size_t e = 0; e < ne; ++e) a[e] = 1;
+      memset(v, 0, 2 * ne * 4);
       int last = L->n - 1;
       for (int k = 0; k < L->n; ++k) {
-        if ((k & 3) == 3) { double m = 0; for (int e = 0; e < nE; ++e) m = m > a[e] ? m : a[e]; if (m < 1e-6) { last = k - 1; break; } }
-        const int r = L->reg[k]; const float* c = C[g->op[r]]; const double l = L->len[k];
-        const double *z = q + (size_t)g->rep[r] * 7 * nE, *t = s + (size_t)g->mat[r] * nE; const double c1 = c[1], c2 = c[2], c3 = c[3], c4 = c[4], c5 = c[5];
-#pragma omp simd
-        for (int e = 0; e < nE; ++e) {
-          const double Q = z[e] + c1 * z[nE + e] + c2 * z[2 * nE + e] + c3 * z[3 * nE + e] + c4 * z[4 * nE + e] + c5 * z[5 * nE + e], b = a[e] * exp(-t[e] * l);
-          v[e] += Q / t[e] * (a[e] - b); a[e] = b;
+        if ((k & 3) == 3) { float m = 0; for (int e = 0; e < nE; ++e) m = m > a[e] ? m : a[e]; if (m < 1e-6f) { last = k - 1; break; } }
+        const int r = L->reg[k], mt = g->mat[r]; const float* c = C[g->op[r]]; const float l = L->len[k];
+        const float *z = q + (size_t)g->rep[r] * 6 * ne, *t = s + mt * ne, *it = is + mt * ne; float* vm = v + mt * ne; const float c1 = c[1], c2 = c[2], c3 = c[3], c4 = c[4], c5 = c[5];
+#pragma omp simd aligned(z, t, it, vm, a : 64)
+        for (size_t e = 0; e < ne; ++e) {
+          const float Q = z[e] + c1 * z[ne + e] + c2 * z[2 * ne + e] + c3 * z[3 * ne + e] + c4 * z[4 * ne + e] + c5 * z[5 * ne + e], b = a[e] * ex5(-t[e] * l);
+          vm[e] += Q * it[e] * (a[e] - b); a[e] = b;
         }
       }
-      const int re = L->reg[last]; const float* c = C[g->op[re]]; const double* z = fl + (size_t)g->rep[re] * 6 * nE; double* oe = o + (size_t)grp[i] * nE;
-      for (int e = 0; e < nE; ++e) oe[e] += v[e] + a[e] * (z[e] + c[1] * z[nE + e] + c[2] * z[2 * nE + e] + c[3] * z[3 * nE + e] + c[4] * z[4 * nE + e] + c[5] * z[5 * nE + e]);
+      const int re = L->reg[last]; const float* c = C[g->op[re]]; const float* z = fl + (size_t)g->rep[re] * 6 * ne; double* oe = o + (size_t)grp[i] * nE; double* of = oe + (size_t)ng * nE;
+      for (int e = 0; e < nE; ++e) {
+        oe[e] += v[e] + a[e] * (z[e] + c[1] * z[ne + e] + c[2] * z[2 * ne + e] + c[3] * z[3 * ne + e] + c[4] * z[4 * ne + e] + c[5] * z[5 * ne + e]);
+        of[e] += v[ne + e];
+      }
     }
 #pragma omp critical
-    for (size_t j = 0; j < (size_t)ng * nE; ++j) out[j] += o[j];
+    for (size_t j = 0; j < (size_t)2 * ng * nE; ++j) out[j] += o[j];
     free(L); free(a); free(v); free(o);
   }
-  free(q); free(s); free(fl);
+  free(q); free(s); free(is); free(fl);
 }

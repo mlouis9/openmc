@@ -150,8 +150,8 @@ def main():
     for k in ('tables', 'field', 'xs', 'out'):
         ap.add_argument('--' + k, required=True)
     ap.add_argument('--fuel-comp', default=os.environ.get('RMC_FUEL_COMP'))
-    ap.add_argument('--lines', type=int, default=12)
-    ap.add_argument('--dirs', type=int, default=384)
+    ap.add_argument('--lines', type=int, default=24)
+    ap.add_argument('--dirs', type=int, default=768)
     ap.add_argument('--seed', type=int, default=1)
     a = ap.parse_args()
     F = fr.Fast(a.tables, a.field, a.xs, fr.composition(a.fuel_comp), unit='production')

@@ -52,7 +52,13 @@ class Tracks:
         if not hasattr(self, 'ln'):
             self.A = c.symmetrize(A.reshape(c.R, NM))
             self.ln = c.symmetrize(np.repeat(ln[:, None], NM, 1) * np.eye(1, NM))[:, 0]
+            # a sliver of a ring that no ray crosses takes the flux of the other pieces of its ring
+            self.empty = [(r, np.flatnonzero(np.isin(np.arange(c.R), c.fuel[:, np.argwhere(c.fuel == r)[0][1]]) & (self.ln > 0))) for r in np.flatnonzero(self.ln <= 0)]
+            for r, _ in self.empty:
+                self.ln[r] = 1.0
         out = I / self.ln[:, None, None]
+        for r, o in self.empty:
+            out[r] = np.tensordot(self.ln[o] / self.ln[o].sum(), out[o], 1)
         out[:, 1:] -= (self.A[:, 1:] / self.ln[:, None])[:, :, None] * out[:, :1]
         S = st[c.mat]
         out[:, 0] += (c.V @ (q[:, 0] - S * out[:, 0])) / (c.V @ S)
@@ -375,7 +381,7 @@ def main():
     ap.add_argument('--wmax', type=float, nargs=3, default=[5e-3, 2e-3, 1e-3], help='largest bin width in lethargy below 1 eV, below 20 keV, above')
     ap.add_argument('--width', type=float, default=0.02)
     ap.add_argument('--tol', type=float, default=1e-5)
-    ap.add_argument('--rings', default='0.4096')
+    ap.add_argument('--rings', default='0.3596,0.3946,0.4056,0.4086,0.4096', help='outer radii of the fuel rings: thin at the surface, where the flux falls within microns at resonances')
     ap.add_argument('--emin', type=float, default=1e-5)
     ap.add_argument('--fuel-comp', default=os.environ.get('RMC_FUEL_COMP'), help='json {nuclide: atoms / b cm} of the fuel')
     a = ap.parse_args()

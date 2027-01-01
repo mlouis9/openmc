@@ -75,7 +75,7 @@ def tables(npz, field, xs, out, comp=None):
     f = c.symmetrize(np.repeat(src.at(Em, 'f')[:, None], NM, 1) * np.r_[1.0, np.zeros(NM - 1)][:, None])[:, 0]     # [R, nE]
     b = S.births
     np.savez(out, e=S.e, reps=S.reps, qs=(q / b).transpose(0, 2, 1).astype(np.float32), qf=(f[S.reps].T / b).astype(np.float32),
-             fl=(S.F / Em[:, None, None] / b).transpose(0, 2, 1).astype(np.float32), k=S_k(npz), births=b)
+             fl=(S.F / Em[:, None, None] / b).transpose(0, 2, 1).astype(np.float32), k=S_k(npz), births=b, rings=c.rr)
 
 
 def S_k(npz):
@@ -84,16 +84,17 @@ def S_k(npz):
 
 
 class Fast:
-    def __init__(self, path, field, xs, comp=None, tau=4.0, prest=0.05, emin=1e-5, lattice=(), step=5e-5, unit='birth'):
+    def __init__(self, path, field, xs, comp=None, tau=4.0, prest=0.05, emin=1e-5, lattice=(), step=5e-5, unit='birth', factors=None):
         data, mixes = march.library(xs, comp)
         self.data, self.mixes = data, mixes
         if sum(len(m.items) for m in mixes) > 128:
             raise ValueError('more nuclides than NMAX of fastres.c')
         z = np.load(path)
-        c = self.cell = sf.Cell(field, *lattice)
+        c = self.cell = sf.Cell(field, *lattice, **(dict(rings=tuple(z['rings'])) if 'rings' in z.files else {}))
         self.k = float(z['k'])
         rep, op = c.representatives()
         e = z['e']
+        self.e = e
         keep = self._keep = {}
         A = lambda n, v, t: keep.setdefault(n, np.ascontiguousarray(v, t)).ctypes.data
         nuc = [(d, N, m) for m, mix in enumerate(mixes) for d, N in mix.items]
@@ -106,6 +107,10 @@ class Fast:
         V = np.array([[c.V[(at == r) & (c.mat == m)].sum() for r in range(nrep)] for m in (0, 1)])
         vm = V / V.sum(1, keepdims=True)
         qs, qf, fl = z['qs'], z['qf'], z['fl']
+        if factors is not None:                          # (band edges, [moderator, fuel][bands], k): constants.py's rebalancing of the scattering emission
+            self.k = float(factors[2])
+            x = np.asarray(factors[1])[np.ix_((0, 1), self.bands(factors[0]))]
+            qs = qs * x[c.mat[z['reps']]].T[:, None].astype(np.float32)
         if unit == 'production':                         # per neutron produced instead of per neutron born
             qs, qf, fl = (v / np.float32(self.k) for v in (qs, qf, fl))
         avg = np.stack([qs[:, 0] @ vm.T, qf @ vm.T, fl[:, 0] @ vm.T], 1)
@@ -157,20 +162,25 @@ class Fast:
         self.secs = t
         return out
 
+    def bands(self, ob):
+        """The band of every bin of the emission, by its midpoint."""
+        return np.clip(np.searchsorted(ob, np.sqrt(self.e[1:] * self.e[:-1]), side='right') - 1, 0, len(ob) - 2)
+
     def lines(self, X, O, grp, ng, E, a, close=1.0, tau=12.0, chunk=0):
-        """Sums over the lines of each group of the angular flux at all energies E: [ng, nE]. A chunk's lines are as long as its
+        """Sums over the lines of each group of the angular flux at all energies E, from the emission in the moderator and in the fuel:
+        [2, ng, nE]. A chunk's lines are as long as its
         smallest total cross section needs, so the energies are taken in the order of that."""
         lo = np.min([m.total(E) for m in self.mixes], 0)
         o = np.argsort(np.floor(np.log2(lo) * 4), kind='stable')
         p = lambda v: v.ctypes.data_as(C.c_void_p)
         chunk = chunk or (16 if E.size < 1000 else 256)
         X, O, grp = np.ascontiguousarray(X, float), np.ascontiguousarray(O, float), np.ascontiguousarray(grp, np.int32)
-        out = np.zeros((ng, E.size))
+        out = np.zeros((2, ng, E.size))
         for b in range(0, E.size, chunk):
             e = np.ascontiguousarray(E[o[b:b + chunk]], float)
-            y = np.zeros((ng, e.size))
+            y = np.zeros((2, ng, e.size))
             self.lib.lines(C.byref(self.ctx), C.c_int64(len(X)), p(X), p(O), p(grp), ng, e.size, p(e), C.c_double(a[0]), C.c_double(a[1]), C.c_double(close), C.c_double(tau), p(y))
-            out[:, o[b:b + chunk]] = y
+            out[:, :, o[b:b + chunk]] = y
         return out
 
     # the interface of first_flight.Emission

@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+import scipy.sparse as sp
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / 'snapfield')]
@@ -54,27 +55,34 @@ class Points:
     def __init__(self, cell, m=4000):
         rep, _ = cell.representatives()
         self.reg = np.unique(rep[cell.mat == 1])
-        h, R = cell.P / cell.n, cell.rr[-1]
+        h, rr = cell.P / cell.n, np.r_[0.0, cell.rr]
         self.box = []
         for r in self.reg:
-            b = np.flatnonzero((cell.fuel == r).any(1))[0]
+            b, j = np.argwhere(cell.fuel == r)[0]
             x0, y0 = -cell.P / 2 + (b % cell.n) * h, -cell.P / 2 + (b // cell.n) * h
             x = x0 + h * np.arange(m + 1) / m
-            top = np.sqrt(np.maximum(R * R - x * x, 0.0))
-            lo, hi = np.maximum(y0, -top), np.minimum(y0 + h, top)
+            lo, hi = self.span(x, y0, h, rr[j], rr[j + 1])
             z = np.maximum(hi - lo, 0.0)
             c = np.r_[0, np.cumsum(0.5 * (z[1:] + z[:-1]))]
-            self.box.append((x, c / c[-1], y0, h, R))
+            self.box.append((x, c / c[-1], y0, h, rr[j], rr[j + 1]))
+
+    @staticmethod
+    def span(x, y0, h, a, b):
+        """The part [lo, hi] of the mesh cell's side y0 .. y0 + h that lies in the ring a < r < b at x. A cell does not cross an axis
+        (even mesh), so it is one piece."""
+        o, i = np.sqrt(np.maximum(b * b - x * x, 0.0)), np.sqrt(np.maximum(a * a - x * x, 0.0))
+        if y0 >= -1e-12:
+            return np.maximum(y0, i), np.minimum(y0 + h, o)
+        return np.maximum(y0, -o), np.minimum(y0 + h, -i)
 
     def __call__(self, n, seed):
         from scipy.stats import qmc
         X, O = [], []
-        for i, (x, c, y0, h, R) in enumerate(self.box):
+        for i, (x, c, y0, h, r0, r1) in enumerate(self.box):
             u = qmc.Sobol(4, seed=seed + 7919 * i).random(n)
             q = np.interp(u[:, 0], c, x)
-            top = np.sqrt(np.maximum(R * R - q * q, 0.0))
-            lo, hi = np.maximum(y0, -top), np.minimum(y0 + h, top)
-            X.append(np.c_[q, lo + u[:, 1] * (hi - lo)])
+            lo, hi = self.span(q, y0, h, r0, r1)
+            X.append(np.c_[q, lo + u[:, 1] * np.maximum(hi - lo, 0.0)])
             mu, ph = 2 * u[:, 2] - 1, 2 * np.pi * u[:, 3]
             s = np.sqrt(1 - mu * mu)
             O.append(np.c_[s * np.cos(ph), s * np.sin(ph), mu])
@@ -82,62 +90,96 @@ class Points:
 
 
 def fluxes(F, pts, e, t, n, seed):
-    """Mean first-flight flux [nE, representatives of the fuel] of the emission of tag t at the energies e."""
+    """Mean first-flight flux [2, nE, representatives of the fuel] of the emission of tag t in the moderator and in the fuel."""
     X, O, g = pts(n, seed)
-    return F.lines(X, O, g, pts.reg.size, e, (1.0 - t, float(t)), close=1.0 - t).T / n
+    return F.lines(X, O, g, pts.reg.size, e, (1.0 - t, float(t)), close=1.0 - t).transpose(0, 2, 1) / n
+
+
+SRC = ((0, 0), (0, 1), (1, 1))                            # sources: scattering emission in the moderator, in the fuel, fission emission
 
 
 def one(F, ob, a, rng, births):
+    """One randomization: every integral by source and by the band of the source's bin, which the first flight keeps."""
     cell, mixes, bins = F.cell, F.mixes, F.e
     NB = ob.size - 1
     w = np.diff(bins)
     u = rng.random(w.size)
     E = np.stack([bins[:-1] + u * w, bins[1:] - u * w], 1).ravel()
     w = np.repeat(0.5 * w, 2)
+    band = np.repeat(F.bands(ob), 2)
+    G = sp.csr_matrix((np.ones(E.size), (band, np.arange(E.size))), (NB, E.size))
     sd = lambda: int(rng.integers(1 << 30))
-    res = dict(T=np.zeros((2, 2, NB)), cut=np.zeros(2), loss=np.zeros(2))
     st = np.array([m.total(E) for m in mixes])
-    rep, _ = cell.representatives()
+    res = dict(T=np.zeros((3, 2, NB, NB)), cut=np.zeros((3, NB)), loss=np.zeros((3, NB)), R=[], P=[])
     info = []
     pts = Points(cell)
     reg = pts.reg
+    rep, _ = cell.representatives()
+    V = np.array([cell.V[(rep == r) & (cell.mat == 1)].sum() for r in reg])
+    rw = responses(F.data, mixes[1], E) * w
+    g = np.clip(np.searchsorted(births['ein'], E, side='right') - 1, 0, births['ein'].size - 2)
+    H = sp.csr_matrix((np.ones(E.size), (g, np.arange(E.size))), (births['ein'].size - 1, E.size))
+    below = [[(N * d.on(2, E), np.concatenate([ff.below(d, E[i:i + 4000], ob) for i in range(0, E.size, 4000)]).astype(np.float32)) for d, N in m.items] for m in mixes]
     for t in (0, 1):
-        q = np.concatenate([cell.V @ F.at_energy(E[i:i + 1000], t)[:, 0] for i in range(0, E.size, 1000)])
         # the snapshots: the fluxes on single lines span the flux's dependence on energy
-        X, O, _ = pts(16, sd())
-        i, B = ff.snapshots(F.lines(X, O, np.arange(len(X)), len(X), E, (1.0 - t, float(t)), close=1.0 - t).T, a.lanes, 1e-5)
+        X, O, _ = pts(-(-a.train // reg.size), sd())
+        D = F.lines(X, O, np.arange(len(X)), len(X), E, (1.0 - t, float(t)), close=1.0 - t)
+        i, B = ff.snapshots(np.concatenate(D[t:]).T, a.lanes, 1e-5)
         # what the snapshots miss, with few lines at every energy; where the fuel is thick the lines are short, and more of them
         # are needed (the capture is in the outermost microns)
-        dev, r0 = np.empty((E.size, reg.size)), np.empty((E.size, reg.size))
+        dev, r0 = np.empty((2, E.size, reg.size)), np.empty((2, E.size, reg.size))
         for c, n in ((st[1] < a.thick, a.rays), (st[1] >= a.thick, 16 * a.rays)):
             c, n, s_ = np.flatnonzero(c), n if t == 0 else n // 4, sd()
-            r0[c] = fluxes(F, pts, E[c], t, n, s_)
-            dev[c] = r0[c] - B[c] @ fluxes(F, pts, E[i], t, n, s_)
+            r0[:, c] = fluxes(F, pts, E[c], t, n, s_)
+            dev[:, c] = r0[:, c] - B[c] @ fluxes(F, pts, E[i], t, n, s_)
         y = fluxes(F, pts, E[i], t, a.many, sd())
-        f = B @ y + dev                                   # [nE, fuel representatives]
-        info += [float(np.abs(w @ dev).sum() / (w @ np.abs(r0)).sum()), float(((np.abs(B) @ y) / np.maximum(B @ y, 1e-300)).max())]
-        V = np.array([cell.V[(rep == r) & (cell.mat == 1)].sum() for r in reg])
-        fu = (f @ V)
-        fm = (q - st[1] * fu) / st[0]                     # conservation at every energy
-        for m, x in ((0, fm * w), (1, fu * w)):
-            for k in range(0, E.size, 4000):
-                e_, x_ = E[k:k + 4000], x[k:k + 4000]
-                for d, N in mixes[m].items:
-                    c, v = ff.below(d, e_, ob), x_ * N * d.on(2, e_)
-                    res['T'][t, m] += v @ np.diff(c, axis=1)
-                    res['cut'][t] += v @ c[:, 0]
-            res['loss'][t] += x @ mixes[m].absorption(E)
-        res.setdefault('R', []).append((responses(F.data, mixes[1], E) * w) @ f)                     # [responses, reps], per volume
-        # fission neutrons made by every nuclide, by incident group
-        g = np.clip(np.searchsorted(births['ein'], E, side='right') - 1, 0, births['ein'].size - 2)
-        G = births['ein'].size - 1
-        P = []
-        for d, N in mixes[1].items:
-            v = (N * d.nubar(E) * d.fission(E) * w)[:, None] * f
-            P.append(np.array([np.bincount(g, v[:, r], G) for r in range(reg.size)]).T)              # [groups, reps]
-        res.setdefault('P', []).append(np.array(P))
+        for src, (tag, ms) in enumerate(SRC):
+            if tag != t:
+                continue
+            f = B @ y[ms] + dev[ms]                       # [nE, fuel representatives]
+            info.append(float(np.abs(w @ dev[ms]).sum() / (w @ np.abs(r0[ms])).sum()))
+            q = np.concatenate([np.where(cell.mat == ms, cell.V, 0) @ F.at_energy(E[j:j + 1000], t)[:, 0] for j in range(0, E.size, 1000)])
+            fu = f @ V
+            fm = (q - st[1] * fu) / st[0]                 # conservation at every energy
+            for m, x in ((0, fm * w), (1, fu * w)):
+                for (sg, c), (d, N) in zip(below[m], mixes[m].items):
+                    res['T'][src, m] += G @ ((x * sg)[:, None] * np.diff(c, axis=1))
+                    res['cut'][src] += G @ (x * sg * c[:, 0])
+                res['loss'][src] += G @ (x * mixes[m].absorption(E))
+            res['R'].append(np.array([G @ (f * r[:, None]) for r in rw]))                       # [responses, bands, representatives]
+            # fission neutrons made by every nuclide, by incident group
+            res['P'].append(np.array([H @ ((N * d.nubar(E) * d.fission(E) * w)[:, None] * f) for d, N in mixes[1].items]))
     res['R'], res['P'], res['reg'], res['info'] = np.array(res['R']), np.array(res['P']), reg, info
     return res
+
+
+def emission_bands(F, ob):
+    """[material, band of the source's bin, band]: the scattering emission; a bin over a band edge is split by energy."""
+    e, c, NB = F.e, F.cell, ob.size - 1
+    Q = np.concatenate([F.at_energy(np.sqrt(e[1:] * e[:-1])[i:i + 1000], 0)[:, 0] for i in range(0, e.size - 1, 1000)], 1)
+    b, out = F.bands(ob), np.zeros((2, NB, NB))
+    for m in (0, 1):
+        q = np.where(c.mat == m, c.V, 0) @ Q
+        for j in range(NB):
+            out[m, :, j] = np.bincount(b, q * np.clip(np.clip(e[1:], ob[j], ob[j + 1]) - np.clip(e[:-1], ob[j], ob[j + 1]), 0, None), NB)
+    return out
+
+
+def rebalance(T, S):
+    """Factors [moderator, fuel][bands] of the scattering emission for which its net in every band and material is zero, the
+    fission emission unchanged: sum_b x_mb T_m + T_f = sum_b x_mb S. T [sources, material, source band, band], S [material, source band, band]."""
+    NB = S.shape[1]
+    A = np.zeros((2 * NB, 2 * NB))
+    for m in (0, 1):
+        for d in (0, 1):
+            A[d * NB:(d + 1) * NB, m * NB:(m + 1) * NB] = -T[m, d].T
+        A[m * NB:(m + 1) * NB, m * NB:(m + 1) * NB] += S[m].T
+    rhs = T[2].sum(1).ravel()
+    tot = S.sum(1).ravel()
+    on = tot > 1e-12 * tot.sum()
+    x = np.ones(2 * NB)
+    x[on] = np.linalg.solve(A[np.ix_(on, on)], rhs[on] - A[np.ix_(on, ~on)] @ x[~on])
+    return x.reshape(2, NB)
 
 
 def spectra(F, xs, births, P):
@@ -166,10 +208,12 @@ def main():
     ap.add_argument('--out', required=True)
     ap.add_argument('--reps', type=int, default=4)
     ap.add_argument('--rays', type=int, default=64, help='lines per region of the fuel at every energy')
+    ap.add_argument('--train', type=int, default=144, help='lines that train the snapshots')
     ap.add_argument('--thick', type=float, default=1.5, help='fuel total (1 / cm) from which 16 times as many lines are used')
     ap.add_argument('--lanes', type=int, default=120)
     ap.add_argument('--many', type=int, default=2 ** 12, help='lines per region at the snapshot energies')
-    ap.add_argument('--bands', type=int, default=96, help='lethargy bands of the balancing law (run.py merges them)')
+    ap.add_argument('--bands', type=int, default=24, help='lethargy bands of the balancing law and of the factors')
+    ap.add_argument('--no-rebalance', action='store_true', help='keep the field as it is')
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--fuel-comp', default=os.environ.get('RMC_FUEL_COMP'))
     a = ap.parse_args()
@@ -177,31 +221,49 @@ def main():
     RESP = names(F.mixes[1])
     i8 = RESP.index('U238:a')
     ob = ff.band_edges(a.bands)
-    births = dict(ein=np.unique(np.r_[np.geomspace(1e-5, 1e4, 19), np.geomspace(1e4, 2e7, 100)]))
+    births = dict(ein=np.unique(np.r_[ob, np.geomspace(1e-5, 1e4, 19), np.geomspace(1e4, 2e7, 100)]))
     for d, _ in F.mixes[1].items:                         # laws without an evaluation stop here and not after the sweeps
         chimod.Chi(d.path, d.name)
     rng = np.random.default_rng(a.seed)
     rs, t0 = [], time.perf_counter()
+    rep, _ = F.cell.representatives()
+    reg = np.unique(rep[F.cell.mat == 1])
+    V = np.array([F.cell.V[(rep == q) & (F.cell.mat == 1)].sum() for q in reg])
     for r in range(a.reps):
         rs.append(one(F, ob, a, rng, births))
         x = rs[-1]
-        V = np.array([F.cell.V[(F.cell.representatives()[0] == q) & (F.cell.mat == 1)].sum() for q in x['reg']])
-        print(f'  {r + 1}: X {x["R"][:, 0] @ V}  L {x["loss"] + x["cut"]}  U238a {x["R"][:, i8] @ V}  missed, coefficients {[float("%.1e" % v) for v in x["info"]]}  '
-              f'{time.perf_counter() - t0:.0f} s', flush=True)
-    m = {k: np.mean([x[k] for x in rs], 0) for k in ('T', 'cut', 'loss', 'R', 'P')}
+        X, L = x['R'][:, 0].sum(1) @ V, (x['loss'] + x['cut']).sum(1)
+        print(f'  {r + 1}: production {X}  loss {L}  U238a {x["R"][:, i8].sum(1) @ V}  missed {[float("%.1e" % v) for v in x["info"]]}  {time.perf_counter() - t0:.0f} s', flush=True)
+    S = emission_bands(F, ob)
+    mean = {k: np.mean([x[k] for x in rs], 0) for k in ('T', 'cut', 'loss', 'R', 'P')}
+    f = np.ones((2, ob.size - 1)) if a.no_rebalance else rebalance(mean['T'], S)
+    h = np.stack([f[0], f[1], np.ones(ob.size - 1)])      # the factor of every source and band
+    gb = np.clip(np.searchsorted(ob, np.sqrt(births['ein'][1:] * births['ein'][:-1]), side='right') - 1, 0, ob.size - 2)
+
+    def tags(x):
+        """The integrals of the two tags with the factors applied."""
+        u = lambda y: np.stack([y[0] + y[1], y[2]])
+        return dict(T=u(np.einsum('smbd,sb->smd', x['T'], h)), L=u(((x['loss'] + x['cut']) * h).sum(1)), R=u(np.einsum('srbq,sb->srq', x['R'], h)), P=u(np.einsum('sngq,sg->sngq', x['P'], h[:, gb])))
+    m = tags(mean)
+    each = [tags(x) for x in rs]
     n = max(a.reps, 2) ** 0.5
-    X = np.array([x['R'][:, 0] @ V for x in rs])
-    L = np.array([x['loss'] + x['cut'] for x in rs])
+    sd = lambda k: np.std([x[k] for x in each], 0, ddof=1) / n if a.reps > 1 else np.zeros_like(each[0][k])
+    X, Xs = m['R'][:, 0] @ V, np.array([x['R'][:, 0] @ V for x in each])
+    k = X.sum() / F.births
+    net = m['T'].sum(0) - np.einsum('mbd,mb->md', S, f)
     chi_ = spectra(F, a.xs, births, m['P'])
     if not np.isfinite(chi_).all():
         raise SystemExit('fission spectra not finite')
-    np.savez(a.out, reg=rs[0]['reg'], V=V, R=m['R'], R_se=np.std([x['R'] for x in rs], 0, ddof=1) / n, R_reps=np.array([x['R'] for x in rs]), names=RESP, T=m['T'],
-             T_se=np.std([x['T'] for x in rs], 0, ddof=1) / n, X=X.mean(0), X_se=X.std(0, ddof=1) / n, L=L.mean(0), L_se=L.std(0, ddof=1) / n,
-             births=chi_.astype(np.float32), ob=ob, k=F.k)
-    print('  X', X.mean(0), '+-', X.std(0, ddof=1) / n, ' L', L.mean(0), '+-', L.std(0, ddof=1) / n)
-    r = np.array([x['R'].sum(0) for x in rs])
-    print('  largest relative standard error of a regional rate, by response:', {x: float('%.1e' % v) for x, v in zip(RESP, (r.std(0, ddof=1) / n / np.maximum(r.mean(0), 1e-300)).max(1))})
-    print(f'  k of one power step: {X.mean(0).sum() / F.births:.6f}; field {F.k:.6f}')
+    np.savez(a.out, reg=reg, V=V, R=m['R'], R_se=sd('R'), names=RESP, T=m['T'], T_se=sd('T'), X=X, L=m['L'], L_se=sd('L'), births=chi_.astype(np.float32), ob=ob,
+             factors=f, k=k if not a.no_rebalance else F.k)
+    print('  factors of the scattering emission - 1, moderator and fuel, by band:\n', np.array2string(f - 1, precision=4, suppress_small=True, max_line_width=200))
+    print(f'  X {X} L {m["L"]}; k {k:.6f} (the march\'s {F.k:.6f}), balance {X.sum() / m["L"].sum():.6f}; largest net left {np.abs(net).max():.1e}')
+    tot = np.array([x['R'].sum(0) for x in each])
+    if a.reps > 1:
+        pin = tot @ V
+        print('  relative standard error, pin total:', {x: float('%.1e' % v) for x, v in zip(RESP, pin.std(0, ddof=1) / n / np.maximum(pin.mean(0), 1e-300))})
+        print('  largest of a region:', {x: float('%.1e' % v) for x, v in zip(RESP, (tot.std(0, ddof=1) / n / np.maximum(tot.mean(0), 1e-300)).max(1))})
+        print('  of k: %.1e' % (Xs.sum(1).std(ddof=1) / n / X.sum()))
 
 
 if __name__ == '__main__':

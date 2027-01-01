@@ -61,6 +61,16 @@ class Births:
         self.V, self.de, self.e = C['V'], np.diff(F.e), F.e
         self.members = [np.flatnonzero((rep == r) & (c.mat == 1)) for r in self.reg]
         self.h = c.P / c.n
+        # a region of the fuel: a ring's part of a mesh cell, its radii, the cell's centre and the angles the cell subtends
+        for k in ('r0', 'r1', 't0', 't1', 'xc', 'yc'):
+            setattr(self, k, np.zeros(c.R))
+        rr = np.r_[0.0, c.rr]
+        for b, j in np.argwhere(c.fuel >= 0):
+            g, x, y = c.fuel[b, j], -c.P / 2 + (b % c.n + 0.5) * self.h, -c.P / 2 + (b // c.n + 0.5) * self.h
+            t = np.arctan2(y, x)
+            d = [(np.arctan2(y + s * self.h / 2, x + u * self.h / 2) - t + np.pi) % (2 * np.pi) - np.pi for s in (-1, 1) for u in (-1, 1)]
+            self.r0[g], self.r1[g], self.xc[g], self.yc[g] = rr[j], rr[j + 1], x, y
+            self.t0[g], self.t1[g] = t + min(d), t + max(d)
 
     def __call__(self, n, a, bf, k, rng):
         r = ((a[0] * self.P[0] + a[1] * self.P[1]) / k - bf * self.Q) * self.de * self.V[:, None]
@@ -76,14 +86,13 @@ class Births:
             if s.size:
                 v = c.V[m]
                 reg[s] = m[np.searchsorted(np.cumsum(v), rng.random(s.size) * v.sum(), side='right').clip(0, m.size - 1)]
-        cell = np.array([np.flatnonzero((c.fuel == g).any(1))[0] if (c.fuel == g).any() else -1 for g in range(c.R)]) if not hasattr(self, 'cell') else self.cell
-        self.cell = cell
         todo = np.arange(n)
-        while todo.size:                                  # uniform in the fuel's part of the mesh cell
-            b = cell[reg[todo]]
-            x = -c.P / 2 + (b % c.n + rng.random(todo.size)) * self.h
-            y = -c.P / 2 + (b // c.n + rng.random(todo.size)) * self.h
-            ok = np.hypot(x, y) < c.rr[-1]
+        while todo.size:                                  # uniform in the ring's part of the mesh cell
+            g = reg[todo]
+            r_ = np.sqrt(self.r0[g] ** 2 + rng.random(todo.size) * (self.r1[g] ** 2 - self.r0[g] ** 2))
+            t_ = self.t0[g] + rng.random(todo.size) * (self.t1[g] - self.t0[g])
+            x, y = r_ * np.cos(t_), r_ * np.sin(t_)
+            ok = (np.abs(x - self.xc[g]) < 0.5 * self.h) & (np.abs(y - self.yc[g]) < 0.5 * self.h)
             X[todo[ok]] = np.c_[x, y][ok]
             todo = todo[~ok]
         E = self.e[j] + rng.random(n) * self.de[j]
@@ -117,10 +126,10 @@ def main():
     for k in ('work', 'field', 'xs', 'tables', 'constants', 'out'):
         ap.add_argument('--' + k, required=True)
     ap.add_argument('--fuel-comp', default=os.environ.get('RMC_FUEL_COMP'), help='json {nuclide: atoms / b cm} of the fuel')
-    ap.add_argument('--states', type=int, default=36000)
+    ap.add_argument('--states', type=int, default=24000)
     ap.add_argument('--births', type=int, default=1000)
-    ap.add_argument('--lines', type=int, default=12)
-    ap.add_argument('--dirs', type=int, default=384)
+    ap.add_argument('--lines', type=int, default=24)
+    ap.add_argument('--dirs', type=int, default=768)
     ap.add_argument('--tau', type=float, default=4.0)
     ap.add_argument('--proposal', help='file of the proposal; built if missing')
     ap.add_argument('--bank', type=int, default=100000)
@@ -130,7 +139,7 @@ def main():
     ap.add_argument('--bands', type=int, nargs=2, default=[24, 24], help='lethargy bands of the balance: injection, children')
     ap.add_argument('--x2', type=float, nargs=4, default=[6, 9, 32, 40], help='two-collision cancellation: s_max, d_max, group, groups per decade')
     ap.add_argument('--x2-period', type=int, default=2, help='reweight on one generation in every period (0: never)')
-    ap.add_argument('--k-prior', type=float, default=30.0, help='generations that the field counts for in the eigenvalue of the iteration')
+    ap.add_argument('--k-fixed', type=float, help='the eigenvalue of the iteration held at this value (for the sensitivities of the rates to it)')
     ap.add_argument('--damping', type=float, default=0.1, help='the population is scaled by f ** -damping: the amplitude a - b of the field then follows\n'
                     'the production averaged over 1 / damping generations and not its noise, which returns some 45 |a_s - b_s| of weight')
     ap.add_argument('--seed', type=int, default=1)
@@ -150,8 +159,8 @@ def main():
     from stage8 import cs
 
     t0 = time.perf_counter()
-    F = fr.Fast(a.tables, a.field, a.xs, fr.composition(a.fuel_comp), tau=a.tau, unit='production')
     C = dict(np.load(a.constants))
+    F = fr.Fast(a.tables, a.field, a.xs, fr.composition(a.fuel_comp), tau=a.tau, unit='production', factors=(C['ob'], C['factors'], C['k']))
     s_ = 1.0 / F.k                                        # tables and constants per unit production
     for q in ('T', 'R', 'X', 'L', 'births'):
         C[q] = C[q] * s_
@@ -164,8 +173,8 @@ def main():
     nm = [str(x) for x in C['names']]
     rep, _ = F.cell.representatives()
     fuel = np.flatnonzero(F.cell.mat == 1)
-    own = F.cell.parent[fuel]                             # the field's numbers of these regions
-    Lr = {x: (C['R'][:, nm.index(x)][:, np.searchsorted(C['reg'], rep[fuel])] * F.cell.V[fuel]) for x in nm}      # [tag, fuel regions]
+    own, to = np.unique(F.cell.parent[fuel], return_inverse=True)         # the field's fuel regions (the tallies'), and the one of every ring's piece
+    Lr = {x: np.array([np.bincount(to, C['R'][t, nm.index(x)][np.searchsorted(C['reg'], rep[fuel])] * F.cell.V[fuel]) for t in (0, 1)]) for x in nm}      # [tag, regions]
     print(f'tables {F.k:.6f}, root mean square residual weight {st.T.W:.4f}, constants X {C["X"]} L {C["L"]}, setup {time.perf_counter() - t0:.0f} s', flush=True)
     w, files, _ = cs.exact_volume_files(a.work)
     rd = Path(a.field)
@@ -185,8 +194,7 @@ def main():
         amp, k = (1.0, 1.0), kF
         bank = canc.with_records(driver.OpenMCBackend.empty())
         rows, tm, gate = [], np.zeros(6), []
-        # the eigenvalue: production over loss of all generations, begun with the field's own first-flight balance as k_prior generations
-        P_, A_ = a.k_prior * (C['X'][0] + C['X'][1]), a.k_prior * (C['L'][0] + C['L'][1])
+        hist = []                                         # production and loss of every generation
         for n in range(a.inactive + a.active):
             if n == a.inactive:
                 tm[:] = 0
@@ -223,14 +231,17 @@ def main():
             else:
                 t.append(time.perf_counter())
                 ch = {q: v[:0] for q, v in inj.items()}
-                B, Bx, PB, AB = np.zeros(fuel.size), np.zeros((len(CPP), fuel.size)), 0.0, 0.0
+                B, Bx, PB, AB = np.zeros(own.size), np.zeros((len(CPP), own.size)), 0.0, 0.0
             t.append(time.perf_counter())
             f = amp[0] * C['X'][0] + amp[1] * C['X'][1] + PB
             loss = amp[0] * C['L'][0] + amp[1] * C['L'][1] + AB
             if os.environ.get('RMC_FAST_CHECK') and m:
                 print('    check: collision production', stt['nu_fission'], 'path', PB, 'net loss', AB, 'bank net', bank['w'].sum(), 'absorption', stt['absorption'], 'mult', stt['multiplied'], 'children net', ch['w'].sum(), 'inj', inj['w'].sum(), 'nf regions', np.asarray(aux['region_nu_fission']).sum(), np.asarray(aux['region_nf_ev']).sum(), flush=True)
-            P_, A_ = P_ + f, A_ + loss
-            k1 = P_ / A_
+            # the eigenvalue of the next generation: the balance of the second half of all so far, so that the start is forgotten and the
+            # noise falls; rates respond to an error of it in first order (about half of it for U-238 capture)
+            hist.append((f, loss))
+            h_ = np.array(hist[-max(len(hist) // 2, min(len(hist), 10)):])
+            k1 = a.k_fixed or h_[:, 0].sum() / h_[:, 1].sum()
             tal = {'nf': amp[0] * Lr['nf'][0] + amp[1] * Lr['nf'][1] + B}
             for x, v in zip(CPP, Bx):
                 tal[x] = amp[0] * Lr[x][0] + amp[1] * Lr[x][1] + v
@@ -244,7 +255,7 @@ def main():
             Wc = float(np.abs(cand['w']).sum())
             bank = driver.OpenMCBackend.resample(cand, a.bank, int(rng.integers(1 << 40)))
             t.append(time.perf_counter())
-            rows.append(dict(f=f, loss=loss, k=k1, a_s=amp[0], Ws=Ws, Wf=Wf, W=Wc, PB=PB, **{x: v for x, v in tal.items()}))
+            rows.append(dict(f=f, loss=loss, k=k1, k_used=k, a_s=amp[0], Ws=Ws, Wf=Wf, W=Wc, PB=PB, **{x: v for x, v in tal.items()}))
             amp, k = (b[0] * s_s, b[1] * s_f), k1
             t = np.diff(t)
             tm[:len(t)] += t
@@ -254,15 +265,16 @@ def main():
         fsum = np.array([r['f'] for r in act])
         k = fsum.sum() / sum(r['loss'] for r in act)      # the estimate is that of the active generations
         res = dict(args={q: v for q, v in vars(a).items()}, k=float(k), k_field=kF, time=(tm / a.active).tolist(), f=[r['f'] for r in rows], W=[r['W'] for r in rows], Ws=[r['Ws'] for r in rows],
-                   Wf=[r['Wf'] for r in rows], a_s=[r['a_s'] for r in rows], loss_k=[r['k'] for r in rows], fuel=fuel.tolist())
-        np.savez(str(out).replace('.json', '') + '.npz', f=np.array(res['f']), inactive=a.inactive, k=k, k_gen=np.array([r['k'] for r in rows]), W=np.array([r['W'] for r in rows]), time=tm[:4].sum() / a.active, **{x: np.array([r[x] for r in rows], np.float32) for x in ('nf', *CPP)})
+                   Wf=[r['Wf'] for r in rows], a_s=[r['a_s'] for r in rows], loss_k=[r['k'] for r in rows], fuel=own.tolist())
+        np.savez(str(out).replace('.json', '') + '.npz', f=np.array(res['f']), inactive=a.inactive, k=k, k_gen=np.array([r['k_used'] for r in rows]), loss=np.array([r['loss'] for r in rows]), W=np.array([r['W'] for r in rows]), time=tm[:4].sum() / a.active, **{x: np.array([r[x] for r in rows], np.float32) for x in ('nf', *CPP)})
         out.write_text(json.dumps(res))
         T = tm.sum() / a.active
         if len(gate) > 10:
             # gate: the sampled residual's nets per band and material against the law of the constants (balancing would hide a difference)
             e_ = np.array(gate)
-            sd = e_.std(0, ddof=1) / len(e_) ** 0.5
-            ok = sd > 0
+            Ts = ff.law(C['T_se'] * s_ / 1.0, np.zeros(2), np.zeros_like(S), 0.0, F.k, F.k)[1] if C['T_se'].shape[2] == S.shape[1] else 0.0
+            sd = np.hypot(e_.std(0, ddof=1) / len(e_) ** 0.5, Ts)              # with the law's own error
+            ok = e_.std(0) > 0
             z = e_.mean(0)[ok] / sd[ok]
             print(f'gate: residual against its law, {ok.sum()} cells: chi2 per cell {np.mean(z ** 2):.2f}, largest |z| {np.abs(z).max():.1f}, sum {e_.mean(0).sum():+.2e} +- {e_.sum(1).std(ddof=1) / len(e_) ** 0.5:.1e}')
         print(f'k {k:.6f}; {T:.2f} s per generation {np.round(tm / a.active, 2)}')
