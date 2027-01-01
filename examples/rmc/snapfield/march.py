@@ -10,8 +10,8 @@ level of its regions (resolve_cc.py --flux).
 """
 import argparse
 import ctypes as C
-import json
 import os
+import sys
 import time
 from pathlib import Path
 
@@ -78,14 +78,16 @@ class Scatter:
         self.lmax = lmax
         self.parts, self.miss = [], []
         dE, um = np.diff(e), np.log(self.Em)
-        for heavy in (True, False):
-            it = [(d, N) for d, N in mix.items if (d.A > 60) == heavy]
+        kind = lambda d: 0 if d.A > 60 else 1 if d.A > 1.5 else 2             # heavy, light, hydrogen: one average mass each
+        for c in range(3):
+            it = [(d, N) for d, N in mix.items if kind(d) == c]
             if not it:
                 continue
             A = sum(N * d.A for d, N in it) / sum(N for _, N in it)
             al = ((A - 1) / (A + 1)) ** 2
             v = sum(N * d.on(2, self.Em) for d, N in it) * self.du / self.Em / (1 - al)
-            ni = int(np.searchsorted(self.Em / al, iso_below))       # bins below ni: the whole window is isotropic
+            ni = int(np.searchsorted(self.Em / al, iso_below)) if c < 2 else self.Em.size      # bins below ni: the whole window is isotropic
+            # (hydrogen: everywhere, its window reaches all energies above)
             M = self._law(max(it, key=lambda x: x[1])[0], A, al, ni)
             # weight received by the outgoing bins per unit of v: isotropic rows by a cumulative sum, the others directly
             def G(u):
@@ -385,7 +387,11 @@ def main():
     ap.add_argument('--emin', type=float, default=1e-5)
     ap.add_argument('--fuel-comp', default=os.environ.get('RMC_FUEL_COMP'), help='json {nuclide: atoms / b cm} of the fuel')
     a = ap.parse_args()
-    comp = [dict(C0=DENS_C), {k: float(v) for k, v in json.loads(Path(a.fuel_comp).read_text()).items() if float(v) > 0}] if a.fuel_comp else None
+    if a.fuel_comp:
+        os.environ['RMC_FUEL_COMP'] = str(Path(a.fuel_comp).resolve())
+    sys.path[:0] = [str(Path(__file__).resolve().parents[1] / 'fastres')]
+    import geometry
+    comp = geometry.compositions()
     data, mixes = library(a.xs, comp)
     cell = sf.Cell(a.field, rings=tuple(float(v) for v in a.rings.split(',')))
     src = sf.FieldSource(a.field, cell)
@@ -395,7 +401,7 @@ def main():
     births = (cell.V[:, None] * src.f / np.exp(src.x) * src.dE).sum()
     tr = Tracks(cell, sf.sobol(a.rays, cell.P, a.seed))
     Em, F, info = run(cell, mixes, e, lambda E: src.at(E, 'f'), tr, width=a.width, tol=a.tol)
-    s = summary(cell, mixes, e, F, info['reps'], births, comp[1] if comp else DENS, data)
+    s = summary(cell, mixes, e, F, info['reps'], births, comp[1], data)
     print(info['blocks'], 'blocks,', round(info['sweeps'], 2), 'sweeps per bin,', round(info['time']), 's;', {k: float(np.round(v, 7)) for k, v in s.items()}, flush=True)
     np.savez(a.out, e=e, F=F, reps=info['reps'], births=births, rings=cell.rr, seed=a.seed, rays=a.rays, **s)
 

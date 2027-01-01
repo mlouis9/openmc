@@ -92,4 +92,12 @@ double AngleDistribution::evaluate(double E, double mu) const
          (1.0 - r) * distribution_[i]->evaluate(mu);
 }
 
+double AngleDistribution::cdf(double E, double mu) const
+{
+  int i;
+  double r;
+  get_energy_index(energy_, E, i, r);
+  return r * distribution_[i + 1]->cdf(mu) + (1.0 - r) * distribution_[i]->cdf(mu);
+}
+
 } // namespace openmc

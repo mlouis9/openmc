@@ -4,7 +4,9 @@
 
 FOM = analog relative variance x time / the same of the replicas, per active generation (first number) and with the inactive
 generations' time included (second). U238:c is absorption less fission. The 90 % interval of a FOM is that of the F distribution.
-With --precompute the statepoint gain at a few target accuracies counts the field's preparation once."""
+With --precompute (process seconds) the second table gives the gain of a whole statepoint calculation at a target accuracy,
+the field's preparation and the inactive generations counted: the time analog needs over the time needed here; 'all' is the
+slowest response on both sides."""
 import argparse
 import glob
 import json
@@ -55,6 +57,7 @@ def main():
         k = np.array([float(z['k']) for z in Z]) if 'k' in Z[0].files else np.full(n, np.nan)
         print(f'\n{re.sub(".*/", "", g)}: {n} replicas of {I} + {T} generations, {t:.2f} s each; k {k.mean():.6f} +- {k.std(ddof=1) / n ** 0.5:.6f}' if n > 1 else g)
         print(f'  {"":9s}{"pin total":>13s} {"rel. se":>8s} {"V t pin":>9s} {"V t region":>10s}   {"- analog, %":>18s}   {"FOM pin [90 %]":>22s} {"with inactive":>13s} {"FOM median region":>18s}')
+        cost = {}
         for x in R[0]:
             Y = np.array([r[x] for r in R])
             W = Y.sum(1)
@@ -73,9 +76,17 @@ def main():
                 q = va * ta / (v * t)
                 lo, hi = q / fdist.ppf(0.95, len(C) - 1, n - 1), q / fdist.ppf(0.05, len(C) - 1, n - 1)
                 line += f'   {100 * d:+.4f} +- {100 * s:.4f}   {q:6.1f} [{lo:5.1f}, {hi:5.1f}] {q * T / (T + I):13.1f} {vb * ta / (np.median(vr) * t):18.1f}'
-                if a.precompute:
-                    line += '   ' + ' '.join(f'{e:g}: {va * ta / e ** 2 / (v * t / e ** 2 + I * t + a.precompute):.1f}' for e in (1e-3, 3e-4, 1e-4))
+                cost[x] = (va * ta, v * t, vb * ta, np.median(vr) * t)
             print(line)
+        if a.precompute and cost:
+            c = np.array([cost[x] for x in cost if x not in ('U235:c', 'Pu239:c', 'Pu241:c')])
+            fix = a.precompute + I * t
+            print(f'  a statepoint with the preparation ({a.precompute:.0f} s) and {I} inactive generations; analog time / time here')
+            for nm, q, es in (('pin total', 0, (1e-3, 3e-4, 1e-4)), ('median region', 2, (3e-3, 1e-3, 3e-4))):
+                for e in es:
+                    g = [cost[x][q] / e ** 2 / (fix + max(cost[x][q + 1] / e ** 2, t)) for x in cost]
+                    al = (c[:, q].max() / e ** 2) / (fix + max(c[:, q + 1].max() / e ** 2, t))
+                    print(f'    {nm:14s} to {100 * e:.2f} %: all {al:6.1f}   ' + ' '.join(f'{x} {v:.1f}' for x, v in zip(cost, g)))
 
 
 if __name__ == '__main__':

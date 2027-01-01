@@ -322,6 +322,11 @@ public:
   //! \return f(x)
   double evaluate(double x) const override;
 
+  //! Cumulative probability of values below x
+  //! \param x Point to evaluate the cumulative distribution
+  //! \return P(X < x), exact for the tabulated interpolation
+  double cdf(double x) const;
+
   // properties
   vector<double>& x() { return x_; }
   const vector<double>& x() const { return x_; }

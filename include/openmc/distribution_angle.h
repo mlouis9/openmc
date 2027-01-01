@@ -32,6 +32,12 @@ public:
   //! \return Probability density for the scattering cosine
   double evaluate(double E, double mu) const;
 
+  //! Probability of a cosine below mu at a given energy, for the law that
+  //! sample() follows (a random choice between the two tabulated energies)
+  //! \param[in] E Particle energy in [eV]
+  //! \param[in] mu Cosine of the scattering angle
+  double cdf(double E, double mu) const;
+
   //! Determine whether angle distribution is empty
   //! \return Whether distribution is empty
   bool empty() const { return energy_.empty(); }

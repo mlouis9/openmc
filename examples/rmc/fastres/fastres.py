@@ -17,20 +17,26 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 MU = np.linspace(-1, 1, 65)                              # cosines of the control's angular law (AN in fastres.c)
-sys.path.insert(0, str(HERE.parent / 'snapfield'))
+sys.path[:0] = [str(HERE), str(HERE.parent), str(HERE.parent / 'snapfield')]
 import march                                             # noqa: E402
 import snap_field as sf                                  # noqa: E402
 from snap_field import NM, ORD                           # noqa: E402
 
 
 def composition(path):
-    """[moderator, fuel] of march.library from a fuel composition {nuclide: atoms / b cm} (RMC_FUEL_COMP of problems.py)."""
-    return None if not path else [dict(C0=march.DENS_C), {k: float(v) for k, v in json.loads(Path(path).read_text()).items() if float(v) > 0}]
+    """[moderator, fuel] of march.library: the materials of problems.py, with the fuel composition of a json file if given."""
+    import geometry
+    if path:
+        os.environ['RMC_FUEL_COMP'] = str(Path(path).resolve())
+    return geometry.compositions()
 
 
 def library():
-    so = Path(os.environ.get('FASTRES_SO', '/tmp/fastres_%d_%s.so' % (os.getuid(), os.uname().nodename)))
-    if not so.exists() or so.stat().st_mtime < (HERE / 'fastres.c').stat().st_mtime:
+    # named by the source's content and the machine: several checkouts and kinds of node may share /tmp
+    import hashlib
+    key = hashlib.md5((HERE / 'fastres.c').read_bytes()).hexdigest()[:10]
+    so = Path(os.environ.get('FASTRES_SO', '/tmp/fastres_%d_%s_%s.so' % (os.getuid(), key, os.uname().nodename)))
+    if not so.exists():
         tmp = f'{so}.{os.getpid()}'
         subprocess.check_call([os.environ.get('CC', 'gcc'), '-O3', '-march=native', '-mprefer-vector-width=512', '-ffast-math', '-fopenmp', '-shared', '-fPIC', '-w',
                                str(HERE / 'fastres.c'), '-o', tmp, '-lm'])
@@ -42,7 +48,7 @@ class _Ctx(C.Structure):
     d, i, p = C.c_double, C.c_int32, C.c_void_p
     _fields_ = [('P', d), ('n', i), ('nr', i), ('rr', p), ('mod', p), ('fuel', p), ('R', i), ('mat', p), ('rep', p), ('op', p),
                 ('ug', p), ('un', i), ('u0', d), ('du', d), ('uh', p), ('hn', i), ('st', p), ('ss', p),
-                ('nn', i), ('A', p), ('nm', p), ('aE', p), ('amu', p), ('ap', p), ('aoff', p), ('arow', p), ('aiso', p),
+                ('nn', i), ('A', p), ('nm', p), ('br', p), ('aE', p), ('amu', p), ('ap', p), ('aoff', p), ('arow', p), ('aiso', p),
                 ('be', p), ('nb', i), ('bh', p), ('nrep', i), ('bc', p), ('qs', p), ('qf', p), ('fl', p), ('tau', d), ('prest', d),
                 ('ct', p), ('cs', p), ('cl', p), ('cn', i), ('cu0', d), ('cdu', d), ('ln', i), ('ldu', d)]
 
@@ -71,12 +77,23 @@ def tables(npz, field, xs, out, comp=None):
             b1 = min(b0 + 1500, Em.size)
             for l, y in enumerate(K(X, b0, b1, b0, Em.size)):
                 q[np.ix_(np.arange(b0, b1), r, ms[l])] = y.reshape(b1 - b0, r.size, -1)
-    src = sf.FieldSource(field, c)
-    f = c.symmetrize(np.repeat(src.at(Em, 'f')[:, None], NM, 1) * np.r_[1.0, np.zeros(NM - 1)][:, None])[:, 0]     # [R, nE]
+    # the fission emission: the neutrons that the solution's own flux makes, with their spectrum, normalized to one birth (the march's
+    # source is only a start; in water it is far from the fission rate's shape)
+    import constants
+    from types import SimpleNamespace
+    fuel, du = np.flatnonzero(c.mat[S.reps] == 1), np.diff(np.log(S.e))
+    ein = np.unique(np.r_[np.geomspace(1e-5, 1e4, 19), np.geomspace(1e4, 2e7, 100)])
+    g = np.clip(np.searchsorted(ein, Em, side='right') - 1, 0, ein.size - 2)
+    P = np.array([[np.bincount(g, N * d.nubar(Em) * d.fission(Em) * du * S.F[:, r, 0], ein.size - 1) for r in fuel] for d, N in mixes[1].items])
+    y = constants.spectra(SimpleNamespace(e=S.e, mixes=mixes), xs, dict(ein=ein), np.stack([P.transpose(0, 2, 1)] * 2))[0]          # [fuel, bins]
+    rep, _ = c.representatives()
+    V = np.array([c.V[(rep == r) & (c.mat == 1)].sum() for r in S.reps[fuel]])
+    f = np.zeros((S.reps.size, Em.size))
+    f[fuel] = y / (V @ y @ np.diff(S.e))
     b = S.births
     at_mid = (Em * np.diff(np.log(S.e)) / np.diff(S.e))[:, None, None]        # values at the bins' midpoints, for the shape of Fast
     q, S.F = q * at_mid, S.F * at_mid
-    np.savez(out, e=S.e, reps=S.reps, qs=(q / b).transpose(0, 2, 1).astype(np.float32), qf=(f[S.reps].T / b).astype(np.float32),
+    np.savez(out, e=S.e, reps=S.reps, qs=(q / b).transpose(0, 2, 1).astype(np.float32), qf=f.T.astype(np.float32),
              fl=(S.F / Em[:, None, None] / b).transpose(0, 2, 1).astype(np.float32), k=S_k(npz), births=b, rings=c.rr)
 
 
@@ -101,6 +118,8 @@ class Fast:
         keep = self._keep = {}
         A = lambda n, v, t: keep.setdefault(n, np.ascontiguousarray(v, t)).ctypes.data
         nuc = [(d, N, m) for m, mix in enumerate(mixes) for d, N in mix.items]
+        nuc += [x for x in nuc if x[0].A < 1]             # lighter than the neutron: a second incident energy for every direction
+        br = [1] * (len(nuc) - sum(x[0].A < 1 for x in nuc) // 2) + [-1] * (sum(x[0].A < 1 for x in nuc) // 2)
         g = np.unique(np.concatenate([d.E for d, *_ in nuc]))
         g = g[(g >= emin * 0.2) & (g <= e[-1] * 1.0001)]
         u0, du = np.log(emin) - 1e-9, 5e-4
@@ -148,7 +167,7 @@ class Fast:
                         mat=A('mat', c.mat, np.int32), rep=A('rep', at, np.int32), op=A('op', op, np.int32),
                         ug=A('ug', g, float), un=g.size, u0=u0, du=du, uh=A('uh', np.clip(np.searchsorted(g, k, side='right') - 1, 0, g.size - 2), np.int32), hn=k.size,
                         st=A('st', np.array([m.total(g) for m in mixes]), np.float32), ss=A('ss', np.array([N * d.on(2, g) for d, N, _ in nuc]), np.float32),
-                        nn=len(nuc), A=A('A', [d.A for d, *_ in nuc], float), nm=A('nm', [m for *_, m in nuc], np.int32),
+                        nn=len(nuc), A=A('A', [d.A for d, *_ in nuc], float), nm=A('nm', [m for *_, m in nuc], np.int32), br=A('br', br, np.int32),
                         aE=A('aE', np.concatenate(aE), float), amu=A('amu', np.concatenate(amu), float), ap=A('ap', np.concatenate(ap), float),
                         aoff=A('aoff', aoff, np.int32), arow=A('arow', arow, np.int32), aiso=A('aiso', aiso, float),
                         be=A('be', e, float), nb=e.size - 1, bh=A('bh', np.clip(np.searchsorted(e, k, side='right') - 1, 0, e.size - 2), np.int32), nrep=nrep, bc=A('bc', self.bc, float),

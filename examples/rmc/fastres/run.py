@@ -6,7 +6,7 @@ L are first-flight constants of the frozen field (constants.py), B the bank's ex
 The scattering residual is evaluated at states drawn from a table of its magnitude (fastres.c); the fission residual, flat in
 every region, follows from the constants. Flights, exact cancellation, balancing and comb are production's.
 
-    python3 run.py --work E2E_DIR --field CC_DIR --xs XS --tables T.npz --constants C.npz --out OUT.json
+    python3 run.py --field DIR --xs XS --tables T.npz --constants C.npz --out OUT.json
         [--states 12000] [--lines 16] [--dirs 512] [--bank 100000] [--inactive 20] [--active 100] [--seed 1]
 """
 import argparse
@@ -116,7 +116,7 @@ def law_file(C, F, ob, path):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    for k in ('work', 'field', 'xs', 'tables', 'constants', 'out'):
+    for k in ('field', 'xs', 'tables', 'constants', 'out'):
         ap.add_argument('--' + k, required=True)
     ap.add_argument('--fuel-comp', default=os.environ.get('RMC_FUEL_COMP'), help='json {nuclide: atoms / b cm} of the fuel')
     ap.add_argument('--states', type=int, default=24000)
@@ -149,7 +149,6 @@ def main():
     import responses as resp
     import stage8
     import openmc.lib.rmc as rmc
-    from stage8 import cs
 
     t0 = time.perf_counter()
     C = dict(np.load(a.constants))
@@ -169,9 +168,9 @@ def main():
     own, to = np.unique(F.cell.parent[fuel], return_inverse=True)         # the field's fuel regions (the tallies'), and the one of every ring's piece
     Lr = {x: np.array([np.bincount(to, C['R'][t, nm.index(x)][np.searchsorted(C['reg'], rep[fuel])] * F.cell.V[fuel]) for t in (0, 1)]) for x in nm}      # [tag, regions]
     print(f'tables {F.k:.6f}, root mean square residual weight {st.T.W:.4f}, constants X {C["X"]} L {C["L"]}, setup {time.perf_counter() - t0:.0f} s', flush=True)
-    w, files, _ = cs.exact_volume_files(a.work)
+    model, mesh = problems.graphite_pincell()
     rd = Path(a.field)
-    with pipeline.ce_session(w.model, w.mesh, out.parent / (out.stem + '_work')):
+    with pipeline.ce_session(model, mesh, out.parent / (out.stem + '_work')):
         rmc.field_load(rd / 'rmc_field.h5', rd / 'rmc_lifts.h5', rd / 'rmc_volumes.h5')
         rmc.fast_pin_setup((-F.cell.P / 2, F.cell.P / 2, -F.cell.P / 2, F.cell.P / 2, -1.0, 1.0), (0.0, 0.0, float(F.cell.rr[-1])), (F.cell.n, F.cell.n))
         rmc.set_flight_systematic(True)

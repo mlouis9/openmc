@@ -28,8 +28,11 @@ HERE = Path(__file__).resolve().parent
 
 
 def library():
-    so = Path(os.environ.get('SNAP_SO', '/tmp/snap_sweep_%d.so' % os.getuid()))
-    if not so.exists() or so.stat().st_mtime < (HERE / 'sweep.c').stat().st_mtime:
+    # named by the source's content and the machine: several checkouts and kinds of node may share /tmp
+    import hashlib
+    key = hashlib.md5((HERE / 'sweep.c').read_bytes()).hexdigest()[:10]
+    so = Path(os.environ.get('SNAP_SO', '/tmp/snap_sweep_%d_%s_%s.so' % (os.getuid(), key, os.uname().nodename)))
+    if not so.exists():
         tmp = str(so) + f'.{os.getpid()}'
         subprocess.check_call([os.environ.get('CC', 'gcc'), '-O3', '-march=native', '-ffast-math', '-fopenmp', '-shared', '-fPIC', '-w', str(HERE / 'sweep.c'), '-o', tmp, '-lm'])
         os.replace(tmp, so)
@@ -301,9 +304,13 @@ class Cell:
     def __init__(self, field, P=3.0, n=28, rings=(0.4096,), H=2.0):
         with h5py.File(Path(field) / 'rmc_field.h5') as f:
             mb, mid = f['regions/mesh_bin'][()], f['regions/material_id'][()]
+            if 'pitch' in f.attrs:                       # fastres/geometry.py
+                P, n, H = float(f.attrs['pitch']), int(f.attrs['mesh']), float(f.attrs['height'])
+                if abs(rings[-1] - float(f.attrs['radius'])) > 1e-9:
+                    raise ValueError('the outermost ring is not the fuel radius')
         with h5py.File(Path(field) / 'rmc_volumes.h5') as f:
             self.V0 = f['V_A'][()]
-        fm = 1 if (mid == 1).sum() < (mid == 2).sum() else 2
+        fm = 1 if (mid == 1).sum() < (mid == 2).sum() or 'pitch' in h5py.File(Path(field) / 'rmc_field.h5').attrs else 2
         self.fuel_id = fm
         rr = np.asarray(rings, float)
         mod, fu = np.full(n * n, -1, np.int32), np.full((n * n, rr.size), -1, np.int32)

@@ -13,7 +13,8 @@
 typedef struct {
   double P; int32_t n, nr; const double* rr; const int32_t *mod, *fuel; int32_t R; const int32_t *mat, *rep, *op;   // geometry
   const double* ug; int32_t un; double u0, du; const int32_t* uh; int32_t hn; const float *st, *ss;       // cross sections: st [2][un], ss [nn][un]
-  int32_t nn; const double* A; const int32_t* nm;                                          // nuclides: mass ratio, material
+  int32_t nn; const double* A; const int32_t *nm, *br;                                     // nuclides: mass ratio, material, branch (-1: the second
+                                                                                           // incident energy of a nuclide lighter than the neutron)
   const double *aE, *amu, *ap; const int32_t *aoff, *arow; const double* aiso;             // angular laws (below aiso[k] isotropic)
   const double* be; int32_t nb; const int32_t* bh; int32_t nrep; const double* bc;         // bins of the emission and their hash; inside a bin Q_s and the flux go as bc / E
   const float *qs, *qf, *fl;                                                               // [nb][6][nrep], [nb][nrep], [nb][6][nrep]: Q_s, Q_f, flux
@@ -171,15 +172,15 @@ static void model8(const Ctx* g, double x0, double y0, double E, const double* o
   }
   const float lE = (log(E) - g->cu0) / g->cdu, icd = 1 / g->cdu, rl = g->cdu / g->ldu;
   for (int q = 0; q < nk; ++q) {
-    const int k = ks[q]; const float A = g->A[k], al = (A - 1) * (A - 1) / ((A + 1) * (A + 1));
+    const int k = ks[q]; const float A = g->A[k], al = (A - 1) * (A - 1) / ((A + 1) * (A + 1)), A2 = g->A[k] * g->A[k] - 1, br = g->br[k], lo = A < 1 ? 0 : -2;
     const float *ct = g->ct, *cs = g->cs + (size_t)k * g->cn, *cl = g->cl + AN * (size_t)k * g->ln; const int cn = g->cn;
 #pragma omp simd
     for (int i = 0; i < LN; ++i) {
-      const float rt = sqrtf(mu[i] * mu[i] + A * A - 1), S = (A + 1) / (mu[i] + rt), e2 = S * S;
+      const float d2 = mu[i] * mu[i] + A2; const int in = d2 > 1e-9f && mu[i] > lo; const float rt = sqrtf(in ? d2 : 1), S = (A + 1) / (in ? mu[i] + br * rt : 1), e2 = S * S;
       const float v = lE + 2 * logf(S) * icd; int j = (int)v; j = j < cn - 1 ? j : cn - 1;
       const float mc = ((2 / e2 - 1 - al) / (1 - al) + 1) * (0.5f * (AN - 1)); int m = (int)mc; m = m < AN - 2 ? m : AN - 2; const int h = (int)(j * rl) * AN + m;
       sm[q][i] = ct[4 * j]; sf[q][i] = ct[4 * j + 1]; fm[q][i] = ct[4 * j + 2]; ff[q][i] = ct[4 * j + 3];
-      wt[q][i] = cs[j] * (cl[h] + (mc - m) * (cl[h + 1] - cl[h])) * 4 / (rt * (1 - al));
+      wt[q][i] = in && v < cn ? cs[j] * (cl[h] + (mc - m) * (cl[h + 1] - cl[h])) * 4 / (rt * (1 - al)) : 0;
       a[q][i] = 1; s[q][i] = 0;
     }
   }
@@ -266,8 +267,8 @@ void residual(const Ctx* g, int64_t n, const double* X, const double* E, const d
       // nuclides: those with more than 2% of the scattering on every line, the others on one line in eight
       int big[NMAX], nb = 0, small[NMAX], ns = 0; double tot = 0, sg0[NMAX];
       { const int u = locate(g->ug, g->un, g->uh, g->u0, g->du, g->hn, e);
-        for (int k = 0; k < g->nn; ++k) if (g->nm[k] == m0) tot += sg0[k] = g->ss[(size_t)k * g->un + u];
-        for (int k = 0; k < g->nn; ++k) if (g->nm[k] == m0) { if (sg0[k] > 0.02 * tot) big[nb++] = k; else small[ns++] = k; } }
+        for (int k = 0; k < g->nn; ++k) if (g->nm[k] == m0) { sg0[k] = g->ss[(size_t)k * g->un + u]; tot += g->br[k] > 0 ? sg0[k] : 0; }
+        for (int k = 0; k < g->nn; ++k) if (g->nm[k] == m0) { if (sg0[k] > 0.02 * tot && g->br[k] > 0) big[nb++] = k; else small[ns++] = k; } }
       float G[NMAX][LN]; double mean = 0, acc = 0;
       if (M2 > 0) {
         for (int c = 0; c < 2; ++c) {
@@ -290,7 +291,9 @@ void residual(const Ctx* g, int64_t n, const double* X, const double* E, const d
           const int k = q < nb ? big[q] : small[q - nb]; double wt = 1;
           if (q >= nb) { if (rnd(&s) >= 0.125) continue; wt = 8; }
           if (M2 > 0) acc -= wt * G[q][l];
-          const double a = g->A[k], rt = sqrt(mu * mu + a * a - 1), S = (a + 1) / (mu + rt), ee = e * S * S;
+          const double a = g->A[k], d2 = mu * mu + a * a - 1;
+          if (d2 <= 1e-9 || (a < 1 && mu <= 0)) continue;
+          const double rt = sqrt(d2), S = (a + 1) / (mu + g->br[k] * rt), ee = e * S * S;
           if (ee >= g->be[g->nb]) continue;
           const int u = locate(g->ug, g->un, g->uh, g->u0, g->du, g->hn, ee); const double f = (ee - g->ug[u]) / (g->ug[u + 1] - g->ug[u]);
           const float *p = g->ss + (size_t)k * g->un + u, *tm_ = g->st + u, *tf_ = g->st + g->un + u;

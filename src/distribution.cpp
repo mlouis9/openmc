@@ -629,6 +629,22 @@ double Tabular::evaluate(double x) const
   }
 }
 
+double Tabular::cdf(double x) const
+{
+  if (x <= x_.front())
+    return 0.0;
+  if (x >= x_.back())
+    return 1.0;
+  const size_t i = std::upper_bound(x_.begin(), x_.end(), x) - x_.begin() - 1;
+  const double h = x_[i + 1] - x_[i], t = x - x_[i];
+  if (interp_ == Interpolation::histogram)
+    return c_[i] + p_[i] * t;
+  if (interp_ != Interpolation::lin_lin)
+    fatal_error("Cumulative distribution of a tabular distribution with "
+                "logarithmic interpolation is not implemented.");
+  return c_[i] + t * (p_[i] + 0.5 * (p_[i + 1] - p_[i]) * t / h);
+}
+
 //==============================================================================
 // Equiprobable implementation
 //==============================================================================

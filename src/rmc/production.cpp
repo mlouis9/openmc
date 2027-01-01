@@ -168,28 +168,7 @@ double elastic_below(int i_nuclide, double E, double E_cut)
   auto* ua = dynamic_cast<const UncorrelatedAngleEnergy*>(d.get());
   if (!ua || ua->angle().empty())
     return 0.5 * (mu_c + 1.0);
-  static const double x4[4] = {-0.8611363115940526, -0.3399810435848563,
-    0.3399810435848563, 0.8611363115940526};
-  static const double w4[4] = {0.3478548451374538, 0.6521451548625461,
-    0.6521451548625461, 0.3478548451374538};
-  constexpr int NP = 32;
-  const double h = (mu_c + 1.0) / NP;
-  double s = 0.0, tot = 0.0;
-  for (int k = 0; k < NP; ++k) {
-    double c = -1.0 + (k + 0.5) * h;
-    for (int q = 0; q < 4; ++q)
-      s += w4[q] * ua->angle().evaluate(E, c + 0.5 * h * x4[q]);
-  }
-  s *= 0.5 * h;
-  // normalized by the pdf's own integral over [-1, 1] on the same rule
-  const double h2 = 2.0 / NP;
-  for (int k = 0; k < NP; ++k) {
-    double c = -1.0 + (k + 0.5) * h2;
-    for (int q = 0; q < 4; ++q)
-      tot += w4[q] * ua->angle().evaluate(E, c + 0.5 * h2 * x4[q]);
-  }
-  tot *= 0.5 * h2;
-  return tot > 0.0 ? std::clamp(s / tot, 0.0, 1.0) : 0.5 * (mu_c + 1.0);
+  return std::clamp(ua->angle().cdf(E, mu_c), 0.0, 1.0);
 }
 
 double cutoff_kill_xs(XsProbe& probe, int32_t i_material, double dm)
