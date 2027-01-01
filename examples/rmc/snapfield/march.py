@@ -23,7 +23,8 @@ from snap_field import NM, ORD
 
 
 class Tracks:
-    """Stored tracks. A ray's point lies where scoring begins, dead upstream of it the track starts with the cell's mean flux:
+    """Stored tracks. A ray's point lies where scoring begins, dead upstream of it (or 14 optical depths, if
+    that is less) the track starts with the cell's mean flux:
     quasi-random points then converge as such (snapfield/first_flight.py). Rays [n, 4]: point in the periodic cell, azimuth,
     cosine. Sweeps hold the representatives of the regions alone."""
 
@@ -36,7 +37,7 @@ class Tracks:
         d, i = np.ctypeslib.ndpointer(float, flags='C'), np.ctypeslib.ndpointer(np.int32, flags='C')
         L.tracks_new.restype = C.c_void_p
         L.tracks_new.argtypes = [C.c_double, C.c_double, C.c_int, C.c_int, C.c_int, C.c_int, d, i, i, C.c_int64, d, C.c_double]
-        L.tracks_sweep.argtypes = [C.c_void_p, C.c_int, i, i, i, C.c_int, d, d, d, C.c_double, d, d, d]
+        L.tracks_sweep.argtypes = [C.c_void_p, C.c_int, i, i, i, C.c_int, d, d, d, C.c_double, C.c_double, d, d, d]
         L.tracks_free.argtypes = [C.c_void_p]
         self.t = L.tracks_new(*cell.L, *cell.N, cell.nl, cell.rr.size, cell.rr, cell.mod, cell.fuel.ravel(), len(rays), np.ascontiguousarray(rays).ravel(), dead + act)
         rep, op = cell.representatives()
@@ -53,7 +54,7 @@ class Tracks:
         R, nE = self.u.size, st.shape[1]
         I, ln, A = np.zeros(R * NM * nE), np.zeros(R), np.zeros(R * NM)
         S = st[self.mat]
-        self.lib.tracks_sweep(self.t, R, self.at, self.op, self.mat, nE, np.ascontiguousarray(st).ravel(), np.ascontiguousarray(q).ravel(), (self.V @ q[:, 0]) / (self.V @ S), self.dead, I, ln, A)
+        self.lib.tracks_sweep(self.t, R, self.at, self.op, self.mat, nE, np.ascontiguousarray(st).ravel(), np.ascontiguousarray(q).ravel(), (self.V @ q[:, 0]) / (self.V @ S), self.dead, max(0.0, self.dead - 14.0 / st.min()), I, ln, A)
         I = I.reshape(R, NM, nE)
         if not hasattr(self, 'ln'):
             self.A, self.ln = A.reshape(R, NM), ln

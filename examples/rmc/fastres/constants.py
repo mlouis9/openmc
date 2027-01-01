@@ -371,7 +371,7 @@ def main():
     ap.add_argument('--thick', type=float, default=1.5, help='fuel total (1 / cm) from which 16 times as many lines are used')
     ap.add_argument('--lanes', type=int, default=200, help='snapshot energies')
     ap.add_argument('--many', type=int, default=2 ** 12, help='lines per region at the snapshot energies')
-    ap.add_argument('--regions', type=int, default=64, help='regions per pin for which the numbers of lines are meant; fewer lines per region if there are more')
+    ap.add_argument('--regions', type=int, default=40, help='regions per pin for which the numbers of lines are meant; fewer lines per region if there are more')
     ap.add_argument('--face-rays', type=int, default=32, help='pairs of lines per interface of two pins at every energy')
     ap.add_argument('--face-many', type=int, default=2 ** 12, help='at the snapshot energies')
     ap.add_argument('--chunk', type=int, default=5000, help='bins at once (fewer in a large lattice)')

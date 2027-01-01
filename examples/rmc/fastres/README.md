@@ -1,6 +1,6 @@
 # The fast residual
 
-Status 31 December 2026. Local measurements on two cores, two replicas per configuration, so figures of merit carry about a factor of 2. Round 31 (`campaign/hpc/round31_slurm.sh`) measures them against analog with 96 replicas on four problems.
+Status 1 January 2027. Local measurements on two cores, two replicas per configuration, so figures of merit carry about a factor of 2. Round 31 (`campaign/hpc/round31_slurm.sh`) measures single pins against analog with 96 replicas on four problems, round 32 (`round32_slurm.sh`) lattices of different pins.
 
 ## Method
 
@@ -16,6 +16,24 @@ $$\sum_{m,b} x_{m,b}\, T_{m m', b b'} + T^f_{m' b'} = \sum_b x_{m',b}\, S_{m', b
 The estimator is $R = \big[\sum_n (a_{s,n} L_s + a_{f,n} L_f + B_n)\big] / \sum_n f_n$, with $L$ the constants, $B$ the bank's path tally and $f$ the production. There are no long rays, lanes, difference term or cone.
 
 Nothing but cross sections enters: `geometry.py` writes the region keys and volumes of any pin of `problems.py`.
+
+### Lattices
+
+`RMC_LATTICE=file.json` replaces the pin by a reflective box of pins with any fuel in each:
+
+```
+{"pins": [[0, 1, 0], [1, -1, 1], [0, 1, 0]], "fuels": ["fresh", "node.json", 4.5]}      rows from the lowest y up, -1 a pin without fuel
+```
+
+There is one march for the whole lattice and nothing per type of pin. The steps and the files are the same.
+
+- **Geometry.** The box is the quarter $x, y > 0$ of a periodic cell twice as large, which is its own mirror image in both axes. Every other region takes its emission and flux from its image in the quarter through a symmetry (`snap_field.Lattice`), as the octants of the single pin already did, so that no sweep or line needs reflections. A lattice that is symmetric about its diagonal needs half the regions.
+- **Balance per pin.** The classes of the rebalancing and of the injection's law are the fuel and the moderator of every pin. The moderator's flux in pin $p$ follows from the conservation of its cell,
+$$\Sigma_{t,0}\,\phi_{0,p} V_{0,p} = q_p - \Sigma_{t,f}\,\phi_{f,p} V_{f,p} - \sum_{p'} A\,J_{p\to p'} ,$$
+  with the net currents $J$ from pairs of lines through the interfaces whose directions are mirror images of each other. Their noise is that of the difference between two neighbouring pins, and every interface enters two pins with opposite signs, so the whole stays conserved.
+- **Residual.** Lines see the true lattice. The control is the lattice of pins with one flat emission per material.
+- **Flights.** The tracer, the cancellation's paths, the responses and the children's expectations take any number of materials and pins (`fast_lattice_setup`, `set_child_regions`).
+- **Checks.** `test_lattice.py`: the tracer against OpenMC's geometry, and the kernel on a lattice of identical pins against the single pin, state by state.
 
 ## Use
 

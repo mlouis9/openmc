@@ -244,8 +244,8 @@ void tracks_free(Tracks* t) { free(t->off); free(t->reg); free(t->len); free(t->
 
 // as sweep(), on stored tracks that begin with the flux psi0[nE], for the representatives of the regions alone: region r is the
 // image of rep[r] < nrep under the symmetry op[r] = 4 swap + 2 (x mirrored) + (y mirrored), so that the emission and the tallies
-// are those of rep[r] for the direction taken back. mat [nrep], q and I [nrep][NM][nE], len [nrep], A [nrep][NM]
-void tracks_sweep(const Tracks* t, int nrep, const int32_t* rep, const int32_t* op, const int32_t* mat, int nE, const double* st, const double* q, const double* psi0, double dead, double* I, double* len, double* A)
+// are those of rep[r] for the direction taken back. The first `skip` of a track's `dead` upstream length is left out. mat [nrep], q and I [nrep][NM][nE], len [nrep], A [nrep][NM]
+void tracks_sweep(const Tracks* t, int nrep, const int32_t* rep, const int32_t* op, const int32_t* mat, int nE, const double* st, const double* q, const double* psi0, double dead, double skip, double* I, double* len, double* A)
 {
 #pragma omp parallel
   {
@@ -264,6 +264,7 @@ void tracks_sweep(const Tracks* t, int nrep, const int32_t* rep, const int32_t* 
       double d = 0;
       for (int64_t k = t->off[i]; k < t->off[i + 1]; ++k) {
         const int r0 = t->reg[k], r = rep[r0]; const double l = t->len[k];
+        if (d + l <= skip) { d += l; continue; }
         const double *Y = YY[op[r0]], *c = CC[op[r0]]; const double c1 = c[1], c2 = c[2], ca = c[3], cb = c[4], cc = c[5];
         const double* sg = st + (size_t)mat[r] * nE; const double* qr = q + (size_t)r * NM * nE;
         if (d < dead) {
