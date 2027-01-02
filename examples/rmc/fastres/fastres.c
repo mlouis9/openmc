@@ -363,16 +363,31 @@ void lines(const Ctx* g, int64_t n, const double* X, const double* O, const int3
   const int nrep = g->nrep, nm = g->nmat, nc = g->ncls; const size_t ne = (nE + 15) / 16 * 16;
   float* q = aligned_alloc(64, (size_t)nrep * 6 * ne * 4); float* s = aligned_alloc(64, nm * ne * 4); float* fl = aligned_alloc(64, (size_t)nrep * 6 * ne * 4); float* T = aligned_alloc(64, ne * 4); double Tm = 0;
   memset(q, 0, (size_t)nrep * 6 * ne * 4); memset(fl, 0, (size_t)nrep * 6 * ne * 4); for (size_t e = 0; e < nm * ne; ++e) s[e] = 1; memset(T, 0, ne * 4);
+  float *cf = malloc(ne * 4); const float **bin = malloc(ne * sizeof(float*)), **birth = malloc(ne * sizeof(float*)), **flux = malloc(ne * sizeof(float*));
   for (int e = 0; e < nE; ++e) {
     const int u = locate(g->ug, g->un, g->uh, g->u0, g->du, g->hn, E[e]), b = locate(g->be, g->nb + 1, g->bh, g->u0, g->du, g->hn, E[e]);
-    const double f = (E[e] - g->ug[u]) / (g->ug[u + 1] - g->ug[u]), c = g->bc[b] / E[e]; double lo = 1e30;
+    const double f = (E[e] - g->ug[u]) / (g->ug[u + 1] - g->ug[u]); double lo = 1e30;
+    cf[e] = g->bc[b] / E[e]; bin[e] = g->qs + (size_t)b * 6 * nrep; flux[e] = g->fl + (size_t)b * 6 * nrep; birth[e] = g->qf + (size_t)b * nrep;
     for (int m = 0; m < nm; ++m) { const float* t = g->st + (size_t)m * g->un + u; s[m * ne + e] = t[0] + f * (t[1] - t[0]); lo = fmin(lo, s[m * ne + e]); }
     T[e] = fmin(tau / lo, reach); Tm = fmax(Tm, T[e]);
-    for (int p = 0; p < nrep; ++p) {
-      for (int m = 0; m < 6; ++m) { q[((size_t)p * 6 + m) * ne + e] = c * as * g->qs[((size_t)b * 6 + m) * nrep + p]; fl[((size_t)p * 6 + m) * ne + e] = c * ac * g->fl[((size_t)b * 6 + m) * nrep + p]; }
-      q[(size_t)p * 6 * ne + e] += af * g->qf[(size_t)b * nrep + p];
+  }
+  // the emission and the flux by region, then energy: 16 energies and 16 regions at a time
+#pragma omp parallel for schedule(static)
+  for (int e0 = 0; e0 < nE; e0 += 16) {
+    const int n1 = e0 + 16 < nE ? 16 : nE - e0; float x[2][16][16] __attribute__((aligned(64)));
+    for (int m = 0; m < 6; ++m) for (int p0 = 0; p0 < nrep; p0 += 16) {
+      const int n2 = p0 + 16 < nrep ? 16 : nrep - p0;
+      for (int e = 0; e < n1; ++e) {
+        const float *y = bin[e0 + e] + (size_t)m * nrep + p0, *h = flux[e0 + e] + (size_t)m * nrep + p0, *b = birth[e0 + e] + p0; const float c = cf[e0 + e] * as, d = cf[e0 + e] * ac, f = m == 0 ? af : 0;
+        for (int p = 0; p < n2; ++p) { x[0][e][p] = c * y[p] + f * b[p]; x[1][e][p] = d * h[p]; }
+      }
+      for (int p = 0; p < n2; ++p) {
+        float *y = q + ((size_t)(p0 + p) * 6 + m) * ne + e0, *h = fl + ((size_t)(p0 + p) * 6 + m) * ne + e0;
+        for (int e = 0; e < n1; ++e) { y[e] = x[0][e][p]; h[e] = x[1][e][p]; }
+      }
     }
   }
+  free(cf); free(bin); free(birth); free(flux);
   float* is = aligned_alloc(64, nm * ne * 4); for (size_t e = 0; e < nm * ne; ++e) is[e] = 1 / s[e];
   const float end = exp(-tau); const double more = 6 * g->p / g->nl;                         // the ends are looked for at every fourth segment
 #pragma omp parallel

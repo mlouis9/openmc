@@ -7,6 +7,7 @@ Writes DIR/{geo, march, tables, constants, proposal}, skips what is there, and a
 independent set: the constants' error is the difference of two of them."""
 import argparse
 import os
+import resource
 import shlex
 import sys
 import time
@@ -54,6 +55,7 @@ def main():
     step('tables', fastres.main, [*base, '--march', f('march')], time.perf_counter())
     step('constants', constants.main, [*base, *seed, '--tables', f('tables'), *shlex.split(a.constants)], time.perf_counter())
     step('proposal', proposal.main, [*base, *seed, '--tables', f('tables'), '--constants', f('constants'), *shlex.split(a.proposal)], time.perf_counter())
+    print(f'largest memory {resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 2 ** 20:.1f} GB')
 
 
 if __name__ == '__main__':

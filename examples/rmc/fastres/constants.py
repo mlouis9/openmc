@@ -266,8 +266,8 @@ def one(F, ob, a, rng, births, RESP):
         take = (lambda y: y.sum(0, keepdims=True)) if t else (lambda y: y)
         # the snapshots: the fluxes on single lines span the flux's dependence on energy
         X, O, _ = pts(max(1, -(-a.train // reg.size)), sd())
-        if len(X) > 2 * a.train:
-            k = np.random.default_rng(sd()).choice(len(X), 2 * a.train, replace=False)
+        if len(X) > a.train + a.train // 8:
+            k = np.random.default_rng(sd()).choice(len(X), a.train, replace=False)
             X, O = X[k], O[k]
 
         def basis(X, O):
@@ -404,7 +404,7 @@ def main():
     ap.add_argument('--lanes', type=int, default=192, help='snapshot energies')
     ap.add_argument('--many', type=int, default=2 ** 12, help='lines per region at the snapshot energies')
     ap.add_argument('--regions', type=int, default=40, help='regions per pin for which the numbers of lines are meant; fewer lines per region if there are more')
-    ap.add_argument('--face-rays', type=int, default=64, help='pairs of lines per interface of two pins at every energy')
+    ap.add_argument('--face-rays', type=int, default=16, help='pairs of lines per interface of two pins at every energy')
     ap.add_argument('--face-many', type=int, default=2 ** 16, help='at the snapshot energies (in water the fast fission neutrons reach over several pins: 2 ** 12 left errors of 1e-4 in the law)')
     ap.add_argument('--chunk', type=int, default=5000, help='bins at once (fewer in a large lattice)')
     ap.add_argument('--bands', type=int, default=96, help='lethargy bands of the factors (run.py merges them for the balancing law)')
