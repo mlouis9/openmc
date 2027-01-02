@@ -69,10 +69,11 @@ BANDS = np.array([1e-5, 0.03, 0.625, 4, 100, 5e3, 1e5, 1e6, 2e7])
 LINES, DIRS = (2, 4, 6, 8, 12, 16, 24, 32, 48), (48, 96, 192, 384, 768, 1536, 3072)
 
 
-def tune(F, G, T, rng, n=6000, bank=5.5, verbose=True):
+def tune(F, G, T, rng, n=None, bank=5.5, verbose=True):
     """Lines and directions for every class and energy band [classes, bands], from the signal S = <r r'> and the noise N = <(r - r')^2> / 2 of pairs
     of independent evaluations. The noise of the lines and that of the control's mean add. The choice minimizes sqrt(S + N) (sqrt(cost) +
     bank): the first term is the time of the states, the second that of the bank, which has to carry the weight that the noise adds."""
+    n = n or 1500 * np.unique(T.m).size
     i, q, f = T.draw(n, rng)
     m = T.m[i]
     X, E, O = G.state(m, q, rng)
@@ -190,18 +191,18 @@ def allocation(alloc, m, lo, hi, u0=np.log(1e-5), u1=np.log(2e7)):
     return dict(lines=alloc[0][m, b], dirs=alloc[1][m, b])
 
 
-def build(F, M, M2, rng, samples=(50_000, 150_000, 400_000), leaves=20000, verbose=True):
+def build(F, M, M2, rng, samples=(20_000, 80_000), leaves=20000, verbose=True):
     """The proposal for the residual of field F, evaluated as a run does: M lines and M2 directions of the control, or None: chosen by tune."""
     c = F.cell
     G = Map(c.p, float(c.rr[-1]), float(c.V.sum()), emax=float(F.e[-1]), pins=getattr(c, 'layout', None))
     T, al = start(G.vol), None
     for s, n in enumerate(samples):
-        if s == len(samples) - 1 and M is None:
+        if s == 1 and M is None:                          # the first pilot's boxes know the energies, with few lines
             al = tune(F, G, T, rng, verbose=verbose)
             T = Tree(T.m, T.lo, T.hi, T.rms, G.vol, **allocation(al, T.m, T.lo, T.hi))
         i, q, f = T.draw(n, rng)
         X, E, O = G.state(T.m[i], q, rng)
-        L, Q = (T.lines[i], T.dirs[i]) if M is None else (M, M2)
+        L, Q = (M, M2) if M is not None else (T.lines[i], T.dirs[i]) if al is not None else (8, 192)
         r = F(X, E, O, a=(1.0, 1.0), b=1.0, M=L, M2=Q, seed=int(rng.integers(1 << 40)))[:, 0] * E
         w = r * f / n
         if verbose:
@@ -233,7 +234,7 @@ def main():
     ap.add_argument('--fuel-comp', default=os.environ.get('RMC_FUEL_COMP'))
     ap.add_argument('--lines', type=int, help='of every evaluation (default: chosen for every class and energy band)')
     ap.add_argument('--dirs', type=int, default=768)
-    ap.add_argument('--samples', type=int, nargs='+', default=[50_000, 150_000, 400_000], help='states of the successive pilots')
+    ap.add_argument('--samples', type=int, nargs='+', default=[20_000, 80_000], help='states of the successive pilots')
     ap.add_argument('--seed', type=int, default=1)
     a = ap.parse_args()
     C = np.load(a.constants) if a.constants else None

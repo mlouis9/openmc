@@ -371,6 +371,7 @@ void lines(const Ctx* g, int64_t n, const double* X, const double* O, const int3
     }
   }
   float* is = aligned_alloc(64, nm * ne * 4); for (size_t e = 0; e < nm * ne; ++e) is[e] = 1 / s[e];
+  const float end = exp(-tau);                         // a line in denser material than the least ends at the same depth
 #pragma omp parallel
   {
     Line* L = malloc(sizeof(Line)); float* a = aligned_alloc(64, ne * 4); float* v = aligned_alloc(64, nc * ne * 4);
@@ -383,7 +384,7 @@ void lines(const Ctx* g, int64_t n, const double* X, const double* O, const int3
       memset(v, 0, nc * ne * 4);
       int last = L->n - 1;
       for (int k = 0; k < L->n; ++k) {
-        if ((k & 3) == 3) { float m = 0; for (int e = 0; e < nE; ++e) m = m > a[e] ? m : a[e]; if (m < 1e-6f) { last = k - 1; break; } }
+        if ((k & 3) == 3) { float m = 0; for (int e = 0; e < nE; ++e) m = m > a[e] ? m : a[e]; if (m < end) { last = k - 1; break; } }
         const int r = L->reg[k], mt = g->mat[r]; const float* c = C[g->op[r]]; const float l = L->len[k];
         const float *z = q + (size_t)g->rep[r] * 6 * ne, *t = s + mt * ne, *it = is + mt * ne; float* vm = v + g->cls[r] * ne; const float c1 = c[1], c2 = c[2], c3 = c[3], c4 = c[4], c5 = c[5];
 #pragma omp simd aligned(z, t, it, vm, a : 64)

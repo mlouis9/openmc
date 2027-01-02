@@ -7,7 +7,7 @@ The scattering residual is evaluated at states drawn from a table of its magnitu
 every region, follows from the constants. Flights, exact cancellation, balancing and comb are production's.
 
     python3 run.py --field DIR --xs XS --tables T.npz --constants C.npz --out OUT.json
-        [--states 12000] [--lines 16] [--dirs 512] [--bank 100000] [--inactive 20] [--active 100] [--seed 1]
+        [--states 24000] [--bank 200000] [--inactive 3] [--active 100] [--seed 1]
 """
 import argparse
 import json
@@ -19,6 +19,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
+START = time.perf_counter()
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent), str(HERE.parent / 'snapfield')]
 import fastres as fr                                      # noqa: E402
@@ -327,8 +328,8 @@ def main():
     ap.add_argument('--dirs', type=int, help="directions of its control's mean")
     ap.add_argument('--tau', type=float, default=4.0)
     ap.add_argument('--proposal', help='file of the proposal; built if missing')
-    ap.add_argument('--bank', type=int, default=100000, help='particles per pin')
-    ap.add_argument('--inactive', type=int, default=20)
+    ap.add_argument('--bank', type=int, default=200000, help='particles per pin')
+    ap.add_argument('--inactive', type=int, default=3)
     ap.add_argument('--active', type=int, default=100)
     ap.add_argument('--balance', default='comb,child,inj')
     ap.add_argument('--bands', type=int, nargs=2, default=[24, 24], help='lethargy bands of the balance: injection, children')
@@ -429,7 +430,7 @@ def main():
             imp.sites = lambda pop: balmod.of_sites(pop, ob)
         amp, k = (1.0, 1.0), kF
         bank = canc.with_records(driver.OpenMCBackend.empty())
-        rows, tm, gate, nets = [], np.zeros(6), [], []
+        rows, tm, gate, nets, wall = [], np.zeros(6), [], [], []
         hist = []                                         # production and loss of every generation
         for n in range(a.inactive + a.active):
             if n == a.inactive:
@@ -518,6 +519,7 @@ def main():
             amp, k = (b[0] * s_s, b[1] * s_f), k1
             t = np.diff(t)
             tm[:len(t)] += t
+            wall.append(time.perf_counter() - START)
             if n < 5 or n % 10 == 9:
                 print(f'  {n + 1:4d}  k {k1:.5f}  f {f:.5f}  a_s {amp[0]:.5f}  W_s {Ws:.4f}  W_f {Wf:.4f}  bank {Wc:.4f} ({len(cand["w"])})   residual, flights, cancel, rest (s): {np.round(t, 2)}', flush=True)
         act = rows[a.inactive:]
@@ -529,7 +531,7 @@ def main():
         gs = dict(gate=g_.mean(0), gate_var=g_.var(0, ddof=1) / len(g_), gate_sum_var=g_.sum(1).var(ddof=1) / len(g_), gate_edges=ff.band_edges(a.bands[0])) if len(g_) > 1 else {}
         pin = np.zeros(RF, int)
         pin[c_.parent] = c_.pin
-        np.savez(str(out).replace('.json', '') + '.npz', pin=pin[own], **gs, f=np.array(res['f']), inactive=a.inactive, k=k, k_gen=np.array([r['k_used'] for r in rows]), loss=np.array([r['loss'] for r in rows]), W=np.array([r['W'] for r in rows]), a_s=np.array([r['a_s'] for r in rows]), net=np.array(nets, np.float32), time=tm[:4].sum() / a.active, **{x: np.array([r[x] for r in rows], np.float32) for x in ('nf', *CPP)})
+        np.savez(str(out).replace('.json', '') + '.npz', pin=pin[own], **gs, f=np.array(res['f']), inactive=a.inactive, k=k, k_gen=np.array([r['k_used'] for r in rows]), loss=np.array([r['loss'] for r in rows]), W=np.array([r['W'] for r in rows]), a_s=np.array([r['a_s'] for r in rows]), net=np.array(nets, np.float32), wall=np.array(wall), time=tm[:4].sum() / a.active, **{x: np.array([r[x] for r in rows], np.float32) for x in ('nf', *CPP)})
         out.write_text(json.dumps(res))
         T = tm.sum() / a.active
         if len(gate) > 10:

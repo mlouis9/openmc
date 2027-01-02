@@ -275,10 +275,11 @@ class Fast:
         """The band of every bin of the emission, by its midpoint."""
         return np.clip(np.searchsorted(ob, np.sqrt(self.e[1:] * self.e[:-1]), side='right') - 1, 0, len(ob) - 2)
 
-    def lines(self, X, O, grp, ng, E, a, close=1.0, tau=12.0, chunk=0, by_material=False, dtype=float):
+    def lines(self, X, O, grp, ng, E, a, close=1.0, tau=10.0, reach=60.0, chunk=0, by_material=False, dtype=float):
         """Sums over the lines of each group of the angular flux at all energies E, from the emission in every class of
         regions (Cell._classes): [classes, ng, nE], or in every material. A chunk's lines are as long as its
-        smallest total cross section needs, so the energies are taken in the order of that."""
+        smallest total cross section needs, so the energies are taken in the order of that; none is longer than `reach` (cm): at
+        ten MeV that is six optical depths."""
         lo = np.min([m.total(E) for m in self.mixes], 0)
         o = np.argsort(np.floor(np.log2(lo) * 4), kind='stable')
         p = lambda v: v.ctypes.data_as(C.c_void_p)
@@ -290,7 +291,7 @@ class Fast:
         for b in range(0, E.size, chunk):
             e = np.ascontiguousarray(E[o[b:b + chunk]], float)
             y = np.zeros((nm, ng, e.size))
-            self.lib.lines(C.byref(self.ctx), C.c_int64(len(X)), p(X), p(O), p(grp), ng, e.size, p(e), C.c_double(a[0]), C.c_double(a[1]), C.c_double(close), C.c_double(tau), p(y))
+            self.lib.lines(C.byref(self.ctx), C.c_int64(len(X)), p(X), p(O), p(grp), ng, e.size, p(e), C.c_double(a[0]), C.c_double(a[1]), C.c_double(close), C.c_double(min(tau, reach * lo[o[b:b + chunk]].min())), p(y))
             out[:, :, o[b:b + chunk]] = y
         return out
 

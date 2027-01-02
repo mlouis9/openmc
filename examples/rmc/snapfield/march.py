@@ -6,7 +6,7 @@ for the scattering inside the block. The angular flux has no approximation in en
 for the low order on snapshots (snap_field.py) and, condensed onto the field's bands, a collision-consistent field at the
 level of its regions (resolve_cc.py --flux).
 
-    python3 march.py --field CC_DIR --xs XS_NEUTRON_DIR --out march.npz [--rays 1024] [--dlog 0.05]
+    python3 march.py --field CC_DIR --xs XS_NEUTRON_DIR --out march.npz [--rays 256] [--dlog 0.05]
 """
 import argparse
 import ctypes as C
@@ -72,6 +72,7 @@ class Tracks:
         return out
 
 
+
 class Scatter:
     """Elastic emission of one material from bin fluxes; X[l] [bins, columns] = E I of the moments of order l.
 
@@ -110,6 +111,52 @@ class Scatter:
             v = v * f
             D = sp.diags(v)
             self.parts.append((A, al, v, ni, [sp.csr_matrix(m @ D) for m in M]))
+        self.above = {}                                   # sums over the bins that are done (below)
+
+    def done(self, X, b0, b1):
+        """Bins b0:b1 are final: extends the sums over all bins above for hydrogen, whose window has no upper end that matters (a neutron reaches
+        1.6e-7 of its energy in one collision)."""
+        for i, (A, al, v, ni, M) in enumerate(self.parts):
+            if al < 1e-3:
+                for l, p in ((0, 0), (1, 1), (1, -1), (2, 2), (2, 0), (2, -2)):
+                    if l <= self.lmax:
+                        self.above[i, l, p] = self.above.get((i, l, p), 0.0) + (v[b0:b1] * self.Em[b0:b1] ** (-0.5 * p)) @ X[l][b0:b1]
+
+    def down(self, X, b0, b1):
+        """q per unit energy at the midpoints of bins b0:b1 from the bins above them, which are done."""
+        out = [np.zeros((b1 - b0, x.shape[1])) for x in X]
+        for i, (A, al, v, ni, M) in enumerate(self.parts):
+            m = min(max(ni, b0), b1)
+            if m > b0 and b1 < self.du.size:
+                Eo = self.Em[b0:m]
+                if al < 1e-3:
+                    y = self._orders(A, lambda l, p: self.above[i, l, p] * (Eo ** (0.5 * p))[:, None])
+                else:
+                    t1 = min(np.searchsorted(self.e, Eo[-1] / al, side='left') + 1, self.du.size)
+                    y = self._iso(A, al, v, X, Eo, b1, t1) if t1 > b1 else ()
+                for l, z in enumerate(y):
+                    out[l][:m - b0] += z
+            if m < b1:
+                t1 = min(np.searchsorted(self.e, self.Em[b1 - 1] / al, side='left') + 1, self.du.size)
+                if t1 > b1:
+                    for l in range(self.lmax + 1):
+                        out[l][m - b0:] += M[l][m - ni:b1 - ni, b1:t1] @ X[l][b1:t1]
+        return out
+
+    def inside(self, b0, b1):
+        """[l]: matrices [b1 - b0, b1 - b0] of the emission in a block from its own flux."""
+        n = b1 - b0
+        out = [np.zeros((n, n)) for _ in range(self.lmax + 1)]
+        I = np.eye(n)
+        for A, al, v, ni, M in self.parts:
+            m = min(max(ni, b0), b1)
+            if m > b0:
+                for l, y in enumerate(self._iso(A, al, v, [I] * (self.lmax + 1), self.Em[b0:m], b0, b1, b0)):
+                    out[l][:m - b0] += y
+            if m < b1:
+                for l in range(self.lmax + 1):
+                    out[l][m - b0:] += M[l][m - ni:b1 - ni, b0:b1].toarray()
+        return out
 
     def __call__(self, X, b0, b1, s0, s1):
         """q per unit energy at the midpoints of bins b0:b1 from the flux in bins s0:s1 (s0 >= b0): list over l [b1 - b0, columns]."""
@@ -129,7 +176,8 @@ class Scatter:
                         out[l][m - b0:] += M[l][m - ni:b1 - ni, t0:t1] @ X[l][t0:t1]
         return out
 
-    def _iso(self, A, al, v, X, Eo, t0, t1):
+    def _iso(self, A, al, v, X, Eo, t0, t1, x0=0):
+        """Emission at Eo from the bins t0:t1, whose fluxes are X[l][t0 - x0:t1 - x0]."""
         ue, Em, du = self.ue[t0:t1 + 1], self.Em[t0:t1], self.du[t0:t1]
         uo = np.log(Eo)
         ut, ub = np.clip(uo - np.log(al), ue[0], ue[-1]), np.clip(uo, ue[0], ue[-1])
@@ -138,9 +186,12 @@ class Scatter:
         k0 = kb[0]
 
         def S(l, p):
-            x = X[l][t0 + k0:t1] * (v[t0 + k0:t1] * Em[k0:] ** (-0.5 * p))[:, None]
+            x = X[l][t0 + k0 - x0:t1 - x0] * (v[t0 + k0:t1] * Em[k0:] ** (-0.5 * p))[:, None]
             P = np.concatenate([np.zeros((1, x.shape[1])), np.cumsum(x, 0)])
             return (P[kt - k0] + tt * x[kt - k0] - P[kb - k0] - tb * x[kb - k0]) * (Eo ** (0.5 * p))[:, None]
+        return self._orders(A, S)
+
+    def _orders(self, A, S):
         yield S(0, 0)
         if self.lmax >= 1:
             yield 0.5 * ((A + 1) * S(1, 1) - (A - 1) * S(1, -1))
@@ -202,18 +253,21 @@ def run(cell, mixes, e, fission, tracks, lmax=2, width=0.01, tol=1e-6, maxit=12,
     F = [[np.zeros((Em.size, c.size * k.size), np.float64) for k in ms] for c in cols]
     biggest = max(64, min(512, int(1.2e9 / (8 * NM * u.size * max(1, int(os.environ.get('OMP_NUM_THREADS', 1)))))))       # bins of a block: the sweep's memory
 
-    def emission(b0, b1, s0, s1):
+    def emission(y, b0, b1):
         q = np.zeros((u.size, NM, b1 - b0))
         for m, c in enumerate(cols):
-            for l, y in enumerate(K[m](F[m], b0, b1, s0, s1)):
-                q[np.ix_(c, ms[l])] = y.reshape(b1 - b0, c.size, -1).transpose(1, 2, 0)
+            for l in range(lmax + 1):
+                q[at[m][l]] = y(m)[l].reshape(b1 - b0, c.size, -1).transpose(1, 2, 0)
         return q
+    at = [[np.ix_(c, k) for k in ms] for c in cols]
     b1, t0, its, nb, nxt = Em.size, time.perf_counter(), 0, 0, 0.1
     last = None
     while b1 > 0:
         b0 = min(np.searchsorted(np.log(e), np.log(e[b1]) - width), b1 - minbins)
         b0 = max(int(b0), 0, b1 - biggest)
-        up = emission(b0, b1, b1, Em.size)
+        above = [K[m].down(F[m], b0, b1) for m in range(len(cols))]
+        up = emission(lambda m: above[m], b0, b1)
+        W = [k.inside(b0, b1) for k in K]
         up[:, 0] += fission(Em[b0:b1])
         if last is not None:                        # first guess: E Sigma-free flux of the block above
             for m, c in enumerate(cols):
@@ -221,15 +275,17 @@ def run(cell, mixes, e, fission, tracks, lmax=2, width=0.01, tol=1e-6, maxit=12,
                     F[m][l][b0:b1] = last[np.ix_(c, k)].reshape(1, -1)
         old = None
         for it in range(maxit):
-            I = tracks.sweep(st[:, b0:b1], up + emission(b0, b1, b0, b1)) * Em[b0:b1]
+            I = tracks.sweep(st[:, b0:b1], up + emission(lambda m: [w @ f[b0:b1] for w, f in zip(W[m], F[m])], b0, b1)) * Em[b0:b1]
             for m, c in enumerate(cols):
                 for l, k in enumerate(ms):
-                    F[m][l][b0:b1] = I[np.ix_(c, k)].transpose(2, 0, 1).reshape(b1 - b0, -1)
+                    F[m][l][b0:b1] = I[at[m][l]].transpose(2, 0, 1).reshape(b1 - b0, -1)
             its += b1 - b0
             if old is not None and np.abs(I[:, 0] - old).max() < tol * np.abs(old).max():
                 break
             old = I[:, 0].copy()
         last = I.mean(2)
+        for m in range(len(cols)):
+            K[m].done(F[m], b0, b1)
         nb += 1
         b1 = b0
         done = 1 - np.log(e[b0] / e[0]) / np.log(e[-1] / e[0])
@@ -369,12 +425,12 @@ def main():
     ap.add_argument('--field', required=True)
     ap.add_argument('--xs', required=True)
     ap.add_argument('--out', required=True)
-    ap.add_argument('--rays', type=int, default=1024, help='rays per pin')
+    ap.add_argument('--rays', type=int, default=256, help='rays per pin')
     ap.add_argument('--seed', type=int, default=11)
     ap.add_argument('--dlog', type=float, default=0.2, help='variation of a total cross section inside a bin; 0.05 for a reference solution')
     ap.add_argument('--wmax', type=float, nargs=3, default=[1e-2, 4e-3, 2e-3], help='largest bin width in lethargy below 1 eV, below 20 keV, above (5e-3 2e-3 1e-3 for a reference)')
     ap.add_argument('--width', type=float, default=0.02)
-    ap.add_argument('--tol', type=float, default=1e-3, help='of the sweeps inside a block (1e-5 for a reference)')
+    ap.add_argument('--tol', type=float, default=1e-2, help='of the sweeps inside a block (1e-5 for a reference); constants.py balances every band exactly')
     ap.add_argument('--rings', default='0.3596,0.3946,0.4056,0.4086,0.4096', help='outer radii of the fuel rings: thin at the surface, where the flux falls within microns at resonances')
     ap.add_argument('--emin', type=float, default=1e-5)
     ap.add_argument('--fuel-comp', default=os.environ.get('RMC_FUEL_COMP'), help='json {nuclide: atoms / b cm} of the fuel')

@@ -242,45 +242,61 @@ Tracks* tracks_new(double Lx, double Ly, int Nx, int Ny, int nl, int nr, const d
 
 void tracks_free(Tracks* t) { free(t->off); free(t->reg); free(t->len); free(t->Y); free(t); }
 
+// exp(x) for x <= 0 with a relative error of 7e-8 (as fastres.c)
+static inline float ex5(float x)
+{
+  x *= 1.44269504f; x = x > -120.f ? x : -120.f;
+  const float f0 = floorf(x), f = x - f0; union { int32_t i; float f; } u; u.i = ((int32_t)f0 + 127) << 23;
+  return u.f * (0.99999994f + f * (0.69315308f + f * (0.24015361f + f * (0.055826318f + f * (0.0089893397f + f * 0.0018775767f)))));
+}
+
 // as sweep(), on stored tracks that begin with the flux psi0[nE], for the representatives of the regions alone: region r is the
 // image of rep[r] < nrep under the symmetry op[r] = 4 swap + 2 (x mirrored) + (y mirrored), so that the emission and the tallies
-// are those of rep[r] for the direction taken back. The first `skip` of a track's `dead` upstream length is left out. mat [nrep], q and I [nrep][NM][nE], len [nrep], A [nrep][NM]
+// are those of rep[r] for the direction taken back. The first `skip` of a track's `dead` upstream length is left out. mat [nrep], q and I [nrep][NM][nE],
+// len [nrep], A [nrep][NM]. In single precision: the field is frozen, and any field is exact
 void tracks_sweep(const Tracks* t, int nrep, const int32_t* rep, const int32_t* op, const int32_t* mat, int nE, const double* st, const double* q, const double* psi0, double dead, double skip, double* I, double* len, double* A)
 {
+  const int ne = (nE + 15) / 16 * 16; int nm = 0; for (int r = 0; r < nrep; ++r) nm = mat[r] >= nm ? mat[r] + 1 : nm;
+  float *sf = aligned_alloc(64, (size_t)2 * nm * ne * 4), *qf = aligned_alloc(64, (size_t)nrep * NM * ne * 4);
+  for (int m = 0; m < nm; ++m) for (int e = 0; e < ne; ++e) { const double v = st[(size_t)m * nE + (e < nE ? e : nE - 1)]; sf[2 * m * ne + e] = v; sf[(2 * m + 1) * ne + e] = 1 / v; }
+  for (int r = 0; r < nrep; ++r) for (int m = 0; m < NM; ++m) for (int e = 0; e < ne; ++e) qf[((size_t)r * NM + m) * ne + e] = e < nE ? q[((size_t)r * NM + m) * nE + e] : 0;
 #pragma omp parallel
   {
-    double* psi = malloc(nE * sizeof(double)), *D = malloc(nE * sizeof(double));
-    double* Il = calloc((size_t)nrep * NM * nE, sizeof(double)), *ll = calloc(nrep, sizeof(double)), *Al = calloc((size_t)nrep * NM, sizeof(double));
+    float *psi = aligned_alloc(64, ne * 4), *D = aligned_alloc(64, ne * 4), *Il = aligned_alloc(64, (size_t)nrep * NM * ne * 4);
+    memset(Il, 0, (size_t)nrep * NM * ne * 4);
+    double *ll = calloc(nrep, sizeof(double)), *Al = calloc((size_t)nrep * NM, sizeof(double));
 #pragma omp for schedule(dynamic, 8)
     for (int64_t i = 0; i < t->nray; ++i) {
       const double* Y0 = t->Y + 7 * i; const double zz = Y0[6];
-      double YY[8][NM], CC[8][NM];
+      float YY[8][NM], CC[8][NM];
       for (int o = 0; o < 8; ++o) {
-        const int sw = o >> 2; const double fx = o & 2 ? -1 : 1, fy = o & 1 ? -1 : 1; double* Y = YY[o];
+        const int sw = o >> 2; const double fx = o & 2 ? -1 : 1, fy = o & 1 ? -1 : 1; float* Y = YY[o];
         Y[0] = 1; Y[1] = fx * Y0[sw ? 2 : 1]; Y[2] = fy * Y0[sw ? 1 : 2]; Y[3] = Y0[sw ? 4 : 3]; Y[4] = Y0[sw ? 3 : 4]; Y[5] = fx * fy * Y0[5];
         CC[o][1] = 3 * Y[1]; CC[o][2] = 3 * Y[2]; CC[o][3] = 7.5 * (Y[3] - zz); CC[o][4] = 7.5 * (Y[4] - zz); CC[o][5] = 15 * Y[5];
       }
-      memcpy(psi, psi0, nE * sizeof(double));
+      for (int e = 0; e < ne; ++e) psi[e] = e < nE ? psi0[e] : 0;
       double d = 0;
       for (int64_t k = t->off[i]; k < t->off[i + 1]; ++k) {
-        const int r0 = t->reg[k], r = rep[r0]; const double l = t->len[k];
+        const int r0 = t->reg[k], r = rep[r0]; const float l = t->len[k];
         if (d + l <= skip) { d += l; continue; }
-        const double *Y = YY[op[r0]], *c = CC[op[r0]]; const double c1 = c[1], c2 = c[2], ca = c[3], cb = c[4], cc = c[5];
-        const double* sg = st + (size_t)mat[r] * nE; const double* qr = q + (size_t)r * NM * nE;
+        const float *Y = YY[op[r0]], *c = CC[op[r0]]; const float c1 = c[1], c2 = c[2], ca = c[3], cb = c[4], cc = c[5];
+        const float *sg = sf + (size_t)2 * mat[r] * ne, *is = sg + ne, *qr = qf + (size_t)r * NM * ne;
         if (d < dead) {
-          for (int e = 0; e < nE; ++e) {
-            const double Q = (qr[e] + c1 * qr[nE + e] + c2 * qr[2 * nE + e] + ca * qr[3 * nE + e] + cb * qr[4 * nE + e] + cc * qr[5 * nE + e]) / sg[e];
-            psi[e] = Q + (psi[e] - Q) * exp(-sg[e] * l);
+#pragma omp simd aligned(sg, is, qr, psi : 64)
+          for (int e = 0; e < ne; ++e) {
+            const float Q = (qr[e] + c1 * qr[ne + e] + c2 * qr[2 * ne + e] + ca * qr[3 * ne + e] + cb * qr[4 * ne + e] + cc * qr[5 * ne + e]) * is[e];
+            psi[e] = Q + (psi[e] - Q) * ex5(-sg[e] * l);
           }
         } else {
-          for (int e = 0; e < nE; ++e) {
-            const double Q = (qr[e] + c1 * qr[nE + e] + c2 * qr[2 * nE + e] + ca * qr[3 * nE + e] + cb * qr[4 * nE + e] + cc * qr[5 * nE + e]) / sg[e];
-            const double x = exp(-sg[e] * l), dp = psi[e] - Q;
-            D[e] = Q * l + dp * (1 - x) / sg[e];
-            psi[e] = Q + dp * x;
+          float* o = Il + (size_t)r * NM * ne; const float y1 = Y[1], y2 = Y[2], y3 = Y[3], y4 = Y[4], y5 = Y[5];
+#pragma omp simd aligned(sg, is, qr, psi, o : 64)
+          for (int e = 0; e < ne; ++e) {
+            const float Q = (qr[e] + c1 * qr[ne + e] + c2 * qr[2 * ne + e] + ca * qr[3 * ne + e] + cb * qr[4 * ne + e] + cc * qr[5 * ne + e]) * is[e];
+            const float a = sg[e] * l, x = ex5(-a), u = a < 0.03f ? a * (1 - a * (0.5f - a * (1.f / 6 - a * (1.f / 24)))) : 1 - x, dp = psi[e] - Q, v = Q * l + dp * u * is[e];        // 1 - exp(-a)
+            psi[e] = psi[e] - dp * u;
+            o[e] += v; o[ne + e] += y1 * v; o[2 * ne + e] += y2 * v; o[3 * ne + e] += y3 * v; o[4 * ne + e] += y4 * v; o[5 * ne + e] += y5 * v;
           }
-          double* o = Il + (size_t)r * NM * nE;
-          for (int m = 0; m < NM; ++m) { const double y = Y[m]; double* om = o + (size_t)m * nE; for (int e = 0; e < nE; ++e) om[e] += y * D[e]; Al[r * NM + m] += y * l; }
+          for (int m = 0; m < NM; ++m) Al[r * NM + m] += (double)Y[m] * l;
           ll[r] += l;
         }
         d += l;
@@ -288,12 +304,13 @@ void tracks_sweep(const Tracks* t, int nrep, const int32_t* rep, const int32_t* 
     }
 #pragma omp critical
     {
-      for (size_t j = 0; j < (size_t)nrep * NM * nE; ++j) I[j] += Il[j];
+      for (size_t j = 0; j < (size_t)nrep * NM; ++j) for (int e = 0; e < nE; ++e) I[j * nE + e] += Il[j * ne + e];
       for (int j = 0; j < nrep; ++j) len[j] += ll[j];
       for (int j = 0; j < nrep * NM; ++j) A[j] += Al[j];
     }
     free(psi); free(D); free(Il); free(ll); free(Al);
   }
+  free(sf); free(qf);
 }
 
 // first-flight track integrals per ray in the regions with grp = 1 (F) and elsewhere (M), [nray][nE], over a path act that
