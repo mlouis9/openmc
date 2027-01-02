@@ -63,15 +63,58 @@ class Map:
         return np.c_[x, y], E, np.c_[s * np.cos(az), s * np.sin(az), z]
 
 
-class Tree:
-    """Boxes lo, hi [n, 5] of material m [n] with probabilities p."""
+# what an evaluation costs, in units of a line: a direction of the control is a 33rd of one
+cost = lambda M, Q: 1.3 + M + Q / 33
+BANDS = np.array([1e-5, 0.03, 0.625, 4, 100, 5e3, 1e5, 1e6, 2e7])
+LINES, DIRS = (2, 4, 6, 8, 12, 16, 24, 32, 48), (48, 96, 192, 384, 768, 1536, 3072)
 
-    def __init__(self, m, lo, hi, rms, vol, mix=0.05):
+
+def tune(F, G, T, rng, n=6000, bank=5.5, verbose=True):
+    """Lines and directions for every class and energy band [classes, bands], from the signal S = <r r'> and the noise N = <(r - r')^2> / 2 of pairs
+    of independent evaluations. The noise of the lines and that of the control's mean add. The choice minimizes sqrt(S + N) (sqrt(cost) +
+    bank): the first term is the time of the states, the second that of the bank, which has to carry the weight that the noise adds."""
+    i, q, f = T.draw(n, rng)
+    m = T.m[i]
+    X, E, O = G.state(m, q, rng)
+    nb = BANDS.size - 1
+    c = m * nb + np.clip(np.searchsorted(BANDS, E, side='right') - 1, 0, nb - 1)
+    nc = G.vol.size * nb
+    w = E * f / n
+    N, S, k = {}, np.zeros(nc), 0
+    for a in ((24, 768), (12, 768), (4, 768), (24, 192), (24, 48)):
+        r = [F(X, E, O, M=a[0], M2=a[1], seed=int(rng.integers(1 << 40)))[:, 0] * w for _ in (0, 1)]
+        N[a] = np.bincount(c, 0.5 * (r[0] - r[1]) ** 2, nc)
+        if a[0] * a[1] >= 24 * 192:
+            S, k = S + np.bincount(c, r[0] * r[1], nc), k + 1
+    S = np.maximum(S / k, 1e-3 * (S / k).max() * 1e-3)
+    d = np.maximum(N[24, 192] - N[24, 768], 0) / (4 ** 1.5 - 1)             # of the mean at 768 directions, if it falls as the power 3 / 2
+    l = np.maximum(N[24, 768] - d, 0.1 * N[24, 768])                       # of the lines at 24
+    eps = 1e-30
+    at = lambda x, xs, ys: np.exp(np.interp(np.log(x), np.log(xs), np.log(np.maximum(ys, eps))))
+    L12, L4, D192, D48 = (np.maximum(v, u) for v, u in ((N[12, 768] - d, l), (N[4, 768] - d, l), (N[24, 192] - l, d), (N[24, 48] - l, d)))
+    M, Q = np.full(nc, 24, np.int32), np.full(nc, 768, np.int32)
+    for j in np.flatnonzero(np.bincount(c, minlength=nc) >= 20):
+        line = lambda x: at(x, (4, 12, 24), (L4[j], L12[j], l[j])) if 4 <= x <= 24 else (L4[j] * (4 / x) ** 1.5 if x < 4 else l[j] * (24 / x) ** 1.2)
+        mean = lambda x: at(x, (48, 192, 768), (D48[j], D192[j], d[j])) if x <= 768 else d[j] * (768 / x) ** 1.5
+        M[j], Q[j] = min((np.sqrt(S[j] + line(a) + mean(b)) * (np.sqrt(cost(a, b)) + bank), a, b) for a in LINES for b in DIRS)[1:]
+    M, Q = M.reshape(-1, nb), Q.reshape(-1, nb)
+    if verbose:
+        for t in range(len(M)):
+            print(f"  {('moderator', 'fuel')[t % 2]} of pins of kind {t // 2}: lines {M[t].tolist()}, directions {Q[t].tolist()}", flush=True)
+    return M, Q
+
+
+class Tree:
+    """Boxes lo, hi [n, 5] of material m [n] with probabilities p; lines and directions of an evaluation in every box."""
+
+    def __init__(self, m, lo, hi, rms, vol, mix=0.05, lines=24, dirs=768):
         o = np.lexsort((lo[:, 0], m))
         self.m, self.lo, self.hi, self.rms = m[o], lo[o], hi[o], rms[o]
+        self.lines, self.dirs = (np.broadcast_to(v, len(m))[o].astype(np.int32) for v in (lines, dirs))
         self.size = np.prod(self.hi - self.lo, 1) * vol[self.m]
         w = self.size * self.rms
         self.W = float(w.sum())
+        w = w / np.sqrt(cost(self.lines, self.dirs))          # most information per time
         self.p = (1 - mix) * w / w.sum() + mix * self.size / self.size.sum()
 
     def draw(self, n, rng):
@@ -88,7 +131,7 @@ def start(vol, bins=300):
     return Tree(np.repeat(c, bins), lo, hi, np.ones(c.size * bins), vol)
 
 
-def grow(m, q, r2, leaves, vol, least=40, cuts=8, shrink=10.0):
+def grow(m, q, r2, leaves, vol, least=40, cuts=8, shrink=10.0, alloc=None):
     """Tree from samples: r2 is the residual squared times (volume x lethargy per unit density) / samples, so that its sum over a
     box is the integral of r^2 there."""
     heap, done, tie = [], [], 0
@@ -135,33 +178,48 @@ def grow(m, q, r2, leaves, vol, least=40, cuts=8, shrink=10.0):
     L = done + [(a, i, lo, hi, up) for _, _, a, i, lo, hi, _, up in heap]
     # the mean square of a box, drawn a little towards its parent's: the samples have long tails
     rms = np.array([np.sqrt((i.size * r2[i].sum() / np.prod(hi - lo) + shrink * (up or 0)) / (i.size + shrink * (up is not None)) / vol[a]) for a, i, lo, hi, up in L])
-    return Tree(np.array([x[0] for x in L]), np.array([x[2] for x in L]), np.array([x[3] for x in L]), rms, vol)
+    m, lo, hi = (np.array([x[k] for x in L]) for k in (0, 2, 3))
+    return Tree(m, lo, hi, rms, vol, **allocation(alloc, m, lo, hi))
+
+
+def allocation(alloc, m, lo, hi, u0=np.log(1e-5), u1=np.log(2e7)):
+    """The lines and directions of boxes, by their class and the middle of their energies."""
+    if alloc is None:
+        return {}
+    b = np.clip(np.searchsorted(np.log(BANDS), u0 + (u1 - u0) * 0.5 * (lo[:, 0] + hi[:, 0]), side='right') - 1, 0, BANDS.size - 2)
+    return dict(lines=alloc[0][m, b], dirs=alloc[1][m, b])
 
 
 def build(F, M, M2, rng, samples=(50_000, 150_000, 400_000), leaves=20000, verbose=True):
-    """The proposal for the residual of field F, evaluated as a run does (M lines, M2 directions of the control)."""
+    """The proposal for the residual of field F, evaluated as a run does: M lines and M2 directions of the control, or None: chosen by tune."""
     c = F.cell
     G = Map(c.p, float(c.rr[-1]), float(c.V.sum()), emax=float(F.e[-1]), pins=getattr(c, 'layout', None))
-    T = start(G.vol)
-    for n in samples:
+    T, al = start(G.vol), None
+    for s, n in enumerate(samples):
+        if s == len(samples) - 1 and M is None:
+            al = tune(F, G, T, rng, verbose=verbose)
+            T = Tree(T.m, T.lo, T.hi, T.rms, G.vol, **allocation(al, T.m, T.lo, T.hi))
         i, q, f = T.draw(n, rng)
         X, E, O = G.state(T.m[i], q, rng)
-        r = F(X, E, O, a=(1.0, 1.0), b=1.0, M=M, M2=M2, seed=int(rng.integers(1 << 40)))[:, 0] * E
+        L, Q = (T.lines[i], T.dirs[i]) if M is None else (M, M2)
+        r = F(X, E, O, a=(1.0, 1.0), b=1.0, M=L, M2=Q, seed=int(rng.integers(1 << 40)))[:, 0] * E
         w = r * f / n
         if verbose:
             print(f'  proposal: {T.p.size} boxes, |r| {np.abs(w).sum():.4f}, n sum w^2 {n * (w ** 2).sum():.4f}', flush=True)
-        T = grow(T.m[i], q, r * r * f / n, leaves, G.vol)
+        T = grow(T.m[i], q, r * r * f / n, leaves, G.vol, alloc=al)
+        if M is not None:
+            T.lines[:], T.dirs[:] = M, M2
     return G, T
 
 
 def save(path, G, T):
-    np.savez(path, m=T.m, lo=T.lo, hi=T.hi, rms=T.rms, P=G.P, R=G.R, V=G.V, emax=np.exp(G.u0 + G.du), **({} if G.pins is None else dict(pins=G.pins)))
+    np.savez(path, m=T.m, lo=T.lo, hi=T.hi, rms=T.rms, lines=T.lines, dirs=T.dirs, P=G.P, R=G.R, V=G.V, emax=np.exp(G.u0 + G.du), **({} if G.pins is None else dict(pins=G.pins)))
 
 
 def load(path):
     z = np.load(path)
     G = Map(float(z['P']), float(z['R']), float(z['V']), emax=float(z['emax']), pins=z['pins'] if 'pins' in z.files else None)
-    return G, Tree(z['m'], z['lo'], z['hi'], z['rms'], G.vol)
+    return G, Tree(z['m'], z['lo'], z['hi'], z['rms'], G.vol, **({k: z[k] for k in ('lines', 'dirs')} if 'lines' in z.files else {}))
 
 
 def main():
@@ -173,7 +231,7 @@ def main():
         ap.add_argument('--' + k, required=True)
     ap.add_argument('--constants', help='constants.py\'s file: the field with its factors')
     ap.add_argument('--fuel-comp', default=os.environ.get('RMC_FUEL_COMP'))
-    ap.add_argument('--lines', type=int, default=24)
+    ap.add_argument('--lines', type=int, help='of every evaluation (default: chosen for every class and energy band)')
     ap.add_argument('--dirs', type=int, default=768)
     ap.add_argument('--samples', type=int, nargs='+', default=[50_000, 150_000, 400_000], help='states of the successive pilots')
     ap.add_argument('--seed', type=int, default=1)

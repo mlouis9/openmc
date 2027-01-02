@@ -192,9 +192,84 @@ class Fast:
         X, E, O = (np.ascontiguousarray(v, float) for v in (X, E, O))
         ct = self._keep['ct']
         ct[:, 1::2] = a[0] * self._ct[0][:, 1::2] + a[1] * self._ct[1][:, 1::2]
-        self.lib.residual(C.byref(self.ctx), C.c_int64(n), p(X), p(E), p(O), C.c_double(a[0]), C.c_double(a[1]), C.c_double(b), M, M2, C.c_uint64(seed), p(out), p(t))
+        M, M2 = (np.ascontiguousarray(np.broadcast_to(v, n), np.int32) for v in (M, M2))
+        self.lib.residual(C.byref(self.ctx), C.c_int64(n), p(X), p(E), p(O), C.c_double(a[0]), C.c_double(a[1]), C.c_double(b), p(M), p(M2), C.c_uint64(seed), p(out), p(t))
         self.secs = t
         return out
+
+    def cancel(self, group, y, E2, u2, n1, n2, mat, names, rec, offset, members, s_max, d_max, E_min, box, kappa=0.0, importance=None):
+        """Signed and absolute density with which the records of a candidate's group make it by two elastic collisions (fastres.c, pairs):
+        group [n] of every candidate, y [n, 3] the image of its site and the axial length of its flight, n1 and n2 the nuclides of the
+        two collisions as indices of names, mat the material at the site; rec: r, u, E, w of the records, members by group from offset."""
+        c, n = self.cell, len(E2)
+        if not hasattr(self, '_kn'):
+            at = {(m, d.name): k for k, (d, _, m) in enumerate(self.nuc)}
+            self._kn = np.array([[at.get((m, x), -1) for x in names] for m in range(c.mat.max() + 1)], np.int32)
+            self._az = np.array([{d.name: d.A for d, *_ in self.nuc}.get(x, 2.0) for x in names])
+            if (self._az <= 1).any():
+                raise SystemExit('cancellation: a nuclide lighter than the neutron')
+        o = np.argsort(group, kind='stable')
+        g, go = np.unique(group[o], return_index=True)
+        mo = np.r_[0, np.cumsum(offset[g + 1] - offset[g])].astype(np.int64)
+        mem = members[np.repeat(offset[g] - mo[:-1], np.diff(mo)) + np.arange(mo[-1])].astype(np.int64)
+        f = lambda v, t: np.ascontiguousarray(v, t)
+        a = [f(v, t) for v, t in ((np.r_[go, n], np.int64), (mo, np.int64), (mem, np.int64), (y[o], float), (E2[o], float), (u2[o], float), (n1[o], np.int32), (n2[o], np.int32), (mat[o], np.int32))]
+        b = [f(v, t) for v, t in ((self._az, float), (self._kn, np.int32), (rec['r'][:, :2], float), (rec['u'], float), (rec['E'], float), (rec['w'], float))]
+        p = lambda v: v.ctypes.data_as(C.c_void_p)
+        num, den, st, bx, d = np.zeros(n), np.zeros(n), np.zeros(4, np.int64), np.array(box, float), C.c_double
+        self.lib.pairs(C.byref(self.ctx), C.c_int64(len(g)), *map(p, a), len(names), *map(p, b), d(s_max), d(d_max), d(E_min), d(kappa), p(bx), None if importance is None else p(importance), p(num), p(den), p(st))
+        out = np.zeros((2, n))
+        out[0, o], out[1, o] = num, den
+        self.pair_stats = st
+        return out
+
+    def places(self, bank):
+        """Where a table of importance [materials x 2 x energies of the totals' grid] (flat) holds every particle of a bank: by the material at its site,
+        whether it is in its pin's cylinder or heads for it, and the interval of its energy."""
+        r, u, E = (np.ascontiguousarray(v, float) for v in (bank['r'][:, :2], bank['u'], bank['E']))
+        at, p = np.zeros(len(E), np.int64), lambda v: v.ctypes.data_as(C.c_void_p)
+        self.lib.places(C.byref(self.ctx), C.c_int64(len(E)), p(r), p(u), p(E), p(at))
+        return at
+
+    def tally_setup(self, responses, edges, cells):
+        """Tables of tally(): the responses 'U235:f', 'U238:a', 'flux' after nu-fission, the bands of the children, the class of every region."""
+        g, c = self._keep['ug'], self.cell
+        x = np.zeros((self.ctx.nmat, g.size, len(responses) + 1), np.float32)
+        for m, mix in enumerate(self.mixes):
+            if m == 0:
+                continue
+            at = {d.name: d for d, _ in mix.items}
+            f = lambda d: d.on(18, g) if 18 in d.xs else np.zeros(g.size)
+            x[m, :, 0] = sum(N * f(d) * d.nubar(g) for d, N in mix.items if 18 in d.xs)
+            for i, r in enumerate(responses):
+                if r == 'flux':
+                    x[m, :, i + 1] = 1
+                    continue
+                n, k = r.split(':')
+                if n in at:
+                    d = at[n]
+                    x[m, :, i + 1] = f(d) if k == 'f' else f(d) + sum(d.on(q, g) for q in d.xs if q == 102 or 103 <= q <= 117)
+        mu, p, o = (self._keep[k] for k in ('amu', 'ap', 'aoff'))
+        if np.size(cells) != c.R:
+            raise ValueError(f'{np.size(cells)} classes for {c.R} regions')
+        ac = np.zeros(mu.size)
+        for a, b in zip(o[:-1], o[1:]):
+            ac[a + 1:b] = np.cumsum(0.5 * (p[a + 1:b] + p[a:b - 1]) * np.diff(mu[a:b]))
+        self._tal = (x, c.parent.astype(np.int32), np.ascontiguousarray(cells, np.int32), np.ascontiguousarray(edges, float), ac)
+
+    def tally(self, bank, seed, stage=2.0, go=0.5, squares=None):
+        """The flights of a bank in expectation: rates [regions of the field, 1 + responses], the children's net [classes, bands + 1] (the last:
+        nu-fission), and the net loss; with squares [regions of the field, 1 + responses] also, for every particle, the sum over the regions of its
+        squared scores per unit weight times squares."""
+        x, par, cells, ob, ac = self._tal
+        nc, nb = int(cells.max()) + 1, ob.size - 1
+        rate, child, loss = np.zeros((self.cell.R0, x.shape[2])), np.zeros((nc, nb + 1)), np.zeros(1)
+        p = lambda v: v.ctypes.data_as(C.c_void_p)
+        sc, sq = (None, None) if squares is None else (np.ascontiguousarray(squares, float), np.zeros((len(bank['E']), x.shape[2])))
+        r, u, E, w = (np.ascontiguousarray(v, float) for v in (bank['r'][:, :2], bank['u'], bank['E'], bank['w']))
+        self.lib.tally(C.byref(self.ctx), C.c_int64(len(E)), p(r), p(u), p(E), p(w), p(x), x.shape[2], p(par), self.cell.R0, p(cells), nc, nb, p(ob), p(ac), C.c_double(stage), C.c_double(go),
+                       C.c_uint64(seed), *(None if v is None else p(v) for v in (sc, sq)), p(rate), p(child), p(loss))
+        return (rate, child, float(loss[0])) + (() if sq is None else (sq,))
 
     def bands(self, ob):
         """The band of every bin of the emission, by its midpoint."""

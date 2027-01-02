@@ -118,6 +118,12 @@ public:
   //! Ray source box of the random ray solve, which contains every region
   //! The field's box; inside a RowScope (bank positions in the row, see
   //! row.h) the row's, which reflects only at its two ends
+  //! Another axial extent than the file's, for a problem without axial dependence (the run's geometry and mesh must have the same)
+  void set_box_z(double z0, double z1)
+  {
+    box_lower_left_.z = z0;
+    box_upper_right_.z = z1;
+  }
   Position box_lower_left() const
   {
     Position b = box_lower_left_;

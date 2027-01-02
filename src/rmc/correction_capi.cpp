@@ -630,9 +630,9 @@ extern "C" int openmc_rmc_propagate_aux(int32_t in, int64_t n, double k,
         static_cast<size_t>(rmc::row_on() ? rmc::row().n : 1) * rmc::child_cells().M * (rmc::child_cells().NE() + 1), 0.0);
     if (rmc::completion().E_c > 0.0) {
       last_aux.region_nf_comp.assign(R, 0.0);
-      last_aux.ev_rr_tau = path_tally_cfg().rr_tau;
-      last_aux.ev_rr_p = path_tally_cfg().rr_p;
     }
+    last_aux.ev_rr_tau = path_tally_cfg().rr_tau;
+    last_aux.ev_rr_p = path_tally_cfg().rr_p;
   }
   rmc::FlightPropagator prop;
   auto st =
@@ -2287,6 +2287,12 @@ extern "C" int openmc_rmc_get_cone_cells(int n, double* out)
 
 //! Expected child cells of the last propagate_aux() call,
 //! [pin][class][NE + 1]; returns the number of entries (copied up to n)
+extern "C" int openmc_rmc_set_flight_once(int on)
+{
+  rmc::flight_once() = on != 0;
+  return 0;
+}
+
 extern "C" int openmc_rmc_get_child_cells(int n, double* out)
 {
   const auto& v = last_aux.child_cells;

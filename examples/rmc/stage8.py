@@ -120,6 +120,22 @@ VARIANTS = {
 }
 
 
+def curve(xy, box=None, bits=7):
+    """Position of points along Hilbert's curve through their box: neighbours on it are neighbours in the plane."""
+    lo, hi = (xy.min(0), xy.max(0)) if box is None else (np.array(box[::2]), np.array(box[1::2]))
+    side = (hi - lo).max()                                # square cells, in a long box as well
+    x, y = np.clip(((xy - lo) / side * 2 ** bits).astype(np.int64), 0, 2 ** bits - 1).T
+    d, s = np.zeros(len(xy), np.int64), 2 ** (bits - 1)
+    while s:
+        rx, ry = ((x & s) > 0).astype(np.int64), ((y & s) > 0).astype(np.int64)
+        d += s * s * ((3 * rx) ^ ry)
+        flip = (ry == 0) & (rx == 1)
+        x, y = np.where(flip, s - 1 - (x & (s - 1)), x & (s - 1)), np.where(flip, s - 1 - (y & (s - 1)), y & (s - 1))
+        x, y = np.where(ry == 0, y, x), np.where(ry == 0, x, y)
+        s >>= 1
+    return d
+
+
 class Stage8Backend(driver.OpenMCBackend):
     def _ff_diag(self, bank, fr_, sd_ff):
         """Diagnostic of the booked first flight: when a generation's booked
@@ -2024,6 +2040,8 @@ class Stage8Backend(driver.OpenMCBackend):
                             union_lane_pairs=int(coff2[-1]))
                 num = num + n2
                 den = den + d2
+            if 'g' in bank:
+                den = den / bank['g'][par[cand]]          # the candidate's own selection (importance of its parent); den holds the group's
             ok = den > 0
             w[cand[ok]] = np.abs(w[cand[ok]]) * num[ok] / den[ok]
             if True:
@@ -2068,6 +2086,9 @@ class Stage8Backend(driver.OpenMCBackend):
             info['sign_balance'] = True
         elif getattr(self, 'x2_order', 'zone') == 'fsr':
             order = np.lexsort((rng.random(n), reg, ekey))     # energy, then FSR
+        elif self.x2_order == 'curve':
+            # energy, then the position along a space-filling curve: groups are compact blocks, not strips of mesh cells
+            order = np.lexsort((curve(bank['r'][:, :2], getattr(self, 'x2_box', None)), ekey))
         elif self.x2_order == 'fsrdir':
             # energy, then FSR, then direction: azimuthal sector and polar
             # cosine, so that a group's records fly in similar directions and

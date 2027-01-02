@@ -111,6 +111,10 @@ struct ChildCells {
 };
 ChildCells& child_cells();
 
+//! Whether as many flights as particles means one flight of every particle with its own weight (a bank of unequal weights), instead of a
+//! choice by |w| with equal weights
+bool& flight_once();
+
 //! The child of one collision by cell (flight.cpp); shared with the field's correction parts
 void collision_cells(XsProbe& probe, int32_t m, double E, double k, const ChildCells& cc, double* q);
 

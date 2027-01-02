@@ -539,7 +539,7 @@ class GroupedFissionCancellation:
         rec = dict(r=bank['r'], kind=bank['rk'],
                    E=np.where(bank['rk'] == 1, bank['rE'], bank['E']), u=bank['ru'],
                    nuclide=bank['rn'], w=bank['w'],
-                   m=n_flights * np.abs(bank['w']) / W_abs)
+                   m=np.ones(len(bank['w'])) if getattr(self, 'once', False) else n_flights * np.abs(bank['w']) / W_abs)
         W, ok = rmc.grouped_fission_weights(children['r'][cand], aux['nuclide'][cand],
                                             children['E'][cand], coff, cmem, rec,
                                             self.d_max, k)

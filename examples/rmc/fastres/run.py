@@ -33,19 +33,56 @@ class States:
     """The scattering residual's injection from an adaptive proposal (proposal.py)."""
 
     def __init__(self, F, a, rng):
-        self.F, self.M, self.M2 = F, a.lines, a.dirs
+        self.F = F
         if a.proposal and Path(a.proposal).exists():
             self.G, self.T = proposal.load(a.proposal)
         else:
-            self.G, self.T = proposal.build(F, a.lines, a.dirs, rng)
+            self.G, self.T = proposal.build(F, None, None, rng)
             if a.proposal:
                 proposal.save(a.proposal, self.G, self.T)
+        for k, v in (('lines', a.lines), ('dirs', a.dirs)):
+            if v:
+                setattr(self.T, k, np.full(self.T.m.size, v, np.int32))
         self.h = float(F.cell.V.sum()) / (F.cell.npins * F.cell.p ** 2)    # the height of the cell: the volumes contain it
+
+    def steer(self, g, mix=0.1):
+        """States by the importance g of the particles they make (the table of Importance) as well: a box by its root mean square residual times the
+        mean importance, and the energy inside it, where resonances are much narrower than boxes, by the importance."""
+        F, T, G = self.F, self.T, self.G
+        g = g.reshape(-1, 2, F.ctx.un)
+        v = np.clip((np.log(F._keep['ug']) - G.u0) / G.du, 0, 1)
+        self.cum = []
+        for m in range(2 * len(G.kinds)):
+            k = int(G.kinds[m // 2]) + 1                  # the material of the cylinder
+            y = g[k, 1] if m % 2 and k > 0 else np.sqrt(0.5 * (g[0] ** 2).sum(0))
+            y = y[:-1] * np.diff(v)
+            y = y + mix * y.sum() * np.diff(v)
+            c = np.r_[0, np.cumsum(y)]
+            self.cum.append((np.r_[v, 1.0], np.r_[c, c[-1] * (1 + 1e-9) + 1e-300]))
+        self.C = np.zeros((2, T.m.size))
+        for m in np.unique(T.m):
+            j = T.m == m
+            self.C[:, j] = [np.interp(x[j, 0], *self.cum[m]) for x in (T.lo, T.hi)]
+        h = (self.C[1] - self.C[0]) / (T.hi[:, 0] - T.lo[:, 0])
+        w = T.size * T.rms * h / np.sqrt(proposal.cost(T.lines, T.dirs))
+        T.p = 0.95 * w / w.sum() + 0.05 * T.size / T.size.sum()
 
     def __call__(self, n, a, b, rng):
         i, q, f = self.T.draw(n, rng)
+        if getattr(self, 'cum', None):
+            T = self.T
+            x = (q[:, 0] - T.lo[i, 0]) / (T.hi[i, 0] - T.lo[i, 0])              # uniform: to the density of the importance
+            c0, c1 = self.C[:, i]
+            for m in np.unique(T.m[i]):
+                j = np.flatnonzero(T.m[i] == m)
+                v, c = self.cum[m]
+                y = c0[j] + x[j] * (c1[j] - c0[j])
+                k = np.clip(np.searchsorted(c, y, side='right') - 1, 0, len(c) - 2)
+                d = (c[k + 1] - c[k]) / np.maximum(v[k + 1] - v[k], 1e-300)
+                q[j, 0] = np.clip(v[k] + (y - c[k]) / d, T.lo[i[j], 0], T.hi[i[j], 0])
+                f[j] = f[j] * (c1[j] - c0[j]) / (T.hi[i[j], 0] - T.lo[i[j], 0]) / d
         X, E, O = self.G.state(self.T.m[i], q, rng)
-        r = self.F(X, E, O, a=a, b=b, M=self.M, M2=self.M2, seed=int(rng.integers(1 << 40)))[:, 0]
+        r = self.F(X, E, O, a=a, b=b, M=self.T.lines[i], M2=self.T.dirs[i], seed=int(rng.integers(1 << 40)))[:, 0]
         return dict(r=np.c_[X, (rng.random(n) - 0.5) * self.h], u=O, E=E, w=r * E * f / n, tag=np.zeros(n, np.int32))
 
 
@@ -108,6 +145,106 @@ class Births:
         return dict(r=np.c_[X, 2 * rng.random(n) - 1], u=np.c_[s * np.cos(ph), s * np.sin(ph), mu], E=E, w=np.sign(r.ravel()[i]) * W / n, tag=np.ones(n, np.int32)), float(W)
 
 
+class Flat:
+    """openmc.lib.rmc with the two-collision sums of fastres.c, which forget the height of the first flight."""
+
+    def __init__(self, rmc, F, box, names):
+        self.rmc, self.F, self.box, self.names, self.y = rmc, F, box, names, None
+        self.mat = np.zeros(F.cell.R0, int)
+        self.mat[F.cell.parent] = F.cell.mat
+        # the classes of balance.py: fuel and moderator of pin after pin (material 0: every fuel)
+        self.cells = 2 * getattr(F.cell, 'pin', 0) + (F.cell.mat == 0)
+        self.net = self.g = self.squares = None
+
+    def set_child_cells(self, edges=None, mclass=None):
+        self.F.tally_setup(CPP, edges, self.cells)
+        self.rmc.set_child_cells(edges, mclass)
+
+    def child_cells(self):
+        return self.net
+
+    def tally(self, bank, k, seed):
+        """Rates in the field's regions and the net loss of the bank's flights, in expectation; the children's net for the balance."""
+        rate, self.net, *more = self.F.tally(bank, seed, squares=self.squares)
+        self.net[:, -1] /= k
+        return rate, *more
+
+    def __getattr__(self, k):
+        return getattr(self.rmc, k)
+
+    def two_collision_set_labels(self, y):
+        self.y = y
+
+    def two_collision_sums_g(self, r, E2, u2, n1, n2, region, offset, member, rec, s_max, d_max, E_min=1e-5):
+        # a group's members are stored in one piece: its first member names it
+        first, n = member[offset[:-1]], np.diff(offset)
+        at, i, g = np.unique(first, return_index=True, return_inverse=True)
+        k = np.r_[0, np.cumsum(n[i])]
+        mem = member[np.repeat(offset[:-1][i] - k[:-1], n[i]) + np.arange(k[-1])]
+        return self.F.cancel(g, self.y, E2, u2, n1, n2, self.mat[region], self.names, rec, k, mem, s_max, d_max, E_min, self.box,
+                             importance=self.g)
+
+
+class Importance:
+    """How many particles of the bank stand for a unit of weight. The variance of the rates is that of the scores of one bank: E[q / g] E[g] over the
+    weight of the bank, with q the squared scores of a particle per unit weight, summed over the regions. Modelled as q_x = a_x h_x^2: h_x(E) the score of
+    response x on a path across the fuel, and a_x by material, heading (towards the fuel or not) and energy band from the scores of the first `learn`
+    generations. g = sqrt(sum_x q_x / V_x) minimizes the product of the variances V_x. Particles that score little feed those that do: none falls below
+    `least` of the mean. An importance is used in later generations only."""
+    edges = np.array([1e-5, 1e-4, 1e-3, 0.01, 0.03, 0.1, 0.3, 0.625, 1.5, 4, 10, 30, 100, 1e3, 5e3, 1e5, 3e5, 1e6, 3e6, 2e7])
+
+    def __init__(self, F, rate, least, learn=20, chord=1.0):
+        """rate [regions of the field, 1 + responses]: the rates of the field, the scale of the scores (0: does not count)."""
+        self.F, self.least, self.left = F, least, learn
+        self.scale = np.where(rate > 0, 1 / np.where(rate > 0, rate, 1), 0.0)
+        nm, n = F.ctx.nmat, F.ctx.un
+        x, st = F._tal[0].astype(float), F._keep['st'].reshape(nm, n).astype(float)
+        h = (x * (-np.expm1(-st * chord * float(F.cell.rr[-1])) / st)[:, :, None]) ** 2
+        h[0] = h[1:].mean(0)                              # a particle in the moderator: the mean fuel
+        self.h = h[:, :, 1:]
+        band = np.clip(np.searchsorted(self.edges, F._keep['ug'], side='right') - 1, 0, self.edges.size - 2)
+        self.nb, self.n = self.edges.size - 1, n
+        self.cell = (np.arange(2 * nm)[:, None] * self.nb + band).ravel()           # of every entry of the table
+        self.S = np.zeros((2 * nm * self.nb, self.h.shape[2]))
+        self.H = np.zeros_like(self.S)
+        self.g = None
+
+    def add(self, bank, q):
+        """The squared scores of a bank (Fast.tally), and the importance from all so far."""
+        self.left -= 1
+        at, w, q = self.F.places(bank), np.abs(bank['w']), q[:, 1:]
+        c, h = self.cell[at], self.h[at // (2 * self.n), at % self.n]
+        for x in range(q.shape[1]):
+            self.S[:, x] += np.bincount(c, w * q[:, x], len(self.S))
+            self.H[:, x] += np.bincount(c, w * h[:, x], len(self.S))
+        a = self.S / np.maximum(self.H, 1e-300)
+        k = slice(None, None, max(len(w) // 30000, 1))
+        w, A = w[k] / w[k].sum(), a[c[k]] * h[k]
+        g, V = np.ones(len(w)), None
+        for _ in range(60):
+            V = (w / g) @ A * (w @ g)
+            z = np.sqrt((A / np.where(V > 0, V, 1)).sum(1))
+            m = w @ z
+            g = np.sqrt(g * np.maximum(z / m, self.least))
+        t = np.empty(len(self.cell))
+        for i in range(0, len(t), self.n):                # a material and heading at a time
+            t[i:i + self.n] = np.sqrt((a[self.cell[i:i + self.n]] * self.h[i // (2 * self.n)] / np.where(V > 0, V, 1)).sum(1))
+        self.g = np.maximum(t / m, self.least)
+        self.gain = (w @ A) / np.where(V > 0, V, 1)
+
+    def comb(self, pop, n, rng):
+        """n particles chosen systematically by |w| g, each with the weight +- sum |w| g / (n g)."""
+        if len(pop['w']) <= n:
+            return dict(pop, g=np.ones(len(pop['w'])))
+        g = np.ones(len(pop['w'])) if self.g is None else self.g[self.F.places(pop)]
+        c = np.cumsum(np.abs(pop['w']) * g)
+        i = np.minimum(np.searchsorted(c, (rng.random() + np.arange(n)) * (c[-1] / n), side='right'), len(c) - 1)
+        out = {k: v[i] for k, v in pop.items()}
+        out['g'] = g[i]
+        out['w'] = np.sign(pop['w'][i]) * (c[-1] / n) / g[i]
+        return out
+
+
 def by_pin(c, y):
     """A quantity of the classes of cell c (axis 1: the moderator and the fuel of every orbit of pins) for every single pin, in the order
     moderator, fuel of pin 0; fuel, moderator of pin 1; ...: first_flight.law then returns fuel, moderator of pin after pin."""
@@ -160,8 +297,8 @@ def main():
     ap.add_argument('--fuel-comp', default=os.environ.get('RMC_FUEL_COMP'), help='json {nuclide: atoms / b cm} of the fuel')
     ap.add_argument('--states', type=int, default=24000, help='per pin')
     ap.add_argument('--births', type=int, default=1000, help='per pin')
-    ap.add_argument('--lines', type=int, default=24)
-    ap.add_argument('--dirs', type=int, default=768)
+    ap.add_argument('--lines', type=int, help="lines of every state (default: the proposal's, by class and energy)")
+    ap.add_argument('--dirs', type=int, help="directions of its control's mean")
     ap.add_argument('--tau', type=float, default=4.0)
     ap.add_argument('--proposal', help='file of the proposal; built if missing')
     ap.add_argument('--bank', type=int, default=100000, help='particles per pin')
@@ -170,7 +307,10 @@ def main():
     ap.add_argument('--balance', default='comb,child,inj')
     ap.add_argument('--bands', type=int, nargs=2, default=[24, 24], help='lethargy bands of the balance: injection, children')
     ap.add_argument('--x2', type=float, nargs=4, default=[6, 9, 32, 40], help='two-collision cancellation: s_max, d_max, group, groups per decade')
+    ap.add_argument('--importance', type=float, default=0.35, help='choose the particles of the bank by importance, none below this part of the mean (0: all alike)')
+    ap.add_argument('--x2-order', default='curve', help='position within a group: curve (compact blocks) or fsr (mesh cells in their order)')
     ap.add_argument('--x2-period', type=int, default=2, help='reweight on one generation in every period (0: never)')
+    ap.add_argument('--level', type=int, default=1, help='forget the height in the cancellation, with the kernel of fastres.c (problems without axial dependence); 0: that of the C++ code')
     ap.add_argument('--k-fixed', type=float, help='the eigenvalue of the iteration held at this value (for the sensitivities of the rates to it)')
     ap.add_argument('--damping', type=float, default=0.1, help='the population is scaled by f ** -damping: the amplitude a - b of the field then follows\n'
                     'the production averaged over 1 / damping generations and not its noise, which returns some 45 |a_s - b_s| of weight')
@@ -222,27 +362,42 @@ def main():
     own, to = np.unique(F.cell.parent[fuel], return_inverse=True)         # the field's fuel regions (the tallies'), and the one of every ring's piece
     Lr = {x: np.array([np.bincount(to, C['R'][t, nm.index(x)][np.searchsorted(C['reg'], rep[fuel])] * F.cell.V[fuel]) for t in (0, 1)]) for x in nm}      # [tag, regions]
     print(f'tables {F.k:.6f}, root mean square residual weight {st.T.W:.4f}, constants X {C["X"]} L {C["L"]}, setup {time.perf_counter() - t0:.0f} s', flush=True)
+    # nothing depends on z: the box is as high as no path reaches, every flight starts at height 0, and the cancellation forgets the height
+    H = problems.HEIGHT = 2e4 if a.level else problems.HEIGHT
     model, mesh = problems.lattice() if spec else problems.graphite_pincell()
     rd = Path(a.field)
     with pipeline.ce_session(model, mesh, out.parent / (out.stem + '_work')):
         rmc.field_load(rd / 'rmc_field.h5', rd / 'rmc_lifts.h5', rd / 'rmc_volumes.h5')
+        rmc.field_set_box_z(-H / 2, H / 2)
         c_ = F.cell
         if spec:
             my, mx = spec[0].shape
-            rmc.fast_lattice_setup((0.0, mx * c_.p, 0.0, my * c_.p, -1.0, 1.0), float(c_.rr[-1]), (mx * c_.nl, my * c_.nl), (mx, my))
+            rmc.fast_lattice_setup((0.0, mx * c_.p, 0.0, my * c_.p, -H / 2, H / 2), float(c_.rr[-1]), (mx * c_.nl, my * c_.nl), (mx, my))
         else:
-            rmc.fast_pin_setup((-c_.P / 2, c_.P / 2, -c_.P / 2, c_.P / 2, -1.0, 1.0), (0.0, 0.0, float(c_.rr[-1])), (c_.n, c_.n))
+            rmc.fast_pin_setup((-c_.P / 2, c_.P / 2, -c_.P / 2, c_.P / 2, -H / 2, H / 2), (0.0, 0.0, float(c_.rr[-1])), (c_.n, c_.n))
         rmc.set_flight_systematic(True)
-        rmc.set_flight_path_tally(True, 2, 0.5)
+        rmc.set_flight_path_tally(not a.level, 2, 0.5)        # with --level the flights' tally is that of fastres.c
         resp.setup(rmc, [m.id for m in problems.lattice_materials()[1:] if m.id in openmc.lib.materials] if spec else problems.MAT_FUEL)
         RF = rmc.field_n_regions()
         X2 = stage8.Stage8Backend._two_collision_g
-        be = SimpleNamespace(rmc=rmc, x2_s_max=a.x2[0], x2_d_max=a.x2[1], x2_group=int(a.x2[2]), x2_per_decade=a.x2[3], x2_label=True, x2_order='fsr', _x2prev=None, info={},
+        be = SimpleNamespace(rmc=rmc, x2_s_max=a.x2[0], x2_d_max=a.x2[1], x2_group=int(a.x2[2]), x2_per_decade=a.x2[3], x2_label=True, x2_order=a.x2_order, x2_box=(0.0, mx * c_.p, 0.0, my * c_.p) if spec else (-c_.P / 2, c_.P / 2, -c_.P / 2, c_.P / 2), _x2prev=None, info={},
                              _canc_active=True)
+        if a.level:
+            be.rmc = Flat(rmc, F, (0.0, mx * c_.p, 0.0, my * c_.p) if spec else (-c_.P / 2, c_.P / 2, -c_.P / 2, c_.P / 2), list(openmc.lib.nuclides))
         zone = np.zeros(RF, int)
         zone[c_.parent] = c_.pin                          # fission groups within one pin
         grouped = canc.GroupedFissionCancellation(rmc, SimpleNamespace(zone=zone))
-        bal = balmod.Balance(rmc, a.balance.split(','), str(out) + '.law.npz', 1.0, a.bands[1]) if a.balance else None
+        imp = None
+        if a.level and a.importance > 0:
+            rate = np.zeros((RF, len(CPP) + 1))
+            for i, x in enumerate(CPP):
+                rate[own, i + 1] = Lr[x].sum(0)
+            rmc.set_flight_once(True)
+        bal = balmod.Balance(be.rmc, a.balance.split(','), str(out) + '.law.npz', 1.0, a.bands[1]) if a.balance else None
+        if a.level and bal is None:
+            be.rmc.set_child_cells(ff.band_edges(24))
+        if a.level and a.importance > 0:
+            imp = Importance(F, rate, a.importance)
         amp, k = (1.0, 1.0), kF
         bank = canc.with_records(driver.OpenMCBackend.empty())
         rows, tm, gate = [], np.zeros(6), []
@@ -265,10 +420,19 @@ def main():
             m = len(bank['w'])
             if m:
                 gid, goff, gmem = grouped.groups(bank, rng)
+                grouped.once = imp is not None and m == a.bank
                 bb = rmc.Bank(**{q: bank[q] for q in ('r', 'u', 'E', 'w', 'tag')})
                 o, stt, aux = rmc.propagate_aux(bb, a.bank, k, seed=int(rng.integers(1 << 40)), children=True)
                 ch = o.arrays()
                 o.free(); bb.free()
+                if a.level:
+                    if imp is not None:
+                        be.rmc.squares = imp.scale if imp.left > 0 else None
+                    rate = be.rmc.tally(bank, k, int(rng.integers(1 << 40)))
+                    ev = rate[0][own, 0], rate[0][own, 1:].T, rate[1]
+                    if len(rate) > 2:
+                        imp.add(bank, rate[2])
+                        st.steer(imp.g)
                 t.append(time.perf_counter())
                 be._canc_active = a.x2_period > 0 and n % a.x2_period == 0
                 if be._canc_active:
@@ -277,9 +441,13 @@ def main():
                 ch = X2(be, bank, ch, aux, int(rng.integers(1 << 40)))
                 if bal is not None:
                     ch, _ = bal.children(ch)
-                B = np.asarray(aux['region_nf_ev'], float)[own] + np.asarray(aux['region_nf_comp'], float)[own]
-                Bx = np.asarray(rmc.response_tallies(RF)[0], float)[own].T
-                PB, AB = float(B.sum()), stt['absorption'] - stt['multiplied']
+                if a.level:
+                    B, Bx, AB = ev
+                else:
+                    B = np.asarray(aux['region_nf_ev'], float)[own] + np.asarray(aux['region_nf_comp'], float)[own]
+                    Bx = np.asarray(rmc.response_tallies(RF)[0], float)[own].T
+                    AB = stt['absorption'] - stt['multiplied']
+                PB = float(B.sum())
             else:
                 t.append(time.perf_counter())
                 ch = {q: v[:0] for q, v in inj.items()}
@@ -305,7 +473,15 @@ def main():
             if bal is not None:
                 cand = bal.order(cand)
             Wc = float(np.abs(cand['w']).sum())
-            bank = driver.OpenMCBackend.resample(cand, a.bank, int(rng.integers(1 << 40)))
+            if imp is None:
+                bank = driver.OpenMCBackend.resample(cand, a.bank, int(rng.integers(1 << 40)))
+            else:
+                bank = imp.comb(cand, a.bank, rng)
+                be.rmc.g = None if (bank['g'] == 1).all() else imp.g        # what the next cancellation has to know of this choice
+            if a.level:
+                bank['r'][:, 2] = 0.0
+                if a.x2_period and (n + 2) % a.x2_period == 0:
+                    bank['u'][:, 2] = np.abs(bank['u'][:, 2])     # the records of the next cancellation, all upwards: the mirror image in z is as good
             t.append(time.perf_counter())
             rows.append(dict(f=f, loss=loss, k=k1, k_used=k, a_s=amp[0], Ws=Ws, Wf=Wf, W=Wc, PB=PB, **{x: v for x, v in tal.items()}))
             amp, k = (b[0] * s_s, b[1] * s_f), k1

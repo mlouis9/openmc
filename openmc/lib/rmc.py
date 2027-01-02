@@ -100,6 +100,12 @@ def field_free():
     _dll.openmc_rmc_field_free()
 
 
+def field_set_box_z(z0, z1):
+    """Another axial extent of the field's box than its file's, for a problem without axial dependence. The geometry, the source-region
+    mesh and the fast tracer must have the same: the images of the exact cancellation are counted in this box."""
+    _dll.openmc_rmc_field_set_box_z(c_double(z0), c_double(z1))
+
+
 def field_n_regions():
     n = c_int64()
     _dll.openmc_rmc_field_n_regions(n)
@@ -2652,6 +2658,12 @@ def pin_tallies(R, NX=0):
     x = np.zeros(n * R * NX) if NX > 0 else None
     _dll.openmc_rmc_pin_tallies(_dp(ev), _dp(x) if x is not None else None)
     return ev.reshape(n, R), (x.reshape(n, R, NX) if x is not None else None)
+
+
+def set_flight_once(on):
+    """Flights of a bank of unequal weights: as many flights as particles is one of each with its own weight (otherwise they are chosen by
+    their weights and all carry the same)."""
+    _dll.openmc_rmc_set_flight_once(c_int(int(bool(on))))
 
 
 def set_child_cells(edges=None, mclass=None):

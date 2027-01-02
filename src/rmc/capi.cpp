@@ -74,6 +74,14 @@ extern "C" int openmc_rmc_field_free()
   return 0;
 }
 
+extern "C" int openmc_rmc_field_set_box_z(double z0, double z1)
+{
+  if (!rmc::loaded_field)
+    return OPENMC_E_UNASSIGNED;
+  rmc::loaded_field->set_box_z(z0, z1);
+  return 0;
+}
+
 extern "C" int openmc_rmc_field_n_regions(int64_t* n)
 {
   if (!rmc::loaded_field)

@@ -79,6 +79,12 @@ bool& flight_systematic()
   return v;
 }
 
+bool& flight_once()
+{
+  static bool v = false;
+  return v;
+}
+
 ChildCells& child_cells()
 {
   static ChildCells c;
@@ -262,6 +268,7 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
   const bool comp_tally = comp_on && region_tally && !aux->region_nf_comp.empty();
   const int n_E = tally && tally->active() ? tally->E_edges.size() - 1 : 0;
   const bool sys = flight_systematic();
+  const bool once = flight_once() && n == m;
   double u_sys = 0.0;
   if (sys) {
     uint64_t s0 = future_seed(424242ULL, seed);
@@ -595,7 +602,7 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
 
     // Parent by |w|: multinomial, or systematic with one shared offset
     double x = sys ? (static_cast<double>(j) + u_sys) / static_cast<double>(n) * c : prn(&s) * c;
-    int64_t i = std::min<int64_t>(
+    int64_t i = once ? j : std::min<int64_t>(
       std::upper_bound(cdf.begin(), cdf.end(), x) - cdf.begin(), m - 1);
     // keyed streams: the flight's own stream and its expected-value stream
     const uint64_t jkey = keyed ? fkeys[i] : static_cast<uint64_t>(j);
@@ -631,7 +638,7 @@ FlightStats FlightPropagator::propagate(const SignedBank& in, int64_t n,
     // (history mode); position and direction live in g_
     double E = par.E;
     const bool in_comp = comp_on && E < comp.E_c;
-    double wgt = sign * unit / g_of(E);
+    double wgt = once ? par.w : sign * unit / g_of(E);
     if (E < neutron_cutoff()) {
       // born below the cutoff: emission of a collision whose kill is booked
       // with that collision (the field's first-flight loss, or a flight's
