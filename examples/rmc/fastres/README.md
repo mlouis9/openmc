@@ -1,6 +1,6 @@
 # The fast residual
 
-Status 2 January 2027. Round 31 (`campaign/hpc/round31_slurm.sh`) measured single pins against analog with 96 replicas on four problems. Since then the run has become 4 to 7 times and the preparation 5 to 6 times more efficient (local measurements on two cores, two replicas per configuration, so figures of merit carry about a factor of 2). Round 33 (`round33_slurm.sh`) measures this version, whole calculations included, and round 32 (`round32_slurm.sh`) lattices of different pins with round 31's version.
+Status 2 January 2027. Round 31 (`campaign/hpc/round31_slurm.sh`) measured single pins against analog with 96 replicas on four problems. Since then the run has become 2 to 7 times (fissions and absorptions; the flux 1 to 2 times) and the preparation 5 to 6 times more efficient (local measurements on two cores, two replicas per configuration, so figures of merit carry about a factor of 2). Round 33 (`round33_slurm.sh`) measures this version, whole calculations included, and round 32 (`round32_slurm.sh`) lattices of different pins with round 31's version.
 
 ## Method
 
@@ -75,7 +75,7 @@ Every rate agrees with analog (relative errors 4e-6 to 1e-4). A whole statepoint
 | median region to 0.03% | 18 | 91 | 10 | 35 |
 | median region to 0.1% | 2.6 | 13 | 1.5 | 7 |
 
-At 0.1% per region the run takes 90 to 270 s, so there the preparation decides, except in fresh water, where the run alone gains 22. The gate of the fresh graphite pin is not clean (chi2 2.5 per cell, single cells 5 to 6 sd): the rates agree with analog, but the constants of that preparation are measurably off. The cause was found on 2 January (see the constants below).
+At 0.1% per region the run takes 90 to 270 s, so there the preparation decides, except in fresh water, where the run alone gains 22. The gate of the fresh graphite pin is not clean (chi2 2.5 per cell, single cells 5 to 6 sd): the rates agree with analog, but the constants of that preparation are measurably off. A likely cause was found on 2 January (see the constants below).
 
 ### Since round 31 (local, two seeds)
 
@@ -113,7 +113,7 @@ U-238 fission has the slowest statistics. Its rate per unit production is correl
 ## Limits
 
 - **Size.** One march solves a whole lattice, at a cost and a memory (0.15 to 0.2 GB at 12 x 12 mesh cells) proportional to the number of pins. An assembly fits on a node, a core does not without a smaller table. Lattices have been run up to 3 x 3 pins.
-- **The preparation** still costs more than a run of ordinary accuracy (0.1% per region takes 2 to 8 generations).
+- **The preparation** still costs more than a run of ordinary accuracy (0.1% per region takes 2 to 8 generations). Expected for a whole calculation from the local numbers: 10 to 30 times analog at 0.1% in the median region and 30 to 90 times at 0.05%, for fissions and absorptions in the two fresh pins. So short a run has hardly learned its importance, which these numbers do not contain. Round 33 measures both.
 - The laws are the evaluable ones: elastic scattering with targets at rest, no inelastic scattering, no (n,xn), no S(α,β), no probability tables. Analog runs use the same physics.
 - The constants' error (2e-5 to 5e-5 for one randomization) is common to all runs on a preparation.
 - The fission residual is flat inside a region. Its variation inside a region is neglected (second order in the region's size over the mean free path, estimated below 1e-5).
