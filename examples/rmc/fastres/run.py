@@ -189,11 +189,12 @@ class Importance:
     """How many particles of the bank stand for a unit of weight. The variance of the rates is that of the scores of one bank: E[q / g] E[g] over the
     weight of the bank, with q the squared scores of a particle per unit weight, summed over the regions. Modelled as q_x = a_x h_x^2: h_x(E) the score of
     response x on a path across the fuel, and a_x by material, heading (towards the fuel or not) and energy band from the scores of the first `learn`
-    generations. g = sqrt(sum_x q_x / V_x) minimizes the product of the variances V_x. Particles that score little feed those that do: none falls below
-    `least` of the mean. An importance is used in later generations only."""
+    generations. To this comes what a collision changes in the future of a particle: `past`, the variance of its value, which every region shares
+    and no later generation averages out. g = sqrt(sum_x q_x / V_x) minimizes the product of the variances V_x; none falls below `least` of the mean. An
+    importance is used in later generations only."""
     edges = np.array([1e-5, 1e-4, 1e-3, 0.01, 0.03, 0.1, 0.3, 0.625, 1.5, 4, 10, 30, 100, 1e3, 5e3, 1e5, 3e5, 1e6, 3e6, 2e7])
 
-    def __init__(self, F, rate, least, learn=20, chord=1.0):
+    def __init__(self, F, rate, least, past=None, learn=20, chord=1.0):
         """rate [regions of the field, 1 + responses]: the rates of the field, the scale of the scores (0: does not count)."""
         self.F, self.least, self.left = F, least, learn
         self.scale = np.where(rate > 0, 1 / np.where(rate > 0, rate, 1), 0.0)
@@ -208,6 +209,7 @@ class Importance:
         self.S = np.zeros((2 * nm * self.nb, self.h.shape[2]))
         self.H = np.zeros_like(self.S)
         self.g = None
+        self.past = 0.0 if past is None else past(F._keep['ug'])[:, :, :] * (self.scale[:, 1:] > 0).sum(0)         # [materials, energies, responses]
 
     def add(self, bank, q):
         """The squared scores of a bank (Fast.tally), and the importance from all so far."""
@@ -219,7 +221,7 @@ class Importance:
             self.H[:, x] += np.bincount(c, w * h[:, x], len(self.S))
         a = self.S / np.maximum(self.H, 1e-300)
         k = slice(None, None, max(len(w) // 30000, 1))
-        w, A = w[k] / w[k].sum(), a[c[k]] * h[k]
+        w, A = w[k] / w[k].sum(), a[c[k]] * h[k] + (0.0 if np.isscalar(self.past) else self.past[at[k] // (2 * self.n), at[k] % self.n])
         g, V = np.ones(len(w)), None
         for _ in range(60):
             V = (w / g) @ A * (w @ g)
@@ -228,21 +230,45 @@ class Importance:
             g = np.sqrt(g * np.maximum(z / m, self.least))
         t = np.empty(len(self.cell))
         for i in range(0, len(t), self.n):                # a material and heading at a time
-            t[i:i + self.n] = np.sqrt((a[self.cell[i:i + self.n]] * self.h[i // (2 * self.n)] / np.where(V > 0, V, 1)).sum(1))
+            j = i // (2 * self.n)
+            t[i:i + self.n] = np.sqrt(((a[self.cell[i:i + self.n]] * self.h[j] + (0.0 if np.isscalar(self.past) else self.past[j])) / np.where(V > 0, V, 1)).sum(1))
         self.g = np.maximum(t / m, self.least)
         self.gain = (w @ A) / np.where(V > 0, V, 1)
 
     def comb(self, pop, n, rng):
-        """n particles chosen systematically by |w| g, each with the weight +- sum |w| g / (n g)."""
+        """n particles chosen systematically by |w| g, each with the weight +- sum |w| g / (n g). The choice keeps the sum of |w| g along its order; what the
+        balance needs is the net weight of every class and band, so that the particles of each are taken in the order of g."""
         if len(pop['w']) <= n:
             return dict(pop, g=np.ones(len(pop['w'])))
         g = np.ones(len(pop['w'])) if self.g is None else self.g[self.F.places(pop)]
+        o = np.lexsort((pop['E'] if self.g is None else g, 2 * self.sites(pop) + (pop['w'] < 0)))
+        pop, g = {k: v[o] for k, v in pop.items()}, g[o]
         c = np.cumsum(np.abs(pop['w']) * g)
         i = np.minimum(np.searchsorted(c, (rng.random() + np.arange(n)) * (c[-1] / n), side='right'), len(c) - 1)
         out = {k: v[i] for k, v in pop.items()}
         out['g'] = g[i]
         out['w'] = np.sign(pop['w'][i]) * (c[-1] / n) / g[i]
         return out
+
+
+def futures(C, cell, names):
+    """The variance of a particle's value over its next collision, as a function of the energies [n]: [materials, n, responses]. The value of a neutron that
+    leaves a collision in a class of regions and a band is what it and its scattered descendants add to the rate of a response, relative to that rate, less
+    what they add to the production, relative to the production: the response of the ratio. From the transfer between the bands of the constants."""
+    if 'step' not in C:
+        return None
+    T, R, nm = C['step'].astype(float), C['rates'].astype(float), [str(x) for x in C['names']]      # [class, class, band, band], [class, response, band]
+    nc, NB = T.shape[0], T.shape[2]
+    K = T.transpose(0, 2, 1, 3).reshape(nc * NB, nc * NB)
+    r = R.transpose(0, 2, 1).reshape(nc * NB, -1)
+    u = np.linalg.solve(np.eye(nc * NB) - K, r)           # all that follows, by response
+    # the rates per unit production: of the births, which are the production over k
+    b = C['births_rates'] + C['births_step'].reshape(-1) @ u
+    v = u[:, [nm.index(x) for x in names]] / b[[nm.index(x) for x in names]] - u[:, [nm.index('nf')]] / b[nm.index('nf')]
+    var = np.maximum(K @ v ** 2 - (K @ v) ** 2, 0.0).reshape(nc, NB, -1)
+    w = C['source'] + 1e-300                              # classes of one material: by their emission
+    q = np.array([(var[cell.cls_mat == m] * w[cell.cls_mat == m][:, :, None]).sum(0) / w[cell.cls_mat == m].sum(0)[:, None] for m in range(cell.mat.max() + 1)])
+    return lambda E: q[:, np.clip(np.searchsorted(C['ob'], E, side='right') - 1, 0, NB - 1)]
 
 
 def by_pin(c, y):
@@ -307,7 +333,8 @@ def main():
     ap.add_argument('--balance', default='comb,child,inj')
     ap.add_argument('--bands', type=int, nargs=2, default=[24, 24], help='lethargy bands of the balance: injection, children')
     ap.add_argument('--x2', type=float, nargs=4, default=[6, 9, 32, 40], help='two-collision cancellation: s_max, d_max, group, groups per decade')
-    ap.add_argument('--importance', type=float, default=0.35, help='choose the particles of the bank by importance, none below this part of the mean (0: all alike)')
+    ap.add_argument('--future', type=int, default=1, help='count what a collision changes in the future of a particle in its importance')
+    ap.add_argument('--importance', type=float, default=0.1, help='choose the particles of the bank by importance, none below this part of the mean (0: all alike)')
     ap.add_argument('--x2-order', default='curve', help='position within a group: curve (compact blocks) or fsr (mesh cells in their order)')
     ap.add_argument('--x2-period', type=int, default=2, help='reweight on one generation in every period (0: never)')
     ap.add_argument('--level', type=int, default=1, help='forget the height in the cancellation, with the kernel of fastres.c (problems without axial dependence); 0: that of the C++ code')
@@ -397,10 +424,12 @@ def main():
         if a.level and bal is None:
             be.rmc.set_child_cells(ff.band_edges(24))
         if a.level and a.importance > 0:
-            imp = Importance(F, rate, a.importance)
+            imp = Importance(F, rate, a.importance, futures(C, F.cell, CPP) if a.future else None)
+            ob = ff.band_edges(a.bands[1])
+            imp.sites = lambda pop: balmod.of_sites(pop, ob)
         amp, k = (1.0, 1.0), kF
         bank = canc.with_records(driver.OpenMCBackend.empty())
-        rows, tm, gate = [], np.zeros(6), []
+        rows, tm, gate, nets = [], np.zeros(6), [], []
         hist = []                                         # production and loss of every generation
         for n in range(a.inactive + a.active):
             if n == a.inactive:
@@ -470,7 +499,7 @@ def main():
             keys = [q for q in inj if q in ch]
             cand = {q: np.concatenate([inj[q], ch[q]]) for q in keys}
             cand['w'] = cand['w'] * np.where(cand['tag'] == 1, s_f, s_s)
-            if bal is not None:
+            if bal is not None and imp is None:
                 cand = bal.order(cand)
             Wc = float(np.abs(cand['w']).sum())
             if imp is None:
@@ -482,6 +511,8 @@ def main():
                 bank['r'][:, 2] = 0.0
                 if a.x2_period and (n + 2) % a.x2_period == 0:
                     bank['u'][:, 2] = np.abs(bank['u'][:, 2])     # the records of the next cancellation, all upwards: the mirror image in z is as good
+            if bal is not None:
+                nets.append(np.bincount(balmod.of_sites(bank, bal.edges), bank['w'], balmod.classes() * len(bal.edges)))
             t.append(time.perf_counter())
             rows.append(dict(f=f, loss=loss, k=k1, k_used=k, a_s=amp[0], Ws=Ws, Wf=Wf, W=Wc, PB=PB, **{x: v for x, v in tal.items()}))
             amp, k = (b[0] * s_s, b[1] * s_f), k1
@@ -498,7 +529,7 @@ def main():
         gs = dict(gate=g_.mean(0), gate_var=g_.var(0, ddof=1) / len(g_), gate_sum_var=g_.sum(1).var(ddof=1) / len(g_), gate_edges=ff.band_edges(a.bands[0])) if len(g_) > 1 else {}
         pin = np.zeros(RF, int)
         pin[c_.parent] = c_.pin
-        np.savez(str(out).replace('.json', '') + '.npz', pin=pin[own], **gs, f=np.array(res['f']), inactive=a.inactive, k=k, k_gen=np.array([r['k_used'] for r in rows]), loss=np.array([r['loss'] for r in rows]), W=np.array([r['W'] for r in rows]), time=tm[:4].sum() / a.active, **{x: np.array([r[x] for r in rows], np.float32) for x in ('nf', *CPP)})
+        np.savez(str(out).replace('.json', '') + '.npz', pin=pin[own], **gs, f=np.array(res['f']), inactive=a.inactive, k=k, k_gen=np.array([r['k_used'] for r in rows]), loss=np.array([r['loss'] for r in rows]), W=np.array([r['W'] for r in rows]), a_s=np.array([r['a_s'] for r in rows]), net=np.array(nets, np.float32), time=tm[:4].sum() / a.active, **{x: np.array([r[x] for r in rows], np.float32) for x in ('nf', *CPP)})
         out.write_text(json.dumps(res))
         T = tm.sum() / a.active
         if len(gate) > 10:

@@ -451,7 +451,10 @@ def main():
     if not np.isfinite(chi_).all():
         raise SystemExit('fission spectra not finite')
     np.savez(a.out, reg=reg, V=V, mat=F.cell.mat[reg], pin=F.cell.pin[reg], cls=F.cell.cls[reg], R=m['R'], R_se=sd('R'), names=RESP, T=m['T'], T_se=sd('T'), X=X, L=m['L'], L_se=sd('L'), births=chi_.astype(np.float32), ob=ob,
-             factors=f, k=k if not a.no_rebalance else F.k)
+             factors=f, k=k if not a.no_rebalance else F.k,
+             # by class and band of the source, per unit of its scattering emission: the collisions' outgoing neutrons, and the rates (run.py, Importance)
+             step=(mean['T'][:nm] / np.maximum(S.sum(2), 1e-300)[:, None, :, None]).astype(np.float32), rates=(mean['R'][:nm] @ V / np.maximum(S.sum(2), 1e-300)[:, None, :]).astype(np.float32),
+             births_step=mean['T'][nm].sum(1), births_rates=mean['R'][nm].sum(1) @ V, source=S.sum(2))
     print('  factors of the scattering emission - 1, by class (moderator and fuel of every orbit of pins) and band:\n', np.array2string(f - 1, precision=4, suppress_small=True, max_line_width=200))
     print(f'  X {X} L {m["L"]}; k {k:.6f} (the march\'s {F.k:.6f}), balance {X.sum() / m["L"].sum():.6f}; largest net left {np.abs(net).max():.1e}')
     tot = np.array([x['R'].sum(0) for x in each])
