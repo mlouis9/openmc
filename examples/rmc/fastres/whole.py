@@ -1,7 +1,7 @@
 """Gain of whole calculations over analog, everything counted: replicas of campaign/hpc/fast_whole.sh, each with a preparation of its own, by the
 number of active generations that it uses.
 
-    python3 whole.py 'DIR/fw_NAME_s*.npz' [...] --analog 'DIR/an_*.json' [--gens 5 10 20 40]
+    python3 whole.py 'DIR/fw_NAME_s*.npz' [...] --analog 'DIR/an_*.json' [--gens 2 5 10 20 40]
 
 error: the spread of the replicas (so the error of the constants, of the proposal and of the run together), relative, median over the regions or
 of the pin's total. gain: analog's time to the same error (its variance per batch x seconds per active batch, its inactive batches left
@@ -27,7 +27,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('sets', nargs='+')
     ap.add_argument('--analog', required=True)
-    ap.add_argument('--gens', type=int, nargs='+', default=[5, 10, 20, 40])
+    ap.add_argument('--gens', type=int, nargs='+', default=[2, 5, 10, 20, 40])
     a = ap.parse_args()
     rows = [r for r in (json.load(open(p)) for p in sorted(glob.glob(a.analog))) if 'resp_mesh' in r]
     Ta = rows[0]['batches'] - rows[0]['inactive']

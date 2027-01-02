@@ -75,8 +75,7 @@ Every rate agrees with analog (relative errors 4e-6 to 1e-4). A whole statepoint
 | median region to 0.03% | 18 | 91 | 10 | 35 |
 | median region to 0.1% | 2.6 | 13 | 1.5 | 7 |
 
-At 0.1% per region the run takes 90 to 270 s, so there the preparation decides, except in fresh water, where the run alone gains 22. The gate of the fresh graphite pin is not clean (chi2 2.5 per cell, single cells 5 to 6 sd): the rates agree with analog, but the constants of that preparation are measurably off.
-With today's constants a full replica of the same problem passes (chi2 0.99).
+At 0.1% per region the run takes 90 to 270 s, so there the preparation decides, except in fresh water, where the run alone gains 22. The gate of the fresh graphite pin is not clean (chi2 2.5 per cell, single cells 5 to 6 sd): the rates agree with analog, but the constants of that preparation are measurably off. The cause was found on 2 January (see the constants below).
 
 ### Since round 31 (local, two seeds)
 
@@ -95,14 +94,15 @@ Time of the preparation on one core, seconds:
 
 | | geometry and imports | march | tables | constants | proposal | all |
 |---|---|---|---|---|---|---|
-| water pin, 12 x 12 mesh | 2 | 13 | 4 | 30 to 42 | 22 | 75 to 85 |
-| graphite pin, 28 x 28 mesh | 2 | 12 | 6 | 35 to 45 | 11 | 70 to 75 |
+| water pin, 12 x 12 mesh | 2 | 12 to 17 | 4 to 6 | 30 to 35 | 18 to 20 | 65 to 80 |
+| graphite pin, 28 x 28 mesh | 2 | 12 | 4 to 6 | 35 to 45 | 9 to 12 | 65 to 75 |
 | water 3 x 3 lattice, 12 x 12 mesh (core-seconds on two threads) | 2 | 195 | 50 | 700 | 50 | 1000 |
 
 What made it cheap, and what it cost:
 
 - **March**: single precision (the field is frozen, so its rounding cannot bias anything), 256 rays per pin instead of 1024, a tolerance of 1e-2 inside a block (the constants balance every band exactly afterwards), the emission inside a block as small matrices, hydrogen's emission from one running sum. The residual's second moment rises by 12%. The energy grid cannot be coarser: with bins twice as wide the second moment grows a thousandfold, because single states at resonances become huge.
-- **Constants**: four lines per region at every energy instead of 16, lines no longer than 60 cm at the fastest energies, which one batch of 16 energies spent most of the time on. The error of one set is 1e-5 to 3e-5 in pin totals (1e-4 for U-238 fission), 1e-4 to 3e-4 per region and 1 to 2 pcm in k. 128 snapshots are needed: with 64 the errors in graphite are five to ten times larger.
+- **Constants**: four lines per region at every energy instead of 16, and no line longer than 60 cm, since one batch of fast energies took most of the time. The error of one set is 1e-5 to 5e-5 in pin totals (1e-4 for U-238 fission), 1e-4 to 4e-4 per region and 1 to 3 pcm in k.
+- **A flaw of the constants, corrected.** The length of a backward line depended on the other energies of its batch. The flux at every energy is a combination of the fluxes at the snapshot energies, which are computed in other batches, and the large coefficients amplified the difference of the ends (4e-5) to 2e-3 of the flux: with burned fuel in water this put up to 5e-4 into U-238 fission and 1.5e-4 into the law above 1 MeV. A line's end now depends on the line and the energy alone, and what the snapshots miss fell fifteenfold in water. Graphite still needs 192 snapshots: 96 leave twice and 64 three times the error in the law.
 - **Proposal**: lines and directions are chosen after the first pilot, two pilots of 20 000 and 80 000 states.
 
 Forward rays (random ray's track-length estimate) in place of the backward lines at the snapshot energies were tried and are worse: at equal cost the error of a region is several times larger, since quasi-random backward lines converge almost as $1/n$.

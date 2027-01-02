@@ -354,37 +354,39 @@ void residual(const Ctx* g, int64_t n, const double* X, const double* E, const d
 }
 
 // Backward lines at many energies at once: out[ncls][ng][nE] += the angular flux at every point and direction of the emission
-// a_s Q_s + a_f Q_f in every class of regions, summed by the group of the line; X [n][2], O [n][3], the depth in optical
-// units at the lowest total of the energies, closed by the stored flux (times a_c, counted with the class of the line's end)
-void lines(const Ctx* g, int64_t n, const double* X, const double* O, const int32_t* grp, int ng, int nE, const double* E, double as, double af, double ac, double tau, double* out)
+// a_s Q_s + a_f Q_f in every class of regions, summed by the group of the line; X [n][2], O [n][3]. At every energy a line ends after tau optical
+// depths in the thinnest material or `reach` cm, or where its attenuation is exp(-tau), closed by the stored flux (times a_c, counted
+// with the class of the line's end). Where it ends depends on nothing but the line and the energy: the snapshots of constants.py combine fluxes
+// of different calls with large coefficients, which would amplify any difference
+void lines(const Ctx* g, int64_t n, const double* X, const double* O, const int32_t* grp, int ng, int nE, const double* E, double as, double af, double ac, double tau, double reach, double* out)
 {
   const int nrep = g->nrep, nm = g->nmat, nc = g->ncls; const size_t ne = (nE + 15) / 16 * 16;
-  float* q = aligned_alloc(64, (size_t)nrep * 6 * ne * 4); float* s = aligned_alloc(64, nm * ne * 4); float* fl = aligned_alloc(64, (size_t)nrep * 6 * ne * 4); double lo = 1e30;
-  memset(q, 0, (size_t)nrep * 6 * ne * 4); memset(fl, 0, (size_t)nrep * 6 * ne * 4); for (size_t e = 0; e < nm * ne; ++e) s[e] = 1;
+  float* q = aligned_alloc(64, (size_t)nrep * 6 * ne * 4); float* s = aligned_alloc(64, nm * ne * 4); float* fl = aligned_alloc(64, (size_t)nrep * 6 * ne * 4); float* T = aligned_alloc(64, ne * 4); double Tm = 0;
+  memset(q, 0, (size_t)nrep * 6 * ne * 4); memset(fl, 0, (size_t)nrep * 6 * ne * 4); for (size_t e = 0; e < nm * ne; ++e) s[e] = 1; memset(T, 0, ne * 4);
   for (int e = 0; e < nE; ++e) {
     const int u = locate(g->ug, g->un, g->uh, g->u0, g->du, g->hn, E[e]), b = locate(g->be, g->nb + 1, g->bh, g->u0, g->du, g->hn, E[e]);
-    const double f = (E[e] - g->ug[u]) / (g->ug[u + 1] - g->ug[u]), c = g->bc[b] / E[e];
+    const double f = (E[e] - g->ug[u]) / (g->ug[u + 1] - g->ug[u]), c = g->bc[b] / E[e]; double lo = 1e30;
     for (int m = 0; m < nm; ++m) { const float* t = g->st + (size_t)m * g->un + u; s[m * ne + e] = t[0] + f * (t[1] - t[0]); lo = fmin(lo, s[m * ne + e]); }
+    T[e] = fmin(tau / lo, reach); Tm = fmax(Tm, T[e]);
     for (int p = 0; p < nrep; ++p) {
       for (int m = 0; m < 6; ++m) { q[((size_t)p * 6 + m) * ne + e] = c * as * g->qs[((size_t)b * 6 + m) * nrep + p]; fl[((size_t)p * 6 + m) * ne + e] = c * ac * g->fl[((size_t)b * 6 + m) * nrep + p]; }
       q[(size_t)p * 6 * ne + e] += af * g->qf[(size_t)b * nrep + p];
     }
   }
   float* is = aligned_alloc(64, nm * ne * 4); for (size_t e = 0; e < nm * ne; ++e) is[e] = 1 / s[e];
-  const float end = exp(-tau);                         // a line in denser material than the least ends at the same depth
+  const float end = exp(-tau); const double more = 6 * g->p / g->nl;                         // the ends are looked for at every fourth segment
 #pragma omp parallel
   {
-    Line* L = malloc(sizeof(Line)); float* a = aligned_alloc(64, ne * 4); float* v = aligned_alloc(64, nc * ne * 4);
+    Line* L = malloc(sizeof(Line)); float *a = aligned_alloc(64, ne * 4), *v = aligned_alloc(64, nc * ne * 4);
     double* o = calloc((size_t)nc * ng * nE, sizeof(double)); float C[8][6];
 #pragma omp for schedule(dynamic, 32)
     for (int64_t i = 0; i < n; ++i) {
       const double* w = O + 3 * i; const double st = sqrt(w[0] * w[0] + w[1] * w[1]) + 1e-12;
-      at(g, L, X[2 * i], X[2 * i + 1]); walk(g, L, -w[0] / st, -w[1] / st, st, tau / lo * st); weights(w, C);
-      for (size_t e = 0; e < ne; ++e) a[e] = 1;
+      at(g, L, X[2 * i], X[2 * i + 1]); walk(g, L, -w[0] / st, -w[1] / st, st, Tm * st + more); weights(w, C);
+      for (size_t e = 0; e < ne; ++e) a[e] = e < nE;
       memset(v, 0, nc * ne * 4);
-      int last = L->n - 1;
+      float d = 0;
       for (int k = 0; k < L->n; ++k) {
-        if ((k & 3) == 3) { float m = 0; for (int e = 0; e < nE; ++e) m = m > a[e] ? m : a[e]; if (m < end) { last = k - 1; break; } }
         const int r = L->reg[k], mt = g->mat[r]; const float* c = C[g->op[r]]; const float l = L->len[k];
         const float *z = q + (size_t)g->rep[r] * 6 * ne, *t = s + mt * ne, *it = is + mt * ne; float* vm = v + g->cls[r] * ne; const float c1 = c[1], c2 = c[2], c3 = c[3], c4 = c[4], c5 = c[5];
 #pragma omp simd aligned(z, t, it, vm, a : 64)
@@ -392,10 +394,20 @@ void lines(const Ctx* g, int64_t n, const double* X, const double* O, const int3
           const float Q = z[e] + c1 * z[ne + e] + c2 * z[2 * ne + e] + c3 * z[3 * ne + e] + c4 * z[4 * ne + e] + c5 * z[5 * ne + e], b = a[e] * ex5(-t[e] * l);
           vm[e] += Q * it[e] * (a[e] - b); a[e] = b;
         }
-      }
-      const int re = L->reg[last]; const float* c = C[g->op[re]]; const float* z = fl + (size_t)g->rep[re] * 6 * ne; double* oe = o + ((size_t)g->cls[re] * ng + grp[i]) * nE;
-      for (int e = 0; e < nE; ++e) {
-        oe[e] += a[e] * (z[e] + c[1] * z[ne + e] + c[2] * z[2 * ne + e] + c[3] * z[3 * ne + e] + c[4] * z[4 * ne + e] + c[5] * z[5 * ne + e]);
+        d += l;
+        if ((k & 3) != 3 && k < L->n - 1) continue;
+        const float all = k == L->n - 1 ? 1e30f : d; float some = 0, left = 0;
+#pragma omp simd aligned(a, T : 64) reduction(max : some, left)
+        for (size_t e = 0; e < ne; ++e) { const int x = a[e] < end || all >= T[e]; const float y = x ? a[e] : 0.f, h = x ? 0.f : a[e]; some = some > y ? some : y; left = left > h ? left : h; }
+        if (some > 0) {
+          const float* y = fl + (size_t)g->rep[r] * 6 * ne;
+#pragma omp simd aligned(y, vm, a, T : 64)
+          for (size_t e = 0; e < ne; ++e) {
+            const int x = a[e] < end || all >= T[e]; const float h = x ? a[e] : 0.f;
+            vm[e] += h * (y[e] + c1 * y[ne + e] + c2 * y[2 * ne + e] + c3 * y[3 * ne + e] + c4 * y[4 * ne + e] + c5 * y[5 * ne + e]); a[e] -= h;
+          }
+        }
+        if (left == 0) break;
       }
       for (int m = 0; m < nc; ++m) { double* of = o + ((size_t)m * ng + grp[i]) * nE; for (int e = 0; e < nE; ++e) of[e] += v[m * ne + e]; }
     }
@@ -403,7 +415,7 @@ void lines(const Ctx* g, int64_t n, const double* X, const double* O, const int3
     for (size_t j = 0; j < (size_t)nc * ng * nE; ++j) out[j] += o[j];
     free(L); free(a); free(v); free(o);
   }
-  free(q); free(s); free(is); free(fl);
+  free(q); free(s); free(is); free(fl); free(T);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------

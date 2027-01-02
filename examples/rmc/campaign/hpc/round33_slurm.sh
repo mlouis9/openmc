@@ -62,7 +62,7 @@ S="--inactive 3 --active 40"
 if [[ $PARTS == *W* ]]; then
   for p in pin node water waternode; do whole rmc_r33w_$p 03 96 48 $p base "CONST=" "$S"; done
   for p in pin water; do
-    whole rmc_r33wl_$p 03 96 48 $p lean "CONST='--many 2048' PROP='--samples 15000 45000'" "$S"
+    whole rmc_r33wl_$p 03 96 48 $p lean "CONST='--many 2048 --lanes 128 --train 128' PROP='--samples 15000 45000'" "$S"
     whole rmc_r33wr_$p 04 96 48 $p rich "MARCH='--rays 1024 --tol 1e-3' CONST='--many 8192 --rays 8' PROP='--samples 50000 150000 400000'" "$S"; done
   echo "W whole calculations: submitted"; fi
 jp=$jb
